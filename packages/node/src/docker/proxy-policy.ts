@@ -34,6 +34,100 @@ export class ProxyDenied extends Error {
 
 const MB = 1024 * 1024;
 
+/**
+ * The fields of an Engine API request body the proxies read or set: `null` = the value is taken as it is, an object = a
+ * nested struct, `each` = a list or a map (its own keys are data, e.g. ports) of structs.
+ */
+export interface BodyShape {
+  [field: string]: null | BodyShape;
+}
+
+export const CONTAINER_CREATE: BodyShape = {
+  Labels: null,
+  HostConfig: {
+    Privileged: null,
+    CapAdd: null,
+    Devices: null,
+    DeviceCgroupRules: null,
+    DeviceRequests: null,
+    VolumesFrom: null,
+    Links: null,
+    PidMode: null,
+    IpcMode: null,
+    UTSMode: null,
+    UsernsMode: null,
+    CgroupnsMode: null,
+    Cgroup: null,
+    CgroupParent: null,
+    Runtime: null,
+    Sysctls: null,
+    OomKillDisable: null,
+    SecurityOpt: null,
+    Binds: null,
+    Mounts: { each: { Type: null, Source: null, VolumeOptions: { DriverConfig: null } } },
+    NetworkMode: null,
+    Memory: null,
+    MemorySwap: null,
+    PidsLimit: null,
+    PublishAllPorts: null,
+    PortBindings: { each: { each: { HostIp: null, HostPort: null } } },
+    RestartPolicy: null,
+  },
+  NetworkingConfig: { EndpointsConfig: null },
+};
+export const NETWORK_CREATE: BodyShape = {
+  Name: null,
+  Driver: null,
+  Options: null,
+  ConfigFrom: null,
+  ConfigOnly: null,
+  Ingress: null,
+  Internal: null,
+  Labels: null,
+};
+export const VOLUME_CREATE: BodyShape = { Name: null, Driver: null, DriverOpts: null, Labels: null };
+export const EXEC_CREATE: BodyShape = { Privileged: null };
+export const NETWORK_ATTACH: BodyShape = { Container: null };
+
+/** Simple case folding as Go's encoding/json does it (upper first: U+017F and U+212A fold to `s` and `k`). */
+const fold = (key: string) => key.toUpperCase().toLowerCase();
+
+/**
+ * A request body with its field names spelled as the policy reads them: the daemon matches names without regard to
+ * case. Two spellings of one field are refused. Checks and the forwarded request must both use the result.
+ */
+export function canonicalBody(body: Record<string, unknown>, shape: BodyShape): Record<string, unknown> {
+  const names = new Map(Object.keys(shape).map((k) => [fold(k), k]));
+  const seen = new Set<string>();
+  return Object.fromEntries(
+    Object.entries(body).map(([key, value]) => {
+      const folded = fold(key);
+      if (seen.has(folded)) throw new ProxyDenied(`request body: field ${key} is given twice`, 400);
+      seen.add(folded);
+      const name = names.get(folded);
+      return name === undefined ? [key, value] : [name, canonicalValue(value, shape[name]!)];
+    }),
+  );
+}
+
+function canonicalValue(value: unknown, shape: BodyShape | null): unknown {
+  if (!shape || !value || typeof value !== 'object') return value;
+  if ('each' in shape) {
+    const each = shape.each ?? null;
+    if (Array.isArray(value)) return value.map((v) => canonicalValue(v, each));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, canonicalValue(v, each)]));
+  }
+  return Array.isArray(value) ? value : canonicalBody(value as Record<string, unknown>, shape);
+}
+
+/** A list field of a create body; anything but a list is refused (the daemon takes a plain string for some). */
+export function listField(from: Record<string, unknown>, key: string): unknown[] {
+  const v = from[key];
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new ProxyDenied(`container create: ${key} must be a list`, 400);
+  return v;
+}
+
 /** The labels every object a run creates carries (SPEC §17.28 label contract). */
 export function runLabels(run: ProxyRun): Record<string, string> {
   return {
@@ -238,7 +332,7 @@ export interface CreateContext {
 /**
  * Rewrites `POST /containers/create` for a run (task 97): labels, the run's network as the default, memory within what
  * is left of `memLimitMb` (a request above it is refused), PIDs capped, published ports on loopback, and refuses
- * anything that reaches past the container (see module doc). Returns the new body and the named volumes it mounts.
+ * anything that reaches past the container (see module doc). `body` is a `canonicalBody`. Returns the new body and the named volumes it mounts.
  */
 export function rewriteContainerCreate(
   body: Record<string, unknown>,
@@ -251,8 +345,7 @@ export function rewriteContainerCreate(
   };
   if (hc.Privileged) refuse('privileged containers are not allowed');
   for (const key of ['CapAdd', 'Devices', 'DeviceCgroupRules', 'DeviceRequests', 'VolumesFrom', 'Links']) {
-    const v = hc[key];
-    if (Array.isArray(v) && v.length > 0) refuse(`${key} is not allowed`);
+    if (listField(hc, key).length > 0) refuse(`${key} is not allowed`);
   }
   for (const key of ['PidMode', 'IpcMode', 'UTSMode', 'UsernsMode', 'CgroupnsMode', 'Cgroup']) {
     const v = String(hc[key] ?? '');
@@ -261,12 +354,12 @@ export function rewriteContainerCreate(
   for (const key of ['CgroupParent', 'Runtime']) if (hc[key]) refuse(`${key} is not allowed`);
   if (hc.Sysctls && Object.keys(hc.Sysctls as object).length) refuse('Sysctls are not allowed');
   if (hc.OomKillDisable) refuse('OomKillDisable is not allowed');
-  const secOpt = Array.isArray(hc.SecurityOpt) ? (hc.SecurityOpt as unknown[]).map(String) : [];
+  const secOpt = listField(hc, 'SecurityOpt').map(String);
   if (secOpt.some((o) => !/^no-new-privileges(?:[:=]true)?$/.test(o)))
     refuse('SecurityOpt other than no-new-privileges');
   // Storage: named volumes of this run and tmpfs only — no host paths.
   const volumes: string[] = [];
-  const binds = Array.isArray(hc.Binds) ? (hc.Binds as unknown[]).map(String) : [];
+  const binds = listField(hc, 'Binds').map(String);
   for (const b of binds) {
     const source = b.split(':')[0] ?? '';
     if (!source || source.startsWith('/') || source.startsWith('.') || source.includes('/')) {
@@ -275,7 +368,7 @@ export function rewriteContainerCreate(
     if (!ctx.ownVolume(source)) refuse(`volume ${source} belongs to someone else`);
     volumes.push(source);
   }
-  const mounts = Array.isArray(hc.Mounts) ? (hc.Mounts as Record<string, unknown>[]) : [];
+  const mounts = listField(hc, 'Mounts') as Record<string, unknown>[];
   for (const mt of mounts) {
     const type = String(mt.Type ?? 'volume');
     if (type === 'tmpfs') continue;

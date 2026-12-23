@@ -5649,6 +5649,13 @@ and a revert never turns a danger switch on — not even the owner's (403: switc
 Revert and applied undo migrate legacy switches before checking the restored layer (VM-2025). Explicit permission
 denials apply. Restoring dangerous grants requires owner confirmation (`confirm_danger: true`). Restores emit the
 usual permission and full access audits and include `layer`, `paths` and `reverted: true` in config change events.
+A revert or undo of any entity follows the rules of the entity's own route (VM-2230, VM-2345, VM-2346): besides
+`tasks.history_revert` it needs the route's capability (`tasks.edit`, plus `tasks.priority` and `tasks.depends_on` when
+those fields change; `tasks.delete` or `milestones.edit` to undo a creation; `milestones.edit`, `skills.edit`,
+`pipelines.edit`, `config.write` for projects, `config.write_global`), and global pipelines stay the owner's
+(§17.45.6). A project's status is never restored: it moves only through the project's own actions. Nothing in a trashed
+project is reverted (409 `project_deleted`). An undo skips such items with the reason, in the preview too; an undo by a
+caller that is denied `tasks.history_revert` is refused (403).
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary

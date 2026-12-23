@@ -6244,10 +6244,20 @@ the salvage of VM-2274. A node can run for weeks, so waiting for its next start 
 closed: the node tries again after a minute, which also covers a container that died before the commit, and then every
 hour. The close still succeeds for the owner; the inbox item says what is not saved yet.
 
-## 2026-12-23: The node reads session worktrees through its own git dir (VM-2255)
+### 2026-12-23 — The node reads session worktrees through its own git dir (VM-2255)
 
 The file browser and the prompt context run git on a session worktree with a temporary git dir the node writes: its own
 config, copies of HEAD, index and excludes, the session's refs and objects by path. Chosen over switching single
 settings off per call, because the list of settings grows with git and the run can change its config at any time.
 Consequences: changes inside a submodule do not mark it as modified in the file browser (a moved submodule commit
 does), and the node user's own git config does not apply to these reads.
+
+### 2026-12-23 — History reverts follow the rules of the entity's own route (VM-2230, VM-2345, VM-2346)
+
+`HistoryService` checks each restored entity before it writes: the capability of the entity's edit or delete route, the
+pipeline write rule and the trash. The capabilities are read from `ROUTE_CAPABILITIES`, so a remapped route also changes
+its revert. A project's status is no longer restored, because pause, archive, trash and restore each have their own
+rules. An undo skips what the caller may not change and applies the rest; a capability on `ask` asks the owner once for
+the whole call. `POST /history/undo` has no route capability on purpose: an explicit allow of `tasks.history_revert`
+would open it to project controllers, so the service only applies the deny. `POST /tasks/:id/revert` keeps
+`tasks.revert_own` as its only capability.

@@ -1,22 +1,14 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { projectRestriction } from '../auth/authorize.js';
 import type { Principal } from '../auth/routes.js';
 import type { PipelineRunService } from '../pipelines/executor.js';
-import type { PipelineCaller, PipelineService } from '../pipelines/service.js';
+import { pipelineCaller, type PipelineService } from '../pipelines/service.js';
 import type { PipelineTriggers } from '../pipelines/triggers.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
-function callerOf(principal: Principal | null): PipelineCaller {
-  const kind = principal?.grant.kind;
-  return {
-    actor: actorOf(principal),
-    project: principal ? projectRestriction(principal.grant) : null,
-    kind: kind === 'owner' || kind === 'controller' || kind === 'run' ? kind : 'other',
-  };
-}
+const callerOf = (principal: Principal | null) => pipelineCaller(principal?.grant ?? null, actorOf(principal));
 
 /**
  * `/pipelines`, `/pipelines/:id`, `/pipelines/:id/test` (SPEC §17.45, task VM-987); runs (`/pipelines/:id/run|runs`,

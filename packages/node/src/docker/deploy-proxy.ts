@@ -29,10 +29,18 @@ import {
   ownVolume,
 } from './deploy-policy.js';
 import type { DeployTarget } from './deploy-targets.js';
-import { ProxyDenied } from './proxy-policy.js';
+import {
+  canonicalBody,
+  CONTAINER_CREATE,
+  NETWORK_CREATE,
+  ProxyDenied,
+  VOLUME_CREATE,
+  type BodyShape,
+} from './proxy-policy.js';
 import type { RegistryAccess } from '@vibem/shared';
 
 const BODY_MAX = 1024 * 1024;
+const CREATE_SHAPES = { container: CONTAINER_CREATE, network: NETWORK_CREATE, volume: VOLUME_CREATE };
 
 export interface DeployDockerProxyOptions {
   daemonSocket: string;
@@ -146,7 +154,8 @@ export class DeployDockerProxy {
     res.end(JSON.stringify({ message: denied ? err.message : `deploy docker proxy: ${(err as Error).message}` }));
   }
 
-  private async readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  /** The JSON body of a request, field names as the policy reads them (`canonicalBody`). */
+  private async readBody(req: IncomingMessage, shape: BodyShape): Promise<Record<string, unknown>> {
     let size = 0;
     const chunks: Buffer[] = [];
     for await (const c of req as AsyncIterable<Buffer>) {
@@ -156,13 +165,17 @@ export class DeployDockerProxy {
     }
     const text = Buffer.concat(chunks).toString('utf8');
     if (!text.trim()) return {};
+    let body: Record<string, unknown> | undefined;
     try {
       const parsed = JSON.parse(text) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
     } catch {
       // below
     }
-    throw new ProxyDenied('invalid JSON body', 400);
+    if (!body) throw new ProxyDenied('invalid JSON body', 400);
+    return canonicalBody(body, shape);
   }
 
   /** Pipes the request (or a JSON body read before) to the daemon and the answer back, headers at once. */
@@ -236,7 +249,7 @@ export class DeployDockerProxy {
         checkImageRemove(route.name, t);
         return this.forward(req, res, target());
       case 'create': {
-        const body = await this.readBody(req);
+        const body = await this.readBody(req, CREATE_SHAPES[route.resource]);
         if (route.resource === 'network') checkNetworkCreate(body, t);
         else if (route.resource === 'volume') checkVolumeCreate(body, t);
         else {

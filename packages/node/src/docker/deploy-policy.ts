@@ -9,7 +9,7 @@
  * With the project's registry access (task VM-208) a deploy may also push images named `<prefix><image>:<tag>`
  * (`<registry>/<namespace>/<project>-…`); the node logs those pushes and pulls in itself.
  */
-import { classify, ProxyDenied, type Route } from './proxy-policy.js';
+import { classify, listField, ProxyDenied, type Route } from './proxy-policy.js';
 import type { DeployTarget } from './deploy-targets.js';
 
 export const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project';
@@ -108,7 +108,7 @@ export function bindAllowed(source: string, t: DeployTarget): boolean {
 /**
  * Checks `POST /containers/create?name=<name>` of a deploy: the target's compose label and name, a memory limit,
  * published ports from the target's list, bind sources from its list, its own volumes and networks only, nothing that
- * reaches past the container. Returns the named volumes it mounts. Throws ProxyDenied.
+ * reaches past the container. `body` is a `canonicalBody`. Returns the named volumes it mounts. Throws ProxyDenied.
  */
 export function checkContainerCreate(
   body: Record<string, unknown>,
@@ -134,8 +134,7 @@ export function checkContainerCreate(
   const hc = (body.HostConfig as Record<string, unknown> | undefined) ?? {};
   if (hc.Privileged) refuse('privileged containers are not allowed');
   for (const key of ['CapAdd', 'Devices', 'DeviceCgroupRules', 'DeviceRequests', 'VolumesFrom', 'Links']) {
-    const v = hc[key];
-    if (Array.isArray(v) && v.length > 0) refuse(`${key} is not allowed`);
+    if (listField(hc, key).length > 0) refuse(`${key} is not allowed`);
   }
   for (const key of ['PidMode', 'IpcMode', 'UTSMode', 'UsernsMode', 'CgroupnsMode', 'Cgroup']) {
     const v = String(hc[key] ?? '');
@@ -143,7 +142,7 @@ export function checkContainerCreate(
   }
   for (const key of ['CgroupParent', 'Runtime']) if (hc[key]) refuse(`${key} is not allowed`);
   if (hc.Sysctls && Object.keys(hc.Sysctls as object).length) refuse('Sysctls are not allowed');
-  const secOpt = Array.isArray(hc.SecurityOpt) ? (hc.SecurityOpt as unknown[]).map(String) : [];
+  const secOpt = listField(hc, 'SecurityOpt').map(String);
   if (secOpt.some((o) => !/^no-new-privileges(?:[:=]true)?$/.test(o)))
     refuse('SecurityOpt other than no-new-privileges');
   if (!(Number(hc.Memory ?? 0) > 0)) refuse('every container needs a memory limit (mem_limit)');
@@ -157,12 +156,12 @@ export function checkContainerCreate(
     if (!ownVolume(source, ctx.volumeLabels(source), t)) refuse(`volume ${source} is not deploy target ${t.name}'s`);
     volumes.push(source);
   };
-  for (const b of Array.isArray(hc.Binds) ? (hc.Binds as unknown[]).map(String) : []) {
+  for (const b of listField(hc, 'Binds').map(String)) {
     const source = b.split(':')[0] ?? '';
     if (!source) refuse(`invalid bind ${b}`);
     useSource(source, false);
   }
-  for (const mt of Array.isArray(hc.Mounts) ? (hc.Mounts as Record<string, unknown>[]) : []) {
+  for (const mt of listField(hc, 'Mounts') as Record<string, unknown>[]) {
     const type = String(mt.Type ?? 'volume');
     if (type === 'tmpfs') continue;
     if (type !== 'volume' && type !== 'bind') refuse(`${type} mounts are not allowed`);

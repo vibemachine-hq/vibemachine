@@ -30,6 +30,8 @@ import {
 } from '@vibem/shared';
 import { parse as parseYaml } from 'yaml';
 import { contextOf, whenMatches, type AutomationContext } from '../automations/service.js';
+import { projectRestriction } from '../auth/authorize.js';
+import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { PipelineInput } from '../db/repositories/pipelines.js';
 import { checkVersion, HttpError } from '../errors.js';
@@ -78,6 +80,24 @@ export interface PipelineServiceDeps {
 }
 
 const forbidden = (message: string) => new HttpError(403, 'forbidden', message);
+
+/** The pipeline caller of a request's grant. */
+export function pipelineCaller(grant: Grant | null, actor: string): PipelineCaller {
+  const kind = grant?.kind;
+  return {
+    actor,
+    project: grant ? projectRestriction(grant) : null,
+    kind: kind === 'owner' || kind === 'controller' || kind === 'run' ? kind : 'other',
+  };
+}
+
+/** Who changes a pipeline of `projectId` (null = global; §17.45.6), also through a history revert. */
+export function assertMayWritePipeline(caller: PipelineCaller, projectId: string | null): void {
+  if (caller.kind === 'owner') return;
+  if (caller.kind !== 'controller') throw forbidden('only the owner and controllers change pipelines');
+  if (projectId === null) throw forbidden('global pipelines are the owner’s (SPEC §17.45.6)');
+  if (caller.project !== null && caller.project !== projectId) throw HttpError.notFound('pipeline not found');
+}
 
 /** Placeholders of HTTP steps: `{{vars.X}}`, `{{trigger.x}}`, `{{steps.s.outputs.k}}`. */
 const PLACEHOLDER = /\{\{\s*([^}]*?)\s*\}\}/g;
@@ -140,16 +160,9 @@ export class PipelineService {
 
   // ── writing ────────────────────────────────────────────────────────────────
 
-  private mayWrite(caller: PipelineCaller, projectId: string | null): void {
-    if (caller.kind === 'owner') return;
-    if (caller.kind !== 'controller') throw forbidden('only the owner and controllers change pipelines');
-    if (projectId === null) throw forbidden('global pipelines are the owner’s (SPEC §17.45.6)');
-    if (caller.project !== null && caller.project !== projectId) throw HttpError.notFound('pipeline not found');
-  }
-
   create(body: PipelineCreate, caller: PipelineCaller): Pipeline {
     const projectId = body.project ? this.scope(body.project, caller) : caller.project;
-    this.mayWrite(caller, projectId);
+    assertMayWritePipeline(caller, projectId);
     const def = this.definition(body);
     if (!def.name)
       throw HttpError.badRequest('a pipeline needs a name', { field: 'name', problems: ['name: required'] });
@@ -194,7 +207,7 @@ export class PipelineService {
     caller: PipelineCaller,
   ): Pipeline {
     const row = this.get(ref, projectRef, caller);
-    this.mayWrite(caller, row.project_id);
+    assertMayWritePipeline(caller, row.project_id);
     checkVersion(row, ifMatch);
     const def = this.definition(body);
     if (caller.kind !== 'owner') {
@@ -292,7 +305,7 @@ export class PipelineService {
 
   delete(ref: string, projectRef: string | undefined, caller: PipelineCaller): { ok: true } {
     const row = this.get(ref, projectRef, caller);
-    this.mayWrite(caller, row.project_id);
+    assertMayWritePipeline(caller, row.project_id);
     // Its triggers stop with it; runs still waiting or running are cancelled. Ended runs and their logs stay (VM-2100).
     this.deps.runs?.()?.cancelActive(row.id, caller.actor, `pipeline ${row.name} was deleted`);
     this.repo.delete(row.id);

@@ -97,7 +97,7 @@ curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/downloa
   Mac (e.g. Xcode builds) or in Docker: see [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md#macos) (VM-2168).
 
 The CI job `macOS installer` runs install.sh's macOS paths on Apple Silicon and Intel runners (no Docker there: the
-missing-Docker guide, and with a stand-in docker CLI the dry run and `--no-start` per runtime;
+missing-Docker guide, and with a stand-in docker CLI the dry run per runtime, `--no-start` and the whole `… | sh` line up to the running master;
 `scripts/install-macos-check.sh`).
 
 ## Requirements (Docker Compose)
