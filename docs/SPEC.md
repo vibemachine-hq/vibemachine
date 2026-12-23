@@ -936,7 +936,7 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   without counting an attempt. When its last live subtask settles, the master moves it (actor `system`, same
   transaction) to `done`, or to `review` when it has acceptance criteria of its own or parents complete on `review` —
   a test run then verifies it; grandparents follow. The same holds when its last open subtask leaves it — detached
-  (`parent_id: null`) or moved under another parent (VM-1312; the note names it). A parent whose subtasks are all
+  (`parent_id: null`), moved under another parent (VM-1312) or deleted (VM-2242; the note names it). A parent whose subtasks are all
   cancelled stays as it is.
   A parent in `review` or `verified` that gets an open subtask — one created or moved under it, or one reopened
   (e.g. a rejected subtask with `complete_parent_on: review`) — goes back to `ready` (actor `system`, event action
