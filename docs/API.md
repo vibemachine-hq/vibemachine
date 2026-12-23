@@ -39,7 +39,9 @@ ready,backlog`, sent as `filter[status]=ready,backlog`); `task ls --open` = ever
 medium, low (VM-1766). A single-value option given twice with different values is a usage error, never "the last one wins". `config get`
 without `--project` (and no `$VIBEM_PROJECT`, e.g. the global controller) reads the global layer with a note on
 stderr; `config set|unset` then fail naming `--global`. Exit codes: 0 ok, 1 error from the master or network, 2 usage
-error. The CLI forgives common guesses (VM-1768): hidden aliases (`task edit` = `task set`, `task search` = `search
+error. A call that worked but names a failed item in its answer (a refused repo of `run push`, a failed version of
+`registry cleanup --wait`, a damaged database in `admin db integrity`) also exits 1, with `--json` as without it
+(VM-2237); `project config-sync --now` exits 1 on `error` and `invalid`, not while an item waits for an answer. The CLI forgives common guesses (VM-1768): hidden aliases (`task edit` = `task set`, `task search` = `search
 --type task`, `account limits` = `usage limits`, `--search` = `--query`, `-d`/`--description` = `--body`, `--labels` =
 `--label`/`--tag`, `-m`/`--reason`/`--message` = the command's reason or note); `-p` and `--global` on a command that
 does not use them, and `-m` on a write without a reason, are accepted with a `note: … ignored` on stderr; an unknown
