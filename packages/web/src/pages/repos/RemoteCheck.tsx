@@ -5,11 +5,12 @@
  * required, an untrusted SSH host, unreachable, a push the remote refuses (VM-2184): the answer and its fix are shown under the URL and the button becomes
  * "Create anyway" until the URL or the credential changes. An ssh remote without a key gets only its host key
  * checked (runs use the project deploy key, which exists only after creating; the key field says so).
+ * Closing the form or editing the URL or the credential while a test runs drops the creation that waited for it (VM-2552).
  */
 import { useMutation } from '@tanstack/react-query';
 import type { RepoAccessResult, SecretInput } from '@vibem/shared';
 import { CircleCheck } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { AccessResult } from './RepoAccess.js';
@@ -50,9 +51,40 @@ export function accessFix(r: RepoAccessResult): string | null {
   }
 }
 
+/** Which running test still counts: the newest one, while the form is open and holds the target it tests (VM-2552). */
+export class CurrentTest {
+  private open = false;
+  private target: string | null = null;
+  private newest = 0;
+
+  mount(): void {
+    this.open = true;
+  }
+
+  unmount(): void {
+    this.open = false;
+  }
+
+  /** The target the form holds now. */
+  hold(key: string | null): void {
+    this.target = key;
+  }
+
+  /** Starts a test of `key`. `newest`: no later test started; `counts`: its answer may also create the project. */
+  start(key: string): { newest: () => boolean; counts: () => boolean } {
+    const n = ++this.newest;
+    const newest = () => n === this.newest;
+    return { newest, counts: () => newest() && this.open && this.target === key };
+  }
+}
+
 export interface RemoteCheck {
-  /** Runs the test when this URL and credential have none yet; true = go on and create. */
+  /**
+   * Runs the test when this URL and credential have none yet; true = go on and create. False too when the form was
+   * closed or its URL or credential changed before the answer.
+   */
   gate(): Promise<boolean>;
+  /** A test of the URL and credential the form holds now is running. */
   pending: boolean;
   /** The last test of this URL and credential failed: the button reads "Create anyway". */
   blocked: boolean;
@@ -63,8 +95,15 @@ export interface RemoteCheck {
 export function useRemoteCheck(target: Target | null, gitProvider?: string): RemoteCheck {
   const key = target ? JSON.stringify([target.remote, target.credential ?? null, gitProvider ?? null]) : null;
   const [checked, setChecked] = useState<Checked | null>(null);
+  const [current] = useState(() => new CurrentTest());
+  // Layout effects: up to date before an answer that arrives right after the edit or the close is handled.
+  useLayoutEffect(() => {
+    current.mount();
+    return () => current.unmount();
+  }, [current]);
+  useLayoutEffect(() => current.hold(key), [current, key]);
   const test = useMutation({
-    mutationFn: ({ t, accept }: { t: Target; accept?: string }) =>
+    mutationFn: ({ t, accept }: { t: Target; k: string; accept?: string }) =>
       api.ops.testRemoteAccess({
         body: {
           remote: t.remote,
@@ -75,12 +114,14 @@ export function useRemoteCheck(target: Target | null, gitProvider?: string): Rem
       }) as Promise<RepoAccessResult>,
   });
   const run = async (t: Target, k: string, accept?: string): Promise<boolean> => {
+    const started = current.start(k);
     try {
-      const result = await test.mutateAsync({ t, ...(accept ? { accept } : {}) });
-      setChecked({ key: k, result });
-      return accessPasses(result);
+      const result = await test.mutateAsync({ t, k, ...(accept ? { accept } : {}) });
+      // An overtaken test must not replace the answer of the newer one.
+      if (started.newest()) setChecked({ key: k, result });
+      return accessPasses(result) && started.counts();
     } catch (error) {
-      setChecked({ key: k, error });
+      if (started.newest()) setChecked({ key: k, error });
       return false;
     }
   };
@@ -93,17 +134,19 @@ export function useRemoteCheck(target: Target | null, gitProvider?: string): Rem
     if (fresh) return true;
     return run(target, key);
   };
+  // The test of an edited target still runs, but the button is free to test the new one.
+  const pending = test.isPending && test.variables.k === key;
   const view =
     fresh && target && key ? (
       <RemoteCheckView
         {...(fresh.result ? { result: fresh.result } : {})}
         error={fresh.error}
         blocked={blocked}
-        pending={test.isPending}
+        pending={pending}
         onTrust={(fp) => void run(target, key, fp)}
       />
     ) : null;
-  return { gate, pending: test.isPending, blocked, view };
+  return { gate, pending, blocked, view };
 }
 
 /** The answer of a test under the URL: ok, or what failed with its fix and what "Create anyway" means. */
