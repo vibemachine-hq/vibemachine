@@ -439,6 +439,27 @@ function SkillEditor({
           ) : null}
         </span>
       </div>
+      {/* Beside Save: it says what saving replaces (VM-2589). */}
+      {skill && dirty && replaces.length > 0 ? (
+        <div role="status" className="border-b border-bd">
+          <Note tone="yellow">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 basis-60">
+                {`${replaces.join(', ')} changed elsewhere (now v${skill.version}). Your unsaved text is kept; saving it replaces that change.`}
+              </span>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setReplaces([]);
+                  show(skillFields(skill));
+                }}
+              >
+                {`Discard mine, show v${skill.version}`}
+              </Button>
+            </span>
+          </Note>
+        </div>
+      ) : null}
       {/* "Enabled for" sits above the raw/preview split, so it stays in view however long the skill is (VM-735: at
           1280 the halves stack and it landed ~1500 px down). */}
       {skill ? (
@@ -630,24 +651,6 @@ function SkillEditor({
           </article>
         </div>
       )}
-      {skill && dirty && replaces.length > 0 ? (
-        <Note tone="yellow">
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 basis-60">
-              {`${replaces.join(', ')} changed elsewhere (now v${skill.version}). Your unsaved text is kept; saving it replaces that change.`}
-            </span>
-            <Button
-              disabled={busy}
-              onClick={() => {
-                setReplaces([]);
-                show(skillFields(skill));
-              }}
-            >
-              {`Discard mine, show v${skill.version}`}
-            </Button>
-          </span>
-        </Note>
-      ) : null}
       {problem && dirty ? (
         <Note tone="yellow">{problem}</Note>
       ) : rename ? (
