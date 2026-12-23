@@ -6552,6 +6552,14 @@ it is named by its file, and a pinned run by its id. To keep the calls few it re
 asks for the failed jobs of those alone; before, other runs of the page were recorded too. Naming the file is the cheaper
 form on a busy repo.
 
+### 2026-12-23 — A kept run takes its turn for a slot in the scheduler's pass (VM-2357)
+
+A run kept on a usage limit asked once a minute for a free slot, which the scheduler had always filled seconds after a
+run ended. The pass now resumes it itself, ordered like its project (priority, then least recently run) and before that
+project's new runs. Reserving a slot for the minute check was the other way; it leaves slots empty and needs the same
+order twice. A better project priority still goes first, so a kept run of a low-priority project may wait longer. The
+minute check stays: it ends sessions after 36 h and resumes them while the scheduler is off.
+
 ### 2026-12-23 — A tracker issue moves its task only when the issue itself moved (VM-2426)
 
 The status sync compared the issue's mapped status with the task's. Those differ for good where no tracker status stands
