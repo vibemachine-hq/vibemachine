@@ -563,6 +563,22 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
       ['ci/images', 'success'],
     ]);
     expect(await git.commitChecks!('it-rel', 'nope')).toBeNull();
+    // 60 contexts, the failed one reported first (= on the last page) and, on another commit, last (VM-2892).
+    for (const [ref, bad] of [
+      ['main', 0],
+      ['develop', 59],
+    ] as const) {
+      const sha = ref === 'main' ? main : dev;
+      const before = (await git.commitChecks!('it-rel', ref))!.checks.length;
+      for (let i = 0; i < 60; i++) {
+        await api('POST', `/statuses/${sha}`, { state: i === bad ? 'failure' : 'success', context: `many/${i}` });
+      }
+      const all = (await git.commitChecks!('it-rel', ref))!.checks;
+      expect(all).toHaveLength(before + 60);
+      expect(all.filter((c) => c.name.startsWith('many/') && c.state === 'failure').map((c) => c.name)).toEqual([
+        `many/${bad}`,
+      ]);
+    }
     await git.deleteRepo('it-rel');
   }, 120_000);
 

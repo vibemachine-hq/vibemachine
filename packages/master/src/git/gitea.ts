@@ -574,22 +574,52 @@ export class GiteaProvider implements GitProvider {
 
   /**
    * The commit statuses of the commit a ref names (task VM-1359; Gitea Actions and external CI report statuses), the
-   * newest per context. `warning` counts as a failure: nothing passes on a warning.
+   * newest per context; all of them or an error (VM-2892). `warning` counts as a failure: nothing passes on a warning.
    */
-  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+  async commitChecks(name: string, ref: string, opts: { partial?: boolean } = {}): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
     if (!sha) return null;
-    const repo = await this.repoPath(name);
-    const r = await this.request<{
-      statuses?: { context?: string; status?: string; target_url?: string; description?: string }[];
-    }>('GET', `${repo}/commits/${sha}/status`, { allow: [404] });
-    const checks: ProviderCheck[] = (r.body?.statuses ?? []).map((st) => ({
+    const statuses = await this.statusesOf(`${await this.repoPath(name)}/commits/${sha}/status`, ref, opts.partial);
+    const checks: ProviderCheck[] = statuses.map((st) => ({
       name: st.context || 'status',
       state: st.status === 'success' ? 'success' : st.status === 'pending' ? 'pending' : 'failure',
       url: st.target_url || null,
       description: st.description ?? '',
     }));
     return { sha, checks };
+  }
+
+  /**
+   * Every page of a commit's combined status, newest first. The body's `total_count` is only the length of the page
+   * and the server may cap pages below `limit` (MAX_RESPONSE_ITEMS), so the `x-total-count` header or an empty page
+   * ends the list. A status reported while the pages are read moves to the front and can be missed: the count shows
+   * it, and the list is read again. `partial` takes what can be read.
+   */
+  private async statusesOf(path: string, ref: string, partial = false): Promise<GiteaStatus[]> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const byContext = new Map<string, GiteaStatus>();
+      let total: number | undefined;
+      let ended = false;
+      for (let page = 1; page <= STATUS_PAGES && !ended; page++) {
+        const r = await this.request<{ statuses?: GiteaStatus[] | null }>('GET', `${path}?limit=50&page=${page}`, {
+          allow: partial ? [403, 404] : [],
+        });
+        if (r.status !== 200) return [...byContext.values()];
+        if (!r.body) throw new GitProviderError('unavailable', `Gitea sent unreadable commit statuses of ${ref}`);
+        const items = r.body.statuses ?? [];
+        for (const st of items) {
+          const context = st.context ?? '';
+          if (!byContext.has(context)) byContext.set(context, st);
+        }
+        // Gitea before 1.25 and Forgejo send no count with an empty page: the last one seen stays.
+        const count = r.headers.get('x-total-count');
+        if (count && /^\d+$/.test(count)) total = Number(count);
+        ended = items.length === 0 || (total !== undefined && byContext.size >= total);
+      }
+      if (partial || (ended && byContext.size >= (total ?? 0))) return [...byContext.values()];
+      if (!ended) break;
+    }
+    throw new GitProviderError('unavailable', `Gitea did not show every commit status of ${ref}: not all were read`);
   }
 
   async tagSha(name: string, tag: string): Promise<string | null> {
@@ -943,7 +973,7 @@ export class GiteaProvider implements GitProvider {
     method: string,
     path: string,
     opts: RequestOpts = {},
-  ): Promise<{ status: number; body: T | undefined }> {
+  ): Promise<{ status: number; body: T | undefined; headers: Headers }> {
     const headers: Record<string, string> = { accept: 'application/json' };
     if (opts.basic) {
       headers.authorization = `Basic ${Buffer.from(`${opts.basic.username}:${opts.basic.password}`).toString('base64')}`;
@@ -977,7 +1007,7 @@ export class GiteaProvider implements GitProvider {
         body = undefined;
       }
     }
-    if (res.ok || opts.allow?.includes(res.status)) return { status: res.status, body };
+    if (res.ok || opts.allow?.includes(res.status)) return { status: res.status, body, headers: res.headers };
     const where = `${method} ${stripQuery(path)}`;
     const detail = giteaMessage(body);
     if (res.status === 401 || res.status === 403) {
@@ -990,6 +1020,16 @@ export class GiteaProvider implements GitProvider {
     }
     throw new GitProviderError('unavailable', `Gitea error on ${where} (${res.status})${detail}`, res.status);
   }
+}
+
+/** Pages of commit statuses of one commit read at most (VM-2892). */
+const STATUS_PAGES = 40;
+
+interface GiteaStatus {
+  context?: string;
+  status?: string;
+  target_url?: string;
+  description?: string;
 }
 
 interface GiteaPull {

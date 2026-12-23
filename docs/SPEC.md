@@ -8877,7 +8877,7 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   GitLab commit statuses with its CI jobs — a job allowed to fail counts as green —, Bitbucket build statuses; the
   built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
   delay wait for running ones); none reported counts as green, but checks the token may not read, or more than can be
-  read (GitHub: 2000 check runs or statuses), fail the step (VM-2463; GitHub shows check runs to Apps with `Checks:
+  read (GitHub: 2000 check runs or statuses; Gitea and Forgejo: 40 pages of statuses, VM-2892), fail the step (VM-2463; GitHub shows check runs to Apps with `Checks:
   Read` and classic tokens, not to fine-grained ones); outputs `sha`. With `check` (VM-1388) only the checks
   of that name count, and a commit without one fails the step (`no check named …`); GitHub reports a skipped check
   run as green, which is why the nightly gate job is never skipped (§17.45.9). Every run of the named check is read
