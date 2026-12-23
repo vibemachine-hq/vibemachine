@@ -15,9 +15,12 @@
  * gets a busy message git prints ({@link busyReply}), and a slot ends after `git.proxy_op_timeout_min`.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, statfsSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Repositories } from '../db/index.js';
@@ -507,7 +510,7 @@ async function serve(
   if (spoolMb > 0 && request.method === 'POST' && /\/git-upload-pack(?:\?|$)/.test(request.url)) {
     // A fetch's pack is read from the upstream at full speed and retried when it is cut short (VM-1716).
     const limits = {
-      maxBytes: spoolMb << 20,
+      maxBytes: spoolLimitBytes(spoolMb, spoolDir ?? tmpdir()),
       maxMs: UPLOAD_PACK_SPOOL_MAX_MS,
       attempts: UPLOAD_PACK_ATTEMPTS,
       retryDelayMs: 1000,
@@ -875,18 +878,44 @@ function watchTransfer(
 
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
-/** At most this much of a fetch's pack is held in memory before it goes to the client (VM-1716). */
-export const UPLOAD_PACK_SPOOL_MAX_BYTES = 96 << 20;
+/**
+ * At most this much of a fetch's pack is spooled before it goes to the client (VM-1716): a few MiB in memory, the rest
+ * on disk (VM-1917), so four clones at once (`git.proxy_max_active`) take at most 2 GiB of disk. A full clone of this
+ * project's own repo was 120 MiB in December 2026 (VM-2236).
+ */
+export const UPLOAD_PACK_SPOOL_MAX_BYTES = 512 << 20;
+/** One pack may take this share of the free disk: four at once leave half of it (VM-2236). */
+const SPOOL_FREE_SHARE = 8;
 
 /**
- * The spool limit in MiB: `VIBEM_GIT_PROXY_SPOOL_MB` (default 96); 0 streams every fetch pack as before VM-1716 (no
- * retry), the switch for an installation where holding packs in memory does not fit.
+ * The spool limit in MiB: `VIBEM_GIT_PROXY_SPOOL_MB` (default 512); 0 streams every fetch pack as before VM-1716 (no
+ * retry), the switch for an installation where spooling packs on disk does not fit.
  */
 export function uploadPackSpoolMb(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.VIBEM_GIT_PROXY_SPOOL_MB;
   const n = raw === undefined || raw.trim() === '' ? UPLOAD_PACK_SPOOL_MAX_BYTES >> 20 : Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 1024) : 0;
 }
+
+/** The spool limit in bytes, lowered on a disk that is nearly full: a bigger pack then streams instead of filling it. */
+export function spoolLimitBytes(
+  mb: number,
+  dir: string,
+  free: (dir: string) => number = (d) => {
+    // The spool directory is made with its first file: its nearest existing parent is on the same disk.
+    let at = d;
+    while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
+    const s = statfsSync(at);
+    return s.bavail * s.bsize;
+  },
+): number {
+  try {
+    return Math.min(mb * (1 << 20), Math.floor(free(dir) / SPOOL_FREE_SHARE));
+  } catch {
+    return mb * (1 << 20); // unknown (no such call on this file system): the spool reports a full disk itself
+  }
+}
+
 /** Spooling ends after this long: the rest streams, so a client never waits near its own stall timeout (120 s). */
 export const UPLOAD_PACK_SPOOL_MAX_MS = 60_000;
 /** Upstream tries of a fetch's pack while nothing has gone to the client yet. */

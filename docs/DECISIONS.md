@@ -6299,3 +6299,12 @@ reconnect. They now go into the same queue, which is also tried when a node conn
 connecting together cannot send a message twice. Chats have no such queue: a follow-up or progress outcome that did not
 reach an open chat (`delivered_to` null) is sent again with the 30-second follow-up sweep. A master that stops between
 sending and recording the delivery can send it to a chat twice, which is better than losing it.
+
+### 2026-12-23 — The git proxy spools packs up to 512 MiB (VM-2236)
+
+- A full clone of this repo is 120 MiB, over the 96 MiB of VM-1716, so a cut near its end was no longer retried. That
+  limit dated from packs held in memory; since VM-1917 only 4 MiB per pack are, the rest is a temp file. New default:
+  512 MiB per pack, at most 2 GiB of disk with `git.proxy_max_active` 4 (four clones of this repo: 480 MiB), and never
+  more than an eighth of the free disk per pack: on a nearly full disk a big pack streams, as over the limit.
+- The 60 s stay: the client sees nothing while a pack is spooled, and the node gives up a clone after 120 s without
+  progress. 120 MiB need 2 MiB/s; a clone through the production proxy took 18.5 s in all.
