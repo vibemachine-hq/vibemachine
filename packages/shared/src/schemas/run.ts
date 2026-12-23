@@ -157,6 +157,8 @@ export const RunStamps = named(
      * count as the project's active run until the provider has a usable account again.
      */
     limit_aside: z.boolean().optional(),
+    /** The name of the run's account, removed while the run was active or asleep (VM-2330): it cannot resume on it. */
+    account_removed: z.string().max(200).optional(),
     /**
      * When the run first started (VM-2040): `started_at` is the start of the current segment, a session kept on a
      * usage limit and resumed (VM-1677) gets a new one; the direct-mode dev phase is measured from the first start.

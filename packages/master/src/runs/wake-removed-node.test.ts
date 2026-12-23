@@ -1,17 +1,14 @@
-// VM-2222: a message to a sleeping controller or chat whose node was removed is refused with 503 "this master cannot
-// reach the session on its node", for ever. Deleting a node sets `node_id` of its runs to null (ON DELETE SET NULL);
-// RunService.input refuses a run without a node before it asks wakeBlocker, and wakeBlocker's "its node was removed"
-// needs a node_id. Expected (SPEC §10 "Waking elsewhere", VM-959): "a message (or wake-up) for a sleeping session whose
-// node was removed, is unreachable, … the message goes to the fresh session".
+// A message to a sleeping controller or chat whose node or account was removed goes to a fresh session (SPEC §10 "Waking
+// elsewhere", VM-959). Removing either clears the run's reference to it (ON DELETE SET NULL; VM-2330).
 import type { Node, Project, Run } from '@vibem/shared';
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/index.js';
-import { RunService, type RunDispatcher } from '../../../../packages/master/src/runs/index.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/index.js';
+import { RunService, type RunDispatcher } from '../runs/index.js';
+import { SecretVault } from '../secrets/index.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let svc: RunService;
@@ -26,7 +23,10 @@ beforeEach(() => {
   const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
   vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'fake-setup-token' }); // secret-scan: allow (fake)
   accounts = new AccountService({ db: mdb, repos: mdb.repos, events, vault });
-  accounts.create({ provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
+  accounts.create(
+    { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+    'owner',
+  );
   project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
   const node = (name: string) =>
     mdb.repos.nodes.update(
@@ -102,8 +102,6 @@ describe.each(['controller', 'chat'] as const)('a sleeping %s session', (mode) =
   });
 
   it('its account was removed, the message goes to a fresh session too', async () => {
-    // Same cause: accounts.delete sets `account_id` to null, so wakeBlocker's "its account was removed" is never reached
-    // and the session is resumed without any login.
     const old = accounts.create(
       { provider: 'claude', name: 'claude-old', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
       'owner',

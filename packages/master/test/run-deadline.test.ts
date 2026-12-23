@@ -30,6 +30,8 @@ beforeEach(async () => {
     tokens,
     git: new FakeGitProvider(),
   });
+  // A master that starts ends started runs without a node (VM-2330): the runs below begin after it.
+  await app.ready();
 });
 afterEach(async () => {
   await app.close();

@@ -1296,7 +1296,10 @@ disk low/full, too hot, an update available), each with a short title, what it m
 (Uncordon). The Nodes list shows the first under the state pill, the node page a Problems card, `vibem node ls` the
 first and `vibem node show` all of them. The node's own log (VM-470) is separate.
 *Removal (tasks VM-274/VM-275):* the owner removes a node confirmed by its name (`DELETE /nodes/:id`, `vibem node rm`,
-"Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. By default
+"Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. Its
+active runs (an offline node) and the runs kept there on a usage limit end `lost` with it and their tasks go back to
+`ready`; sleeping controller and chat sessions wake elsewhere (§10). A starting master ends such runs that an earlier
+removal left without a node (VM-2330). By default
 the machine keeps its data and the node process. *Wipe the machine* (`?wipe=true`, protocol 33 `node.remove`): the
 online node answers its plan first, then — once the master hung up — kills its runs and reaps their containers, deletes
 its data dir's contents (workspaces, accounts, caches, tools), its config and spool, and removes its own container with
@@ -6131,9 +6134,11 @@ A **single-master lock** in the data dir (and DB) prevents
 two masters on the same database.
 Implementation (task 179): `<data>/master.lock` and `<db>.lock` next to the database (always, its directory resolved
 through symlinks — another master may point `VIBEM_DB_PATH` at this database; task 249) hold
-`{pid, host, started_at}` (0600, created exclusively) and its mtime is refreshed every 10 s. A starting master takes
+`{pid, host, started_at, boot_id}` (0600, created exclusively; `boot_id` on Linux) and its mtime is refreshed every 10 s. A starting master takes
 over a lock only when it is provably dead — same host and the pid is gone (or is its own pid from an earlier start of
-the same container), or no heartbeat for 30 s (another host/container) — and otherwise waits up to 35 s
+the same container), or no heartbeat for 30 s (another host/container), or same host and the pid is another process's by
+now (after a power cut ids are given out again, VM-2383): the lock is from another boot or had no heartbeat for 10 min,
+and gets none while the starting master watches it for 25 s — and otherwise waits up to 35 s
 (`VIBEM_MASTER_LOCK_WAIT_MS`), then exits with code 2 naming the holder. Before pending migrations run on a database
 with data, a consistent `VACUUM INTO` copy is written to `<data>/backups/<db>-<UTC timestamp>-m<applied>.db` (0600,
 newest 5 kept). Restore = stop the master, replace the database file with a backup (and the matching older image);
@@ -6345,7 +6350,9 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   `CODEX_HOME=/vibem/account/codex` — env variables instead of `~` paths, so the session's uid/HOME does not matter.
   Locks: `locks/<account>.lock` (exclusive: device logins, conformance checks; O_EXCL, holder + node pid + the node
   process's incarnation; a lock of a dead node process is stale and taken over — also one with the same pid from an
-  earlier process, as in a restarted container where the agent always gets the same pid, VM-2034; a session lease of a
+  earlier process, as in a restarted container where the agent always gets the same pid, VM-2034, and one whose pid
+  another process got: the lock records the boot id and the process's start on Linux, without them a process that
+  started after the lock was written, or a boot after it, tells, VM-2383; a session lease of a
   run kept for re-adoption, VM-1661, stays until the new process re-adopts it) and session leases `locks/<account>.shared/<session>.json` (task 486);
   `acquire` waits FIFO up to a timeout. A mount source that is, contains or lies inside the node user's `~/.claude`,
   `~/.codex` or `~/.claude.json` is refused.

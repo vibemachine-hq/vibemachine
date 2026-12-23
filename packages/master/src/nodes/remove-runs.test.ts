@@ -1,25 +1,17 @@
-// VM-2222: removing a node (DELETE /nodes/:id, VM-274) sets `node_id` of its runs to null and looks after none of them.
-// Every pass that would end them goes by the node (`onNodeUnreachable`, `onNodeSessions`, both `list({ node_id })`), so:
-// - an offline node is removed although runs are live on it (only a connected one refuses): they stay `running` for
-//   good, hold their tasks and the project's only stream;
-// - a run kept on a usage limit is no reason to refuse even on a connected node: it can never resume, but counts as the
-//   project's active run until its 36 h are over.
-// Expected (SPEC §3.3, dispatch.ts onNodeUnreachable): runs of a node that is gone are `lost`, "their tasks go back to
-// the queue now".
-import { createRequire } from 'node:module';
+// Removing a node (DELETE /nodes/:id, VM-274) clears `node_id` of its runs, so nothing finds them by their node later:
+// its active and kept runs end `lost` with the removal and their tasks go back to the queue (VM-2330).
 import type { Node, Project, Run, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import type { RunService } from '../../../../packages/master/src/runs/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { pino } from 'pino';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+import type { RunService } from '../runs/index.js';
+import { memoryDb } from '../../test/db.js';
 
-// pino is a dependency of the master package, not of the repo root.
-const { pino } = createRequire(new URL('../../../../packages/master/package.json', import.meta.url))('pino');
 const HOUR = 3_600_000;
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -110,4 +102,36 @@ it('removing a node ends the run kept there on a usage limit, its task goes back
   await later(2);
   expect(state().run).not.toBe('idle');
   expect(state().task).toBe('ready');
+});
+
+it('a sleeping chat stays asleep on removal: its next message starts a fresh session', async () => {
+  const chat = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'chat',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'idle',
+    node_id: node.id,
+  } as never) as Run;
+  mdb.repos.runs.update(chat.id, { session_ref: 'C1' });
+  expect((await removeNode()).statusCode).toBe(200);
+  expect(state()).toEqual({ run: 'lost', task: 'ready' });
+  expect((mdb.repos.runs.get(run.id) as Run).reason).toMatch(/^node pi was removed; the session is gone/);
+  expect(mdb.repos.runs.get(chat.id)).toMatchObject({ status: 'idle', node_id: null });
+});
+
+it('a master that starts ends the runs an earlier removal left without a node', async () => {
+  mdb.repos.nodes.delete(node.id);
+  expect(state()).toEqual({ run: 'running', task: 'in_progress' });
+  const next = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    git: new FakeGitProvider(),
+    now: () => clock,
+  });
+  await next.ready();
+  expect(state()).toEqual({ run: 'lost', task: 'ready' });
+  await next.close();
 });

@@ -2179,6 +2179,15 @@ export class RunService {
       );
     }
     const dispatcher = this.dispatcher;
+    // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead. Asked before the
+    // node is needed: removing a node leaves its sessions without one (VM-2330).
+    if (dispatcher && run.status === 'idle' && run.session_ref) {
+      const blocker = this.wakeBlocker(run);
+      if (blocker) {
+        const message = { text, actor, attachments: stored ? [] : attachments, via: viaOf(meta), turn };
+        return this.wakeElsewhere(run, blocker, message);
+      }
+    }
     if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
     }
@@ -2188,14 +2197,6 @@ export class RunService {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
         reason: 'not_running',
       });
-    }
-    // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead.
-    if (run.status === 'idle' && run.session_ref) {
-      const blocker = this.wakeBlocker(run);
-      if (blocker) {
-        const message = { text, actor, attachments: stored ? [] : attachments, via: viaOf(meta), turn };
-        return this.wakeElsewhere(run, blocker, message);
-      }
     }
     // Attachments (task 537): validated and stored once; queued messages carry what was stored (`stored`, whose text
     // already has the note about them).
@@ -3954,6 +3955,10 @@ export class RunService {
    */
   wakeBlocker(run: Run): string | null {
     const { repos } = this.opts;
+    // Removing a node or an account clears the run's reference to it (VM-2330); runs without a registered account
+    // exist, so a removed one is stamped.
+    if (!run.node_id) return 'its node was removed';
+    if (!run.account_id && run.stamps?.account_removed) return `its account ${run.stamps.account_removed} was removed`;
     if (run.node_id) {
       const node = repos.nodes.get(run.node_id);
       if (!node) return 'its node was removed';

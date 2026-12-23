@@ -1005,29 +1005,53 @@ export class NodeRunDispatcher implements RunDispatcher {
    * it.
    */
   onNodeUnreachable(node: Pick<Node, 'id' | 'name'>, minutes: number): void {
+    this.giveUpRuns(
+      (status) => this.opts.repos.runs.list({ node_id: node.id, status }) as Run[],
+      `node ${node.name} unreachable for ${minutes} min`,
+    );
+  }
+
+  /**
+   * The owner removes the node (VM-2330): its runs end as on a node that stays unreachable. Called before its record is
+   * deleted, which clears `node_id` of its runs. Sleeping controller and chat sessions stay: their next message starts
+   * a fresh session (RunService.wakeBlocker).
+   */
+  onNodeRemoved(node: Pick<Node, 'id' | 'name'>): void {
+    this.giveUpRuns(
+      (status) => this.opts.repos.runs.list({ node_id: node.id, status }) as Run[],
+      `node ${node.name} was removed`,
+    );
+  }
+
+  /**
+   * At the master's start: active and kept runs whose node was removed before it ended them (VM-2330). Only runs that
+   * had a node: its version is stamped at creation, or they started.
+   */
+  endRunsWithoutNode(): void {
+    this.giveUpRuns(
+      (status) =>
+        (this.opts.repos.runs.list({ status }) as Run[]).filter(
+          (r) => !r.node_id && !!(r.stamps?.node_version || r.started_at || r.session_ref),
+        ),
+      'its node was removed',
+    );
+  }
+
+  /** Ends the active and kept runs of a node that is gone as `lost`; `why` starts their reason. */
+  private giveUpRuns(runsOf: (status: Run['status']) => Run[], why: string): void {
     for (const status of ['queued', 'starting', 'running'] as const) {
-      for (const run of this.opts.repos.runs.list({ node_id: node.id, status }) as Run[]) {
+      for (const run of runsOf(status)) {
         this.opts.tokens.revokeRunTokens(run.id);
         this.endGit(run.id);
         this.opts.devices?.release(run.id);
-        this.opts.runs.end(
-          run,
-          'lost',
-          `node ${node.name} unreachable for ${minutes} min; the session is gone (uncommitted work stays on that node)`,
-          'system',
-        );
+        this.opts.runs.end(run, 'lost', `${why}; the session is gone (uncommitted work stays on that node)`, 'system');
       }
     }
     // Work runs kept there on a usage limit (VM-1677) cannot resume elsewhere: their tasks go back to the queue now,
     // what they pushed at the limit is merged (controller/chat sessions resume elsewhere on their next message).
-    for (const run of this.opts.repos.runs.list({ node_id: node.id, status: 'idle' }) as Run[]) {
+    for (const run of runsOf('idle')) {
       if (isInteractive(run)) continue;
-      const ended = this.opts.runs.end(
-        run,
-        'lost',
-        `node ${node.name} unreachable for ${minutes} min; the session kept on its usage limit is gone`,
-        'system',
-      );
+      const ended = this.opts.runs.end(run, 'lost', `${why}; the session kept on its usage limit is gone`, 'system');
       if (run.branches && Object.keys(run.branches).length > 0) this.mergeEnded(ended);
     }
   }

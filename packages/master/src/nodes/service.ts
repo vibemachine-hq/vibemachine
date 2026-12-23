@@ -454,6 +454,8 @@ export class NodeService {
         lost(nodeId: string, activeRuns: readonly string[], previousExit?: NodePreviousExit): void;
         /** The node has been unreachable past {@link NODE_LOST_AFTER_MS}: its active runs are lost (task VM-4). */
         unreachable?(node: Node, minutes: number): void;
+        /** The owner removes the node: its active and kept runs are lost (VM-2330). */
+        removed?(node: Node): void;
       }
     | undefined;
 
@@ -2507,7 +2509,8 @@ export class NodeService {
   /**
    * Removes a joined node (task VM-274): its node tokens are revoked and its record deleted (runs keep their history
    * with no node; devices, mounts and settings go with it), its channel is closed. The machine keeps its data and the
-   * node process, which can no longer connect; joining again creates a new node. Audited as `node.removed`.
+   * node process, which can no longer connect; joining again creates a new node. Audited as `node.removed`. Its active
+   * and kept runs end `lost` first, as on a node that stays unreachable (VM-2330).
    *
    * `wipe` (task VM-275): first the connected node is told (`node.remove`) and acknowledges what it will delete — its
    * runs, data dir and own container — and does so once the channel closes. An offline, older or built-in node cannot:
@@ -2553,6 +2556,8 @@ export class NodeService {
         }
       }
     }
+    // Before the record goes: deleting it clears `node_id` of its runs, and nothing finds them by their node any more.
+    this.runReports?.removed?.(node);
     this.opts.db.transaction(() => {
       for (const t of this.repos.apiTokens.list({ scope: `node:${node.id}` })) this.repos.apiTokens.delete(t.id);
       this.repos.nodes.delete(node.id);

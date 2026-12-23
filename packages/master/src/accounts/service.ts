@@ -589,6 +589,14 @@ export class AccountService {
 
   delete(account: Account, actor: string): void {
     this.atomic(() => {
+      // Deleting it clears `account_id` of its runs: sessions that may still be resumed remember it (VM-2330).
+      for (const status of ['queued', 'starting', 'running', 'idle'] as const) {
+        for (const run of this.opts.repos.runs.list({ status })) {
+          if (run.account_id === account.id) {
+            this.opts.repos.runs.update(run.id, { stamps: { account_removed: account.name } });
+          }
+        }
+      }
       this.opts.repos.accounts.delete(account.id);
       // A secret the account created for itself (task 527) goes with it unless another account uses it.
       const s = account.secret;
