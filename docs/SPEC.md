@@ -777,7 +777,7 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
   first read from the upstream at full speed into a spool (the first 4 MiB in memory, the rest in a 0600 temp file
   under `<data>/tmp/git-proxy`, cleared at start and removed after each answer: VM-1917, concurrent clones held whole
-  packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
+  packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (512 MiB, and an eighth of the free disk: VM-2236) and 60 s, and
   sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
   A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
   streams every pack. Every stage (spool file, reading it back, the client's connection, streaming) moves up to 2 MiB per
