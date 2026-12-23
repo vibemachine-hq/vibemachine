@@ -124,6 +124,7 @@ import {
   matchesFilter,
   moveTargets,
   landingIndex,
+  actOnTask,
   moveTask,
   neighbourZone,
   ownerWaits,
@@ -244,7 +245,9 @@ export function movedText(key: string, column: string): string {
 export function useMoveTask(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ task, to, note }: { task: Task; to: TaskStatus; note?: string }) => moveTask(task, to, note),
+    /** `action`: the one the owner confirmed, whatever the task's status is by now; else the one that leads to `to`. */
+    mutationFn: ({ task, to, note, action }: { task: Task; to: TaskStatus; note?: string; action?: TaskAction }) =>
+      action ? actOnTask(task, action, note) : moveTask(task, to, note),
     onMutate: async ({ task, to }) => {
       await client.cancelQueries({ queryKey: boardKey(projectId) });
       const before = client.getQueryData<Task[]>(boardKey(projectId));
@@ -320,6 +323,9 @@ export function BoardPage({
   const tasks = useBoardTasks(project.id);
   const milestones = useMilestones(project.id);
   const move = useMoveTask(project.id);
+  // The move of the note dialog (`pending`): its error shows there, and the dialog closes once it went through (VM-2721).
+  const noted = useMoveTask(project.id);
+  const moveError = move.error ?? (pending ? null : noted.error);
   const projects = useProjectMap();
 
   const set = (key: string, value: string | null) => {
@@ -373,14 +379,26 @@ export function BoardPage({
       return;
     }
     setRefusal(null);
-    if (m.note) setPending({ task, to: zone.target, label: zone.label, action: m.action });
-    else moveTo(task, zone.target, zone.label);
-  };
-  const moveTo = (task: Task, to: TaskStatus, label: string, note?: string) => {
+    noted.reset();
+    if (m.note) {
+      if (!move.isPending) move.reset();
+      setPending({ task, to: zone.target, label: zone.label, action: m.action });
+      return;
+    }
     setMoved('');
-    move.mutate(
-      { task, to, ...(note !== undefined ? { note } : {}) },
-      { onSuccess: () => setMoved(movedText(task.key, label)) },
+    move.mutate({ task, to: zone.target }, { onSuccess: () => setMoved(movedText(task.key, zone.label)) });
+  };
+  const moveWithNote = ({ task, to, label, action }: NonNullable<typeof pending>, note: string) => {
+    setMoved('');
+    noted.mutate(
+      // The task as the board has it now: after a stale version the next press goes through.
+      { task: all.find((t) => t.id === task.id) ?? task, to, note, action },
+      {
+        onSuccess: () => {
+          setPending(null);
+          setMoved(movedText(task.key, label));
+        },
+      },
     );
   };
 
@@ -466,9 +484,9 @@ export function BoardPage({
                       <p role="alert" className="text-[13px] text-red">
                         {refusal}
                       </p>
-                    ) : move.error ? (
+                    ) : moveError ? (
                       <p role="alert" className="text-[13px] text-red">
-                        {errorMessage(move.error)}
+                        {errorMessage(moveError)}
                       </p>
                     ) : null}
                     <p role="status" aria-live="polite" className="sr-only" data-testid="board-moved">
@@ -584,11 +602,13 @@ export function BoardPage({
                       <NotePrompt
                         task={pending.task}
                         action={pending.action}
-                        onCancel={() => setPending(null)}
-                        onConfirm={(note) => {
-                          moveTo(pending.task, pending.to, pending.label, note);
+                        busy={noted.isPending}
+                        error={noted.error ? errorMessage(noted.error) : null}
+                        onCancel={() => {
                           setPending(null);
+                          if (!noted.isPending) noted.reset();
                         }}
+                        onConfirm={(note) => moveWithNote(pending, note)}
                       />
                     ) : null}
                   </div>
