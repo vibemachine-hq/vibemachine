@@ -2078,6 +2078,67 @@
    ],
    "repro": 2,
    "dup": "VM-2680 is about bare addresses in the same renderer (another rule)."
+  },
+  {
+   "id": "FL73",
+   "severity": "P2",
+   "title": "Task with more than 200 files: the oldest ones are missing, first of all the owner's own attachment; the header says 'Attachments 200', and the board card loses its attachment marker",
+   "screen": "Task drawer and page (Attachments, before/after shots), board cards",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Attach a mockup to a task (drawer, Attachments). 2. Let runs add 230 screenshots to the same task (in the test: rows in the test database; the UI hunts of this project had more than that). 3. Open the task. 4. Let the runs of the project add screenshots until it has more than 500, open the board.",
+   "expected": "The files the owner attached are always there. The number counts all files, or the list says that it shows the newest 200 and offers the rest.",
+   "actual": "The drawer shows 200 of 231 files, says 'Attachments 200' and starts with the runs' files. The owner's mockup, which stood in a group of its own before, is gone without a word; it cannot be opened or deleted there. GET /tasks/:id/attachments does return a next_cursor. After the project's 500th newer screenshot the board card no longer shows '1 attachment' either (seen at 1280; the marker did not show at 390 before).",
+   "cause": "packages/web/src/pages/board/TaskAttachments.tsx:91 reads one page (limit 200, newest first; the order is set in packages/master/src/api/artifacts.ts:156) and ignores next_cursor, so what falls out is the oldest, which is what the owner attached when writing the task. The same read feeds the before/after shots (board/UiShots.tsx:65) and DesignScreens.tsx:33. The marker counts the newest 500 screenshots and files of the whole project, runs' files included (TaskAttachments.tsx:43), and then keeps only those without a run.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/att-drawer-desktop.png",
+    ".playwright-mcp/hunt/shots/att-drawer-phone.png",
+    ".playwright-mcp/hunt/shots/att0-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskAttachments.tsx",
+    "packages/web/src/pages/board/UiShots.tsx",
+    "packages/web/src/pages/DesignScreens.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2537 (History, Jobs) and VM-2707 (milestones) are other lists with a fixed limit; this one hides the owner's own files."
+  },
+  {
+   "id": "FL74",
+   "severity": "P2",
+   "title": "Board and task: Block or Reject with a typed note closes the dialog before the master answered; when the task changed meanwhile ('Stale version') or the connection failed, the note is gone",
+   "screen": "Task drawer and task page (Block, Reject), board (drop on Blocked)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open a ready task, Block, type a note of a sentence or two. 2. Let the task change between the click and the answer (in the test a priority change through the API; in use a run or the controller writes to the task), or cut the connection. 3. Press Block. 4. Open the dialog again.",
+   "expected": "The dialog stays open with the note and shows the error, as other forms do; or the note is still there when the dialog is opened again.",
+   "actual": "The dialog is closed at once. The drawer says 'Stale version: expected 1, current is 2.' or 'The master is not reachable.', the task is still ready, and the dialog opens empty: the note has to be typed again. Seen with both causes at 1280 and with the version conflict at 390. For Reject the note is the handoff for the next run, usually the longest text of the three.",
+   "cause": "packages/web/src/pages/board/TaskDrawer.tsx:1540 (useTaskAct): onConfirm calls act.mutate() and setAsking(null) right after it, and the note lives in NotePrompt's own state, so it unmounts with the dialog. packages/web/src/pages/board/BoardPage.tsx:573 does the same for a card dropped on a column (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/note2-before-desktop.png",
+    ".playwright-mcp/hunt/shots/note2-after-desktop.png",
+    ".playwright-mcp/hunt/shots/note2-after-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "repro": 3,
+   "dup": "VM-2585 and VM-2657 are the inbox's reason dialogs (bulk and drawer); these are the board's, with their own code."
   }
  ],
  "suspicions": [

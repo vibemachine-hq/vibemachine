@@ -512,6 +512,35 @@
     "dark"
    ],
    "repro": 2
+  },
+  {
+   "id": "NO20",
+   "severity": "P2",
+   "title": "Nodes, 'Machines being added': removing the only machine closes the result at once, so failed rollbacks and 'The probe could not be uninstalled: remove vibem-probe.service by hand' are never seen",
+   "screen": "Nodes > Machines being added > Remove",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A master with one machine in 'Machines being added' (the seed has two: remove the first one and see the result dialog). 2. Remove..., type the name, Remove (or 'Undo and remove').",
+   "expected": "The dialog stays and says what was done, as it does while other machines are left: sessions deleted, each rollback step with ok or failed, whether the probe was uninstalled.",
+   "actual": "The dialog disappears the moment the master answers, together with the whole card. With two machines the first removal shows 'gpu box removed: 1 provisioning session deleted.' with Close; the second one, now the only machine, shows nothing. One machine at a time is the usual case. With an online machine this answer is the only place that names the steps whose rollback failed and says that a root service stays on the machine. The test machines were offline, so the texts about rollback were only read.",
+   "cause": "packages/web/src/pages/provisions/ProvisionPages.tsx: ProvisionsCard returns null when the list of probes is empty, and RemoveMachineDialog is rendered inside that card. The dialog's onSuccess refreshes the list, which is then empty, so the card and the dialog with its answer unmount.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/rm-gpubox-after-desktop.png",
+    ".playwright-mcp/hunt/shots/rm-labpc-after-desktop.png",
+    ".playwright-mcp/hunt/shots/rm-labpc-after-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/provisions/ProvisionPages.tsx"
+   ],
+   "repro": 2,
+   "dup": ""
   }
  ],
  "suspicions": [
