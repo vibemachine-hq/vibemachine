@@ -1,27 +1,22 @@
-// VM-2222 bug hunt: a merge the provider refuses (branch protection, rulesets, missing approval) is not recognised as
-// refused when the merge goes through the provider's own merge API. GitHub answers 409 for a conflict AND for a rule
-// violation, and `GitHubProvider.mergeBranch` reports every 409 as a conflict: a `ready` priority-0 merge task, whose
-// merge run is refused again and files the next one. GitLab's "not approved" and Gitea's 405 end in an error text
-// `mergeRefusedByRemote` does not know: no merge task, no inbox item, and test runs are offered the unmerged task.
-// Expected: SPEC §6.5 "A merge the remote refuses (VM-2183: branch protection, rulesets, ...) files the same merge task
-// in `backlog` with label `merge-blocked`, the run's review tasks depend on it, one `health` inbox item per repo".
-// The provider answers are scripted, not recorded by this repo. Sources: GitHub 409 with the rule text on POST /merges:
-// github.com/devmasx/merge-branch issue 26 (the PROTECTED text), and the text runs/merge-refused.test.ts expects of
-// GitHub (RULESET); GitLab: docs.gitlab.com/api/merge_requests (405 "cannot be merged", status `not_approved`);
-// Gitea: MergePullRequest in routers/api/v1/repo/pull.go, release/v1.22 (405 "User not allowed to merge PR").
+// A merge the provider's own merge API refuses (VM-2250): branch protection, rulesets, a missing approval. GitHub answers
+// 409 for a conflict and for a rule violation, GitLab and Gitea 405; each is a refused merge (SPEC §6.5, VM-2183), never
+// a conflict for a merge run nor an unknown error that leaves unmerged work to test runs.
+// The provider answers are scripted, not recorded by this repo. Sources: GitHub: github.com/devmasx/merge-branch issue 26
+// (PROTECTED); GitLab: docs.gitlab.com/api/merge_requests (405, status `not_approved`); Gitea: `gitea.it.test.ts` checks
+// its texts against a real server.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Run } from '../../../../packages/shared/src/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import type { FetchLike } from '../../../../packages/master/src/git/fetch.js';
-import { GiteaProvider } from '../../../../packages/master/src/git/gitea.js';
-import { GitHubProvider } from '../../../../packages/master/src/git/github.js';
-import { GitLabProvider } from '../../../../packages/master/src/git/gitlab.js';
-import type { GitProvider } from '../../../../packages/master/src/git/provider.js';
-import { MergeService } from '../../../../packages/master/src/runs/merge.js';
-import { RunLogService } from '../../../../packages/master/src/runs/run-log.js';
-import { TaskService } from '../../../../packages/master/src/tasks/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { Run } from '@vibem/shared';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import type { FetchLike } from '../git/fetch.js';
+import { GiteaProvider } from '../git/gitea.js';
+import { GitHubProvider } from '../git/github.js';
+import { GitLabProvider } from '../git/gitlab.js';
+import type { GitProvider } from '../git/provider.js';
+import { MergeService } from './merge.js';
+import { RunLogService } from './run-log.js';
+import { TaskService } from '../tasks/service.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 beforeEach(() => {

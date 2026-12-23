@@ -22,6 +22,7 @@ import type { EventBus } from '../events/bus.js';
 import type { ProjectGit } from '../git/providers.js';
 import { resolveProviderRef, type RefProvider } from '../git/provider-ref.js';
 import type { RemoteInfo } from '../git/poll.js';
+import { GitProviderError } from '../git/provider.js';
 import { sshRemote } from '../git/ssh.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import {
@@ -404,7 +405,7 @@ export class RepoService {
           .split('/')
           .pop()!
           .replace(/\.git$/, '');
-        result = await git.mergeBranch({
+        const merged = await git.mergeBranch({
           repo: name,
           head: merge,
           base: repo.merge_to,
@@ -412,6 +413,8 @@ export class RepoService {
           deleteHead: true,
           ...(this.opts.identity ? { identity: this.opts.identity(project.id) } : {}),
         });
+        if (merged.status === 'refused') throw new GitProviderError('invalid', merged.message);
+        result = merged;
       }
       await git.revokeScopedTokens(project.slug, [PUSH_TOKEN_NAME]);
       return { revoked: true, merge: result };

@@ -204,8 +204,9 @@ export interface RepoMerge {
   branch: string;
   base: string;
   result:
-    | MergeBranchResult
-    | { status: 'error'; message: string }
+    | Exclude<MergeBranchResult, { status: 'refused' }>
+    /** `refused`: the provider's own word that its rules forbid the merge (VM-2250), not a guess from the text. */
+    | { status: 'error'; message: string; refused?: true }
     /** Integration `pull_request` (task VM-21): the branch went to a pull request. */
     | { status: 'pr_opened'; number: number; url: string; link: string }
     /** The secret scan before the merge (task VM-1133, `security.secret_scan: block`) kept the branch unmerged. */
@@ -555,7 +556,8 @@ export class MergeService {
       try {
         const identity = this.opts.identity?.(run.project_id);
         const input = { head: branch, base: repo.merge_to, title, deleteHead: true, ...(identity ? { identity } : {}) };
-        result = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
+        const r = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
+        result = r.status === 'refused' ? { status: 'error', message: r.message, refused: true } : r;
       } catch (err) {
         result = { status: 'error', message: err instanceof Error ? err.message : String(err) };
       }
@@ -573,7 +575,11 @@ export class MergeService {
       }
       // The remote refused the merge (VM-2183: branch protection, rulesets, a credential without push to merge_to): a
       // blocked merge task the run's review tasks wait for, a note on them and one inbox item per repo.
-      if (result.status === 'error' && !this.terminals.has(run.id) && mergeRefusedByRemote(result.message)) {
+      if (
+        result.status === 'error' &&
+        !this.terminals.has(run.id) &&
+        (result.refused || mergeRefusedByRemote(result.message))
+      ) {
         merge.task = this.mergeRefused(fresh, repo, branch, result.message, keys);
       }
       if (result.status === 'conflict') {
@@ -1193,7 +1199,9 @@ export class MergeService {
         });
         continue;
       }
-      if (result.status === 'missing' || result.status === 'error') {
+      // The server's rules forbid the merge (VM-2250): nothing for the run to resolve; the run-end merge files the
+      // blocked merge task and the owner's item.
+      if (result.status === 'missing' || result.status === 'error' || result.status === 'refused') {
         log(repo.name, branch, 'failed', `could not be merged into ${repo.merge_to}: ${result.message}`);
         out.push({ repo: repo.name, status: 'error', message: `${result.message}; ${later}` });
         continue;

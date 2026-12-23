@@ -520,7 +520,8 @@ export class GitHubProvider implements GitProvider {
 
   /**
    * Post-run merge on the server: fast-forward (`base` is an ancestor of `head`: the ref moves, no force), else a
-   * merge commit through the merges API. A conflict changes nothing and lists the files `head` changes.
+   * merge commit through the merges API. A conflict changes nothing and lists the files `head` changes. The merges API
+   * answers 409 for both a conflict ("Merge conflict") and a branch rule that forbids the merge (VM-2250): its text tells.
    */
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
     const repo = await this.repoPath(input.repo);
@@ -567,6 +568,10 @@ export class GitHubProvider implements GitProvider {
     });
     if (merged.status === 204) return { status: 'up_to_date' };
     if (merged.status === 409) {
+      const said = serverMessage(merged.body);
+      if (said && !/merge conflict/i.test(said)) {
+        return { status: 'refused', message: `GitHub refused to merge ${input.head} into ${input.base} (409)${said}` };
+      }
       const files = (await this.compare(repo, input.base, headRef))?.files ?? [];
       return { status: 'conflict', files };
     }

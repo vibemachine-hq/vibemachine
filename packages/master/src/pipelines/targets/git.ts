@@ -321,7 +321,7 @@ export class GitTarget implements PipelineTargetRunner {
           ...(at ? { sha: at } : {}),
           ...(identity ? { identity } : {}),
         });
-        if (r.status === 'missing') return { exit_code: 1, error: r.message };
+        if (r.status === 'missing' || r.status === 'refused') return { exit_code: 1, error: r.message };
         if (r.status === 'conflict') {
           const more = r.files.length > CONFLICT_PATHS ? ` and ${r.files.length - CONFLICT_PATHS} more` : '';
           const paths = r.files.slice(0, CONFLICT_PATHS).join(', ');

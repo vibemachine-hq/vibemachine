@@ -418,6 +418,36 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     await g('push', '-q', 'origin', 'origin/main~1:refs/heads/vibem/run-old');
     expect(await git.mergeBranch!(title('vibem/run-old'))).toEqual({ status: 'up_to_date' });
     expect((await git.mergeBranch!(title('vibem/run-nope'))).status).toBe('missing');
+
+    // Branch protection (VM-2250): refused with Gitea's text, at once; main and the run branch stay.
+    const protect = async (rule: Record<string, unknown>) => {
+      const res = await fetch(`${url}/api/v1/repos/${owner}/it-m-code/branch_protections`, {
+        method: 'POST',
+        headers: { authorization: `token ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ rule_name: 'main', ...rule }),
+      });
+      expect(res.status, await res.text()).toBe(201);
+    };
+    const unprotect = () =>
+      fetch(`${url}/api/v1/repos/${owner}/it-m-code/branch_protections/main`, {
+        method: 'DELETE',
+        headers: { authorization: `token ${token}` },
+      });
+    const rules: [string, Record<string, unknown>][] = [
+      ['approvals', { required_approvals: 1 }],
+      ['checks', { enable_status_check: true, status_check_contexts: ['ci/test'] }],
+      ['whitelist', { enable_merge_whitelist: true, merge_whitelist_usernames: [] }],
+    ];
+    for (const [name, rule] of rules) {
+      await branch(`vibem/run-${name}`, 'main', `${name}.txt`, name);
+      await protect(rule);
+      const tip = await mainSha();
+      const refused = await git.mergeBranch!(title(`vibem/run-${name}`));
+      expect(refused, name).toMatchObject({ status: 'refused', message: expect.stringContaining('(405): ') });
+      expect(await mainSha()).toBe(tip);
+      expect(await git.branchHead('it-m-code', `vibem/run-${name}`)).not.toBeNull();
+      await unprotect();
+    }
     await git.deleteRepo('it-m-code');
   }, 120_000);
 
