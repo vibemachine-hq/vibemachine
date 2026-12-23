@@ -9,8 +9,11 @@
  * priorities share the work). The on-limit segmented writes `limits.on_limit` (PATCH /config with If-Match). Keys: `['accounts', …]` for accounts, `['config', …]`
  * for the global config document (so `account.*` / `config.*` live events refresh them).
  *
+ * The pool is a table where its card is wide enough for every column, else a list of cards (VM-2781: the card's own width
+ * decides, the open sidebar takes 230 px of the window). Everything to do with an account sits in its ⋮ menu.
+ *
  * Simple mode (VM-2205, research VM-2180 E §2): no pool line, Logins per node switch, choice note, token figures, Nodes /
- * Projects / Today columns or raw config keys; Refresh limits and Test sit in a per-account menu; a node login gone
+ * Projects / Today columns or raw config keys; a node login gone
  * invalid shows in State ("login invalid on 1 machine", the Nodes column being gone); the on-limit details, its layering
  * note and the tokens chart are on demand or expert only.
  */
@@ -27,7 +30,7 @@ import {
   type UsageReport,
   type UsageWindow,
 } from '@vibem/shared';
-import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowDown, ArrowUp, KeyRound, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
@@ -39,7 +42,7 @@ import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
-import { AccountIntegration, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
+import { AccountHealth, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
 import { useIntegrations } from './integrations/query.js';
 import { RowMenu, type RowMenuItem } from './automations/AutomationRow.js';
 import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
@@ -419,7 +422,7 @@ export function AccountsPage() {
     );
   };
   return (
-    <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <ExpertOnly>
           <p className="text-[13px] text-tx2">
@@ -469,30 +472,32 @@ export function AccountsPage() {
             }
           />
           {reorder.error ? <Note tone="red">{patchError(reorder.error)}</Note> : null}
-          <div className="max-md:hidden">
-            <table className="w-full table-fixed text-start text-[13px]">
+          <div className="@container">
+            <table className="w-full table-fixed text-start text-[13px] @max-[920px]:hidden">
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
+                  {/* Fixed widths, the limit (and Nodes) columns share the rest: Account never shrinks away (VM-2781). */}
                   {/* Rank + two 28 px arrows + padding (task 416: 84 px let the arrows overflow into Account). */}
-                  <th className="w-[112px] py-2 pr-2 pl-4 font-normal">#</th>
-                  <th className="px-2 py-2 font-normal">Account</th>
-                  {/* Room for 'health not checked' (120 px) beside the switch (VM-1324: 104 px let it run into the meters). */}
+                  <th className="w-[108px] py-2 pr-2 pl-4 font-normal">#</th>
+                  <th className="w-[180px] px-2 py-2 font-normal @min-[1060px]:w-[230px]">Account</th>
                   <th className="w-[136px] px-2 py-2 font-normal">State</th>
-                  {/* Narrower meters leave the Account column room for 'claude · subscription' at 1280 (task 401). */}
                   {simple ? (
                     <>
-                      <th className="w-[22%] px-2 py-2 font-normal">5-hour limit</th>
-                      <th className="w-[22%] px-4 py-2 font-normal">Weekly limit</th>
+                      <th className="px-2 py-2 font-normal">5-hour limit</th>
+                      <th className="px-2 py-2 font-normal">Weekly limit</th>
                     </>
                   ) : (
                     <>
-                      <th className="w-[15%] px-2 py-2 font-normal">5 h window</th>
-                      <th className="w-[15%] px-2 py-2 font-normal">Weekly</th>
-                      <th className="w-[15%] px-2 py-2 font-normal">Nodes</th>
-                      <th className="w-[6%] px-2 py-2 font-normal">Projects</th>
-                      <th className="w-[72px] px-4 py-2 text-right font-normal">Today</th>
+                      <th className="px-2 py-2 font-normal">5 h window</th>
+                      <th className="px-2 py-2 font-normal">Weekly</th>
+                      <th className="px-2 py-2 font-normal">Nodes</th>
+                      <th className="w-[72px] px-2 py-2 font-normal">Projects</th>
+                      <th className="w-[72px] px-2 py-2 text-right font-normal">Today</th>
                     </>
                   )}
+                  <th className="w-[48px] py-2 pr-3 pl-2">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-bd">
@@ -501,12 +506,12 @@ export function AccountsPage() {
                 ))}
               </tbody>
             </table>
+            <ul className="divide-y divide-bd @min-[920px]:hidden">
+              {rows.map((r, i) => (
+                <AccountCard key={r.a.id} {...r} index={i} ctx={ctx} />
+              ))}
+            </ul>
           </div>
-          <ul className="divide-y divide-bd md:hidden">
-            {rows.map((r, i) => (
-              <AccountCard key={r.a.id} {...r} index={i} ctx={ctx} />
-            ))}
-          </ul>
         </Card>
         <div className="flex flex-wrap items-start gap-4">
           <div className="min-w-0 flex-[1_1_360px]">
@@ -581,6 +586,26 @@ function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'inde
   );
 }
 
+/**
+ * What stands behind a limit bar (VM-2781: the bar's tooltip, and a fold on the cards, which phones can open): how old the
+ * provider's report is, VibeMachine's own tokens and the estimated capacity. Simple mode: the capacity only (VM-2205).
+ */
+export function windowDetails(
+  w: Pick<Win, 'tokens'>,
+  p: ReturnType<typeof providerWindow>,
+  capacity: number | null,
+  now: number,
+  simple: boolean,
+): string {
+  return [
+    !simple && p ? `from provider · ${ageLabel(p.updatedAt, now)}` : null,
+    simple ? null : `${tokens(w.tokens)} tok via VibeMachine`,
+    capacity !== null ? `holds about ${capacityLabel(capacity)}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function WindowBar({
   w,
   p,
@@ -598,9 +623,8 @@ function WindowBar({
   /** The account's palette index (task VM-348): the bar's colour; a high share colours the percentage instead. */
   color: number;
 }) {
-  // Simple mode (VM-2205): no report age or token count; the capacity estimate is a tooltip.
   const simple = useKitMode() === 'simple';
-  // Task 528: the bar is the provider-reported, account-wide share; VibeMachine's own tokens are secondary info.
+  // Task 528: the bar is the provider-reported, account-wide share; VibeMachine's own tokens are in the tooltip.
   const pct = p?.pct ?? 0;
   const fill = accountColor(color);
   const level = pct >= 90 ? 'font-semibold text-red' : pct >= 70 ? 'font-semibold text-yellow' : 'text-tx';
@@ -608,7 +632,7 @@ function WindowBar({
   // Past its reported reset the new window's share is unknown until the next report (VM-1984): no bar, no old figure.
   const known = p !== null && !p.stale;
   return (
-    <div className="min-w-0" title={simple && capacity !== null ? `holds about ${capacityLabel(capacity)}` : undefined}>
+    <div className="min-w-0" title={windowDetails(w, p, capacity, now, simple) || undefined}>
       {/* The reset time wraps under the share instead of being cut off in a narrow column (task 410). */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[12px]">
         <span className={`font-mono ${known ? level : 'text-tx3'}`}>{known ? `${pct}%` : 'unknown'}</span>
@@ -626,29 +650,7 @@ function WindowBar({
       >
         {known ? <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: fill }} /> : null}
       </span>
-      {simple ? (
-        p ? null : (
-          <div className="mt-0.5 text-[11px] break-words text-tx3">updates after the first use</div>
-        )
-      ) : (
-        <>
-          {/* Two lines, no separator left dangling at a wrap; only the number in mono (VM-433). */}
-          <div className="mt-0.5 text-[11px] break-words text-tx3">
-            {p ? `from provider · ${ageLabel(p.updatedAt, now)}` : 'updates after the first use'}
-          </div>
-          <div className="text-[11px] text-tx3">
-            <span className="font-mono">{tokens(w.tokens)}</span> tok via VibeMachine
-          </div>
-        </>
-      )}
-      {capacity !== null && !simple ? (
-        <div
-          className="text-[11px] text-tx3"
-          title="Estimated from VibeMachine's cost in this window and the provider's share"
-        >
-          holds about <span className="font-mono">{capacityLabel(capacity)}</span>
-        </div>
-      ) : null}
+      {p ? null : <div className="mt-0.5 text-[11px] break-words text-tx3">updates after the first use</div>}
     </div>
   );
 }
@@ -737,8 +739,8 @@ function AccountState({ a, now }: { a: Account; now: number }) {
           {a.state_reason}
         </div>
       )}
-      {/* The account as an AI integration (VM-824): its health and a Test. */}
-      <AccountIntegration id={a.id} name={a.name} />
+      {/* The account as an AI integration (VM-824): its health when something is wrong. */}
+      <AccountHealth id={a.id} />
     </div>
   );
 }
@@ -789,20 +791,11 @@ function ProjectList({ a, ctx }: { a: Account; ctx: RowCtx }) {
   );
 }
 
-function AccountName({ a, ctx }: { a: Account; ctx: RowCtx }) {
+function AccountName({ a }: { a: Account }) {
   return (
     <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-1">
+      <div className="flex min-h-6 min-w-0 items-center">
         <AccountLabel name={a.name} color={a.color} className="font-[650]" />
-        <button
-          type="button"
-          className="grid size-6 shrink-0 place-items-center rounded text-tx3 hover:bg-s2 hover:text-tx max-md:size-9"
-          aria-label={`Edit ${a.name}`}
-          title="Name and colour"
-          onClick={() => ctx.rename(a)}
-        >
-          <Pencil size={13} aria-hidden="true" />
-        </button>
       </div>
       <div
         className="truncate font-mono text-[11px] text-tx3"
@@ -829,7 +822,7 @@ export function refreshOutcome(r: Pick<AccountRefreshResult, 'status' | 'reason'
 /**
  * The refresh of an account's limits (task 541): a confirm, then one tiny provider call on a node whose reported windows
  * replace the bars; the outcome stays under the account until the next refresh. `ask` opens the confirm; `outcome` and
- * `dialog` render where the caller puts them (the Refresh limits button, or simple mode's account menu).
+ * `dialog` render where the caller puts them.
  */
 function useRefreshLimits(a: Account, now: number) {
   const qc = useQueryClient();
@@ -945,128 +938,113 @@ function useCheckLogin(a: Account) {
   return { can, pending: check.isPending, run: () => check.mutate(), outcome };
 }
 
-/** Replace token / Re-login of a vault-backed account (its credential dialog, a fixed overlay). */
-function ReplaceCredential({ a }: { a: Account }) {
-  const [relogin, setRelogin] = useState(false);
-  if (!a.secret) return null;
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setRelogin(true)}
-        aria-label={`${a.state === 'invalid' ? 'Re-login' : 'Replace the credential of'} ${a.name}`}
-        className={`inline-flex min-h-7 items-center gap-1 rounded text-[12px] hover:text-tx max-md:min-h-11 ${
-          a.state === 'invalid' ? 'font-semibold text-red' : 'text-tx2'
-        }`}
-      >
-        <KeyRound size={12} aria-hidden="true" />
-        {a.state === 'invalid' ? 'Re-login' : 'Replace token'}
-      </button>
-      {relogin ? <CredentialDialog account={a} onClose={() => setRelogin(false)} /> : null}
-    </>
-  );
+interface MenuAction {
+  pending: boolean;
+  run: () => void;
 }
 
-/** "Refresh limits" (task 541) and Replace token under the account. */
-function RefreshLimits({ a, now }: { a: Account; now: number }) {
-  const r = useRefreshLimits(a, now);
-  const login = useCheckLogin(a);
-  return (
-    <div className="mt-1 min-w-0">
-      <div className="flex flex-wrap items-center gap-x-3">
-        <button
-          type="button"
-          onClick={r.ask}
-          disabled={r.pending}
-          aria-label={`Refresh limits of ${a.name}`}
-          className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] text-tx2 hover:text-tx disabled:opacity-60 max-md:min-h-11"
-        >
-          <RefreshCw size={12} aria-hidden="true" className={r.pending ? 'animate-spin' : ''} />
-          {r.pending ? 'Asking the provider…' : 'Refresh limits'}
-        </button>
-        {login.can ? (
-          <button
-            type="button"
-            onClick={login.run}
-            disabled={login.pending}
-            aria-label={`Check login of ${a.name}`}
-            title="Asks the provider whether the login still works, without a model call (no limits used)"
-            className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] text-tx2 hover:text-tx disabled:opacity-60 max-md:min-h-11"
-          >
-            <ShieldCheck size={12} aria-hidden="true" />
-            {login.pending ? 'Checking…' : 'Check login'}
-          </button>
-        ) : null}
-        <ReplaceCredential a={a} />
-      </div>
-      {r.outcome}
-      {login.outcome}
-      {r.dialog}
-    </div>
-  );
+/** An account's menu (VM-2781), the same in both modes; what the account cannot do is left out. */
+export function accountMenu(
+  a: Pick<Account, 'name' | 'state' | 'secret'>,
+  does: {
+    edit: () => void;
+    refresh: MenuAction;
+    check: MenuAction | null;
+    test: MenuAction | null;
+    replace: () => void;
+  },
+): RowMenuItem[] {
+  const item = (label: string, busy: string, aria: string, action: MenuAction): RowMenuItem => ({
+    label: action.pending ? busy : label,
+    aria,
+    disabled: action.pending,
+    onSelect: action.run,
+  });
+  return [
+    { label: 'Edit', aria: `Edit ${a.name}`, onSelect: does.edit },
+    item('Refresh limits', 'Asking the provider…', `Refresh limits of ${a.name}`, does.refresh),
+    ...(does.check ? [item('Check login', 'Checking…', `Check login of ${a.name}`, does.check)] : []),
+    ...(does.test ? [item('Test', 'Testing…', `Test ${a.name}`, does.test)] : []),
+    ...(a.secret ? [{ ...replaceLabels(a), onSelect: does.replace }] : []),
+  ];
 }
+
+const replaceLabels = (a: Pick<Account, 'name' | 'state'>) =>
+  a.state === 'invalid'
+    ? { label: 'Re-login', aria: `Re-login ${a.name}` }
+    : { label: 'Replace token', aria: `Replace the credential of ${a.name}` };
 
 /**
- * Simple mode's actions of an account (VM-2205): Replace token stays in sight (the fix when an account breaks);
- * Refresh limits and Test sit in its menu, their outcomes under it.
+ * The actions of an account: `menu` ends its row or tops its card, `outcome` (what the last ones answered) goes under its
+ * name. `fix` is Re-login / Replace token in sight, only while the account is broken without it.
  */
-function SimpleAccountActions({ a, now }: { a: Account; now: number }) {
-  const r = useRefreshLimits(a, now);
+function useAccountActions(a: Account, ctx: RowCtx) {
+  const refresh = useRefreshLimits(a, ctx.now);
   const login = useCheckLogin(a);
   const { test, result } = useAccountTest(a.id);
   const integrated = useIntegrations().data?.some((i) => i.id === a.id) ?? false;
-  const items: RowMenuItem[] = [
-    {
-      label: r.pending ? 'Asking the provider…' : 'Refresh limits',
-      aria: `Refresh limits of ${a.name}`,
-      disabled: r.pending,
-      onSelect: r.ask,
-    },
-    ...(login.can
-      ? [
-          {
-            label: login.pending ? 'Checking…' : 'Check login',
-            aria: `Check login of ${a.name}`,
-            disabled: login.pending,
-            onSelect: login.run,
-          },
-        ]
-      : []),
-    ...(integrated
-      ? [
-          {
-            label: test.isPending ? 'Testing…' : 'Test',
-            aria: `Test ${a.name}`,
-            disabled: test.isPending,
-            onSelect: () => test.mutate(),
-          },
-        ]
-      : []),
-  ];
-  return (
-    <div className="mt-1 min-w-0">
-      <div className="flex flex-wrap items-center gap-x-3">
-        <RowMenu items={items} label={`${a.name}: refresh limits, test`} />
-        <ReplaceCredential a={a} />
-      </div>
-      {r.outcome}
-      {login.outcome}
-      <AccountTestResult result={result} />
-      {r.dialog}
-    </div>
-  );
+  const [replacing, setReplacing] = useState(false);
+  const replace = () => setReplacing(true);
+  const items = accountMenu(a, {
+    edit: () => ctx.rename(a),
+    refresh: { pending: refresh.pending, run: refresh.ask },
+    check: login.can ? { pending: login.pending, run: login.run } : null,
+    test: integrated ? { pending: test.isPending, run: () => test.mutate() } : null,
+    replace,
+  });
+  const busy = [
+    refresh.pending ? 'Asking the provider…' : null,
+    login.pending ? 'Checking the login…' : null,
+    test.isPending ? 'Testing…' : null,
+  ].filter(Boolean);
+  const labels = replaceLabels(a);
+  return {
+    menu: (
+      <>
+        <RowMenu items={items} label={`Actions of ${a.name}`} />
+        {refresh.dialog}
+        {replacing ? <CredentialDialog account={a} onClose={() => setReplacing(false)} /> : null}
+      </>
+    ),
+    fix:
+      a.secret && (a.state === 'invalid' || a.secret_missing) ? (
+        <button
+          type="button"
+          onClick={replace}
+          aria-label={labels.aria}
+          className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] font-semibold text-red hover:underline max-md:min-h-11"
+        >
+          <KeyRound size={12} aria-hidden="true" />
+          {labels.label}
+        </button>
+      ) : null,
+    outcome: (
+      <>
+        {busy.length ? (
+          <p className="text-[11px] text-tx3" aria-live="polite">
+            {busy.join(' ')}
+          </p>
+        ) : null}
+        {refresh.outcome}
+        {login.outcome}
+        {test.isPending ? null : <AccountTestResult result={result} />}
+      </>
+    ),
+  };
 }
 
 function AccountRow({ a, five, week, index, ctx }: RowProps) {
   const focused = ctx.focus === a.id;
+  const actions = useAccountActions(a, ctx);
   return (
     <tr className="align-top" data-account-id={a.id} aria-current={focused ? 'true' : undefined}>
       <td className="py-2.5 pr-2 pl-4">
         <OrderButtons a={a} index={index} ctx={ctx} />
       </td>
       <td className={`px-2 py-2.5 ${offCls(a)}`}>
-        <AccountName a={a} ctx={ctx} />
-        {ctx.simple ? <SimpleAccountActions a={a} now={ctx.now} /> : <RefreshLimits a={a} now={ctx.now} />}
+        <AccountName a={a} />
+        {actions.fix}
+        {actions.outcome}
       </td>
       <td className="px-2 py-2.5">
         <AccountState a={a} now={ctx.now} />
@@ -1081,7 +1059,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
           color={a.color}
         />
       </td>
-      <td className={`${ctx.simple ? 'pr-4 pl-2' : 'px-2'} py-2.5 ${offCls(a)}`}>
+      <td className={`px-2 py-2.5 ${offCls(a)}`}>
         <WindowBar
           w={week}
           p={providerWindow(a, 'week', ctx.now)}
@@ -1099,11 +1077,12 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
           <td className={`px-2 py-2.5 ${offCls(a)}`}>
             <ProjectList a={a} ctx={ctx} />
           </td>
-          <td className={`px-4 py-2.5 text-right font-mono text-[12px] ${offCls(a)}`} title="Tokens used today">
+          <td className={`px-2 py-2.5 text-right font-mono text-[12px] ${offCls(a)}`} title="Tokens used today">
             {tokens(ctx.today.get(a.id))}
           </td>
         </>
       )}
+      <td className="py-2 pr-3 pl-2">{actions.menu}</td>
     </tr>
   );
 }
@@ -1116,21 +1095,29 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
     </div>
   );
   const focused = ctx.focus === a.id;
+  const actions = useAccountActions(a, ctx);
+  const fiveP = providerWindow(a, 'five', ctx.now);
+  const weekP = providerWindow(a, 'week', ctx.now);
+  const fiveCap = windowCapacity(a, 'five_hour', ctx.now);
+  const weekCap = windowCapacity(a, 'weekly', ctx.now);
   return (
     <li className="flex flex-col gap-2 px-4 py-3" data-account-id={a.id} aria-current={focused ? 'true' : undefined}>
       {/* Rank, name and the order arrows share the top row (task 349); the state sits under the name. */}
       <div className="flex min-w-0 items-start gap-2">
-        {/* As tall as the name row (its 36 px edit button), so the number sits on the name's line (VM-433). */}
-        <span className="flex h-9 items-center">
+        {/* As tall as the name row, so the number sits on the name's line (VM-433). */}
+        <span className="flex h-6 items-center">
           <Rank a={a} ranks={ctx.ranks} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className={offCls(a)}>
-            <AccountName a={a} ctx={ctx} />
+            <AccountName a={a} />
+            {actions.fix}
+            {actions.outcome}
           </div>
           <AccountState a={a} now={ctx.now} />
         </div>
         <OrderButtons a={a} index={index} ctx={ctx} rank={false} />
+        {actions.menu}
       </div>
       <div className={`flex flex-col gap-2 ${offCls(a)}`}>
         <div className="grid grid-cols-2 gap-3">
@@ -1138,8 +1125,8 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
             <div className="text-[11px] text-tx3">{ctx.simple ? '5-hour limit' : '5 h'}</div>
             <WindowBar
               w={five}
-              p={providerWindow(a, 'five', ctx.now)}
-              capacity={windowCapacity(a, 'five_hour', ctx.now)}
+              p={fiveP}
+              capacity={fiveCap}
               label={`${a.name} 5 h window`}
               now={ctx.now}
               color={a.color}
@@ -1149,22 +1136,31 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
             <div className="text-[11px] text-tx3">{ctx.simple ? 'Weekly limit' : 'Weekly'}</div>
             <WindowBar
               w={week}
-              p={providerWindow(a, 'week', ctx.now)}
-              capacity={windowCapacity(a, 'weekly', ctx.now)}
+              p={weekP}
+              capacity={weekCap}
               label={`${a.name} weekly window`}
               now={ctx.now}
               color={a.color}
             />
           </div>
         </div>
-        {ctx.simple ? (
-          <SimpleAccountActions a={a} now={ctx.now} />
-        ) : (
+        {ctx.simple ? null : (
           <>
-            <RefreshLimits a={a} now={ctx.now} />
-            {line('Nodes', <NodeList a={a} ctx={ctx} />)}
-            {line('Projects', <ProjectList a={a} ctx={ctx} />)}
-            {line('Today', <span className="font-mono">{`${tokens(ctx.today.get(a.id))} tok`}</span>)}
+            <div className="grid gap-x-4 gap-y-2 @min-[600px]:grid-cols-3">
+              {line('Nodes', <NodeList a={a} ctx={ctx} />)}
+              {line('Projects', <ProjectList a={a} ctx={ctx} />)}
+              {line('Today', <span className="font-mono">{`${tokens(ctx.today.get(a.id))} tok`}</span>)}
+            </div>
+            <details className="group text-[12px] text-tx3">
+              <summary className="flex min-h-7 w-fit cursor-pointer items-center hover:text-tx max-md:min-h-11">
+                <span aria-hidden="true" className="mr-1 inline-block transition-transform group-open:rotate-90">
+                  ›
+                </span>
+                About these limits
+              </summary>
+              {line('5 h', windowDetails(five, fiveP, fiveCap, ctx.now, false))}
+              {line('Weekly', windowDetails(week, weekP, weekCap, ctx.now, false))}
+            </details>
           </>
         )}
       </div>

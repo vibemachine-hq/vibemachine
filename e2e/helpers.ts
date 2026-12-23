@@ -327,3 +327,12 @@ export const freshNode = (n: Record<string, unknown>): Record<string, unknown> =
   const problems = (n.problems as { code: string }[] | undefined)?.filter((p) => p.code !== 'unreachable');
   return { ...n, status, problems, last_heartbeat: hb ? { ...hb, at: new Date().toISOString() } : hb };
 };
+
+/** Opens an account's ⋮ menu on the AI accounts page (table row or card, VM-2781) and picks an entry by its full name. */
+export async function accountAction(page: Page, account: string, entry: string): Promise<void> {
+  await page
+    .getByRole('button', { name: `Actions of ${account}`, exact: true })
+    .filter({ visible: true })
+    .click();
+  await page.getByRole('menuitem', { name: entry, exact: true }).click();
+}

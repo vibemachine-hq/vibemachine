@@ -9,6 +9,7 @@ import { PROJECTS_KEY } from '../ui/projects.js';
 import { createBody, credentialOptions, keyCheckProblem, suggestName } from './AccountAdd.js';
 import { ApiError } from '../lib/api.js';
 import {
+  accountMenu,
   ACCOUNTS_KEYS,
   AccountsPage,
   capacityLabel,
@@ -190,8 +191,9 @@ describe('window capacity on the card (VM-969)', () => {
         }),
       ]);
     });
-    expect(html).toContain('holds about <span class="font-mono">$10</span>');
-    expect(html.match(/holds about/g)).toHaveLength(2); // desktop table and phone card, 5 h window only
+    // 5 h window only: the bar's tooltip in the table and on the card, and the card's fold.
+    expect(html.match(/holds about \$10/g)).toHaveLength(3);
+    expect(html.match(/holds about/g)).toHaveLength(3);
   });
 });
 
@@ -240,7 +242,7 @@ describe('AccountsPage (task 71)', () => {
     // Task 528: without a provider report the windows are unknown, not 0 %; tokens are VibeMachine's share only.
     expect(html).toContain('unknown');
     expect(html).toContain('updates after the first use');
-    expect(html).toMatch(/>50k<\/span> tok via VibeMachine/);
+    expect(html).toContain('50k tok via VibeMachine');
     expect(html).toContain('pi5');
     expect(html).toContain('refresh token used');
     expect(html).toContain('Shop');
@@ -252,7 +254,7 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toContain('up to 6 h, then ask');
   });
 
-  it('each account shows its integration health and a Test (VM-824)', () => {
+  it('a failing integration health shows beside the state, a good one does not repeat it (VM-824, VM-2781)', () => {
     const html = render((c) => {
       c.setQueryData(PROJECTS_KEY, []);
       c.setQueryData(NODES_KEYS.list, []);
@@ -271,9 +273,7 @@ describe('AccountsPage (task 71)', () => {
     });
     expect(html).toContain('>health failing<');
     expect(html).toContain('title="OAuth token expired"');
-    expect(html).toContain('aria-label="Test claude-main"');
-    // An account without its integration row (not mirrored yet) shows no status.
-    expect(html).not.toContain('aria-label="Test codex-main"');
+    expect(html.match(/>health /g)).toHaveLength(2); // table row + card of the failing one
     expect(accountTestLine({ ok: true, identity: 'subscription · max_5x' } as never)).toBe(
       'ok · subscription · max_5x',
     );
@@ -647,7 +647,6 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
       'models.&lt;mode&gt;',
       'Global setting; projects may override it',
       '>health ok<',
-      'aria-label="Test claude-main"',
     ])
       expect(simple, t).not.toContain(t);
     // The limits, plain on-limit choices, a failing health check and the per-account menus stay.
@@ -659,8 +658,8 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
       '>Ask me<',
       '>health failing<',
       'OAuth token expired',
-      'aria-label="claude-main: refresh limits, test"',
-      'aria-label="codex-main: refresh limits, test"',
+      'aria-label="Actions of claude-main"',
+      'aria-label="Actions of codex-main"',
     ])
       expect(simple, t).toContain(t);
     // The wait/fallback details and the tokens chart are closed folds.
@@ -675,16 +674,12 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
       '>Nodes<',
       '>Today<',
       'limits.on_limit',
-      '>health ok<',
-      'aria-label="Test claude-main"',
-      'aria-label="Refresh limits of claude-main"',
-      // VM-2209: Check login beside Refresh limits.
-      'aria-label="Check login of claude-main"',
-      'aria-label="Check login of codex-main"',
+      'aria-label="Actions of claude-main"',
+      '>About these limits<',
     ])
       expect(expert, t).toContain(t);
     expect(expert).not.toContain('data-on-demand');
-    expect(expert).not.toContain('refresh limits, test');
+    expect(expert).not.toContain('>health ok<');
   });
 
   it('a node login gone invalid shows in State; the not checked state of an unproven key stays (VM-2189)', () => {
@@ -697,6 +692,47 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
     // Expert names the node in its Nodes column instead.
     expect(expert).not.toContain('login invalid on');
     expect(expert).toMatch(/pi5(<!-- -->)? ✕/);
+  });
+});
+
+describe('the account menu (VM-2781)', () => {
+  const run = () => undefined;
+  const idle = { pending: false, run };
+  const does = { edit: run, refresh: idle, check: idle, test: idle, replace: run };
+
+  it('names every action with its account; an action that runs says so and cannot be started twice', () => {
+    const items = accountMenu({ name: 'claude-main', state: 'ok', secret: 'TOKEN' }, does);
+    expect(items.map((i) => [i.label, i.aria])).toEqual([
+      ['Edit', 'Edit claude-main'],
+      ['Refresh limits', 'Refresh limits of claude-main'],
+      ['Check login', 'Check login of claude-main'],
+      ['Test', 'Test claude-main'],
+      ['Replace token', 'Replace the credential of claude-main'],
+    ]);
+    const busy = accountMenu(
+      { name: 'claude-main', state: 'invalid', secret: 'TOKEN' },
+      { ...does, refresh: { pending: true, run } },
+    );
+    expect(busy[1]).toMatchObject({ label: 'Asking the provider…', disabled: true });
+    expect(busy.at(-1)).toMatchObject({ label: 'Re-login', aria: 'Re-login claude-main' });
+  });
+
+  it('leaves out what the account cannot do', () => {
+    const items = accountMenu({ name: 'codex', state: 'ok', secret: null }, { ...does, check: null, test: null });
+    expect(items.map((i) => i.label)).toEqual(['Edit', 'Refresh limits']);
+  });
+
+  it('Re-login / Replace token stays in sight only while the account is broken without it', () => {
+    const html = render((c) =>
+      c.setQueryData(ACCOUNTS_KEYS.list, [
+        account({ secret: 'A' }),
+        account({ id: '01A2', name: 'gone', secret: 'B', secret_missing: true }),
+        account({ id: '01A3', name: 'dead', secret: 'C', state: 'invalid' }),
+      ]),
+    );
+    expect(html).not.toContain('aria-label="Replace the credential of claude-main"');
+    expect(html).toContain('aria-label="Replace the credential of gone"');
+    expect(html).toContain('aria-label="Re-login dead"');
   });
 });
 

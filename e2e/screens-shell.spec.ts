@@ -905,7 +905,7 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
         // Research VM-2180 E §1–2: simple Usage keeps the period, project, Cost/Runs/Tasks done, the cost chart, the
         // account limits, Breakdown by project and Most expensive tasks, with Tokens, failed spend, cost per finished
         // task and Per day in one Details fold. AI accounts loses the pool line, the Logins per node switch, token
-        // figures, Nodes/Projects/Today and raw keys; Refresh limits and Test move to a per-account menu.
+        // figures, Nodes/Projects/Today and raw keys; the actions sit in a per-account menu.
         const setMode = async (mode: 'simple' | 'expert') => {
           const res = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
           expect(res.ok(), `PATCH /preferences ${mode}`).toBe(true);
@@ -998,31 +998,27 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
                 for (const t of hidden) expect(text, `simple AI accounts shows "${t}"`).not.toContain(t);
                 await expect(labels).toHaveCount(0);
                 await expect(heading('Tokens per day · 14 days')).toHaveCount(0);
-                await expect(main.getByRole('button', { name: /^Refresh limits of / })).toHaveCount(0);
-                await expect(main.getByRole('button', { name: /^Test / })).toHaveCount(0);
                 if (invalidLogin)
                   expect(text, 'simple AI accounts: invalid node login').toMatch(/login invalid on \d+ machines?/);
-                // Refresh limits and Test sit in the account's menu.
-                const menu = main.getByRole('button', { name: /: refresh limits, test$/ }).filter({ visible: true });
-                await menu.first().click();
-                await expect(page.getByRole('menuitem', { name: /^Refresh limits of / }).first()).toBeVisible();
-                await page.keyboard.press('Escape');
-                await expect(page.getByRole('menu')).toHaveCount(0);
                 for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP']) await expect(tab(t)).toHaveCount(0);
               } else {
                 for (const t of ['Logins per node', 'pool: ', 'by priority, then headroom', 'limits.on_limit'])
                   expect(text, `expert AI accounts lacks "${t}"`).toContain(t);
                 if (size.width === DESKTOP.width) await expect(labels).toHaveCount(3);
                 await expect(heading('Tokens per day · 14 days')).toBeVisible();
-                await expect(
-                  main
-                    .getByRole('button', { name: /^Refresh limits of / })
-                    .filter({ visible: true })
-                    .first(),
-                ).toBeVisible();
                 await expect(main.locator('details[data-on-demand]')).toHaveCount(0);
                 for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP']) await expect(tab(t)).toHaveCount(1);
               }
+              // Refresh limits, Test and the rest sit in the account's menu, in both modes (VM-2781).
+              await expect(main.getByRole('button', { name: /^(Refresh limits of|Test) / })).toHaveCount(0);
+              await main
+                .getByRole('button', { name: /^Actions of / })
+                .filter({ visible: true })
+                .first()
+                .click();
+              await expect(page.getByRole('menuitem', { name: /^Refresh limits of / })).toBeVisible();
+              await page.keyboard.press('Escape');
+              await expect(page.getByRole('menu')).toHaveCount(0);
               await check(page, w, info, `vm2205-accounts-${mode}-${size.width}`);
 
               // A hidden tab still opens by its URL.

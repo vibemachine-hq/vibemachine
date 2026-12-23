@@ -5,7 +5,7 @@
 import { expect, loadMs, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { watch, settle, check, api, SHOTS, base, type Item, freshNode } from './helpers.js';
+import { accountAction, watch, settle, check, api, SHOTS, base, type Item, freshNode } from './helpers.js';
 
 /** A screenshot with the overflow and raw-placeholder checks (from integrations.spec.ts, for its MCP step). */
 async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
@@ -2172,10 +2172,10 @@ test('settings: model picker and renames', async ({ page }, info) => {
           },
           [path, body, method] as const,
         );
-      // Account: rename from the row's pencil (the Edit dialog, VM-348), then back (other screens use the seeded name).
+      // Account: rename from the row's menu (the Edit dialog, VM-348), then back (other screens use the seeded name).
       await page.goto(`${base()}/accounts`);
       await settle(page);
-      await page.getByRole('button', { name: 'Edit claude-max' }).first().click();
+      await accountAction(page, 'claude-max', 'Edit claude-max');
       const dialog = page.getByRole('dialog');
       const input = dialog.getByRole('textbox', { name: 'Name' });
       await input.fill('codex-pi');
@@ -2185,18 +2185,17 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await check(page, w, info, 'account-rename');
       await dialog.getByRole('button', { name: 'Save' }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(page.getByRole('button', { name: `Edit claude-renamed-${tag}` }).first()).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: `Actions of claude-renamed-${tag}` }).filter({ visible: true }),
+      ).toBeVisible();
       const old = await page.evaluate(
         async () => (await (await fetch('/api/v1/accounts/claude-max')).json()) as { name: string },
       );
       expect(old).toMatchObject({ name: `claude-renamed-${tag}` });
-      await page
-        .getByRole('button', { name: `Edit claude-renamed-${tag}` })
-        .first()
-        .click();
+      await accountAction(page, `claude-renamed-${tag}`, `Edit claude-renamed-${tag}`);
       await page.getByRole('dialog').getByRole('textbox', { name: 'Name' }).fill('claude-max');
       await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByRole('button', { name: 'Edit claude-max' }).first()).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Actions of claude-max' }).filter({ visible: true })).toBeVisible();
 
       // Git provider: the Edit dialog renames; reserved and taken names are refused before saving.
       const added = await post('/git/providers', {
