@@ -150,9 +150,8 @@ export class InlineSecrets {
     }
     const value = (input as { value: string }).value;
     const key = ownerKey(owner.kind, owner.id);
-    const current = owner.current ? this.vault.get(owner.current) : undefined;
-    const rotate = current?.created_for === key;
-    const name = rotate ? current.name : this.freeName(owner.suggest);
+    const rotate = this.rotates(owner);
+    const name = this.nameFor(owner);
     const stored = this.vault.put({
       name,
       value,
@@ -165,6 +164,16 @@ export class InlineSecrets {
       data: { name: stored.name, created_for: key, rotated: rotate },
     });
     return name;
+  }
+
+  /** Whether a pasted value rotates the secret the field references (auto-created for this owner). */
+  private rotates(owner: Pick<SecretOwner, 'kind' | 'id' | 'current'>): boolean {
+    return !!owner.current && this.isCreatedFor(owner.current, owner.kind, owner.id);
+  }
+
+  /** The secret a pasted value of `owner` is stored in: the rotated one, else a free name that is not in `taken`. */
+  nameFor(owner: Omit<SecretOwner, 'actor'>, taken?: ReadonlySet<string>): string {
+    return this.rotates(owner) ? owner.current! : this.freeName(owner.suggest, taken);
   }
 
   /** Whether `name` is a secret auto-created for the user `<kind>:<id>`. */
@@ -205,10 +214,10 @@ export class InlineSecrets {
   }
 
   /** A free secret name from `suggest` (`_2`, `_3`… when taken). */
-  private freeName(suggest: string): string {
+  private freeName(suggest: string, taken?: ReadonlySet<string>): string {
     const base = secretNameFrom(suggest);
     let candidate = base;
-    for (let i = 2; this.vault.get(candidate); i++) candidate = `${base}_${i}`;
+    for (let i = 2; this.vault.get(candidate) || taken?.has(candidate); i++) candidate = `${base}_${i}`;
     if (!SECRET_NAME_PATTERN.test(candidate)) throw new Error(`generated secret name is invalid: ${candidate}`);
     return candidate;
   }
