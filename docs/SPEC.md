@@ -2222,7 +2222,9 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    that exited 0 is unloaded, which reads as exit 0; a failed one keeps its exit status or signal). Output is read
    from the files as the reader asks for it, so a stalled reader holds nothing and the command never waits for it.
    Since VM-2285 the unit also writes its exit code to its io dir (`exit`), which counts once systemd has no unit of
-   that name: a unit gone without one was cut off (a reboot), never exit 0.
+   that name: a unit gone without one was cut off (a reboot), never exit 0. A `systemctl` call that failed says nothing
+   about the unit (VM-2418): the node asks again, takes the unit for running meanwhile, and repeats a signal of a stop
+   until systemd took it.
    The adoption state of a host run names its unit and the byte offsets of both files the transcript has
    (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
    workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
