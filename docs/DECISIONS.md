@@ -6783,3 +6783,10 @@ files, because run containers cannot use the `127.0.0.1` fallback. Clone URLs ar
 would stop matching the provider; the master moves them itself, but only its own repos on a loopback host and its own
 port. A change from one LAN address to another is still the owner's to make: the old address may be another master's.
 On a Mac without Docker nothing is written, as host runs work over loopback and laptops change networks.
+
+### 2026-12-23 — An undo applies the previewed plan or nothing (VM-2543)
+
+A preview answers a `plan` (the newest history record it saw and a hash of what it would do). A fixed end time alone
+would not do: a revert goes back to the version before the range, so it would also drop a later edit of a previewed
+entity by the same actor. Such an edit makes the undo fail as a whole instead of skipping the item, because the owner
+confirmed a set of changes. Without `plan` (the CLI, older callers) the range is judged when it is applied, as before.

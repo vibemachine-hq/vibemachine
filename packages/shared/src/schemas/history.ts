@@ -72,6 +72,15 @@ export const HistoryUndo = named(
     /** Preview only (default true): the plan is returned, nothing changes. */
     dry_run: z.boolean().optional(),
     confirm_danger: z.boolean().optional(),
+    /**
+     * The `plan` of a preview with the same actor and range (VM-2543): changes recorded after that preview stay out,
+     * and 409 (`details.reason: plan_changed`, nothing undone) when it would no longer do exactly what it showed.
+     */
+    plan: z
+      .string()
+      .max(100)
+      .regex(/^\d+\.[0-9a-f]+$/)
+      .optional(),
   }),
   "Undo an actor's changes in a time range (SPEC §17.18)",
 );
@@ -81,6 +90,8 @@ export const HistoryUndoResult = named(
   'HistoryUndoResult',
   z.object({
     dry_run: z.boolean(),
+    /** Names this plan (VM-2543): send it back with `dry_run: false` to undo exactly these items. */
+    plan: z.string(),
     items: z.array(
       z.object({
         entity: HistoryEntity,
