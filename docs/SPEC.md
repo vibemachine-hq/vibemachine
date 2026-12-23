@@ -350,6 +350,11 @@ one project.
   Each execution is reported with the run's `tools` step (`run.step.root_setup {sha256, ok, exit_code}`) and audited
   by the master as event `run.root_setup`. Order before the session: root setup, `host_setup`, the repo script; the
   first failure fails the run (`host root setup script failed (exit N): …`, `.vibemachine/setup.sh failed (exit N): …`).
+  Stop and limit of the three scripts (VM-2417): a stopped run stops waiting at once. The script is stopped too
+  (SIGINT, SIGKILL after the grace period) when no other run waits for it; `host_setup` and the repo script also when
+  the run whose unit they use is stopped, as its workspace and account go away — a run still waiting then starts the
+  script again. A script that has not finished after the time limit of the run that started it (`max_run_minutes`, at
+  least 60 min; 60 min without one) is stopped and counts as failed. A stopped script is never remembered as done.
 - **Full machine access** (decision 67, task VM-36): owner-only project config `full_access` (default false; never
   writable by controllers or runs, not even under the `allow_all` preset) and node setting `runtime.allow_full_access`
   (default false, owner-only: a controller's `PATCH /nodes/:id` touching it → 403). A full-access project's runs are

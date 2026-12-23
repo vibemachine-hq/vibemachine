@@ -4427,7 +4427,7 @@
   "priority": "2",
   "where": "packages/node/src/runs.ts, execute() (about :3958): waits for the setup script without the run's stop signal and before the session's handle exists; stop() (about :2633) then only sets that signal and answers \"delivered\"; the time limit starts after the session has started (about :4083). packages/node/src/host/setup.ts, HostSetups.ensure()/execute(): keeps the script's handle to itself, no time limit, one shared execution for all waiting runs.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-setup-cannot-be-stopped.test.ts"
+   "packages/node/src/run-host-setup-stop.test.ts"
   ],
   "fail": "a stop while the setup script hangs ends the run: expected [] to deeply equal [ 'stopped' ]",
   "reach": "1. The owner sets a host setup script or a root setup script, or the repo has `.vibemachine/setup.sh` (which agents write). 2. The script waits for ever: a tool asks a question, a download has no timeout, a server starts in the foreground. 3. The run stays in the step \"tools\". Stop and Kill reach the node, which finds no session to stop and answers yes; the master notes the request and waits for an end that never comes. 4. The time limit of the run is not running yet. 5. Every later host run of the project with the same script joins the same execution and hangs too. The root script is shared by all projects of the node.",

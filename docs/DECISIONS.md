@@ -6551,3 +6551,11 @@ read. It now reads all pages of the time window (at most 1000 runs, GitHub's own
 it is named by its file, and a pinned run by its id. To keep the calls few it records only runs something waits for and
 asks for the failed jobs of those alone; before, other runs of the page were recorded too. Naming the file is the cheaper
 form on a busy repo.
+
+### 2026-12-23 — A host setup script can be stopped and has a time limit (VM-2417)
+
+A script that hung held its run, and every host run waiting for the same script, until the node restarted. A stop now
+ends the wait. `host_setup` and the repo script run in a unit with the workspace and account of the run that started
+them, so they end with that run and a waiting one starts them again; the root script uses nothing of the run and goes on
+while anyone waits. The limit is the run's own `max_run_minutes`, at least 60 minutes, so that a mode with short runs
+does not cut off a first install, and there is no new setting.
