@@ -3,9 +3,12 @@ import { basename, dirname } from 'node:path';
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
+import { explicitPermission } from '../auth/permissions.js';
 import { HttpError } from '../errors.js';
 import type { BackupService } from '../backups/service.js';
 import type { JobService } from '../jobs/index.js';
+import { PIPELINE_RUN_JOB, type PipelineRunService } from '../pipelines/executor.js';
+import { pipelineCaller } from '../pipelines/service.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -21,6 +24,8 @@ export function registerJobRoutes(
   backups?: BackupService,
   /** Records an audit event (backup download and delete, VM-1530). */
   audit?: (event: { type: string; actor: string; summary: string; data: { name: string } }) => void,
+  /** Pipeline runs: cancelling the job of one goes through them (VM-2240). */
+  pipelineRuns?: () => PipelineRunService | undefined,
 ): void {
   registerRoute(api, routes.listJobs, deps, ({ query, principal }) => {
     let projectId: string | undefined;
@@ -49,11 +54,25 @@ export function registerJobRoutes(
       sort: (l) => [l.seq],
     }),
   );
-  registerRoute(api, routes.cancelJob, deps, ({ params, principal, expectVersion }) =>
-    jobs.cancel(expectVersion(jobs.load(params.id)), actorOf(principal)),
-  );
+  registerRoute(api, routes.cancelJob, deps, ({ params, principal, expectVersion, request }) => {
+    const job = expectVersion(jobs.load(params.id));
+    const runs = job.kind === PIPELINE_RUN_JOB ? pipelineRuns?.() : undefined;
+    if (!runs) return jobs.cancel(job, actorOf(principal));
+    // The job of a pipeline run: the same rights and effects as `POST /pipeline-runs/:id/cancel` (VM-2240).
+    explicitPermission(request, 'pipelines.run', job.project_id);
+    return runs.cancelJob(job, pipelineCaller(principal?.grant ?? null, actorOf(principal)));
+  });
   registerRoute(api, routes.retryJob, deps, ({ params, principal, expectVersion }) => {
-    const job = jobs.retry(expectVersion(jobs.load(params.id)), actorOf(principal));
+    const old = expectVersion(jobs.load(params.id));
+    if (old.kind === PIPELINE_RUN_JOB) {
+      // A run is never repeated in place: a rerun is a new run with a job of its own (VM-2240).
+      const runId = String(old.params['run_id'] ?? '');
+      throw HttpError.conflict(
+        `the job of a pipeline run is not retried: rerun the run (Rerun on its page, or vibem pipeline rerun ${runId})`,
+        { reason: 'pipeline_run', run_id: runId },
+      );
+    }
+    const job = jobs.retry(old, actorOf(principal));
     return { job_id: job.id, job };
   });
   registerRoute(api, routes.runGc, deps, ({ body, principal }) => {

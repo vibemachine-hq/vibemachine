@@ -123,7 +123,9 @@ one project.
   (`install.sh` / `install.sh-source`), `VIBEM_INSTALL_DIR`, `VIBEM_INSTALL_VERSION`; lines below a marker are the
   user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
-  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
+  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. A re-run takes the port, address,
+  registry, run image, extra compose files and `--from-source` from `.env` unless given again (VM-2238; `--published`
+  leaves `--from-source`), and refuses a new port that is in use. `--from-source` clones the tag and builds,
   `--no-start`, `--uninstall [--purge]`, `--dry-run` (checks and the plan, writes nothing). `scripts/install-it.sh`
   checks it in a throwaway project. **macOS (VM-2165):** the same container install on Apple Silicon and Intel with
   Docker Desktop, OrbStack or Colima (detected from the docker context and daemon, never installed; missing or stopped:
@@ -853,7 +855,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
 - **Free edits by the owner and controllers** (task VM-344, owner 2026-12-02): besides the actions they may set any
   status directly (`PATCH /tasks/:id {status, reason}`, any transition, a reason of ≥ 10 characters) and every field,
   incl. `source` (`owner` for relayed owner requests), `attempts` and `max_attempts`. The status bookkeeping follows the
-  target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling); the change is
+  target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling, tasks held by a
+  cancelled merge task, the work cycle; VM-2241); the change is
   recorded in the task history and Activity as "controller set status X → Y: <reason>". A run holding the task is
   never orphaned: a running one is steered off it (or told to check it, when set to `in_progress`), one that has not
   started yet loses it from its `task_ids`. Their actions that move a task off `in_progress` or `ready` (cancel, block,
@@ -5560,7 +5563,10 @@ request/issue links of repos provisioned anew or given another remote. Travels a
 (on their task, signed as before), project pipelines with the names of their secrets (values never; they arrive
 **disabled** so a copy beside its source never deploys twice — the owner enables them, manual starts work meanwhile),
 `merged`/`deployed` follow-ups (rewritten to the new task keys) and the links of repos that stay on the same remote (else
-the issue intake would take their open issues again as new tasks).
+the issue intake would take their open issues again as new tasks). A repo's pull request mode and issue sync travel too
+(VM-2245): both stay on a repo that keeps its remote when the git provider here supports them, and for later when that
+provider is still missing; a repo given another remote keeps only the pull request mode. What cannot stay is named in a
+note, on a dry run too, because its finished work is then merged directly.
 Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
 tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
@@ -6120,7 +6126,9 @@ The owner can see **everything a run has started right now** and control it by h
   job by its call id from the adapter's `background_task` events (started/running → pending; the
   `<task-notification>` completion, failure or kill, or a `KillShell`/`TaskStop` call naming it → done) and holds only
   while one is still pending: a job that finished before the result never holds; when the last one completes during a
-  hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. A work run whose agent
+  hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. While a background
+  subagent runs the hold goes on, 10 min at a time, whatever else is open (VM-1501, VM-2239; the run's time limit bounds
+  it); commands still open when the last one reports get their 10 min from then. A work run whose agent
   called `vibem summary` ends at its next result regardless (leftover jobs die with the container). A hold is a run-log
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message

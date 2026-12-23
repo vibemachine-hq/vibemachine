@@ -27,6 +27,7 @@ import {
   PIPELINE_STEP_LOG_MAX_BYTES,
   parseExternalSecretRef,
   pipelineTargetKind,
+  type Job,
   type JsonObject,
   type Pipeline,
   type PipelineRun,
@@ -399,8 +400,7 @@ export class PipelineRunService {
     });
   }
 
-  /** Who may start, cancel and rerun runs of a pipeline (§17.45.6). */
-  /** Who may start a run of `p`; cancelling one follows the same rules (VM-1800). */
+  /** Who may start a run of `p` (§17.45.6); cancelling one follows the same rules (VM-1800). */
   private mayRun(
     p: Pick<PipelineDefinition, 'name' | 'project_id'> & { runs_may_run?: boolean },
     caller: PipelineCaller,
@@ -446,6 +446,7 @@ export class PipelineRunService {
       approval?: boolean;
     },
   ): PipelineRun {
+    this.endOrphans(def.id);
     const active = this.runs.list(def.id, ACTIVE);
     const concurrency = def.rules.concurrency ?? 'queue';
     const steps = this.initialSteps(def, input.from, input.copied, input.rerun_of);
@@ -595,9 +596,8 @@ export class PipelineRunService {
     ];
   }
 
-  /** Gives the pipeline's next queued run its job when none of its runs holds one (one run at a time). */
-  private dispatch(pipelineId: string): void {
-    // A queued run whose job ended without it (cancelled through /jobs) would block the pipeline: end it.
+  /** A queued run whose job ended without it would block the pipeline (and every start with `skip`): it ends. */
+  private endOrphans(pipelineId: string): void {
     for (const r of this.runs.list(pipelineId, ['queued'])) {
       const job = r.job_id ? this.deps.repos.jobs.get(r.job_id) : undefined;
       if (r.job_id && (!job || job.status === 'cancelled' || job.status === 'failed')) {
@@ -609,6 +609,11 @@ export class PipelineRunService {
         if (ended) this.finished(ended);
       }
     }
+  }
+
+  /** Gives the pipeline's next queued run its job when none of its runs holds one (one run at a time). */
+  private dispatch(pipelineId: string): void {
+    this.endOrphans(pipelineId);
     const active = this.runs.list(pipelineId, ACTIVE);
     if (active.some((r) => r.status === 'running' || (r.status === 'queued' && r.job_id))) return;
     const next = active.filter((r) => r.status === 'queued').at(-1); // oldest (the list is newest first)
@@ -686,6 +691,22 @@ export class PipelineRunService {
       throw new HttpError(409, 'invalid_transition', `cannot cancel a run that is ${run.status}`, { from: run.status });
     }
     return this.cancelRun(run, caller.actor, `cancelled by ${caller.actor}`);
+  }
+
+  /**
+   * `POST /jobs/:id/cancel` of a run's job (VM-2240): the run is cancelled, with the rules and effects of
+   * {@link cancel}. A job whose run is gone, or that still waits for a run that ended, is cancelled on its own.
+   */
+  cancelJob(job: Job, caller: PipelineCaller): Job {
+    const run = this.runs.get(String(job.params['run_id'] ?? ''));
+    const ownJob = !run || (job.status === 'queued' && PIPELINE_RUN_TERMINAL.includes(run.status));
+    if (ownJob) {
+      const name = String(job.params['pipeline'] ?? 'of this job');
+      this.mayRun({ name, project_id: job.project_id, runs_may_run: false }, caller, 'cancel');
+      return this.deps.jobs.cancel(job, caller.actor);
+    }
+    this.cancel(run.id, caller);
+    return this.deps.jobs.load(job.id);
   }
 
   /**
@@ -844,7 +865,14 @@ export class PipelineRunService {
     const runId = String(ctx.params['run_id'] ?? '');
     const queued = this.runs.get(runId);
     if (!queued || queued.status !== 'queued') {
-      // Removed, cancelled while queued, or ended by a shutdown that requeued the job: nothing runs twice.
+      // Removed, cancelled while queued, or ended by a shutdown that requeued the job: nothing runs twice, and the
+      // job of a run that ended without success does not succeed (VM-2240).
+      if (queued && queued.status !== 'succeeded' && PIPELINE_RUN_TERMINAL.includes(queued.status)) {
+        throw Object.assign(new Error(queued.error ?? `the pipeline run is ${queued.status}`), {
+          permanent: true,
+          result: { run_id: runId, status: queued.status },
+        });
+      }
       return { run_id: runId, status: queued?.status ?? 'missing' };
     }
     const run = this.runs.update(runId, { status: 'running', started_at: this.iso() }, ['queued'])!;

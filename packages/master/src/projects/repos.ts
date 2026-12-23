@@ -476,7 +476,7 @@ function parseHttpUrl(remote: string): URL | null {
  * Bitbucket syncs pull requests only). `changed`: only checked when the request sets them; `issueSyncSet`: the request
  * turns issue sync on (a repo that already has it keeps it when other fields change).
  */
-function checkIntegration(
+export function checkIntegration(
   input: {
     integration?: string | undefined;
     issue_sync?: boolean | undefined;

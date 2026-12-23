@@ -159,7 +159,7 @@
   "size": "S",
   "where": "install.sh:83 (3100 is the option's default), 906-908 (.env is written from it), 717 (the check for a busy port is skipped while the master runs), 797 (the dry run prints it); the address next to it is read back from the old .env (line 874)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/inst-rerun-resets-port.test.ts"
+   "scripts/install-rerun.test.mjs"
   ],
   "fail": "Five tests: a plain re-run and a re-run with a new --host write port 3100 instead of 3107; the dry run names http://192.0.2.10:3100; --port 3100, held by another service, is written to .env instead of refused; the registry and the extra compose file of the first install are gone from .env. (control: a re-run that repeats --port keeps everything, passes)",
   "reach": "1. A master was installed with `--port 3107`. 2. install.sh runs again as the documentation describes it, without the port: to repair, to move to another `--version`, or with `--host` after an address change. 3. .env is written anew from the options' defaults. `--update` is not affected: it passes the port itself (install.sh:566).",
@@ -242,7 +242,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/service.ts:2016 (setStatus); the cancel action does the missing steps at :2656 (releaseCancelledMerge) and :2614 (cycleMoved)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-merge-status-cancelled-holds-review.test.ts"
+   "packages/master/src/tasks/status-edit-followup.test.ts"
   ],
   "fail": "AssertionError: expected { next: null, …(1) } to deeply equal { next: 'SHO-1', reason: undefined }, reason \"no actionable test task: SHO-1 waits for SHO-2 (cancelled)\", and after a reject \"no actionable dev task: SHO-1 waits for SHO-2 (cancelled)\". Also: the stuck task still counts as test work, and a dev task cancelled by a status edit keeps cycle_seq 1. The same tests with the cancel action pass.",
   "reach": "1. The branch of a dev run needs a merge task: after a conflict, after a salvage, or filed by hand. The run's tasks in review then wait for that merge task. 2. The owner or a controller cancels the merge task by editing its status, for example because the branch was merged by hand: `vibem task set <KEY> --status cancelled`, the API, or the controller's task tool. The web UI uses the cancel action and is not affected. 3. The edit skips the step that takes the cancelled task out of the others' dependencies. A cancelled merge task never counts as met, so they wait for good.",

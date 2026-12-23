@@ -2283,6 +2283,38 @@ describe('RunExecutor steer (task 316)', () => {
       expect(exitReport()!.reason ?? '').not.toMatch(/stopped/);
     });
 
+    it('a background command left open does not end the hold for a subagent; alone it does (VM-2239)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 200 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [
+          agentCall('ag1'),
+          taskStarted('ag1', 'a1'),
+          bgCall('b1', 'pnpm dev'),
+          bgRunning('b1', 'c1'),
+          result('waiting for the reviewer'),
+        ],
+        echo: () => [],
+      });
+      const stopping = () => holdSteps().some((s) => /stopping the session/.test(s ?? ''));
+      const holds = () => holdSteps().filter((s) => /^1 background subagent\(s\) still running: holding/.test(s ?? ''));
+      await executor.start(claude());
+      await until(() => holds().length >= 2);
+      expect(stopping()).toBe(false);
+      expect(inputOf().closed).toBe(false);
+      // It reports: the command left gets its whole hold from now, then the session ends as before (VM-596).
+      await new Promise((r) => setTimeout(r, 100));
+      const reported = Date.now();
+      runtime.emit([taskDone('ag1', 'a1')]);
+      await until(stopping);
+      expect(Date.now() - reported).toBeGreaterThanOrEqual(190);
+      expect(holdSteps()).toContain(
+        'stopped waiting: 1 background job(s) did not report completion; ending the session',
+      );
+    });
+
     it('a subagent hold ends with the session: no timer re-arms after the run ended (VM-1917)', async () => {
       // The hold re-armed itself every holdMs while only subagents were pending; when the session ended first (a crash,
       // a stop, the time limit) nothing cleared it, and its timer kept the run's whole state alive in the node.

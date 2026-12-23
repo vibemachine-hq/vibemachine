@@ -1,16 +1,13 @@
-// VM-2222: the owner or a controller cancels a merge task by a status edit (`vibem task set <KEY> --status cancelled`,
-// PATCH /tasks/:id): `setStatus` skips `releaseCancelledMerge`, which the cancel action runs (VM-661). The run's review
-// tasks keep depending on the cancelled merge task: no test run ever takes them, a rejected one is no dev work either.
-// Expected: SPEC §6.5 "cancelling such a merge task … drops it from those tasks' depends_on again"; §4.3 VM-344: the
-// bookkeeping of a status edit follows the target. The edit also skips `cycleMoved`: a cancelled dev task stays in the
-// filling work cycle (SPEC §6.2, VM-1607).
+// VM-2241: a status edit (PATCH /tasks/:id {status}, `vibem task set --status`) does the follow-up steps of the matching
+// action: a cancelled merge task no longer holds the run's review tasks (SPEC §6.5, VM-661), a cancelled dev task leaves
+// the filling work cycle (SPEC §6.2, VM-1607).
 import type { Project, Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { cycleState } from '../../../../packages/master/src/tasks/review-gate.js';
-import { TaskService, type TaskActor } from '../../../../packages/master/src/tasks/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { cycleState } from './review-gate.js';
+import { TaskService, type TaskActor } from './index.js';
+import { memoryDb } from '../../test/db.js';
 
 const owner: TaskActor = { kind: 'owner', actor: 'owner' };
 let mdb: MasterDatabase;
