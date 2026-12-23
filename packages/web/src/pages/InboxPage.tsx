@@ -49,7 +49,7 @@ import { SHEET_LABEL, SHEET_ROW, Sheet } from '../ui/Sheet.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useLiveSearchParams } from '../ui/searchParams.js';
-import { GlossaryTerm } from '../ui/Glossary.js';
+import { glossaryDescription } from '../ui/Glossary.js';
 import { api, ApiError, errorMessage } from '../lib/api.js';
 import { listInboxAll, type InboxList } from '../lib/inbox.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
@@ -1118,8 +1118,12 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               {t === 'report' ? (
                 <CalendarRange size={13} aria-hidden="true" style={{ color: toneVar('blue') }} />
               ) : null}
-              <span className="whitespace-nowrap">
-                {t === 'owner_task' ? <GlossaryTerm term="owner check">Owner checks</GlossaryTerm> : typeChipLabel(t)}
+              {/* The chip is one button: the term's explanation is its tooltip, not a hint button inside it (VM-2678). */}
+              <span
+                className="whitespace-nowrap"
+                title={t === 'owner_task' ? glossaryDescription('owner check') : undefined}
+              >
+                {typeChipLabel(t)}
               </span>
             </Chip>
           ))}
