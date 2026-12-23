@@ -30,6 +30,10 @@ interface InputFacts {
   deliveredAt?: string;
   group?: string;
   cancelled?: boolean;
+  /** Why the session never got it (`run.input.dropped`, not by its sender). */
+  dropped?: string;
+  /** It was held when it was sent, or waited again after a wake-up that failed. */
+  held?: boolean;
   /** Replaced by this edited message (task VM-1415). */
   supersededBy?: string;
 }
@@ -42,7 +46,10 @@ function factsOf(
     const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
     if (!id || e.type === undefined) continue;
     const f = out.get(id) ?? {};
-    if (e.type === 'run.input' && typeof e.data.group === 'string') f.group = e.data.group;
+    if (e.type === 'run.input') {
+      if (typeof e.data.group === 'string') f.group = e.data.group;
+      if (e.data.state === 'queued') f.held = true;
+    } else if (e.type === 'run.input.requeued') f.held = true;
     else if (e.type === 'run.input.updated' && typeof e.data.text === 'string') {
       // The list comes newest first: the latest edit wins whatever the order.
       if (!f.textAt || e.ts > f.textAt) {
@@ -52,8 +59,10 @@ function factsOf(
     } else if (e.type === 'run.input.delivered') {
       if (typeof e.data.delivered_at === 'string') f.deliveredAt = e.data.delivered_at;
       if (typeof e.data.group === 'string') f.group = e.data.group;
-    } else if (e.type === 'run.input.dropped' && e.data.reason === 'cancelled') f.cancelled = true;
-    else if (e.type === 'run.input.superseded' && typeof e.data.by === 'string') f.supersededBy = e.data.by;
+    } else if (e.type === 'run.input.dropped') {
+      if (e.data.reason === 'cancelled') f.cancelled = true;
+      else f.dropped = typeof e.data.reason === 'string' ? e.data.reason : 'session ended';
+    } else if (e.type === 'run.input.superseded' && typeof e.data.by === 'string') f.supersededBy = e.data.by;
     out.set(id, f);
   }
   return out;
@@ -68,10 +77,13 @@ function factsOf(
  * delivered (task VM-299); they fill in for the records when those are gone.
  * Task VM-1416: a message its sender cancelled while queued is gone from the chat, and queued messages the session got
  * together as one input are one bubble of several parts.
+ * `ended` (VM-2631): the session is over and has no queue any more, so a message that waited and has no delivery is
+ * marked as not delivered, also when a record read before the end still calls it queued.
  */
 export function ownerBlocks(
   events: readonly (Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'> & { type?: string })[],
   delivery?: readonly RunInputRecord[],
+  ended = false,
 ): Block[] {
   const byId = new Map((delivery ?? []).map((r) => [r.id, r]));
   const facts = factsOf(events);
@@ -80,7 +92,8 @@ export function ownerBlocks(
   for (const e of events) {
     if (e.type !== undefined && e.type !== 'run.input') continue;
     const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
-    const r = id ? byId.get(id) : undefined;
+    const record = id ? byId.get(id) : undefined;
+    const r = ended && record?.state === 'queued' ? undefined : record;
     const f = (id ? facts.get(id) : undefined) ?? {};
     if (r?.state === 'queued') continue;
     if (r ? r.state === 'dropped' && r.drop_reason === 'cancelled' : f.cancelled) continue;
@@ -88,6 +101,11 @@ export function ownerBlocks(
     const sent = editedMessageOf(r ? r.text : (f.text ?? (typeof e.data.text === 'string' ? e.data.text : '')));
     const text = sent.text;
     const answer = answerOf(text, e.data);
+    const dropped = r
+      ? r.state === 'dropped'
+        ? (r.drop_reason ?? 'not delivered')
+        : undefined
+      : (f.dropped ?? (ended && f.held && !f.deliveredAt ? 'session ended' : undefined));
     const deliveredAt = r ? (r.state === 'delivered' ? r.delivered_at : null) : (f.deliveredAt ?? null);
     const block: OwnerBlock = {
       type: 'owner' as const,
@@ -102,7 +120,7 @@ export function ownerBlocks(
       ...(f.supersededBy ? { supersededBy: f.supersededBy } : {}),
       ...(typeof e.data.resumed_from === 'string' ? { resumedFrom: e.data.resumed_from } : {}),
       ...(answer ? { answer } : {}),
-      ...(r?.state === 'dropped' ? { dropped: r.drop_reason ?? 'not delivered' } : {}),
+      ...(dropped ? { dropped } : {}),
       ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),
     };
     const group = r?.group ?? f.group;
@@ -269,8 +287,9 @@ export function mergeByTime(blocks: readonly Block[], owner: readonly Block[]): 
 export function useOwnerInputs(runId: string) {
   const qc = useQueryClient();
   useEventListener((e) => {
-    // The live event carries no run id at the top level: any owner message refreshes the (small) list.
-    if (e.type === 'run.input') void qc.invalidateQueries({ queryKey: inputsKey(runId) });
+    // The live event carries no run id at the top level: any owner message refreshes the (small) list, and so does what
+    // became of it (dropped with its session, VM-2631).
+    if (e.type.startsWith('run.input')) void qc.invalidateQueries({ queryKey: inputsKey(runId) });
   });
   return useQuery({
     queryKey: inputsKey(runId),

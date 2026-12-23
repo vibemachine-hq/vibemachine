@@ -137,6 +137,7 @@ export function useRunTranscript(runId: string, live: boolean, fetchPage?: Fetch
 export function RunTranscript({
   runId,
   live,
+  ended = false,
   boxed = false,
   fit = false,
   empty,
@@ -145,6 +146,8 @@ export function RunTranscript({
 }: {
   runId: string;
   live: boolean;
+  /** The run is over (not asleep): messages it never got are marked (VM-2631). */
+  ended?: boolean;
   /** Simple mode's run page (VM-2201): see {@link TranscriptView}'s `lean`. */
   lean?: boolean;
   /**
@@ -166,10 +169,10 @@ export function RunTranscript({
   const blocks = useMemo(
     () =>
       withCompactionState(
-        mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [], delivery.data?.items)),
+        mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [], delivery.data?.items, ended)),
         live,
       ),
-    [snap, inputs.data, delivery.data, live],
+    [snap, inputs.data, delivery.data, live, ended],
   );
   return (
     <TranscriptView
