@@ -17,6 +17,7 @@ import {
   activityKey,
   activityLink,
   activityTone,
+  activityWord,
   eventEntities,
   groupByDay,
   isDanger,
@@ -81,7 +82,9 @@ describe('activity screen (task 68)', () => {
     expect(html).toContain('Today');
     expect(html).toContain('Yesterday');
     expect(html.indexOf('Today')).toBeLessThan(html.indexOf('Yesterday'));
-    for (const t of ['task.done', 'run.failed', 'inbox.created']) expect(html).toContain(t);
+    // The type is a word, the raw name its tooltip (VM-2748).
+    for (const t of ['task.done', 'run.failed', 'inbox.created']) expect(html).toContain(`title="${t}"`);
+    for (const word of ['task', 'run', 'inbox']) expect(html).toContain(`>${word}</span>`);
     expect(html).toContain('Checkout flow done');
     expect(html).toContain('href="/projects/shop"');
     expect(html).toContain('>Shop<');
@@ -388,10 +391,33 @@ describe('Recent activity in simple mode (VM-2204)', () => {
           </ul>
         </StaticRouter>,
       );
-    expect(html(false)).toContain('>task.created<');
+    expect(html(false)).toContain('>task</span>');
+    expect(html(false)).toContain('title="task.created"');
     expect(html(false)).toContain('admin:local');
-    expect(html(true)).not.toContain('>task.created<');
+    expect(html(true)).not.toContain('>task</span>');
+    expect(html(true)).not.toContain('title="task.created"');
     expect(html(true)).not.toContain('admin:local');
     for (const h of [html(true), html(false)]) expect(h).toContain('created');
+  });
+});
+
+describe('the row says the type as a word and leaves out the usual actors (VM-2748)', () => {
+  it('maps raw types to words; owner and system stay in the tooltip of the time', () => {
+    expect(
+      ['preferences.changed', 'config.changed', 'integration.health', 'chat_request.done'].map(activityWord),
+    ).toEqual(['settings', 'settings', 'integration', 'chat']);
+    const row = (actor: string) =>
+      renderToString(
+        <StaticRouter location="/">
+          <ul>
+            <ActivityRow ev={ev({ type: 'job.finished', summary: 'done', actor })} />
+          </ul>
+        </StaticRouter>,
+      );
+    for (const actor of ['owner', 'system']) {
+      expect(row(actor)).not.toContain(`>${actor}<`);
+      expect(row(actor)).toContain(` · ${actor}"`);
+    }
+    expect(row('controller:shop')).toContain('>controller<');
   });
 });

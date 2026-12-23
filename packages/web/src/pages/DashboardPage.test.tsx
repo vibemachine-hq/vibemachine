@@ -15,7 +15,9 @@ import {
   inboxTone,
   liveWindow,
   nodesCardInSimple,
+  offlineRunsNote,
   runKpi,
+  runsText,
   runProgress,
   topItems,
 } from './DashboardPage.js';
@@ -128,7 +130,7 @@ describe('DashboardPage (task 61)', () => {
       ...over,
     }) as unknown as Node;
 
-  it('a live run card on an unreachable node carries a node warning (VM-608)', () => {
+  it('a live run card on an unreachable node is marked node offline; what it means stands once, in the Status card (VM-608, VM-2748)', () => {
     const down = pi5({ status: 'unreachable', last_heartbeat: { at: iso(7 * 60_000) } as Node['last_heartbeat'] });
     expect(runNodeDown(run({}), down)).toBe(true);
     expect(runNodeDown(run({}), pi5())).toBe(false);
@@ -141,15 +143,18 @@ describe('DashboardPage (task 61)', () => {
       c.setQueryData(DASH_KEYS.nodes, [node]);
     };
     const html = render(fill(down));
-    expect(html).toContain('aria-label="node unreachable"');
-    // The node's name links to its page (VM-2163).
-    expect(html).toMatch(
-      /Node(<!-- -->)? <a [^>]*data-entity="node" href="\/nodes\/[^"]+"[^>]*>pi5-master<\/a> unreachable · last seen 7 min ago/,
-    );
+    expect(html).toMatch(/title="node pi5-master unreachable · last seen 7 min ago"[^>]*>node offline</);
+    expect(html).not.toContain('lost if it does not come back');
     expect(html).toContain('background:var(--tx3)');
     const healthy = render(fill(pi5()));
-    expect(healthy).not.toContain('aria-label="node unreachable"');
+    expect(healthy).not.toContain('>node offline<');
     expect(healthy).toContain('background:var(--blue)');
+    const cause = { node_id: down.id };
+    expect(offlineRunsNote(cause, [run({}), run({ id: 'R2' })], [down])).toBe(
+      'its 2 live runs are lost if it does not come back',
+    );
+    expect(offlineRunsNote(cause, [run({})], [pi5()])).toBeNull();
+    expect(offlineRunsNote({ node_id: null }, [run({})], [down])).toBeNull();
   });
 
   it('a node with a problem shows it on the Nodes card (VM-608)', () => {
@@ -214,7 +219,7 @@ describe('DashboardPage (task 61)', () => {
     });
     expect(html).toContain('Tasks done today');
     // Slots = min(cluster cap 2, ready nodes' max_runs 3) — the same number as the Nodes summary (task 398).
-    expect(html).toMatch(/1(<!-- -->)?<span[^>]*>\/(<!-- -->)?2<\/span>/);
+    expect(html).toContain('1 of 2 slots');
     expect(html).toContain('120k');
     expect(html).toContain('Shop');
     expect(html).toContain('>dev<');
@@ -242,11 +247,10 @@ describe('DashboardPage (task 61)', () => {
         } as unknown as Node,
       ]);
     });
-    // The two runs sit on the unreachable node: named apart, not counted as running in slots (VM-609).
-    // Short, and the line wraps instead of being cut at 1280 px (VM-1817); the title names them in full.
-    expect(html).toContain('running · no node ready · 2 away</span>');
-    expect(html).toMatch(/line-clamp-2[^"]*"><span title="Work runs outside/);
-    expect(html).toContain('title="Work runs outside the counted slots: 2 on unreachable nodes"');
+    // The number is the Live runs card's (VM-2748); the two runs sit on the offline node, named apart (VM-609). The
+    // line wraps instead of being cut at 1280 px (VM-1817).
+    expect(html).toMatch(/>Runs<\/div><div[^>]*>2<\/div>/);
+    expect(html).toMatch(/line-clamp-2[^"]*"><span>no node ready · 2 on an offline node<\/span>/);
     expect(html).not.toContain('/0');
   });
 
@@ -308,12 +312,12 @@ describe('missing data is not a fact (VM-2086)', () => {
     expect(kpi(html, 'Needs you')).toContain('not loaded: Permission denied.');
     expect(kpi(html, 'Runs')).toMatch(/font-semibold">–<\/div>/);
     expect(html).not.toContain('owner actions');
-    expect(html).not.toContain('running · no node ready');
+    expect(html).not.toContain('no node ready');
     expect(html).toContain('Status unknown');
     // The phone line: no "0 need you", no "0 running".
     expect(html).not.toMatch(/>0<\/b> need you/);
     expect(html).toMatch(/>–<\/b> need you/);
-    expect(html).toMatch(/>–<\/b> running/);
+    expect(html).toMatch(/>–<\/b> live/);
   });
 
   it('while loading: dashes and "loading…", no status strip either way', () => {
@@ -352,7 +356,7 @@ describe('missing data is not a fact (VM-2086)', () => {
     expect(html).toContain('Real question');
     expect(html).not.toContain('Stale question');
     expect(html).not.toContain('Morning digest');
-    expect(html).toMatch(/href="\/needs-me"[^>]*>3<!-- --> open/);
+    expect(html).toMatch(/href="\/needs-me"[^>]*>3 open/);
   });
 });
 
@@ -409,7 +413,18 @@ describe('Runs KPI copy (task 432)', () => {
     expect(sessionsNote(0)).toBe('');
     expect(sessionsNote(1)).toBe(' · 1 session');
     expect(sessionsNote(3)).toBe(' · 3 sessions');
-    expect(`running / slots${sessionsNote(1)}`.length).toBeLessThanOrEqual(28);
+  });
+
+  it('names the slots in use, then each kind of run outside them (VM-2748)', () => {
+    const k = { running: 2, waiting: 0, sessions: 1, unreachable: 0, cordoned: 0 };
+    expect(runsText(k, 3)).toBe('2 of 3 slots · 1 session');
+    expect(runsText({ ...k, running: 3 }, 1)).toBe('1 of 1 slots · 2 over the limit · 1 session');
+    expect(runsText({ ...k, running: 0, unreachable: 3 }, 0)).toBe('no node ready · 3 on an offline node · 1 session');
+    expect(runsText({ ...k, waiting: 1, cordoned: 1 }, 4)).toBe(
+      '2 of 4 slots · 1 starting or queued · 1 on a cordoned node · 1 session',
+    );
+    expect(runsText(k, undefined)).toBe('2 of – slots · 1 session');
+    expect(runsText({ ...k, unreachable: 1 }, 3, true)).toBe('at most 3 at once · 1 on an offline machine');
   });
 });
 
