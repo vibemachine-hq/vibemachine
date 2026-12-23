@@ -21,14 +21,14 @@ import type {
 import { ArrowLeft, ExternalLink, ShieldAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { Composer } from '../../ui/Composer.js';
 import { useDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
-import { Card, CardHeader, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill, RefreshError, type Tone } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
 
@@ -191,7 +191,8 @@ export function ProvisionsCard() {
     mutationFn: () => api.ops.clearProvisions({ body: {} }),
     onSuccess: invalidate,
   });
-  if (probes.error) return <Note tone="red">{errorMessage(probes.error)}</Note>;
+  // A failed refresh keeps the last list, with its open dialog (VM-2568).
+  if (probes.error && !probes.data) return <Note tone="red">{errorMessage(probes.error)}</Note>;
   const list = probes.data ?? [];
   if (list.length === 0) return null;
   const latest = (probeId: string) => (sessions.data ?? []).find((s) => s.probe_id === probeId);
@@ -217,6 +218,7 @@ export function ProvisionsCard() {
           </span>
         }
       />
+      {probes.error ? <Note tone="red">{`Could not refresh: ${errorMessage(probes.error)}`}</Note> : null}
       {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
       {clear.error ? <Note tone="red">{errorMessage(clear.error)}</Note> : null}
       {removing ? <RemoveMachineDialog probe={removing} onClose={() => setRemoving(null)} /> : null}
@@ -380,7 +382,8 @@ function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => 
 export function ProvisionDetail() {
   const { id = '' } = useParams();
   const q = useSession(id);
-  if (q.error) {
+  // A failed refresh keeps the page, with its open dialogs (VM-2568); only a deleted session (404) replaces it.
+  if (q.error && (!q.data || isNotFound(q.error))) {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
         <BackLink />
@@ -393,6 +396,7 @@ export function ProvisionDetail() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       <BackLink />
+      <RefreshError what="this session" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       <Header session={s} />
       {s.error ? <ErrorCard session={s} /> : null}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
