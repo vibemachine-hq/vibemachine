@@ -127,7 +127,12 @@ why. Runs see it in their run context. In a checkout, `scripts/qemu-check.sh lin
   joined with an `http://` master URL gets them only with `VIBEM_NODE_SECRETS_INSECURE=1` on both sides — for a
   trusted network you control; prefer `https://`.
 - A node joined over `http://` before the master had its internal TLS keeps that URL: re-join it with a new token and
-  `https://` + the fingerprint (delete the `vibem-node-data` volume or `/data/node.json` first).
+  `https://` + the fingerprint (see the next point).
+- A machine that was a node before (removed on the master, or moved to a new master) keeps that node's identity in
+  `node.json`. Give it a new join token (`VIBEM_JOIN_TOKEN`, or `--token` of the installer) and it joins again; with the
+  same token it goes on as it was. A node that joined with a release from before this (VM-2465) does not know its token:
+  delete `/data/node.json` in the `vibem-node-data` volume (native: `/var/lib/vibemachine/node/node.json`) first. Nodes ›
+  Add node with the bootstrap line needs none of this.
 
 ## The master's address and its certificate
 

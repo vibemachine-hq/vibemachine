@@ -11,6 +11,11 @@ export interface NodeConfig {
   token: string;
   /** The master's internal CA (PEM, task 260): the only CA trusted for an `https://` master. */
   ca?: string;
+  /**
+   * SHA-256 (hex) of the join token this identity came from (VM-2465): the image's entrypoint and the native installer
+   * join again when they are given another token, and go on without a join when it is the same one.
+   */
+  join_token_sha256?: string;
 }
 
 /** `$VIBEM_NODE_CONFIG`, else `~/.config/vibemachine/node.json`. */

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import type { Repositories } from '../db/index.js';
 import type { ProvisionTokenRecord } from '../db/repositories/system.js';
 import { HttpError } from '../errors.js';
-import { bootstrapUrl } from './bootstrap-url.js';
+import { bootstrapUrl, type RequestAddress } from './bootstrap-url.js';
 
 export const PROVISION_TOKEN_PREFIX = 'vbm_prov_';
 /** Longest and default lifetime of a provisioning token (SPEC §17.36: short-lived, 1 h). */
@@ -72,8 +72,8 @@ export class ProvisionService {
   create(
     input: { name?: string | undefined; expires_in_s?: number | undefined },
     actor: string,
-    /** `Host` header of the creating request: the address the owner reached the master by. */
-    requestHost?: string,
+    /** The address the owner reached the master by. */
+    from: RequestAddress = {},
     /** Binds the token (and the probe it registers) to a run's test machine (task VM-535). */
     testMachine?: { run_id: string; id: string },
   ): ProvisionTokenCreated {
@@ -102,7 +102,7 @@ export class ProvisionService {
     });
     const certHosts = this.opts.certHosts?.() ?? [];
     const where = bootstrapUrl({
-      requestHost,
+      ...from,
       runMasterUrl: this.opts.address?.runMasterUrl,
       publicHosts: this.opts.address?.publicHosts ?? [],
       certHosts,

@@ -268,7 +268,8 @@ export function nodeServiceScript(input: {
     'docker run -d --name vibem-node --restart unless-stopped --memory 512m --cpus 1 --stop-timeout 40 \\',
     '  --user "$VU:$VG" --group-add "$(stat -c %g /var/run/docker.sock)" \\',
     `  -e VIBEM_ROLE=node -e VIBEM_MASTER_URL="$VIBEM_MASTER" -e VIBEM_NODE_NAME=${q(input.name)} \\`,
-    '  -e VIBEM_JOIN_TOKEN="$VIBEM_JOIN" \\',
+    // The volume may hold the identity of a node that was removed: this step's token is always a new one (VM-2465).
+    '  -e VIBEM_JOIN_TOKEN="$VIBEM_JOIN" -e VIBEM_JOIN_NEW=1 \\',
     ...(input.caFingerprint ? [`  -e VIBEM_JOIN_CA_SHA256=${q(input.caFingerprint)} \\`] : []),
     // The machine's vibem uid has no passwd entry in the image: HOME on the data volume (task VM-297).
     `  -e HOME=/data -e VIBEM_NODE_DATA=${data} -v ${NODE_VOLUME}:/data:nocopy -v /var/run/docker.sock:/var/run/docker.sock \\`,

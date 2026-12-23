@@ -6629,6 +6629,13 @@ the `network` danger inside approved steps. The cost: an unusual but harmless op
 `xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
 interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
 
+### 2026-12-23 — A kept session goes on with the repos it has (VM-2474)
+
+A resume carries the project's repos of today. A repo added since the session's first start is not cloned into it: the
+workspace belongs to the run by then, so the node would write where an agent may have put a symlink, and SPEC §6.1 says
+that a kept session clones nothing. The agent hears that the repo is missing and how to read it; work on it needs a new
+session. A repo whose folder changed in the project stays in its old folder, because its open work is there.
+
 ### 2026-12-23 — `check_ci` fails when GitHub does not show all checks (VM-2463)
 
 A refused list of check runs read as "no checks", which counts as green, so a merge or release could go out on red CI.

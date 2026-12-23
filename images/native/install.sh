@@ -722,7 +722,31 @@ node_entry="$app/master/node_modules/@vibem/node/dist/bin.js"
 if [ "$node_role" = 1 ]; then wrapper vibem-node "$etc/vibemachine-node.env" "$node_entry"; fi
 
 # ── Join (role node) ────────────────────────────────────────────────────────
-if [ "$node_role" = 1 ] && [ ! -f "$data/node/node.json" ]; then
+# A kept data dir holds the identity of a node that was removed or moved (VM-2465): another token than the one it came
+# from joins again; the same one (a re-run of the install line) goes on. An identity from before VM-2465 names no token.
+node_conf="$data/node/node.json"
+join=0
+if [ "$node_role" = 1 ]; then
+  if [ ! -f "$node_conf" ]; then
+    join=1
+  elif [ -n "$join_token" ]; then
+    used="$(sed -n 's/.*"join_token_sha256": *"\([0-9a-f]*\)".*/\1/p' "$node_conf" | head -n1)"
+    if command -v sha256sum >/dev/null 2>&1; then
+      given="$(printf %s "$join_token" | sha256sum | cut -d' ' -f1)"
+    else
+      # macOS before 15 has no sha256sum.
+      given="$(printf %s "$join_token" | shasum -a 256 | cut -d' ' -f1)"
+    fi
+    if [ -z "$used" ]; then
+      echo "note: going on as the node stored in $node_conf; to join with a new token instead, delete that file and run this again" >&2
+    elif [ "$used" != "$given" ]; then
+      join=1
+      master_url="${master_url:-$(sed -n 's/.*"master": *"\([^"]*\)".*/\1/p' "$node_conf" | head -n1)}"
+      echo "new join token: joining $master_url again instead of going on as the node stored in $node_conf"
+    fi
+  fi
+fi
+if [ "$join" = 1 ]; then
   set -- join --master "$master_url"
   if [ -n "$ca_sha" ]; then set -- "$@" --ca-sha256 "$ca_sha"; fi
   if [ -n "$node_name" ]; then set -- "$@" --name "$node_name"; fi

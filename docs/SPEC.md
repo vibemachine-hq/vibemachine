@@ -70,7 +70,9 @@ one project.
   With `master+node` (default) the master joins itself after it listens (internal single-use join token, node named
   `$VIBEM_NODE_NAME`, else the host name; compose sets `master`) and runs the node agent in-process over loopback;
   each start re-registers that node, so no node token is stored (task 32). Role `node` joins once with
-  `VIBEM_MASTER_URL` + `VIBEM_JOIN_TOKEN` (node token in `/data/node.json`) and then runs `vibem-node run`.
+  `VIBEM_MASTER_URL` + `VIBEM_JOIN_TOKEN` (node token in `/data/node.json`) and then runs `vibem-node run`. It joins
+  again when it is given another join token than the stored identity came from (its SHA-256 is in `node.json`; an older
+  file without it is replaced only by the provisioning step, `VIBEM_JOIN_NEW=1`; VM-2465).
   The image's `HEALTHCHECK` (`vibem-healthcheck`) follows the role (task VM-454): master and `master+node` probe
   `GET /api/v1/health` on `VIBEM_PORT`; `node` runs `vibem-node health`, which reads the health file `vibem-node run`
   rewrites every 15 s and on every state change (`node-health.json` next to the node config, `$VIBEM_NODE_HEALTH_FILE`):
@@ -2096,7 +2098,10 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    commit ids in `<root>/<slug>/tracked-heads.json`) and writes `state.json` (`cloned: true`). Attachments, worktree
    context (repo map, code search), the project image's `.vibemachine/` and host setup scripts then read the clone as
    before. A **kept session** (an interactive turn, a resume, a takeover of it) has `state.json` and keeps its clone:
-   no plan, nothing cloned or fetched; only a new session clones. SSH repos clone in the run through the proxy too
+   no plan, nothing cloned or fetched; only a new session clones. It goes on with the repos it has (VM-2474): one added
+   to the project since its first start is left out with a workspace note (`vibem repo clone` reads it), one whose folder
+   changed in the project stays where the session cloned it (`state.json` keeps each repo's `path`), and a renamed one
+   keeps its clone. SSH repos clone in the run through the proxy too
    (task VM-961, §4.2 read proxy).
    *Stalled clones (task VM-1560):* the script runs every git command with `--progress` under a no-progress watchdog:
    `VIBEM_CLONE_STALL_S` (default 120) seconds without a byte from git kill git with its process group and fail the

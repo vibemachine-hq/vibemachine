@@ -5797,8 +5797,8 @@
   "verification": "\n1. Read: the script, the entrypoint, both installers, the join and remove code and the provisioning skill. The repro runs the real script and the real entrypoint with stand-ins for docker and node; it fails as claimed, and the control with an empty volume joins. I looked for a reason to keep the old identity: provisioning refuses a name that a node already has, so its join always means a new node, and nothing in the step, the probe or the skill looks at node.json. The provisioning agent could find the cause in the container's log, but no text tells it. P2 is right: not frequent, but it fails every time and needs work as root on the machine. The Docker install.sh has the same defect; I added it.\n2. Read: bootstrapUrl() and its two callers, the dialog, the CLI, the proxy's Caddyfile and INSTALL.md section 7. The proxy passes the browser's host name on, and that name is not a loopback address, so it is taken without a warning although VIBEM_RUN_MASTER_URL is set. The repro asks a real master through a trusted proxy header and fails as claimed. Three controls pass, one of them with the node's real pin check against a certificate of another CA. VM-201 and VM-408 repaired the same line for loopback only. P3 is right: it hits everybody who adds a node through the proxy, but the address in the line can be corrected by hand, and opening VibeMachine on VIBEM_PORT gives a good line. The bootstrap line's failure is read, not run.",
   "dup_check": "\n1. bugs-dec.txt: join again, rejoin, node.json, provision; vibem task similar --all with two wordings. Closest: VM-2457 (open; the removed node's false alarm from the same machine) and VM-2434 (open; a machine being added loses its connection): other causes.\n2. bugs-dec.txt: proxy, join, bootstrap; `vibem task similar \"Node join line created through the TLS proxy uses the proxy's address and fails with ca_mismatch\"`: nothing on it. VM-201 and VM-408 handle the loopback case only.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-reprovision-keeps-old-node.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-join-line-behind-proxy.test.ts"
+   "packages/master/src/nodes/rejoin.test.ts",
+   "packages/master/test/join-line-proxy.test.ts"
   ],
   "paths": [
    "packages/master/src/nodes/provision-agent.ts",
@@ -6067,7 +6067,7 @@
   "priority": "2",
   "where": "packages/node/src/workspace.ts prepareInRun() (`if (state) continue` skips the clone of the new repo), writeSessionConfig() (`git -C <missing folder> config remote.origin.pushurl`), prepareSession() (a repo cloned at a resume is not written to state.json, so the next resume runs `git remote add origin` in it again); packages/master/src/runs/dispatch.ts resume() sends the project's repos of today",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/salv-resume-after-repo-added.test.ts"
+   "packages/node/src/workspace-kept-repos.test.ts"
   ],
   "fail": "a session whose run cloned the repos resumes after a repo was added to the project\nAssertionError: expected 'git config failed: fatal: cannot change to .../sessions/CHAT1/ws/api: No such file or directory' to be null\na session whose repos the node cloned resumes twice after a repo was added to the project\nAssertionError: expected [ null, 'git remote failed: error: remote origin already exists.' ] to deeply equal [ null, null ]",
   "reach": "1. A chat, a controller or a run kept on a limit sleeps. 2. Somebody adds a code repo to the project (Project > Repos, `vibem repo add`, a controller creating one for a new service). 3. The next message wakes the session: the master sends all repos of today, the node finds a session state without the new one. Runs clone their repos in their own container by default, so the first wake-up fails; where the node clones them, the second.",

@@ -1024,7 +1024,8 @@ fi
 [ -z "${VIBEM_INSTALL_EXTRA_COMPOSE:-}" ] || compose_file="$compose_file:$VIBEM_INSTALL_EXTRA_COMPOSE"
 
 if [ "$role" = node ]; then
-  # The join values of a first install; a re-run keeps them (the node joined already: its token is in its volume).
+  # The join values of a first install; a re-run keeps them (the node joined already: its token is in its volume). A new
+  # --token makes the container join again (VM-2465, images/vibemachine/entrypoint.sh).
   master_url="${master_url:-$(old VIBEM_MASTER_URL)}"
   join_token="${join_token:-$(old VIBEM_JOIN_TOKEN)}"
   ca_sha="${ca_sha:-$(old VIBEM_JOIN_CA_SHA256)}"

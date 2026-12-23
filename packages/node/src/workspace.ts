@@ -354,9 +354,16 @@ export interface PreparedWorkspace {
 /** Node bookkeeping of a prepared session (outside the mounts, so a run cannot change it). */
 interface SessionState {
   branch: string;
-  repos: { name: string; base: string; missing?: boolean }[];
+  /** `path`: the repo's folder below `ws` (`.` = the workspace repo); absent in sessions prepared before VM-2474. */
+  repos: { name: string; base: string; path?: string; missing?: boolean }[];
   /** The run cloned the repos itself (VM-952): nothing is fetched for the session on resume. */
   cloned?: boolean;
+}
+
+/** A repo of the project while its session is prepared. */
+interface SessionRepo extends PreparedRepo {
+  /** The kept session does not have it: it came to the project after the session's first start (VM-2474). */
+  absent?: boolean;
 }
 
 /** Commits a run made outside its run branch (VM-2422). */
@@ -601,7 +608,8 @@ export class WorkspaceManager {
   }
 
   /**
-   * Clones or fetches every repo, then creates the session's repos. Re-preparing a session reuses it and creates again
+   * Clones or fetches every repo, then creates the session's repos. Re-preparing a session reuses it with the repos it has (one added to
+   * the project since is named in the warnings, never cloned into it: VM-2474) and creates again
    * what it lacks of the directories it mounts (VM-2220): the meta dir is rewritten on every prepare; without its
    * worktree the session is prepared afresh, with a warning.
    */
@@ -645,7 +653,7 @@ export class WorkspaceManager {
     await mkdir(metaDir, { recursive: true });
     const ssh = await this.sshEnv(input.projectSlug, input.sessionId, input.ssh);
     const nodeEnv = { ...credentialEnv(input.credentials), ...ssh };
-    const prepared: PreparedRepo[] = [];
+    const prepared: SessionRepo[] = [];
     const warnings: string[] = [];
     const start = input.start;
     if (start && !state) checkStart(start, repos);
@@ -654,13 +662,18 @@ export class WorkspaceManager {
     for (const repo of repos) {
       const own = input.remoteCredentials?.[repo.name];
       const env = own ? { ...credentialEnv(own), ...ssh } : nodeEnv;
-      const dir = repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path));
+      // The session repo belongs to the run once it started: the node only trusts its own state file.
+      const kept = state ? await keptRepo(ws, state, repo, repos) : undefined;
+      const dir = sessionRepoDir(ws, repo, kept);
       const reference = repo.role === 'reference';
       const pushAllowed =
         !reference && !repo.readonly && repo.push_allow.includes('origin') && !repo.push_deny.includes('origin');
-      // The session repo belongs to the run once it started: the node only trusts its own state file.
-      const kept = state?.repos.find((r) => r.name === repo.name);
+      if (state) warnings.push(...keptRepoNotes(repo, kept));
       let base: string | null;
+      if (state && !kept) {
+        prepared.push(absentRepo(repo, dir));
+        continue;
+      }
       if (kept) {
         base = kept.missing ? null : kept.base;
         // A session prepared before VM-955 borrows the old shared mirror's objects: it gets its own copy first.
@@ -727,7 +740,7 @@ export class WorkspaceManager {
     if (!state) {
       const next: SessionState = {
         branch: input.branch,
-        repos: prepared.map((r) => ({ name: r.name, base: r.base, ...(r.missing ? { missing: true } : {}) })),
+        repos: prepared.map((r) => stateRepo(ws, r)),
       };
       await writeFile(statePath, `${JSON.stringify(next, null, 2)}\n`);
     }
@@ -741,7 +754,7 @@ export class WorkspaceManager {
         { source: metaDir, target: metaDir, readonly: true },
       ],
       user: await this.sessionUser(ws, input.asRoot === true),
-      repos: prepared,
+      repos: prepared.filter((r) => !r.absent),
       env,
       warnings,
       ...(fetched.length ? { fetched } : {}),
@@ -765,6 +778,8 @@ export class WorkspaceManager {
       for (const [i, repo] of repos.entries()) {
         const p = prepared[i]!;
         if (p.pushAllowed || p.readonly || p.role === 'reference' || p.missing) continue;
+        // The run deleted this repo's folder: git would fail, or find the workspace repo around it (VM-2474).
+        if (!(await isGitClone(p.dir))) continue;
         await this.run(['-C', p.dir, 'config', 'remote.origin.pushurl', `${base}/${repo.name}.git`]);
       }
     }
@@ -834,16 +849,21 @@ export class WorkspaceManager {
       input.pushProxy && input.readProxy && /^https?:\/\//.test(input.readProxy)
         ? input.readProxy.replace(/\/+$/, '')
         : undefined;
-    const prepared: PreparedRepo[] = [];
+    const prepared: SessionRepo[] = [];
     const planned: ClonePlanRepo[] = [];
     const warnings: string[] = [];
     for (const repo of repos) {
-      const dir = repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path));
+      const kept = state ? await keptRepo(ws, state, repo, repos) : undefined;
+      const dir = sessionRepoDir(ws, repo, kept);
       const reference = repo.role === 'reference';
       const readonly = reference || repo.readonly;
       const pushAllowed =
         !reference && !repo.readonly && repo.push_allow.includes('origin') && !repo.push_deny.includes('origin');
-      const kept = state?.repos.find((r) => r.name === repo.name);
+      if (state) warnings.push(...keptRepoNotes(repo, kept));
+      if (state && !kept) {
+        prepared.push(absentRepo(repo, dir));
+        continue;
+      }
       if (kept?.missing) {
         warnings.push(
           `${repo.name}: reference branch ${repo.default_branch} does not exist on the remote; ${repo.path} is empty in this session`,
@@ -914,7 +934,7 @@ export class WorkspaceManager {
         { source: metaDir, target: metaDir, readonly: true },
       ],
       user: await this.sessionUser(ws, input.asRoot === true),
-      repos: prepared,
+      repos: prepared.filter((r) => !r.absent),
       env,
       warnings,
       ...(plan && path ? { clone: { path, plan } } : {}),
@@ -972,7 +992,7 @@ export class WorkspaceManager {
     const fetched = await this.reportTracked(input, repos, read);
     const next: SessionState = {
       branch: input.branch,
-      repos: repos.map((r) => ({ name: r.name, base: r.base, ...(r.missing ? { missing: true } : {}) })),
+      repos: repos.map((r) => stateRepo(ws.dir, r)),
       cloned: true,
     };
     // A root node hands what it wrote to the session owner, as prepare does (task 139).
@@ -2168,6 +2188,72 @@ async function chownTree(root: string, uid: number, gid: number): Promise<void> 
 async function ownerOf(path: string): Promise<string> {
   const st = await stat(path);
   return `${st.uid}:${st.gid}`;
+}
+
+/**
+ * What a kept session has of `repo`: by its name, else, when the repo was renamed in the project since, the clone in its
+ * folder that no repo of the project has the name of any more (its work must still be pushed). Undefined: the session
+ * never had it (VM-2474).
+ */
+async function keptRepo(
+  ws: string,
+  state: SessionState,
+  repo: WorkspaceRepo,
+  repos: readonly WorkspaceRepo[],
+): Promise<SessionState['repos'][number] | undefined> {
+  const named = state.repos.find((r) => r.name === repo.name);
+  if (named) return named;
+  const orphans = state.repos.filter((r) => !repos.some((x) => x.name === r.name));
+  const path = repo.role === 'workspace' ? '.' : safeRelPath(repo.path);
+  const renamed = orphans.find((r) => r.path === path);
+  if (renamed) return renamed;
+  // A session prepared before the folder was recorded: the clone in the repo's folder can only be that one.
+  const [only, ...more] = orphans.filter((r) => r.path === undefined);
+  if (!only || more.length || !(await isGitClone(path === '.' ? ws : join(ws, path)))) return undefined;
+  return only;
+}
+
+/** Where a session has a repo: a kept one stays where it was cloned, also after its folder changed in the project. */
+function sessionRepoDir(ws: string, repo: WorkspaceRepo, kept: SessionState['repos'][number] | undefined): string {
+  const path = kept?.path ?? (repo.role === 'workspace' ? '.' : repo.path);
+  return path === '.' ? ws : join(ws, safeRelPath(path));
+}
+
+/** A repo the kept session never had: only the session's git config knows it; no git call and no post-run git. */
+function absentRepo(repo: WorkspaceRepo, dir: string): SessionRepo {
+  return {
+    name: repo.name,
+    role: repo.role,
+    dir,
+    branch: null,
+    base: '',
+    readonly: true,
+    pushAllowed: false,
+    absent: true,
+  };
+}
+
+/** What a kept session hears about a repo that changed in the project since its first start (VM-2474). */
+function keptRepoNotes(repo: WorkspaceRepo, kept: SessionState['repos'][number] | undefined): string[] {
+  if (!kept) {
+    return [
+      `${repo.name}: added to the project after this session started, so it is not in this workspace; ` +
+        `\`vibem repo clone ${repo.name}\` fetches a read-only copy, a new session has it`,
+    ];
+  }
+  const now = repo.role === 'workspace' ? '.' : safeRelPath(repo.path);
+  if (kept.path === undefined || kept.path === now) return [];
+  return [`${repo.name}: stays in ${kept.path} in this session; the project has it in ${now} now`];
+}
+
+/** A prepared repo as `state.json` keeps it. */
+function stateRepo(ws: string, r: PreparedRepo): SessionState['repos'][number] {
+  return { name: r.name, base: r.base, path: relPath(ws, r.dir) || '.', ...(r.missing ? { missing: true } : {}) };
+}
+
+/** Whether `dir` still holds a clone of its own (a real `.git` directory). */
+async function isGitClone(dir: string): Promise<boolean> {
+  return (await lstat(join(dir, '.git')).catch(() => null))?.isDirectory() ?? false;
 }
 
 async function readState(path: string): Promise<SessionState | null> {
