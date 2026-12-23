@@ -6602,6 +6602,16 @@ and names them in the run's git errors. Keeping the session dir for them instead
 tasks for up to 7 days over a forgotten branch. Only commits made since the run was created count, so a pull request an
 agent fetched to look at is neither taken over nor saved. Not covered: a detached HEAD in an extra `git worktree`.
 
+### 2026-12-23 — The built-in registry keeps what a tag needs, nothing else (VM-2444)
+
+Its garbage collection counted every manifest as in use, so the images below a deleted index and the former images of a
+moving tag stayed on the master's disk for good. It now starts from the tags. The former image of a moved tag does not
+count as "previous": the policy counts tagged versions, no list shows an untagged one, and a rollback by tag could not
+reach it. An image that a deployment pins by digest therefore needs a tag of its own (one tag per build, as the image
+recipe does). It keeps an hour after losing its tag, so that a pull can end. A repository with an upload in progress is
+skipped until the next collection: a push longer than an hour has sent its other layers long before its manifest, and
+nothing tells which of them belong to it. That may delay the freed space by a day.
+
 ### 2026-12-23 — The provisioning guard lists allowed forms, not refused ones (VM-2439)
 
 The inspection allowlist named tools, but for several of them it only refused known changing options and verbs. Tools

@@ -1,10 +1,10 @@
 // The built-in registry inside the master (task VM-292): served at /v2/ next to the API when the master has internal
 // TLS, the default registry kind; the master's own clients (usage, cleanup) reach it in process.
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { VERSION, type RegistryUsage } from '@vibem/shared';
+import { VERSION, type RegistryCleanupResult, type RegistryUsage } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,7 +45,14 @@ afterEach(async () => {
 const sha = (b: Buffer | string) => `sha256:${createHash('sha256').update(b).digest('hex')}`;
 const basic = (secret: string) => `Basic ${Buffer.from(`vibem:${secret}`).toString('base64')}`;
 
-async function push(name: string, tag: string, secret = owner, created = '2026-12-01T00:00:00Z') {
+/** Pushes an image; `by: 'digest'` as buildx pushes the images of an index, `tag` then only tells them apart. */
+async function push(
+  name: string,
+  tag: string,
+  secret = owner,
+  created = '2026-12-01T00:00:00Z',
+  by: 'tag' | 'digest' = 'tag',
+) {
   const auth = { authorization: basic(secret) };
   const config = Buffer.from(JSON.stringify({ architecture: 'arm64', os: 'linux', created, tag }));
   const layer = Buffer.from(`layer ${name}:${tag}`);
@@ -64,14 +71,18 @@ async function push(name: string, tag: string, secret = owner, created = '2026-1
     config: { mediaType: 'application/vnd.oci.image.config.v1+json', digest: sha(config), size: config.length },
     layers: [{ mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip', digest: sha(layer), size: layer.length }],
   });
+  await putManifest(name, by === 'tag' ? tag : sha(manifest), manifest, secret);
+  return sha(manifest);
+}
+
+async function putManifest(name: string, reference: string, body: string, secret = owner) {
   const res = await app.inject({
     method: 'PUT',
-    url: `/v2/${name}/manifests/${tag}`,
-    headers: { ...auth, 'content-type': 'application/vnd.oci.image.manifest.v1+json' },
-    payload: manifest,
+    url: `/v2/${name}/manifests/${reference}`,
+    headers: { authorization: basic(secret), 'content-type': (JSON.parse(body) as { mediaType: string }).mediaType },
+    payload: body,
   });
   expect(res.statusCode).toBe(201);
-  return sha(manifest);
 }
 
 const api = async <T>(method: 'GET' | 'POST', url: string, body?: unknown) => {
@@ -111,6 +122,49 @@ describe('built-in registry in the master (VM-292)', () => {
     expect(usage.body.projects).toEqual([expect.objectContaining({ slug: 'shop', images: 1, versions: 3 })]);
     expect(usage.body.builtin!.bytes).toBeGreaterThan(0);
     expect(usage.body.projects[0]!.beyond_policy).toBe(1);
+  });
+
+  it('the cleanup frees the images of deleted indexes and of a tag that moved on (VM-2444)', async () => {
+    mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const [plain, buildx, moving] = ['vibemachine/shop-run', 'vibemachine/shop-web', 'vibemachine/shop-api'];
+    for (const n of [1, 2, 3]) {
+      const created = `2026-11-0${n}T00:00:00Z`;
+      await push(plain, `v${n}`, owner, created);
+      // `docker buildx build --push`: the image by its digest, an index under the tag.
+      const digest = await push(buildx, `v${n}`, owner, created, 'digest');
+      const mediaType = 'application/vnd.oci.image.index.v1+json';
+      const manifests = [{ digest, size: 1, platform: { os: 'linux', architecture: 'arm64' } }];
+      await putManifest(buildx, `v${n}`, JSON.stringify({ schemaVersion: 2, mediaType, manifests }));
+      // One tag for every build: the image moves to `latest`.
+      const image = await push(moving, `v${n}`, owner, created, 'digest');
+      const url = `/v2/${moving}/manifests/${image}`;
+      const body = await app.inject({ method: 'GET', url, headers: { authorization: basic(owner) } });
+      await putManifest(moving, 'latest', body.payload);
+    }
+    // The daily job two hours later: past the hour a running push gets.
+    const past = new Date(Date.now() - 2 * 3_600_000);
+    const root = join(dir, 'registry');
+    for (const f of readdirSync(root, { recursive: true }) as string[]) utimesSync(join(root, f), past, past);
+    const { body } = await api<{ job_id: string }>('POST', '/registry/cleanup', {});
+    await vi.waitFor(() => expect(mdb.repos.jobs.get(body.job_id)!.status).toBe('succeeded'), { timeout: 15_000 });
+    const result = mdb.repos.jobs.get(body.job_id)!.result as unknown as RegistryCleanupResult;
+    expect(result.deleted.map((d) => `${d.repository}:${d.tags.join()}`).sort()).toEqual([
+      `${plain}:v1`,
+      `${buildx}:v1`,
+    ]);
+    expect(result.gc_bytes).toBeGreaterThan(0);
+    const stored = async (name: string) => {
+      const out: string[] = [];
+      for (const v of ['v1', 'v2', 'v3']) {
+        const url = `/v2/${name}/blobs/${sha(`layer ${name}:${v}`)}`;
+        const res = await app.inject({ method: 'HEAD', url, headers: { authorization: basic(owner) } });
+        if (res.statusCode === 200) out.push(v);
+      }
+      return out;
+    };
+    expect(await stored(plain)).toEqual(['v2', 'v3']);
+    expect(await stored(buildx)).toEqual(['v2', 'v3']);
+    expect(await stored(moving)).toEqual(['v3']);
   });
 });
 

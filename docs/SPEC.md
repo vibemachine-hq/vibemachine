@@ -7789,7 +7789,12 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   sums images, versions and bytes per project (cached 5 min); with the built-in registry also `builtin {bytes, blobs}`,
   the store's disk use. On the built-in registry a cleanup ends with a garbage collection: blobs no manifest references
   any more (older than 1 h, so a running push is safe) and abandoned uploads go; the result's `gc_bytes` says what it
-  freed. UI (Settings › Registry › Usage and cleanup, the Prune
+  freed. It starts from the tags (VM-2444): a manifest stays while a tag names it or an index that stays lists it; the
+  others go 1 h after they were pushed or lost their tag. So the former image of a tag that is pushed again (`latest`)
+  is not "previous", and an image pinned by digest goes once it has no tag: tag every build that a rollback or a
+  deployment needs. "Older" counts from the last use by a push, which includes a layer or image it asked for and found
+  (HEAD with push access), mounted or sent again. An upload is abandoned after 1 h without data; while one is in
+  progress, its repository is left alone until the next collection. UI (Settings › Registry › Usage and cleanup, the Prune
   dialog): VM-318.
 - **Build identity** (task VM-533, owner 2026-12-02): a build is `<version>+<short sha>` (8 hex; `-dirty` when built
   from a dirty tree; `<version>+unknown` without a commit — from sources, or an image built without the build args).
