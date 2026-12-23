@@ -118,7 +118,7 @@ describe('active design variant runs', () => {
     const s = scheduler();
     const drawing = await drawVariants(s, a);
     for (const r of drawing) {
-      mdb.repos.runs.update(r.id, { status: 'completed', ended_at: new Date(now).toISOString() });
+      mdb.repos.runs.update(r.id, { status: 'succeeded', ended_at: new Date(now).toISOString() });
       for (const id of r.task_ids) mdb.repos.tasks.update(id, { status: 'done' });
     }
     task(a, { title: 'work' });
