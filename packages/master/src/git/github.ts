@@ -119,8 +119,9 @@ interface GhPull {
   merged_at?: string | null;
   merged?: boolean;
   merge_commit_sha?: string | null;
-  head?: { ref?: string };
-  base?: { ref?: string };
+  /** `repo` is null once the source repo is gone. */
+  head?: { ref?: string; repo?: { full_name?: string } | null };
+  base?: { ref?: string; repo?: { full_name?: string } | null };
 }
 
 interface GhComment {
@@ -594,9 +595,12 @@ export class GitHubProvider implements GitProvider {
     const owner = await this.owner();
     const open = await this.request<GhPull[]>(
       'GET',
-      `${repo}/pulls?state=open&head=${enc(`${owner.login}:${input.head}`)}&base=${enc(input.base)}&per_page=10`,
+      `${repo}/pulls?state=open&head=${enc(`${owner.login}:${input.head}`)}&base=${enc(input.base)}&per_page=100`,
     );
-    const found = (open.body ?? [])[0];
+    // `head` names the owner only, who may have more than one repo of the network: the repo's own branch (VM-2413).
+    const found = (open.body ?? []).find(
+      (p) => !!p.head?.repo?.full_name && p.head.repo.full_name === p.base?.repo?.full_name,
+    );
     if (!found)
       throw new GitProviderError('invalid', `GitHub refused the pull request${serverMessage(created.body)}`, 422);
     const updated = await this.request<GhPull>('PATCH', `${repo}/pulls/${found.number}`, {

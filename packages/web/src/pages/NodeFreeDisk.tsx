@@ -1,7 +1,7 @@
 /**
  * Free disk space (task VM-2822): a dialog on the node page's Disk card over `POST /nodes/:id/gc`. It opens with the
  * node's dry run — every item that would go, by step, with its size — and deletes only after that list was shown, down
- * to the same target. The disk problem of a node and the self-test's disk check link to it ({@link freeDiskHref}).
+ * to the same target. The disk problem of a node links to it ({@link freeDiskHref}), the self-test's disk check opens it.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Node, NodeDiskGcResult } from '@vibem/shared';

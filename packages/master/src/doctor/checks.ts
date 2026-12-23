@@ -4,7 +4,7 @@
  * (no database in a local `vibem-master doctor`, no node TLS) is skipped, not failed. A check that throws becomes a
  * `fail` with the error, never an exception out of the run.
  */
-import type { Account, DoctorCheck, DoctorStatus, Node } from '@vibem/shared';
+import type { Account, DoctorAction, DoctorCheck, DoctorStatus, Node } from '@vibem/shared';
 import { plural } from '@vibem/shared/light';
 
 export interface DoctorFs {
@@ -108,6 +108,22 @@ const bad = (
   extra: Partial<Result> = {},
 ): Result => ({ id, title, status, detail, fix, ...extra });
 
+/**
+ * The fix as an action (VM-2820). Every fix text that names a `vibem` command carries one, so the web UI does it with a
+ * button (`fix-actions.test.ts` fails otherwise). Fixes without one happen where VibeMachine cannot act: on the machine
+ * itself (`systemctl`, `docker logs`, `chown`, `timedatectl`, a restart of the master) or with `vibem-master`, which is
+ * for a master that is down. An expected exception is listed with its reason in that test.
+ */
+type ActionOf<K extends DoctorAction['kind']> = Extract<DoctorAction, { kind: K }>;
+const act = <K extends DoctorAction['kind']>(
+  kind: K,
+  params: ActionOf<K>['params'],
+  text: string | null = null,
+  command: string | null = null,
+): { action: DoctorAction } => ({ action: { kind, params, text, command } as DoctorAction });
+const open = (page: ActionOf<'open'>['params']['page'], node_id: string | null = null) =>
+  act('open', { page, node_id });
+
 const gib = (bytes: number) => `${(bytes / GB).toFixed(1)} GB`;
 const ago = (ms: number) => {
   const h = ms / 3_600_000;
@@ -180,10 +196,17 @@ const disk: DoctorCheckDef = {
       'Free space on that disk: node page › Resources › Free disk space (or `vibem node gc <node>`) removes old images ' +
       'and caches, archive finished projects, ' +
       'delete old backups in <data dir>/backups — or move the data dir to a larger disk.';
+    const free = act(
+      'free_disk',
+      {},
+      'Free space on that disk: remove old images and caches of the node on it, archive finished projects, delete old ' +
+        'backups — or move the data dir to a larger disk.',
+      'vibem node gc <node> --apply',
+    );
     if (fraction < DISK_FAIL.fraction || free_bytes < DISK_FAIL.bytes)
-      return [bad('fail', 'disk', disk.title, detail, fix)];
+      return [bad('fail', 'disk', disk.title, detail, fix, free)];
     if (fraction < DISK_WARN.fraction || free_bytes < DISK_WARN.bytes)
-      return [bad('warn', 'disk', disk.title, detail, fix)];
+      return [bad('warn', 'disk', disk.title, detail, fix, free)];
     return [ok('disk', disk.title, detail)];
   },
 };
@@ -199,6 +222,12 @@ const backups: DoctorCheckDef = {
     const fix =
       'Take one now with `vibem backup` (or `vibem-master backup` in the master container); scheduled backups follow ' +
       'config `backups.interval_hours`. Keep a copy off the data disk (`backups.path`).';
+    const take = act(
+      'backup',
+      {},
+      'Take a backup now. Scheduled ones follow the backup interval in Settings → Updates; keep a copy off the data disk.',
+      'vibem backup',
+    );
     if (!files.length) {
       // A new master (VM-1854): fine until its first scheduled backup is due, not a warning on day one.
       const schedule = backupSchedule?.();
@@ -208,12 +237,12 @@ const backups: DoctorCheckDef = {
         return [
           ok('backups', backups.title, `no backup in ${dir} yet; the first scheduled one is due within ${hours} h`),
         ];
-      return [bad('warn', 'backups', backups.title, `no backup in ${dir} yet`, fix)];
+      return [bad('warn', 'backups', backups.title, `no backup in ${dir} yet`, fix, take)];
     }
     const newest = files.reduce((a, b) => (b.mtime_ms > a.mtime_ms ? b : a));
     const age = now() - newest.mtime_ms;
     const detail = `newest backup ${newest.name}, ${ago(age)} old (${files.length} in total)`;
-    if (age > BACKUP_MAX_AGE_DAYS * DAY) return [bad('warn', 'backups', backups.title, detail, fix)];
+    if (age > BACKUP_MAX_AGE_DAYS * DAY) return [bad('warn', 'backups', backups.title, detail, fix, take)];
     return [ok('backups', backups.title, detail)];
   },
 };
@@ -269,7 +298,7 @@ const permissions: DoctorCheckDef = {
  * it to the stored report so Diagnostics shows what the Nodes pages show, task VM-352).
  */
 export function nodeConnection(
-  n: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat'>,
+  n: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat' | 'cordon_reason'>,
   at: Partial<Result> = { scope: 'node', node_id: n.id, node_name: n.name },
 ): Result {
   if (n.status === 'unreachable') {
@@ -279,7 +308,26 @@ export function nodeConnection(
       'Node connection',
       `${n.name} is unreachable (last heartbeat ${n.last_heartbeat?.at ?? 'never'})`,
       `Check the machine is on and the node service runs (\`docker logs vibem-node\` on it); it reconnects by itself. Remove it with \`vibem node rm ${n.name}\` if it is gone for good.`,
-      at,
+      {
+        ...at,
+        ...act(
+          'remove_node',
+          { node_id: n.id },
+          'Check the machine is on and the node service runs (`docker logs vibem-node` on it); it reconnects by itself. Remove the node only if it is gone for good.',
+          `vibem node rm ${n.name}`,
+        ),
+      },
+    );
+  }
+  // Uncordoning an incompatible node does not help: it is lifted once the node runs a compatible version (VM-450).
+  if (n.status === 'cordoned' && n.cordon_reason === 'protocol_mismatch') {
+    return bad(
+      'warn',
+      'node.connection',
+      'Node connection',
+      `${n.name} is cordoned: its version does not match this master (takes no new runs)`,
+      `Update the node (node page → System); it is uncordoned once it reconnects with a compatible version.`,
+      { ...at, ...open('node_update', n.id) },
     );
   }
   if (n.status === 'cordoned') {
@@ -288,8 +336,16 @@ export function nodeConnection(
       'node.connection',
       'Node connection',
       `${n.name} is cordoned (takes no new runs)`,
-      `Uncordon it when it should work again: \`vibem node uncordon ${n.name}\` (an incompatible node is cordoned automatically: update it).`,
-      at,
+      `Uncordon it when it should work again: \`vibem node uncordon ${n.name}\`.`,
+      {
+        ...at,
+        ...act(
+          'uncordon',
+          { node_id: n.id },
+          'Uncordon it when it should work again.',
+          `vibem node uncordon ${n.name}`,
+        ),
+      },
     );
   }
   return ok('node.connection', 'Node connection', `${n.name} is ${n.status}`, at);
@@ -335,7 +391,7 @@ const nodes: DoctorCheckDef = {
             'Node version',
             `${n.name} runs ${n.vibem_version}, the master ${version}`,
             `Update the node (node page → Update, or redeploy its container with the master's image).`,
-            at,
+            { ...at, ...open('node_update', n.id) },
           ),
         );
       } else if (n.vibem_version) {
@@ -369,9 +425,18 @@ const tls: DoctorCheckDef = {
         c.name === 'server'
           ? 'Restart the master: it re-issues its server certificate from the internal CA when it expires soon.'
           : 'The internal CA must be replaced: move <data dir>/tls aside, restart the master and re-join every node (`vibem node token create`).';
-      if (left <= 0) return bad('fail', id, title, `expired on ${day(c.not_after)}`, fix);
+      const rejoin =
+        c.name === 'server'
+          ? {}
+          : act(
+              'add_node',
+              {},
+              'The internal CA must be replaced: move <data dir>/tls aside, restart the master, then join every node again with a new token.',
+              'vibem node token create',
+            );
+      if (left <= 0) return bad('fail', id, title, `expired on ${day(c.not_after)}`, fix, rejoin);
       if (left < CERT_WARN_DAYS * DAY)
-        return bad('warn', id, title, `expires in ${ago(left)} (${day(c.not_after)})`, fix);
+        return bad('warn', id, title, `expires in ${ago(left)} (${day(c.not_after)})`, fix, rejoin);
       return ok(id, title, `valid until ${day(c.not_after)}`);
     });
   },
@@ -381,7 +446,7 @@ const tls: DoctorCheckDef = {
  * When something last proved the account's login (VM-2208): a session, a key check or the login check every 6 h set
  * `checked_at` (vault credential) or a node's `last_ok_at`. The owner's Check login (VM-2209) proves it at once.
  */
-function proof(a: Account, now: number): string {
+function proof(a: Account, now: number): { text: string } & Pick<Result, 'action'> {
   const times = [
     a.checked_at,
     a.provider_limits?.updated_at,
@@ -390,10 +455,18 @@ function proof(a: Account, now: number): string {
     .map((t) => (t ? Date.parse(t) : NaN))
     .filter((t) => Number.isFinite(t));
   if (!times.length) {
-    return `login not proven yet (a login check runs every 6 h; check it now: \`vibem account check ${a.name}\`)`;
+    return {
+      text: 'login not proven yet (a login check runs every 6 h)',
+      ...act(
+        'check_login',
+        { account_id: a.id },
+        'Check the login now; it spends no limits.',
+        `vibem account check ${a.name}`,
+      ),
+    };
   }
   const age = Math.max(0, now - Math.max(...times));
-  return `login proven ${age < HOUR ? 'within the hour' : `${ago(age)} ago`}`;
+  return { text: `login proven ${age < HOUR ? 'within the hour' : `${ago(age)} ago`}` };
 }
 
 const accounts: DoctorCheckDef = {
@@ -412,6 +485,19 @@ const accounts: DoctorCheckDef = {
           title,
           `${a.name} is invalid (its login no longer works)`,
           `Log in again: Settings → Accounts → ${a.name} → Log in (or \`vibem account login ${a.name}\`).`,
+          a.secret
+            ? act(
+                'replace_credential',
+                { account_id: a.id },
+                'Log in again: a new login or token replaces the stored credential.',
+                `vibem account login ${a.name}`,
+              )
+            : act(
+                'login',
+                { account_id: a.id, node_id: a.nodes.length === 1 ? a.nodes[0]! : null },
+                'Log in again on the machine that runs it.',
+                `vibem account login ${a.name}`,
+              ),
         );
       }
       // A vault credential that is gone (VM-1247): runs that use it fail at the session env. Node logins still work.
@@ -419,6 +505,12 @@ const accounts: DoctorCheckDef = {
         const fix =
           `Store the credential again: Settings → Accounts → ${a.name} → Re-login, or \`vibem secret set ${a.secret}\`` +
           ` (or point the account at another secret: \`vibem account set ${a.name} --secret <NAME>\`).`;
+        const store = act(
+          'replace_credential',
+          { account_id: a.id },
+          'Store the credential again.',
+          `vibem secret set ${a.secret}`,
+        );
         return a.nodes.length
           ? bad(
               'warn',
@@ -426,8 +518,9 @@ const accounts: DoctorCheckDef = {
               title,
               `vault secret ${a.secret} not found: ${a.name} works only on the ${a.nodes.length} node(s) it is logged in on`,
               fix,
+              store,
             )
-          : bad('fail', id, title, `vault secret ${a.secret} not found: runs on ${a.name} fail`, fix);
+          : bad('fail', id, title, `vault secret ${a.secret} not found: runs on ${a.name} fail`, fix, store);
       }
       // A node login the provider refused (a run or the login check, VM-2208): runs skip it on that node.
       const refused = a.nodes.filter((n) => a.node_states?.[n]?.state === 'invalid');
@@ -437,10 +530,16 @@ const accounts: DoctorCheckDef = {
         const fix =
           `Log in again on ${refused.length === 1 ? 'that node' : 'those nodes'}: \`vibem account login ${a.name} --node ` +
           `${nodeName(refused[0]!)}\`, then \`vibem account set ${a.name} --state ok --node ${nodeName(refused[0]!)}\`.`;
+        const login = act(
+          'login',
+          { account_id: a.id, node_id: refused[0]! },
+          `Log in again on ${names}.`,
+          `vibem account login ${a.name} --node ${nodeName(refused[0]!)}`,
+        );
         const detail = `${a.name}'s login was refused on ${names}${reason ? ` (${reason.slice(0, 200)})` : ''}`;
         return !a.secret && refused.length === a.nodes.length
-          ? bad('fail', id, title, `${detail}: no node can run it`, fix)
-          : bad('warn', id, title, `${detail}: runs use it elsewhere`, fix);
+          ? bad('fail', id, title, `${detail}: no node can run it`, fix, login)
+          : bad('warn', id, title, `${detail}: runs use it elsewhere`, fix, login);
       }
       // A vault credential (setup token, API key; task 41) works on every node; only node-local logins need one (VM-211).
       if (!a.secret && !a.nodes.length) {
@@ -450,6 +549,12 @@ const accounts: DoctorCheckDef = {
           title,
           `${a.name} is logged in on no node`,
           `Log it in on a node: \`vibem account login ${a.name} --node <node>\`.`,
+          act(
+            'login',
+            { account_id: a.id, node_id: null },
+            'Log it in on a node.',
+            `vibem account login ${a.name} --node <node>`,
+          ),
         );
       }
       if (a.state === 'exhausted') {
@@ -465,7 +570,13 @@ const accounts: DoctorCheckDef = {
       const where = a.nodes.length
         ? `logged in on ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}${a.secret ? ', vault credential for the others' : ''}`
         : 'vault credential, usable on every node';
-      return ok(id, title, `${a.enabled === false ? 'switched off, ' : ''}${a.state}, ${where}, ${proof(a, now())}`);
+      const proven = proof(a, now());
+      return ok(
+        id,
+        title,
+        `${a.enabled === false ? 'switched off, ' : ''}${a.state}, ${where}, ${proven.text}`,
+        proven.action ? { action: proven.action } : {},
+      );
     });
   },
 };
@@ -484,6 +595,7 @@ const git: DoctorCheckDef = {
             `Git provider ${p.name}`,
             `connection failed: ${(p.error ?? 'unknown error').slice(0, 300)}`,
             'Check the provider is up and its token is valid: Settings → Git → Test connection; replace the token in the vault if it was revoked.',
+            open('git'),
           ),
     );
   },
@@ -526,6 +638,7 @@ const automations: DoctorCheckDef = {
           )
           .join('; '),
         'Open the automation (Settings → Automations), read its last executions and fix or disable it.',
+        open('automations'),
       ),
     ];
   },
@@ -549,6 +662,12 @@ const jobs: DoctorCheckDef = {
           jobs.title,
           detail,
           'Queued jobs do not start: the job runner is stuck. Check the master log for job errors and restart the master if it persists (`vibem job ls --status queued`).',
+          act(
+            'open',
+            { page: 'jobs_queued', node_id: null },
+            'Queued jobs do not start: the job runner is stuck. Check the master log for job errors and restart the master if it persists.',
+            'vibem job ls --status queued',
+          ),
         ),
       ];
     }
@@ -560,6 +679,12 @@ const jobs: DoctorCheckDef = {
           jobs.title,
           detail,
           'Long jobs hold the queue: see `vibem job ls --status running`; cancel one that hangs (`vibem job cancel <id>`).',
+          act(
+            'open',
+            { page: 'jobs_running', node_id: null },
+            'Long jobs hold the queue: open the running ones and cancel one that hangs.',
+            'vibem job ls --status running',
+          ),
         ),
       ];
     }
@@ -583,6 +708,7 @@ const preview: DoctorCheckDef = {
         preview.title,
         r.message,
         'Previews of runs on their own origin need a wildcard DNS name pointing at the master: Settings → Preview DNS → Check DNS (docs/PREVIEW-DNS.md), or set it to off.',
+        open('preview_dns'),
       ),
     ];
   },
@@ -610,7 +736,7 @@ const tools: DoctorCheckDef = {
           `${last.failed.length} tool${last.failed.length === 1 ? '' : 's'} from the preinstall list failed on ${n.name}: ` +
             last.failed.map((f) => `${f.name} (${f.error.slice(0, 120)})`).join('; '),
           `Retry on the node page (Tools → Install), or take the tool off this node's list (config \`tools.exclude.${n.name}\`).`,
-          at,
+          { ...at, ...open('node_tools', n.id) },
         ),
       );
     }

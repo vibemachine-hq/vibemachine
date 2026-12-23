@@ -494,8 +494,8 @@ palette still jumps to Activity, Jobs and History by name.
   (editable cells; a changed cell gets an orange border, Save shows the count); GPU table (`GpuRow`) with the VRAM
   enforcement note; sessions on the node with requests / limits / used per resource. The Disk card's **Free disk
   space…** (VM-2822) opens a dialog that runs the dry run first: the items by step with sizes, then "Delete N items,
-  about X"; expert mode can set the target size. The node's disk problem and the self-test's disk check link to it
-  (`?free=disk`); a node that is not connected shows the button disabled with the reason.
+  about X"; expert mode can set the target size. The node's disk problem links to it (`?free=disk`) and the
+  self-test's disk check opens it; a node that is not connected shows the button disabled with the reason.
 
 ## 6. Behaviour rules
 - Phone width 390 px: no horizontal page scroll; tables and kanban scroll inside their own box.

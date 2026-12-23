@@ -169,8 +169,8 @@ describe('BitbucketProvider (VM-1160)', () => {
       title: `T${id}`,
       state,
       links: { html: { href: `https://bitbucket.org/acme/app/pull-requests/${id}` } },
-      source: { branch: { name: 'feat' } },
-      destination: { branch: { name: 'main' } },
+      source: { branch: { name: 'feat' }, repository: { full_name: 'acme/app' } },
+      destination: { branch: { name: 'main' }, repository: { full_name: 'acme/app' } },
       merge_commit: state === 'MERGED' ? { hash: SHA } : null,
       participants: [
         { user: { uuid: '{u1}', nickname: 'rev' }, approved: true, state: 'approved', participated_on: '2026-12-02' },
@@ -209,6 +209,12 @@ describe('BitbucketProvider (VM-1160)', () => {
     open = [pr(5, 'OPEN')];
     await p.openPullRequest(input);
     expect(s.calls.at(-1)).toMatchObject({ method: 'PUT', path: `${R}/pullrequests/5` });
+    // Another repo's request for the same branch names is left alone (VM-2413), also when that repo is gone.
+    for (const repository of [{ full_name: 'mallory/app' }, null]) {
+      open = [{ ...pr(6, 'OPEN'), source: { branch: { name: 'feat' }, repository } }];
+      await p.openPullRequest(input);
+      expect(s.calls.at(-1)).toMatchObject({ method: 'POST', path: `${R}/pullrequests` });
+    }
     expect(await p.getPullRequest('app', 9)).toMatchObject({ state: 'merged', mergeSha: SHA });
     expect(await p.getPullRequest('app', 7)).toMatchObject({ state: 'closed', mergeSha: null });
     expect(await p.getPullRequest('app', 99)).toBeNull();
@@ -293,6 +299,7 @@ describe('BitbucketProvider (VM-1160)', () => {
         ],
         ...extra,
       });
+    const own = { repository: { full_name: 'acme/app' } };
     const merges = (s: ReturnType<typeof scripted>) =>
       s.calls.filter((c) => c.path === `${R}/pullrequests/12/merge`).map((c) => json(c.body));
 
@@ -326,7 +333,11 @@ describe('BitbucketProvider (VM-1160)', () => {
       expect(await provider(diverged.fetchFn).mergeBranch(input)).toEqual({ status: 'merged', sha: MERGED });
       expect(merges(diverged).map((m) => m.merge_strategy)).toEqual(['merge_commit']);
       head = BASE;
-      const moved = merging(BASE, after, [{ id: 12, title: 'old', state: 'OPEN' }]);
+      const theirs = { id: 9, title: 'fork', state: 'OPEN', source: { repository: { full_name: 'mallory/app' } } };
+      const moved = merging(BASE, after, [
+        { ...theirs, destination: own }, // another repo's request for the same branch names (VM-2413)
+        { id: 12, title: 'old', state: 'OPEN', source: own, destination: own },
+      ]);
       expect(await provider(moved.fetchFn).mergeBranch(input)).toEqual({ status: 'merged', sha: MERGED });
       expect(merges(moved).map((m) => m.merge_strategy)).toEqual(['fast_forward', 'merge_commit']);
       expect(moved.calls.some((c) => c.method === 'POST' && c.path === `${R}/pullrequests`)).toBe(false);
@@ -383,7 +394,7 @@ describe('BitbucketProvider (VM-1160)', () => {
             { type: 'error', error: { message: 'There are conflicts' } },
           ],
         },
-        [{ id: 12, title: 'theirs', state: 'OPEN' }],
+        [{ id: 12, title: 'theirs', state: 'OPEN', source: own, destination: own }],
       );
       expect((await provider(theirs.fetchFn).mergeBranch(input)).status).toBe('conflict');
       expect(theirs.calls.some((c) => c.path.endsWith('/decline'))).toBe(false);

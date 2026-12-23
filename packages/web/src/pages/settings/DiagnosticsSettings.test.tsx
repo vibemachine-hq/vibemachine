@@ -57,10 +57,9 @@ const CHECKS = [
   check({ id: 'node.clock', title: 'Node clock', scope: 'node', node_id: 'N1', node_name: 'gpu-box', detail: '0.2 s' }),
 ];
 
-function render(el: React.ReactElement, state?: DoctorState, nodes?: object[]) {
+function render(el: React.ReactElement, state?: DoctorState) {
   const c = new QueryClient();
   if (state) c.setQueryData(DOCTOR_KEY, state);
-  if (nodes) c.setQueryData(['nodes', 'list'], nodes);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location="/settings/diagnostics">{el}</StaticRouter>
@@ -115,19 +114,6 @@ describe('Diagnostics', () => {
     expect(html).toContain('href="/settings/diagnostics"');
     expect(render(<NodeChecksCard nodeId="N2" />, report(CHECKS))).toContain('no checks for this node');
     expect(render(<NodeChecksCard nodeId="N2" />, { report: null, running: false })).toContain('No self-test yet');
-  });
-
-  it("a full data disk links to the clean-up of the master's own node (VM-2822)", () => {
-    const nodes = [
-      { id: 'N1', name: 'gpu-box', role: 'node' },
-      { id: 'N0', name: 'pi5', role: 'master+node' },
-    ];
-    const full = report([check({ status: 'warn', fix: 'Free space' })]);
-    const html = render(<DiagnosticsSettings />, full, nodes);
-    expect(html).toContain('href="/nodes/N0/resources?free=disk"');
-    expect(html).toContain('Free disk space on pi5…');
-    expect(render(<DiagnosticsSettings />, full, nodes.slice(0, 1))).not.toContain('free=disk');
-    expect(render(<DiagnosticsSettings />, report([check({})]), nodes)).not.toContain('free=disk');
   });
 
   it('sorting and grouping', () => {

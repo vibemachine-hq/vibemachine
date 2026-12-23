@@ -114,6 +114,8 @@ interface GlMergeRequest {
   state: string;
   source_branch?: string;
   target_branch?: string;
+  source_project_id?: number | null;
+  target_project_id?: number;
   merge_commit_sha?: string | null;
   squash_commit_sha?: string | null;
   sha?: string | null;
@@ -642,11 +644,11 @@ export class GitLabProvider implements GitProvider {
       allow: [409, 422],
     });
     if (created.status < 300) return created.body!;
-    const open = await this.request<GlMergeRequest[]>(
-      'GET',
-      `${project}/merge_requests?state=opened&source_branch=${enc(head)}&target_branch=${enc(base)}&per_page=10`,
+    const open = await this.pages<GlMergeRequest>(
+      `${project}/merge_requests?state=opened&source_branch=${enc(head)}&target_branch=${enc(base)}`,
     );
-    const found = (open.body ?? [])[0];
+    // The list holds every request into the project: only one from the project's own branch is ours (VM-2413).
+    const found = open.find((m) => !!m.source_project_id && m.source_project_id === m.target_project_id);
     if (!found) {
       throw new GitProviderError('invalid', `GitLab refused the merge request${serverMessage(created.body)}`, 422);
     }

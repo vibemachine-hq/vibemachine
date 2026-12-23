@@ -5307,7 +5307,7 @@ Implemented (task VM-21): repo fields `integration: direct | pull_request` (defa
 false); both need a provider with `pull_requests` (Gitea) and a repo on it (not a generic remote with its own
 credential), else 400; turning `issue_sync` on also needs a provider that lists issues (Bitbucket syncs pull requests
 only, so its issue authors are never asked for trust; VM-1230), else 400. **Pull requests**: the post-run merge of a `pull_request` repo opens a pull request of the run
-branch into `merge_to` instead of merging (an open one for the same branches is reused): title `<KEY>: <task title>`,
+branch into `merge_to` instead of merging (an open one for the same branches is reused when its source is the repo itself): title `<KEY>: <task title>`,
 body with a link to the run (`notifications.ui_url`), the run summary, each task's acceptance and handoff (how it was
 verified, test results) and links to the run's artifacts. Event `run.pr_opened` (run log step `merge`); the link is a
 `GitLink {kind: pull_request, number, url, state, run_id, task_ids, head, base, seen}`. The run's finished tasks go
@@ -5346,7 +5346,8 @@ when its task is done or cancelled (off = the comment only). Defaults: `[{trust:
 backlog}, {trust: anyone, mode: confirm}]` — the owner and collaborators get a backlog task, everyone else a card.
 Applied by the sync (VM-1227): every new issue gets a `GitLink` at once with `author`, `intake` (`task` | `pending` |
 `ignored` | `declined` | `merged`) and `intake_reason` (the rule, the limit, the duplicate, the answer), so it is decided
-once; the daily limit counts the author's issue links of the project created in the last 24 h. Rules name a repo by
+once; the daily limit counts the author's issue links of the project created in the last 24 h (by login; for a
+tracker's issues by account id, `author_id`). Rules name a repo by
 its provider path (`acme/shop`), its provider name or its VibeMachine name. Ignored and declined issues are only
 recorded: never a task, their comments are not read. `confirm` raises an owner `approval` (gate `issue_intake`,
 internal: only the master raises it; actor `issue-intake`, dedup key `issue-intake:<link id>`) with the issue's author,
@@ -5405,8 +5406,9 @@ nothing maps to exactly moves the issue to a status of its category that no entr
 (`{Jira type: task type}`, default Bug → bug, Spike → research, else feature; given as the `type:` label, the priority
 as `priority:`). `SHOP-12` is number 12 of scope `SHOP`; an issue moved to another project leaves the scope.
 Descriptions and comments (Atlassian Document Format) are read as plain text; comments VibeMachine writes carry the
-comment property `vibemachine` instead of the HTML mark. Author trust: the integration's own account = owner, an
-account with `EDIT_ISSUES` on the project = collaborator, everyone else (service desk customers, apps) = anyone.
+comment property `vibemachine` instead of the HTML mark. Author trust (by account id, never by display
+name): the integration's own account = owner, an account with `EDIT_ISSUES` on the project = collaborator, everyone
+else (service desk customers, apps) = anyone.
 Statuses move by the issue's workflow transitions (none leading there = no move). Test/health: `serverInfo`, `myself`
 (401/403 = revoked), `mypermissions` on the project (browse, comment, transition). Ops `issue.list|get|comments|comment`
 (target `none`, optional `repo` picks its project) back `vibem issue` through the `issue_sources` role. Polled with the
@@ -5422,7 +5424,8 @@ closed). Plane has no workflow: a task status sets the issue to a state mapped t
 group that no entry maps elsewhere. Descriptions and comments (HTML) are read as plain text and written escaped;
 VibeMachine's comments carry `external_source: vibemachine`. Comment ids are UUIDs, so a comment's number is its
 creation time (ms). Plane priorities give `priority:` labels; labels named `bug`, `feature`, … give the task type as
-for git issues. Author trust: the API key's own user = owner, a project member or admin = collaborator, guests and
+for git issues. Author trust (by user id, never by display name): the API key's own user = owner, a project member
+or admin = collaborator, guests and
 everyone else = anyone. The project, its states, labels and members are read once a minute at most. Ops and polling as
 for Jira. Contract: `plane.contract.test.ts` on synthetic fixtures from the scripted instance `test/fake-plane.ts`; a
 self-hosted Plane (API, worker, Postgres, Redis, object storage) is too heavy for a light integration service.
@@ -7228,6 +7231,13 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   the stored report with newer readings in place (task VM-605): the health watch's last tick and each node's live
   connection and container runtime (heartbeat `docker_ok`), marked `checked_at`; the node page's Health tile also
   turns red on an error problem of the node, so it never says ok while the node page lists "Docker unavailable".
+  *Fixes as actions (task VM-2820):* a check whose fix is a `vibem` command carries `action {kind, params, text,
+  command}`; Settings → Diagnostics and the node page's Self-test card show it as a button that does it (Uncordon, Back
+  up now, Check login), opens its dialog (log in on that node, replace the credential, free disk space, add a node) or
+  links to its page, then run the self-test again. The command is a copyable second line in expert mode only. Rights
+  and confirmations are those of the routes. Fixes done on the machine itself or with `vibem-master` have no action.
+  Accounts › an account's menu and Logins per node: **Mark as working again** sets a login marked invalid back to ok, on
+  one node or everywhere, and warns that a broken login fails again.
   *CLI (task VM-122):* `vibem doctor [--last] [--node <name>] [--problems] [--json]` runs it (or shows the last report)
   and exits 1 when a check fails. `vibem-master doctor [--json]` (local admin, inside the master container) runs the
   checks that need no running master — disk, backups, permissions, the database opened read-only (integrity,
@@ -7892,7 +7902,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   (`/user` uuid, added to an existing push rule's users); an access token has no account, so it gets no push rule
   (noted in `check()`); existing rules are kept, so it is idempotent. Server-side merges (VM-1161; `repository:write` +
   `pullrequest:write`): Bitbucket cannot move a branch over the API, so the master merges a pull request of `head`
-  into `base` (an open one is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
+  into `base` (an open one of the repo's own branch is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
   when that is refused a `merge_commit`; a merge Bitbucket finishes in the background (202) is polled; a missing
   `base` is created at `head`; a conflict declines the pull request the merge opened and changes nothing.
   `deleteMergedBranch` deletes only a branch that `merge-base` shows is contained in `base`. Webhooks (VM-1162;

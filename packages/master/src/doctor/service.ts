@@ -44,6 +44,8 @@ const RANK: Record<DoctorStatus, number> = { ok: 0, warn: 1, fail: 2 };
 const same = (a: Pick<DoctorCheck, 'status' | 'detail' | 'fix'>, b: Pick<DoctorCheck, 'status' | 'detail' | 'fix'>) =>
   a.status === b.status && a.detail === b.detail && a.fix === b.fix;
 
+const withoutAction = ({ action: _action, ...rest }: DoctorCheck): DoctorCheck => rest;
+
 export class DoctorService {
   private report: DoctorReport | null;
   private running: Promise<DoctorReport> | null = null;
@@ -135,12 +137,13 @@ export class DoctorService {
       const n = c.node_id ? byId.get(c.node_id) : undefined;
       if (!n) return c;
       if (c.id === 'node.connection') {
-        const r = { ...c, ...nodeConnection(n) };
+        // The stored result's action goes with it (VM-2820): a ready node offers no Uncordon.
+        const r = { ...withoutAction(c), ...nodeConnection(n) };
         return same(r, c) ? c : { ...r, checked_at: now };
       }
       if (c.id === 'node.runtime') {
         const r = nodeRuntime(n);
-        return !r || same(r, c) ? c : { ...c, ...r, checked_at: n.last_heartbeat?.at ?? now };
+        return !r || same(r, c) ? c : { ...withoutAction(c), ...r, checked_at: n.last_heartbeat?.at ?? now };
       }
       return c;
     };

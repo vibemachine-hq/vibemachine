@@ -287,8 +287,10 @@ export const GitLink = named(
     base: z.string().nullable(),
     /** Highest comment / review id already turned into task notes. */
     seen: z.object({ comment: z.int(), review: z.int() }),
-    /** Issues: the author's login on the provider (the intake's daily limit counts by it). */
+    /** Issues: the author's login on the provider, a tracker's display name (the intake's daily limit counts by login). */
     author: z.string().nullable(),
+    /** Issues of a tracker: the author's account id (the daily limit counts by it); null for git issues. */
+    author_id: z.string().nullable(),
     /** Issues: what the intake did with it (task VM-1227); null for pull requests and older issue links. */
     intake: GitLinkIntake.nullable(),
     /** Issues: why, in one line (the matching rule, the limit, a duplicate, the owner's answer). */

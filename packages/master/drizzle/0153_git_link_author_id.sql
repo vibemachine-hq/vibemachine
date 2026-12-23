@@ -1,0 +1,1 @@
+ALTER TABLE `git_links` ADD `author_id` text;

@@ -18,7 +18,6 @@ import {
   moveName,
   poolOrder,
   refreshOutcome,
-  loginCheckOutcome,
   CHOICE_LABEL,
   priorityMoves,
   priorityRanks,
@@ -28,6 +27,7 @@ import {
   invalidLogins,
   invalidLoginsLabel,
 } from './AccountsPage.js';
+import { loginCheckOutcome } from './AccountLogins.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { accountTestLine } from './integrations/AccountIntegration.js';
 import { INTEGRATIONS_KEY } from './integrations/query.js';
@@ -698,10 +698,10 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
 describe('the account menu (VM-2781)', () => {
   const run = () => undefined;
   const idle = { pending: false, run };
-  const does = { edit: run, refresh: idle, check: idle, test: idle, replace: run };
+  const does = { edit: run, refresh: idle, check: idle, test: idle, replace: run, markWorking: run };
 
   it('names every action with its account; an action that runs says so and cannot be started twice', () => {
-    const items = accountMenu({ name: 'claude-main', state: 'ok', secret: 'TOKEN' }, does);
+    const items = accountMenu({ name: 'claude-main', state: 'ok', secret: 'TOKEN', node_states: {} }, does);
     expect(items.map((i) => [i.label, i.aria])).toEqual([
       ['Edit', 'Edit claude-main'],
       ['Refresh limits', 'Refresh limits of claude-main'],
@@ -710,15 +710,19 @@ describe('the account menu (VM-2781)', () => {
       ['Replace token', 'Replace the credential of claude-main'],
     ]);
     const busy = accountMenu(
-      { name: 'claude-main', state: 'invalid', secret: 'TOKEN' },
+      { name: 'claude-main', state: 'invalid', secret: 'TOKEN', node_states: {} },
       { ...does, refresh: { pending: true, run } },
     );
     expect(busy[1]).toMatchObject({ label: 'Asking the provider…', disabled: true });
-    expect(busy.at(-1)).toMatchObject({ label: 'Re-login', aria: 'Re-login claude-main' });
+    expect(busy.at(-2)).toMatchObject({ label: 'Re-login', aria: 'Re-login claude-main' });
+    expect(busy.at(-1)).toMatchObject({ label: 'Mark as working again', aria: 'Mark claude-main as working again' });
   });
 
   it('leaves out what the account cannot do', () => {
-    const items = accountMenu({ name: 'codex', state: 'ok', secret: null }, { ...does, check: null, test: null });
+    const items = accountMenu(
+      { name: 'codex', state: 'ok', secret: null, node_states: {} },
+      { ...does, check: null, test: null },
+    );
     expect(items.map((i) => i.label)).toEqual(['Edit', 'Refresh limits']);
   });
 

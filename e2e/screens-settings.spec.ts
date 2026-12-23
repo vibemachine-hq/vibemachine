@@ -857,6 +857,88 @@ test('settings: about, updates and backups', async ({ page }, info) => {
 
   await step(
     page,
+    'diagnostics: a failing check opens its dialog from its button at 1280 and 390 px (VM-2820)',
+    async () => {
+      const w = watch(page);
+      const node = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items.find(
+        (n) => n.name === 'pi5-master',
+      )!;
+      const account = (await api<{ items: { id: string; name: string }[] }>(page, '/accounts')).items.find(
+        (a) => a.name === 'codex-pi',
+      )!;
+      const at = new Date().toISOString();
+      const command = `vibem account login ${account.name} --node ${node.name}`;
+      const report = (fixed: boolean) => ({
+        running: false,
+        report: {
+          trigger: 'manual',
+          vibem_version: '0.9.0',
+          started_at: at,
+          finished_at: at,
+          status: fixed ? 'ok' : 'fail',
+          counts: { ok: fixed ? 1 : 0, warn: 0, fail: fixed ? 0 : 1 },
+          checks: [
+            {
+              id: `account.${account.id}`,
+              title: `Account ${account.name} (codex)`,
+              scope: 'master',
+              node_id: null,
+              node_name: null,
+              status: fixed ? 'ok' : 'fail',
+              detail: fixed ? 'ok, logged in on 1 node' : `${account.name}'s login was refused on ${node.name}`,
+              fix: fixed ? null : `Log in again on that node: \`${command}\`.`,
+              ...(fixed
+                ? {}
+                : {
+                    action: {
+                      kind: 'login',
+                      params: { account_id: account.id, node_id: node.id },
+                      text: `Log in again on ${node.name}.`,
+                      command,
+                    },
+                  }),
+            },
+          ],
+        },
+      });
+      let fixed = false;
+      await page.route('**/api/v1/doctor', (r) => r.fulfill({ json: report(fixed) }));
+      await page.route('**/api/v1/doctor/run', (r) => {
+        fixed = true;
+        return r.fulfill({ json: report(true) });
+      });
+      await page.route('**/api/v1/accounts/*/login', (r) =>
+        r.fulfill({
+          json: {
+            url: 'https://auth.example.com/device',
+            code: 'ABCD-1234',
+            expires_at: new Date(Date.now() + 600_000).toISOString(),
+          },
+        }),
+      );
+      for (const width of [1280, 390]) {
+        fixed = false;
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        await page.goto(`${base()}/settings/diagnostics`);
+        const login = page.getByRole('button', { name: 'Log in again', exact: true });
+        await expect(login).toBeVisible();
+        if (width === 390) expect((await login.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await check(page, w, info, `settings-diagnostics-action-${width}`);
+        await login.click();
+        const dialog = page.getByRole('dialog', { name: `Log in ${account.name} on ${node.name}` });
+        await expect(dialog.getByLabel('Login code')).toHaveValue('ABCD-1234');
+        // Closing it runs the self-test again: the check shows its new state.
+        await dialog.getByRole('button', { name: 'Close' }).last().click();
+        await expect(page.getByText('0 failing · 0 warnings · 1 ok')).toBeVisible();
+        await expect(login).toHaveCount(0);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+      expect(w.problems).toEqual([]);
+    },
+  );
+
+  await step(
+    page,
     'settings › updates & backups: real Back up now, then empty, filled (long names, key not included), error (VM-579)',
     async () => {
       const w = watch(page);

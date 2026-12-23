@@ -103,8 +103,9 @@ interface BbPull {
   title: string;
   state: string;
   links?: { html?: { href?: string } };
-  source?: { branch?: { name?: string } };
-  destination?: { branch?: { name?: string } };
+  /** `repository` is null once the source repo is gone. */
+  source?: { branch?: { name?: string }; repository?: { full_name?: string } | null };
+  destination?: { branch?: { name?: string }; repository?: { full_name?: string } | null };
   merge_commit?: { hash?: string } | null;
   participants?: {
     user?: { uuid?: string; nickname?: string; display_name?: string };
@@ -430,9 +431,7 @@ export class BitbucketProvider implements GitProvider {
   /** Opens a pull request of `head` into `base`; an open one for the same branches is updated instead. */
   async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {
     const base = `${this.repoPath(input.repo)}/pullrequests`;
-    const q = `source.branch.name="${input.head}" AND destination.branch.name="${input.base}" AND state="OPEN"`;
-    const open = await this.request<Page<BbPull>>('GET', `${base}?q=${enc(q)}&pagelen=1`);
-    const found = open.body?.values?.[0];
+    const found = await this.ownOpenPull(input.repo, input.head, input.base);
     if (found) {
       const updated = await this.request<BbPull>('PUT', `${base}/${found.id}`, {
         body: { title: input.title, description: input.body },
@@ -449,6 +448,21 @@ export class BitbucketProvider implements GitProvider {
       },
     });
     return toPull(created.body!);
+  }
+
+  /**
+   * The open pull request of the repo's own `head` into `base`. Pull requests belong to the destination repo, so the
+   * source repo is part of the question, and checked in the answer (VM-2413).
+   */
+  private async ownOpenPull(name: string, head: string, base: string): Promise<BbPull | undefined> {
+    const q =
+      `source.repository.full_name="${this.workspace.toLowerCase()}/${name.toLowerCase()}" AND ` +
+      `source.branch.name="${head}" AND destination.branch.name="${base}" AND state="OPEN"`;
+    const open = await this.request<Page<BbPull>>('GET', `${this.repoPath(name)}/pullrequests?q=${enc(q)}&pagelen=50`);
+    return (open.body?.values ?? []).find((p) => {
+      const source = p.source?.repository?.full_name;
+      return !!source && source === p.destination?.repository?.full_name;
+    });
   }
 
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
@@ -596,9 +610,7 @@ export class BitbucketProvider implements GitProvider {
     const mergeBase = await this.mergeBase(input.repo, baseSha, headSha);
     if (mergeBase === headSha) return { status: 'up_to_date' };
     const pulls = `${repo}/pullrequests`;
-    const q = `source.branch.name="${input.head}" AND destination.branch.name="${input.base}" AND state="OPEN"`;
-    const open = await this.request<Page<BbPull>>('GET', `${pulls}?q=${enc(q)}&pagelen=1`);
-    let pr = open.body?.values?.[0];
+    let pr = await this.ownOpenPull(input.repo, input.head, input.base);
     const opened = !pr;
     if (!pr) {
       const created = await this.request<BbPull>('POST', pulls, {

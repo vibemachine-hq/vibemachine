@@ -194,6 +194,11 @@ export interface ProviderIssue {
   labels: string[];
   url: string;
   author: string;
+  /**
+   * Trackers only: the author's account id, what `issueAuthor` and the daily limit go by (`author` is a display name
+   * there); null = the tracker names no account. Absent for git providers, whose `author` is a unique login.
+   */
+  authorId?: string | null;
   updatedAt: string;
   /**
    * How far the provider trusts the author in this repo (task VM-1226, issue intake VM-843), when the issue itself says
@@ -596,7 +601,7 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   /**
    * The trust of an issue author in a repo and their merged pull requests there (task VM-1226): the repo owner,
    * a collaborator or member of the owning organisation, else a contributor when they have merged pull requests.
-   * Callers cache it per author for a sync pass.
+   * Callers cache it per author for a sync pass. Trackers take the issue's `authorId` as `login`.
    */
   issueAuthor?(repo: string, login: string): Promise<IssueAuthorInfo>;
   /** Comments on an issue or pull request, then closes it when `close` is set. */

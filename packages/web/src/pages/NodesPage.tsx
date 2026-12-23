@@ -1405,7 +1405,10 @@ export function removeBlocked(
 function RemoveNode({ node: n }: { node: Node }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
+  // `?remove=1` (a self-test fix, VM-2820) opens the dialog; removing still needs the typed name.
+  const [params, setParams] = useLiveSearchParams();
+  const [asked, setOpen] = useState(false);
+  const open = asked || params.get('remove') === '1';
   const [typed, setTyped] = useState('');
   const [mode, setMode] = useState<'keep' | 'wipe'>('keep');
   // The node's queries stay off once removal starts (task VM-281); this page going away clears that.
@@ -1442,6 +1445,15 @@ function RemoveNode({ node: n }: { node: Node }) {
       return;
     }
     setOpen(false);
+    if (params.has('remove'))
+      setParams(
+        (p) => {
+          const next = new URLSearchParams(p);
+          next.delete('remove');
+          return next;
+        },
+        { replace: true },
+      );
     setTyped('');
     setMode('keep');
     remove.reset();

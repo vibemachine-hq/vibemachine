@@ -251,7 +251,15 @@ describe('GitLabProvider (VM-16)', () => {
         statuses: ['mergeable'],
         extra: {
           [`POST ${P}/merge_requests`]: () => [409, { message: ['Another open merge request already exists'] }],
-          [`GET ${P}/merge_requests`]: () => [200, [{ iid: 9, web_url: 'u', title: 't', state: 'opened' }]],
+          // Other projects' requests for the same branch names lead the list (VM-2413; null = the fork is gone).
+          [`GET ${P}/merge_requests`]: () => [
+            200,
+            [
+              { iid: 11, title: 'fork', state: 'opened', source_project_id: 666, target_project_id: 1 },
+              { iid: 10, title: 'gone', state: 'opened', source_project_id: null, target_project_id: 1 },
+              { iid: 9, web_url: 'u', title: 't', state: 'opened', source_project_id: 1, target_project_id: 1 },
+            ],
+          ],
         },
       });
       expect(await provider(s.fetchFn).mergeBranch(input)).toMatchObject({ status: 'merged' });
