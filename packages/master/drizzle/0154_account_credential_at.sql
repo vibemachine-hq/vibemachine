@@ -1,0 +1,1 @@
+ALTER TABLE `accounts` ADD `credential_at` text;

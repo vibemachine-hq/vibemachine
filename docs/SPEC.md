@@ -1697,6 +1697,12 @@ that cannot be read) is shown in the dialog and nothing is added until the owner
 list and a session that authenticated set it too; a new credential clears it. An `ok` account nothing has proven yet
 (no `checked_at`, no completed node login, no provider-reported limits) shows `not checked` instead of `ok`, and its
 integration health stays `unknown`; placement still uses it.
+**Replaced credential** (VM-2249): a session keeps the vault credential it started with. When the owner stores a fresh
+one (or another secret, or sets a refused account back to ok: `credential_at`), a refused login, spent credits or a
+success of a session still on the old one changes nothing on the account, as with limits (VM-1796); so does a login
+check or a Test under way during the change. The master remembers which credential each session got; after a master
+restart a run that started before `credential_at` counts as on the old one. A session that got the new credential and is
+refused turns the account `invalid` as usual.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
@@ -5210,7 +5216,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
    end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
    provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
-   `usage_live` events. Codex reports usage only per turn (`turn.completed`), so a Codex turn still counts at its end.
+   `usage_live` events. Codex's per-call figures come from its rollout (VM-1984, §6.4).
+   **Running totals** (VM-2252): Codex's `turn.completed` reports the total of the whole thread, over every process that
+   resumed it (adapter capability `usageTotals`). The master keeps what it counted of the thread in `run.usage.thread
+   {id, input, output, cache_read, cache_write, reasoning}` and adds only what a new total exceeds it by; usage of a
+   turn without a result counts as part of the thread. Another thread id starts at zero; a total below the counted
+   part adds nothing and becomes the new base.
 9. **Correlation and observability.** Every log line and event carries `run_id`, `task_id`, `project_id`,
    `node_id`, `request_id` where applicable; OpenTelemetry-compatible trace ids propagated master ⇄ node ⇄ CLI/MCP;
    Prometheus-format `/metrics` on master and nodes (runs, queue, usage, node resources, outbox lag).
@@ -8683,7 +8694,10 @@ that check out the same repos on the same node share **one checkout** (`script.r
 step leaves, e.g. a build's output, are there for the next; a later step's own checkout is ignored there). The run's
 end (`cleanup`) sends `script.release` to every node it used; a node removes a shared workspace nobody released after
 6 h without a script, and at its restart. A cancel (or master shutdown) sends `script.stop`: the node stops the
-step's container (grace, then kill) and its result says `stopped`. Older nodes: a fresh checkout per step, and the
+step's container (grace, then kill) and its result says `stopped`. The step's timeout runs on the master too, from
+before the checkout, so it usually ends the step first with the same `script.stop`; on a timeout or cancel the master
+waits up to 15 s for that result, logs its output and keeps the rollback point in it before the step ends and a
+rollback starts (VM-2259). Older nodes: a fresh checkout per step, and the
 container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
 else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. The pin is the step's

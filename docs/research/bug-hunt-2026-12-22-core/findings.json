@@ -622,7 +622,7 @@
   "priority": "2",
   "where": "packages/master/src/pipelines/executor.ts:1076 (the step's timer starts before the step is sent to the node); packages/master/src/pipelines/node-scripts.ts:257-292 (dispatch gives up at once when that timer fires and drops the node's answer); packages/master/src/pipelines/targets/node.ts:210 (runOnNode logs and hands on the output only from that answer)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-timeout-loses-rollback-point.test.ts"
+   "packages/master/test/pipeline-timeout-rollback.test.ts"
   ],
   "fail": "Two tests fail, the control (the same deploy that fails on its own is rolled back) passes. AssertionError: expected 'web=\\n' to be 'web=app:v1\\n' (the rollback step ran with an empty previous image). AssertionError: expected the step's log to contain 'waiting for container 42' (nothing the step printed is in it).",
   "reach": "1. A deploy step hangs, for example `docker compose up --wait` or a rollout. 2. Master and node both stop it after the same number of minutes. The master starts counting before the checkout, the node after it, so the master is always first (for timeouts up to the node's limit of 2 h). 3. The master tells the node to stop the step but does not wait for its answer. That answer holds the output and the line with the previous image, revision or stack file. 4. With on_failure: rollback the rollback steps start without it.",

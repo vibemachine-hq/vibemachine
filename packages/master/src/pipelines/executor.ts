@@ -60,8 +60,11 @@ export type PipelineDefinition = Pick<
 const ACTIVE: readonly PipelineRunStatus[] = ['queued', 'waiting_window', 'waiting_approval', 'running'];
 const DEFAULT_TIMEOUT_MIN = 15;
 const DEFAULT_RETRY_DELAY_S = 30;
-/** How long a target may take to return after its step was aborted before the executor gives up on it. */
-const ABORT_GRACE_MS = 10_000;
+/**
+ * How long a target may take to return after its step was aborted before the executor gives up on it. Longer than a node
+ * step's `STOP_WAIT_MS`: the node needs up to 10 s to stop the container, then sends its output (VM-2259).
+ */
+const ABORT_GRACE_MS = 20_000;
 const LOG_FLUSH_MS = 1000;
 const PENDING_LINE_MAX = 64 * 1024;
 

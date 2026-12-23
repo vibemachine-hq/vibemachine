@@ -1,10 +1,8 @@
 /**
- * VM-2222 (regression of VM-1286): a docker, kubernetes or portainer step that hits its timeout still loses its rollback
- * point. The node's own timeout starts after the checkout, so the executor's timer (same minutes, started earlier)
- * always fires first; `NodeScripts.dispatch` then rejects at once and drops the output the node sends after
- * `script.stop`, with the `<marker> images_before=…` line in it. The rollback step runs without the previous image.
- * Expected: SPEC §17.45.2 "Timeouts (VM-1286): … record their rollback point on the step's log stream before they change
- * anything, so it reaches the master also when the node kills the step at its timeout".
+ * A docker step that reaches its timeout keeps its rollback point and its output (VM-2259, after VM-1286), with
+ * executor, node target and NodeScripts together. The executor's timer starts before the checkout, the node's after it,
+ * so the executor stops the step first: the output the node sends after `script.stop`, with the `images_before` record
+ * in it, still counts (SPEC §17.45.2 "Timeouts").
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -13,17 +11,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Node, NodeScriptRunMessage, PipelineRun, ScriptRunResult } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { NodeScripts } from '../../../../packages/master/src/pipelines/node-scripts.js';
-import { DockerTarget } from '../../../../packages/master/src/pipelines/targets/docker.js';
-import { NodeTarget } from '../../../../packages/master/src/pipelines/targets/node.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { NodeScripts } from '../src/pipelines/node-scripts.js';
+import { DockerTarget } from '../src/pipelines/targets/docker.js';
+import { NodeTarget } from '../src/pipelines/targets/node.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
 
 /** A step minute in this test (the executor's timer and the fake node's `timeout_s` are scaled alike). */
 const MINUTE_MS = 1500;
@@ -75,10 +73,13 @@ function fakeNode() {
             stopped = true;
             kill();
           });
-          const timer = setTimeout(() => {
-            timedOut = true;
-            kill();
-          }, (script.timeout_s / 60) * MINUTE_MS);
+          const timer = setTimeout(
+            () => {
+              timedOut = true;
+              kill();
+            },
+            (script.timeout_s / 60) * MINUTE_MS,
+          );
           child.stdout.on('data', (b: Buffer) => (output += b.toString()));
           child.stderr.on('data', (b: Buffer) => (output += b.toString()));
           child.on('close', (code) => {
@@ -180,11 +181,15 @@ rollback_steps:
     run: 'docker deploy web "$VIBEM_PREVIOUS_IMAGE_WEB"'
 `;
 
-async function deploy(after: string): Promise<PipelineRun & { logs: Record<string, string> }> {
+async function deploy(
+  after: string,
+  during?: (runId: string) => Promise<void>,
+): Promise<PipelineRun & { logs: Record<string, string> }> {
   const p = await call('POST', '/pipelines', { project: 'shop', yaml: definition(after) });
   expect(p.status, JSON.stringify(p.body)).toBe(201);
   const started = await call('POST', '/pipelines/deploy-web/run?project=shop', {});
   const id = started.body.id as string;
+  await during?.(id);
   for (const until = Date.now() + 20_000; Date.now() < until;) {
     if (db.repos.pipelineRuns.get(id)!.ended_at) break;
     await new Promise((r) => setTimeout(r, 25));
@@ -206,7 +211,7 @@ describe('a docker step that hits its timeout (executor, node target and NodeScr
   it('a deploy that hangs until its timeout is rolled back to the image before it', async () => {
     const run = await deploy('sleep 60');
     expect(run.steps[0]).toMatchObject({ status: 'failed', error: 'timed out after 1 min' });
-    // The node did send the record line and the output, after the master stopped listening.
+    // The node sent the record line with the output of the stopped step.
     expect(node.results[0]!.output).toMatch(/images_before=web=app:v1/);
     expect(readFileSync(state, 'utf8')).toBe('web=app:v1\n');
   });
@@ -214,6 +219,17 @@ describe('a docker step that hits its timeout (executor, node target and NodeScr
   it('the log of a step that timed out shows what the step printed', async () => {
     const run = await deploy('sleep 60');
     // Not the command's own text (`$((40 + 2))`): what the container printed.
+    expect(run.logs.deploy).toContain('waiting for container 42');
+    // The record line itself stays out of it.
+    expect(run.logs.deploy).not.toContain('images_before');
+  });
+
+  it('a cancelled step keeps its output', async () => {
+    const run = await deploy('sleep 60', async (id) => {
+      await new Promise((r) => setTimeout(r, CHECKOUT_MS + 300));
+      expect((await call('POST', `/pipeline-runs/${id}/cancel`)).status).toBe(200);
+    });
+    expect(run.status).toBe('cancelled');
     expect(run.logs.deploy).toContain('waiting for container 42');
   });
 });

@@ -23,6 +23,7 @@ function harness(
     result?: Partial<ScriptRunResult>;
     nodes?: Node[];
     proto?: number;
+    stopWaitMs?: number;
     runScript?: (script: NodeScriptRunMessage['script']) => Promise<ScriptRunResult>;
   } = {},
 ) {
@@ -85,6 +86,7 @@ function harness(
   let id = 0;
   const target = new NodeTarget({
     scripts,
+    ...(opts.stopWaitMs === undefined ? {} : { stopWaitMs: opts.stopWaitMs }),
     newId: () => `01JSTEP000000000000000000${++id}`,
     release: (nodeId, key) => {
       released.push([nodeId, key]);
@@ -224,11 +226,12 @@ describe('NodeTarget', () => {
     expect(h.released).toEqual([]);
   });
 
-  it('a cancelled step is stopped on its node (protocol 42, VM-1152)', async () => {
+  it('a cancelled step is stopped on its node; a node that never answers does not hold it (VM-1152, VM-2259)', async () => {
     let started!: () => void;
     const running = new Promise<void>((r) => (started = r));
     const h = harness({
       proto: 42,
+      stopWaitMs: 20,
       runScript: () => {
         started();
         return new Promise(() => undefined);
@@ -238,7 +241,7 @@ describe('NodeTarget', () => {
     const result = h.target.run(ctx);
     await running;
     ctx.abort();
-    await expect(result).rejects.toThrow();
+    await expect(result).rejects.toThrow('cancelled');
     expect(h.stopped).toEqual([['N2', '01JSTEP0000000000000000001']]);
   });
 
