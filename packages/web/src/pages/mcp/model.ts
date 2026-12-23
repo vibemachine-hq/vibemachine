@@ -62,6 +62,31 @@ export function checkSummary(
   return { ok: good.length, failed: list.length - good.length, tools, tokens: best?.schema_tokens ?? null, latest };
 }
 
+// ── one value per line ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The text of a line written as a JSON string (`"a\\nb"`), else null. */
+function quotedLine(line: string): string | null {
+  if (!/^".*"$/.test(line)) return null;
+  try {
+    return JSON.parse(line) as string;
+  } catch {
+    return null;
+  }
+}
+
+/** A value on one line of a text field: a JSON string when the plain text would not read back the same (VM-2586). */
+const lineOf = (v: string) => (/[\r\n]/.test(v) || v !== v.trim() || quotedLine(v) !== null ? JSON.stringify(v) : v);
+const valueOf = (line: string) => quotedLine(line) ?? line;
+
+/** Arguments, one per line; an empty one is `""`. */
+export const argsText = (args: readonly string[]) => args.map((a) => (a === '' ? '""' : lineOf(a))).join('\n');
+export const parseArgs = (text: string) =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map(valueOf);
+
 // ── KEY=value lists ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** `KEY=value` lines (blank lines and `#` comments skipped) → map, with the lines that are not `KEY=value`. */
@@ -74,14 +99,14 @@ export function parsePairs(text: string, sep: '=' | ':' = '='): { map: Record<st
     const i = line.indexOf(sep);
     const key = i > 0 ? line.slice(0, i).trim() : '';
     if (!key || /\s/.test(key)) bad.push(line);
-    else map[key] = line.slice(i + 1).trim();
+    else map[key] = valueOf(line.slice(i + 1).trim());
   }
   return { map, bad };
 }
 
 export function pairsText(map: Record<string, string>, sep: '=' | ':' = '='): string {
   return Object.entries(map)
-    .map(([k, v]) => `${k}${sep === ':' ? ': ' : '='}${v}`)
+    .map(([k, v]) => `${k}${sep === ':' ? ': ' : '='}${lineOf(v)}`)
     .join('\n');
 }
 
@@ -104,8 +129,10 @@ export interface McpForm {
   installKind: '' | (typeof INSTALL_KINDS)[number];
   installPackage: string;
   installVersion: string;
+  /** The stored install: what the form has no field for (checksums, arch, os, member) stays while the kind does. */
+  installStored: McpServer['install'];
   command: string;
-  /** One argument per line. */
+  /** One argument per line ({@link argsText}). */
   args: string;
   env: string;
   url: string;
@@ -149,8 +176,9 @@ export function mcpForm(s?: McpServer): McpForm {
     installKind: (s?.install?.kind as McpForm['installKind']) ?? '',
     installPackage: s?.install?.package ?? '',
     installVersion: s?.install?.version ?? '',
+    installStored: s?.install ?? null,
     command: s?.command ?? '',
-    args: (s?.args ?? []).join('\n'),
+    args: argsText(s?.args ?? []),
     env: pairsText(s?.env ?? {}),
     url: s?.url ?? '',
     headers: pairsText(s?.headers ?? {}, ':'),
@@ -190,6 +218,12 @@ export function formProblems(f: McpForm, _creating: boolean): string[] {
   return out;
 }
 
+/** What a stored install has and the form does not show. */
+export function hiddenInstall(i: NonNullable<McpServer['install']>): Partial<NonNullable<McpServer['install']>> {
+  const { kind: _kind, package: _package, version: _version, ...rest } = i;
+  return rest;
+}
+
 /** Writable fields of the form, transport-dependent (stdio: command/args/env/install; http/sse: url/headers). */
 function fields(f: McpForm): McpServerPatch {
   const stdio = f.transport === 'stdio';
@@ -198,18 +232,14 @@ function fields(f: McpForm): McpServerPatch {
     description: f.description.trim(),
     providers: f.providers as McpServerPatch['providers'],
     command: stdio ? f.command.trim() : null,
-    args: stdio
-      ? f.args
-          .split('\n')
-          .map((a) => a.trim())
-          .filter(Boolean)
-      : [],
+    args: stdio ? parseArgs(f.args) : [],
     env: withPending(f, 'env', parsePairs(f.env).map) as McpServerPatch['env'],
     url: stdio ? null : f.url.trim(),
     headers: stdio ? {} : (withPending(f, 'headers', parsePairs(f.headers, ':').map) as McpServerPatch['headers']),
     install:
       stdio && f.installKind
         ? {
+            ...(f.installStored?.kind === f.installKind ? hiddenInstall(f.installStored) : {}),
             kind: f.installKind,
             ...(f.installPackage.trim() ? { package: f.installPackage.trim() } : {}),
             ...(f.installVersion.trim() ? { version: f.installVersion.trim() } : {}),
@@ -227,26 +257,13 @@ export function createBody(f: McpForm): McpServerCreate {
 }
 
 /**
- * Changed fields of an existing server. Built-ins keep transport, command, args, url and install (the master refuses
- * them), so those are never sent for one.
+ * Changed fields of an existing server: what the form gives now against what it gave when it was opened, so a stored
+ * value the form reads differently is never sent unless its field was edited (VM-2586). Built-ins keep transport,
+ * command, args, url and install (the master refuses them), so those are never sent for one.
  */
 export function patchBody(f: McpForm, s: McpServer): McpServerPatch {
   const next = fields(f) as Record<string, unknown>;
-  const cur: Record<string, unknown> = {
-    transport: s.transport,
-    description: s.description,
-    providers: s.providers,
-    command: s.command,
-    args: s.args,
-    env: s.env,
-    url: s.url,
-    headers: s.headers,
-    install: s.install,
-    tool_allowlist: s.tool_allowlist,
-    default_modes: s.default_modes,
-    enabled: s.enabled,
-    notes: s.notes,
-  };
+  const cur = fields(mcpForm(s)) as Record<string, unknown>;
   const locked = s.builtin ? new Set(['transport', 'command', 'args', 'url', 'install']) : new Set<string>();
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(next)) {
