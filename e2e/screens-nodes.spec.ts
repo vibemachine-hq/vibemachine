@@ -1132,6 +1132,56 @@ test('nodes: node detail tabs, resource history, devices and logs', { tag: '@smo
     await expect(page.getByRole('img', { name: /^Disk use, 30d: latest \d+%/ })).toBeVisible();
     await check(page, w, info, 'node-history-30d');
   });
+  await step(page, 'node detail: free disk space shows what can go before it deletes (VM-2822)', async () => {
+    const node = (await api<{ items: Item[] }>(page, '/nodes')).items[0]!;
+    // The seeded node never connects: it is shown online and its dry run is answered here.
+    await page.route(new RegExp(`/api/v1/nodes/${node.id}(\\?.*)?$`), async (r) => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      const res = await r.fetch();
+      const n = (await res.json()) as { last_heartbeat: object };
+      const at = new Date().toISOString();
+      await r.fulfill({
+        response: res,
+        json: { ...n, status: 'ready', last_heartbeat: { ...n.last_heartbeat, at } },
+      });
+    });
+    const sent: unknown[] = [];
+    await page.route(`**/api/v1/nodes/${node.id}/gc`, async (r) => {
+      sent.push(r.request().postDataJSON());
+      await r.fulfill({
+        status: 200,
+        json: {
+          node_id: node.id,
+          node_name: 'pi5-master',
+          dry_run: true,
+          before_mb: 92 * 1024,
+          after_mb: 89 * 1024,
+          target_mb: 80 * 1024,
+          over_target: true,
+          items: [
+            { step: 'old_run_image', target: 'sha256:a', label: 'vibem-project-shop:2026-12-01', freed_mb: 2048 },
+            { step: 'inactive_cache', target: '/cache/1', label: 'квартирна-бухгалтерія', freed_mb: 1024 },
+          ],
+        },
+      });
+    });
+    const viewport = page.viewportSize()!;
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base()}/nodes/${node.id}/resources`);
+      await page.getByRole('button', { name: 'Free disk space…' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByTestId('free-disk-items')).toContainText('vibem-project-shop:2026-12-01');
+      await expect(dialog.getByTestId('free-disk-still-used')).toContainText('89 GB would stay in use');
+      await expect(dialog.getByRole('button', { name: 'Delete 2 items, about 3.0 GB' })).toBeVisible();
+      await check(page, w, info, `node-free-disk-${width}`);
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect(dialog).toHaveCount(0);
+    }
+    await page.setViewportSize(viewport);
+    // Looking deletes nothing.
+    expect(sent).toEqual([{ dry_run: true }, { dry_run: true }]);
+  });
   await step(page, "node history: the agent's heap and working set over 24 h (VM-687)", async () => {
     const nodes = await api<{ items: Item[] }>(page, '/nodes');
     await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/resources`);

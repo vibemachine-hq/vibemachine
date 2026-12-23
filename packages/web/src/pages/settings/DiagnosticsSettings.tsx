@@ -10,6 +10,8 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { useNodesQuery } from '../../ui/nodeDown.js';
+import { freeDiskHref } from '../NodeFreeDisk.js';
 import { Button } from '../controls.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
 import { CodeText } from '../../ui/CodeText.js';
@@ -97,6 +99,7 @@ export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
                 <CodeText text={c.fix} times />
               </p>
             ) : null}
+            {c.id === 'disk' && c.status !== 'ok' ? <MasterDiskLink /> : null}
             {c.status === 'fail' ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <DiagnoseButton compact subject={{ kind: 'check', id: c.id, node_id: c.node_id }} />
@@ -111,6 +114,20 @@ export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The data disk is the disk of the master's own node: its clean-up (VM-2822). No link on a master without a node. */
+function MasterDiskLink() {
+  const node = useNodesQuery().data?.find((n) => n.role === 'master+node');
+  if (!node) return null;
+  return (
+    <Link
+      to={freeDiskHref(node.id)}
+      className="mt-1 inline-flex items-center text-[12px] text-blue hover:underline max-md:min-h-11"
+    >
+      {`Free disk space on ${node.name}…`}
+    </Link>
   );
 }
 

@@ -492,7 +492,10 @@ palette still jumps to Activity, Jobs and History by name.
   pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
   `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max
   (editable cells; a changed cell gets an orange border, Save shows the count); GPU table (`GpuRow`) with the VRAM
-  enforcement note; sessions on the node with requests / limits / used per resource.
+  enforcement note; sessions on the node with requests / limits / used per resource. The Disk card's **Free disk
+  space…** (VM-2822) opens a dialog that runs the dry run first: the items by step with sizes, then "Delete N items,
+  about X"; expert mode can set the target size. The node's disk problem and the self-test's disk check link to it
+  (`?free=disk`); a node that is not connected shows the button disabled with the reason.
 
 ## 6. Behaviour rules
 - Phone width 390 px: no horizontal page scroll; tables and kanban scroll inside their own box.
