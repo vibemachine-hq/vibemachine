@@ -19,7 +19,6 @@ import { Activity, Plus, Zap } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, faultProps, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
@@ -45,7 +44,6 @@ type Draft = Pick<Automation, 'name' | 'when' | 'then'> & Partial<Pick<Automatio
 
 /** The rules of a project (or the global ones) and the newest executions of each. */
 export function useRules(project: Project | null) {
-  const qc = useQueryClient();
   const all = useQuery({
     queryKey: AUTOMATIONS_KEY,
     queryFn: async () => (await api.ops.listAutomations({ query: { limit: 200 } })).items as Automation[],
@@ -58,10 +56,6 @@ export function useRules(project: Project | null) {
         (await api.ops.listAutomationExecutions({ params: { id: r.id }, query: { limit: 20 } as never }))
           .items as AutomationExecution[],
     })),
-  });
-  useEventListener((e) => {
-    if (!e.type.startsWith('automation')) return;
-    void qc.invalidateQueries({ queryKey: AUTOMATIONS_KEY });
   });
   return { all, rules, executions };
 }

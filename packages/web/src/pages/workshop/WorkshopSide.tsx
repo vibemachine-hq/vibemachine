@@ -23,7 +23,6 @@ import {
   runbookSchedules,
   scheduleSummary,
   useProjectSchedules,
-  useRunbookEvents,
   useRunbookList,
 } from './RunbooksPage.js';
 
@@ -73,7 +72,6 @@ const LINK = 'text-[12px] text-blue hover:underline max-md:inline-flex max-md:mi
 function RunbooksSection({ project }: { project: Project }) {
   const list = useRunbookList(project.id);
   const schedules = useProjectSchedules(project.id);
-  useRunbookEvents(project.id);
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   const items = list.data ?? [];
   return (
