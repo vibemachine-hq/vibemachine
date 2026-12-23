@@ -63,6 +63,8 @@ export interface LimitedSessionsOptions {
    * or null: the session keeps waiting while it lasts and still ends after {@link LIMIT_KEEP_MAX_MS}.
    */
   held?: (run: Run) => string | null;
+  /** Before each look at a kept run: whether it steps aside for the other provider now (VM-2328). */
+  sync?: (run: Run) => void;
   /** Whether the run's node is connected (its kept worktree lives there). */
   connected: (nodeId: string) => boolean;
   /** Resumes the session on its node, on `moveTo` when given (RunService.resumeLimited). */
@@ -108,6 +110,7 @@ export class LimitedSessions {
     const resumed: string[] = [];
     for (const run of kept) {
       if (!this.since.has(run.id)) this.since.set(run.id, now);
+      this.opts.sync?.(run);
       const over = now - this.keptAt(run) >= (this.opts.maxKeepMs ?? LIMIT_KEEP_MAX_MS);
       const last = this.failed.get(run.id);
       if (last !== undefined && now - last < LIMIT_RESUME_RETRY_MS) continue;

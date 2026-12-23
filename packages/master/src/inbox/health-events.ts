@@ -14,12 +14,13 @@
  *   lives in memory (a restart starts counting again; an open item stays open in the database).
  * - OOM kill (VM-167): a run ending with reason `oom…` (the node saw the kernel kill it) → key `oom:<project>`; the
  *   project's next succeeded run resolves it.
- * - Usage-limit wait (VM-167): a work run ending `limited` → low-urgency "Runs wait for <provider> usage limits", one
+ * - Usage-limit wait (VM-167): a work run ending `limited` or kept on its limit → low-urgency "Runs wait for <provider> usage limits", one
  *   item per provider and episode (VM-1672; key `limit-wait:<provider>`, was one per project) listing the waiting
  *   projects, unless the project already has an open `limit` question (policy `ask`, accounts/limits.ts). A project
  *   leaves the list when its next run of that provider is not limited; the item resolves when none is left.
  */
 import { isShortThrottle } from '@vibem/agent-adapters';
+import { keptLimitText } from '../accounts/limits.js';
 import { WORK_MODES, type InboxItem, type Job, type Node, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -81,6 +82,14 @@ export class HealthEvents {
     if (event.type === 'run.ended') {
       const data = event.data as { run?: Run; oom_retry?: OomRetryNote } | undefined;
       return this.runEnded(data?.run, data?.oom_retry);
+    }
+    // A run kept on its limit waits like one that ended there (VM-2328); `run.idle` has no live type of its own.
+    const row = event.type === 'activity' ? (event.data as { type?: string; data?: unknown } | undefined) : event;
+    if (row?.type === 'run.idle') {
+      const data = row.data as { run?: Run; limit_kept?: boolean } | undefined;
+      const run = data?.limit_kept ? data.run : undefined;
+      if (!run?.project_id || !WORK.has(run.mode)) return null;
+      return isShortThrottle(keptLimitText(run.reason ?? ''), new Date(this.now())) ? null : this.limitWait(run);
     }
     if (event.type === 'job.finished') return this.jobFinished((event.data as { job?: Job } | undefined)?.job);
     if (event.type !== 'node.status') return null;

@@ -188,14 +188,16 @@ const emptyInput = (now: number): Omit<ModeInput, 'cycle'> => ({
 /**
  * A dev, merge or test run kept idle on a usage limit (VM-1677; `isLimitKept` without its soft-stopped ones): it is the
  * same run and keeps its tasks, so the project's own rules (direct phases, `max_dev_runs`, lanes, the pause drain)
- * count it as active; cluster and node slots do not until it resumes (VM-2035).
+ * count it as active; cluster and node slots do not until it resumes (VM-2035). Not while it steps aside for the other
+ * provider (`stamps.limit_aside`, VM-2328).
  */
 export function isKeptWorkRun(r: Pick<Run, 'status' | 'mode' | 'takeover' | 'stamps'>): boolean {
   return (
     r.status === 'idle' &&
     (r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test') &&
     r.takeover !== true &&
-    !r.stamps?.soft_stop
+    !r.stamps?.soft_stop &&
+    !r.stamps?.limit_aside
   );
 }
 

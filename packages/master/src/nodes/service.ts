@@ -3122,7 +3122,8 @@ export class NodeService {
    * is older than 60 s (or they never sent one, are not connected and were not seen within 60 s: {@link stale}); 5 min
    * after a heartbeat that showed overload (VM-1043). The cordon reason stays, so the node comes back cordoned
    * ({@link backStatus}). Cordons the master manages itself (protocol mismatch, node updates) are left alone: a
-   * mismatched node reconnects without heartbeats and an updating one restarts, and their flows read `cordoned`.
+   * mismatched node reconnects without heartbeats and an updating one restarts, and their flows read `cordoned`; their
+   * runs are still given up after the grace ({@link sweepLost}, VM-2359).
    * Connections silent for as long are closed first (VM-642). Returns the nodes that changed.
    */
   sweep(): Node[] {
@@ -3158,15 +3159,17 @@ export class NodeService {
 
   /**
    * Nodes unreachable for longer than the grace (default {@link NODE_LOST_AFTER_MS}, task VM-4): their active runs
-   * are given up (the dispatcher ends them `lost`, which releases their tasks). Called every sweep; the dispatcher
-   * only acts on runs still active, so repeats are free.
+   * are given up (the dispatcher ends them `lost`, which releases their tasks). So are those of a node as silent under
+   * one of the master's own cordons, which never becomes `unreachable` (VM-2359: it died during its update, or this
+   * master refuses its protocol). Called every sweep; the dispatcher only acts on runs still active, so repeats are free.
    */
   private sweepLost(): void {
     const report = this.runReports?.unreachable;
     if (!report) return;
     const grace = this.opts.lostAfterMs ?? NODE_LOST_AFTER_MS;
     for (const node of this.repos.nodes.list()) {
-      if (node.status !== 'unreachable' || this.connected(node.id)) continue;
+      if (this.connected(node.id)) continue;
+      if (node.status !== 'unreachable' && !(node.status === 'cordoned' && this.stale(node))) continue;
       // Without any heartbeat it never ran anything (runs are placed on connected nodes only).
       const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : NaN;
       if (!Number.isFinite(at) || this.now() - at <= grace) continue;

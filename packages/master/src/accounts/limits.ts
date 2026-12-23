@@ -11,8 +11,11 @@
  *     until then (answer `fallback`).
  */
 import {
+  accountLimitedUntil,
   otherProvider,
+  providerNearLimit,
   resolveConfig,
+  type Account,
   type Config,
   type ConfigOverrides,
   type InboxItem,
@@ -28,9 +31,16 @@ import type { EventBus } from '../events/index.js';
 /** Marks a limit item: `<!-- vibem-limit:<provider>:<reset ISO> -->`. */
 const MARKER = /<!-- vibem-limit:([a-z]+):([0-9TZ:.-]+) -->/;
 
+/** The provider's own words in the reason of a run kept on a limit (`limitKeptReason`) (another reason as it is). */
+export function keptLimitText(reason: string): string {
+  return /^usage limit \((.*)\) — the session is kept/s.exec(reason)?.[1] ?? reason;
+}
+
 export interface LimitPolicyOptions {
   repos: Pick<Repositories, 'accounts' | 'projects' | 'config' | 'inbox'>;
   events?: EventBus;
+  /** Whether an account serves runs of `mode` (AccountService.servesMode); without it every account does. */
+  servesMode?: (account: Account, mode: Run['mode']) => boolean;
   now?: () => number;
 }
 
@@ -80,7 +90,17 @@ export class LimitPolicy {
     });
   }
 
-  /** After a run ended: a `limited` run under `ask` (or `wait` past `max_hours` with `then: ask`) asks the owner. */
+  /** An account of the provider the project's next run of `mode` could take: nobody needs to wait. */
+  private accountFree(provider: Provider, projectId: string, mode: Run['mode']): boolean {
+    return this.opts.repos.accounts
+      .list({ provider })
+      .filter((a) => a.enabled !== false && (a.state === 'ok' || a.state === 'limited'))
+      .filter((a) => a.allowed_projects.length === 0 || a.allowed_projects.includes(projectId))
+      .filter((a) => this.opts.servesMode?.(a, mode) ?? true)
+      .some((a) => !accountLimitedUntil(a, this.now) && !providerNearLimit(a.provider_limits, this.now));
+  }
+
+  /** After a run ended or was kept on its limit (VM-2328): a `limited` run under `ask` (or `wait` past `max_hours` with `then: ask`) asks the owner. */
   afterRun(
     run: Pick<Run, 'status' | 'project_id' | 'provider' | 'mode'> & Partial<Pick<Run, 'reason'>>,
   ): InboxItem | null {
@@ -96,11 +116,22 @@ export class LimitPolicy {
       (policy === 'wait' && config.limits.wait.then === 'ask' && this.waitExceeded(run.provider, project, config));
     if (!ask) return null;
     const reset = this.earliestReset(run.provider, project.id);
-    if (reset === null) return null;
+    if (reset === null || this.accountFree(run.provider, project.id, run.mode)) return null;
     const open = this.opts.repos.inbox
       .list({ project_id: project.id, status: 'open' })
       .find((i) => i.type === 'limit' && MARKER.exec(i.context)?.[1] === run.provider);
-    if (open) return open;
+    // A question about a limit that has passed is out of date: its answer would allow nothing.
+    if (open) {
+      if (Date.parse(MARKER.exec(open.context)![2]!) > this.now) return open;
+      const resolved = this.opts.repos.inbox.update(open.id, { status: 'resolved' }) ?? open;
+      this.opts.events?.publish({
+        type: 'inbox.resolved',
+        actor: 'system',
+        project_id: project.id,
+        summary: `${open.title}: that limit has passed`,
+        data: resolved as unknown as JsonObject,
+      });
+    }
     const mode = run.mode === 'test' || run.mode === 'merge' ? run.mode : 'dev';
     // The fallback is the other provider's cell of the model table (VM-1675).
     const fallback = otherProvider(run.provider);

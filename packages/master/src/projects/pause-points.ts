@@ -475,7 +475,9 @@ export function drainWaits(
   const runs: Run[] = [
     ...ACTIVE_RUN.flatMap((status) => repos.runs.list({ project_id: projectId, status })),
     // Taken over (task 81) or kept on a usage limit with its tasks (VM-1677, VM-2035).
-    ...repos.runs.list({ project_id: projectId, status: 'idle' }).filter((r) => r.takeover || isKeptWorkRun(r)),
+    ...repos.runs
+      .list({ project_id: projectId, status: 'idle' })
+      .filter((r) => r.takeover || r.stamps.limit_aside || isKeptWorkRun(r)),
   ].filter((r) => !SESSION_MODES.has(r.mode));
   for (const r of runs) {
     const tasks = r.task_ids.map(key);

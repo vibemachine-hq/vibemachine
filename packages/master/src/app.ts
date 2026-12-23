@@ -49,6 +49,8 @@ import {
   isSideMode,
   publishedImage,
   masterUpdateHowTo,
+  configModeOf,
+  type Account,
   effectiveRunProfile,
   runProfileKey,
 } from '@vibem/shared';
@@ -504,7 +506,7 @@ import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } 
 import { MasterDownItems, watchdogConfig, watchdogTarget } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
-import { LimitPolicy } from './accounts/limits.js';
+import { keptLimitText, LimitPolicy } from './accounts/limits.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
 
 /** Workshop sleep sweep interval (task 441). */
@@ -2834,7 +2836,19 @@ export async function buildApp({
       })
     : undefined;
   // Usage-limit policy (task 50): wait past max_hours / ask / owner-chosen fallback.
-  const limitPolicy = db ? new LimitPolicy({ repos: db.repos, ...(bus ? { events: bus } : {}), now }) : undefined;
+  const limitPolicy = db
+    ? new LimitPolicy({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        ...(accountService
+          ? {
+              servesMode: (account: Account, mode: Run['mode']) =>
+                accountService.servesMode(account, configModeOf(mode)),
+            }
+          : {}),
+        now,
+      })
+    : undefined;
   // Progress and stall detection after every run (task 49); the inbox item is created once the inbox exists.
   const stallMonitor = db
     ? new StallMonitor({
@@ -3018,7 +3032,12 @@ export async function buildApp({
           ),
         ...(pacingHold ? { pacing: (project: Project) => pacingHold(project.id) } : {}),
         ...(limitPolicy
-          ? { limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider) }
+          ? {
+              limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider),
+              // A run kept on its limit does not end (VM-2328): the owner is asked now.
+              onLimitKept: (run: Run) =>
+                void limitPolicy.afterRun({ ...run, status: 'limited', reason: keptLimitText(run.reason ?? '') }),
+            }
           : {}),
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
         ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
@@ -4218,6 +4237,7 @@ export async function buildApp({
         return keptMoveAllowed(run, next, profiles, db.repos.accounts) ? next : null;
       },
       held: (run) => runs.resumeHold(run),
+      sync: (run) => runs.syncLimitAside(run),
       connected: (nodeId) => nodes.connected(nodeId),
       resume: async (run, message, moveTo) => {
         await runs.resumeLimited(run, message, 'system', moveTo);
