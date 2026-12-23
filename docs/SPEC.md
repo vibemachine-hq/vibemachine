@@ -7607,7 +7607,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
   project schedule. Every fire publishes `schedule.fired` (`data.schedule {id, name, cron, action}`), so automation
   rules (§17.11) add scripts or webhooks on top: `when: {events: ["schedule.fired"], if: {"data.schedule.name": "nightly"}}`.
 - **Firing**: the master ticks every 30 s and fires each enabled schedule whose `next_run_at` passed **once** — fires
-  missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. The
+  missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. A
+  slow action does not hold up the others: the next tick fires them, each still once (VM-2402). The
   action runs as actor `schedule:<id>`; the outcome is kept on the schedule (`last_run_at`, `last_status`
   succeeded/failed/skipped, `last_error`). A failure publishes `schedule.failed` and keeps one open, non-blocking inbox
   item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project that is done, archived
