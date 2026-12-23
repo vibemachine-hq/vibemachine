@@ -6,7 +6,9 @@
  * passphrase or a value; the routes are owner-only and never opened to controllers (`danger.ts`).
  *
  * Import matches projects by slug, then by id (a fresh master has new ids); projects not found are reported and the
- * secret is stored without them. Existing names are skipped unless `replace`; the master's own generated keys (answer
+ * secret is stored without them. A project's SSH deploy key is named after the project's id: it is stored under the id
+ * the project has here, and left out while the project is missing (VM-2458). `created_for` goes along, so an
+ * auto-created secret still rotates and is cleaned up. Existing names are skipped unless `replace`; the master's own generated keys (answer
  * buttons, Web Push) are never exported or imported — a new master makes its own.
  */
 import { createCipheriv, createDecipheriv, randomBytes, scrypt, type ScryptOptions } from 'node:crypto';
@@ -21,9 +23,10 @@ import { SECRET_NAME_PATTERN, SECRET_VALUE_MAX, SECRETS_PASSPHRASE_MIN } from '@
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/bus.js';
 import { HttpError } from '../errors.js';
+import { deployKeyProject, deployKeySecret } from '../git/ssh.js';
 import { ANSWER_KEY_SECRET } from '../push/ntfy.js';
 import { VAPID_SECRET } from '../push/service.js';
-import type { SecretVault } from './vault.js';
+import type { SecretVault, SecretWrite } from './vault.js';
 
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -40,10 +43,28 @@ const MAX_KDF_MEMORY = 256 * 1024 * 1024;
 /** Keys the master generates itself: a new master makes its own (VM-1248). */
 const SYSTEM_SECRETS = new Set([ANSWER_KEY_SECRET, VAPID_SECRET]);
 
+interface ProjectRef {
+  id: string;
+  slug: string | null;
+}
+
+interface PayloadSecret {
+  name: string;
+  value: string;
+  projects: ProjectRef[];
+  /** The project whose SSH deploy key this is (VM-2458; files from before it have only the id in the name). */
+  deploy_key_of?: ProjectRef;
+  /** `<kind>:<id>` of the user a pasted value created it for (VM-2458; absent = by hand or an older file). */
+  created_for?: string;
+}
+
 interface Payload {
   v: 1;
-  secrets: { name: string; value: string; projects: { id: string; slug: string | null }[] }[];
+  secrets: PayloadSecret[];
 }
+
+const isProjectRef = (p: ProjectRef | null | undefined): boolean =>
+  typeof p?.id === 'string' && (p.slug === null || typeof p.slug === 'string');
 
 export interface SecretTransferDeps {
   vault: Pick<SecretVault, 'list' | 'get' | 'put' | 'reveal'>;
@@ -106,10 +127,14 @@ export class SecretTransfer {
         unreadable.push(s.name);
         continue;
       }
+      const ref = (id: string): ProjectRef => ({ id, slug: this.deps.repos.projects.get(id)?.slug ?? null });
+      const keyOf = deployKeyProject(s.name);
       payload.secrets.push({
         name: s.name,
         value,
-        projects: s.project_ids.map((id) => ({ id, slug: this.deps.repos.projects.get(id)?.slug ?? null })),
+        projects: s.project_ids.map(ref),
+        ...(keyOf !== undefined ? { deploy_key_of: ref(keyOf) } : {}),
+        ...(s.created_for ? { created_for: s.created_for } : {}),
       });
     }
     const kdf = this.deps.kdf ?? DEFAULT_SECRETS_KDF;
@@ -141,14 +166,15 @@ export class SecretTransfer {
   /** Decrypts a file and plans (or applies) its secrets (event `secret.imported` when applied). */
   async import(req: SecretsImportRequest, actor: string): Promise<SecretsImportResult> {
     const payload = await this.decrypt(req.file, req.passphrase);
-    const items: (SecretsImportItem & { value: string; project_ids: string[] })[] = [];
+    const items: { item: SecretsImportItem; write: SecretWrite }[] = [];
+    const find = (ref: ProjectRef) =>
+      (ref.slug ? this.deps.repos.projects.getBySlug(ref.slug) : undefined) ?? this.deps.repos.projects.get(ref.id);
     for (const s of payload.secrets) {
       const project_ids: string[] = [];
       const projects: string[] = [];
       const missing: string[] = [];
       for (const ref of s.projects) {
-        const found =
-          (ref.slug ? this.deps.repos.projects.getBySlug(ref.slug) : undefined) ?? this.deps.repos.projects.get(ref.id);
+        const found = find(ref);
         if (found) {
           if (!project_ids.includes(found.id)) {
             project_ids.push(found.id);
@@ -156,20 +182,48 @@ export class SecretTransfer {
           }
         } else missing.push(ref.slug ?? ref.id);
       }
-      const base = { name: s.name, projects, missing_projects: missing, value: s.value, project_ids };
-      if (SYSTEM_SECRETS.has(s.name)) items.push({ ...base, action: 'skip', reason: 'system' });
-      else if (!this.deps.vault.get(s.name)) items.push({ ...base, action: 'create' });
-      else if (req.replace) items.push({ ...base, action: 'replace' });
-      else items.push({ ...base, action: 'skip', reason: 'exists' });
+      let name = s.name;
+      let homeless = false;
+      const keyOf = deployKeyProject(s.name);
+      if (keyOf !== undefined) {
+        // A deploy key is never scoped to its project (it must not enter a run's env); the item only names it.
+        const ref = s.deploy_key_of ?? { id: keyOf, slug: null };
+        const project = find(ref);
+        project_ids.length = projects.length = missing.length = 0;
+        if (project) {
+          name = deployKeySecret(project.id);
+          projects.push(project.slug);
+        } else {
+          homeless = true;
+          missing.push(ref.slug ?? ref.id);
+        }
+      }
+      const verdict: Pick<SecretsImportItem, 'action' | 'reason'> = SYSTEM_SECRETS.has(name)
+        ? { action: 'skip', reason: 'system' }
+        : homeless
+          ? { action: 'skip', reason: 'missing_project' }
+          : !this.deps.vault.get(name)
+            ? { action: 'create' }
+            : req.replace
+              ? { action: 'replace' }
+              : { action: 'skip', reason: 'exists' };
+      items.push({
+        item: { name, ...verdict, projects, missing_projects: missing },
+        write: {
+          name,
+          value: s.value,
+          project_ids,
+          // A replaced secret stays whose it is here.
+          ...(s.created_for && verdict.action === 'create' ? { created_for: s.created_for } : {}),
+        },
+      });
     }
     const dry = req.dry_run === true;
-    const named = (a: SecretsImportItem['action']) => items.filter((i) => i.action === a).map((i) => i.name);
+    const named = (a: SecretsImportItem['action']) =>
+      items.filter(({ item }) => item.action === a).map(({ item }) => item.name);
     if (!dry) {
       const apply = () => {
-        for (const i of items) {
-          if (i.action === 'skip') continue;
-          this.deps.vault.put({ name: i.name, value: i.value, project_ids: i.project_ids });
-        }
+        for (const { item, write } of items) if (item.action !== 'skip') this.deps.vault.put(write);
         const created = named('create');
         const replaced = named('replace');
         this.deps.events?.publish({
@@ -186,7 +240,7 @@ export class SecretTransfer {
     }
     return {
       dry_run: dry,
-      items: items.map(({ value: _value, project_ids: _ids, ...item }) => item),
+      items: items.map(({ item }) => item),
       created: named('create').length,
       replaced: named('replace').length,
       skipped: named('skip').length,
@@ -220,7 +274,9 @@ export class SecretTransfer {
         typeof s.value === 'string' &&
         s.value.length <= SECRET_VALUE_MAX &&
         Array.isArray(s.projects) &&
-        s.projects.every((p) => typeof p?.id === 'string' && (p.slug === null || typeof p.slug === 'string'));
+        s.projects.every(isProjectRef) &&
+        (s.deploy_key_of === undefined || isProjectRef(s.deploy_key_of)) &&
+        (s.created_for === undefined || typeof s.created_for === 'string');
       if (!ok) throw HttpError.badRequest('the secrets file holds an entry that is not a valid secret');
     }
     return payload;

@@ -155,7 +155,9 @@ export class InlineSecrets {
     const stored = this.vault.put({
       name,
       value,
-      ...(rotate ? {} : { project_ids: owner.projectIds ?? [], created_for: key }),
+      // A rotated one is this owner's from now on (it may name the id the owner had on another master).
+      created_for: key,
+      ...(rotate ? {} : { project_ids: owner.projectIds ?? [] }),
     });
     this.events?.publish({
       type: 'secret.put',
@@ -166,9 +168,17 @@ export class InlineSecrets {
     return name;
   }
 
-  /** Whether a pasted value rotates the secret the field references (auto-created for this owner). */
-  private rotates(owner: Pick<SecretOwner, 'kind' | 'id' | 'current'>): boolean {
-    return !!owner.current && this.isCreatedFor(owner.current, owner.kind, owner.id);
+  /**
+   * Whether a pasted value rotates the secret the field references: auto-created for this owner, or auto-created and
+   * used by this owner alone. The second covers a vault moved from another master, where `created_for` holds the id the
+   * integration or automation had there (VM-2458).
+   */
+  private rotates({ current, kind, id }: Pick<SecretOwner, 'kind' | 'id' | 'current'>): boolean {
+    if (!current) return false;
+    if (this.isCreatedFor(current, kind, id)) return true;
+    if (!this.vault.get(current)?.created_for) return false;
+    const users = this.uses().get(current) ?? [];
+    return users.length === 1 && users[0]!.kind === kind && users[0]!.id === id;
   }
 
   /** The secret a pasted value of `owner` is stored in: the rotated one, else a free name that is not in `taken`. */

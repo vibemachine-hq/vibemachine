@@ -23,7 +23,7 @@ export interface SecretWrite {
   value: string;
   /** Project ULIDs; kept on replace when undefined. */
   project_ids?: string[];
-  /** `<kind>:<id>` of the user a pasted value was stored for (set when the secret is created). */
+  /** `<kind>:<id>` of the user a pasted value was stored for; kept on replace when undefined. */
   created_for?: string;
 }
 

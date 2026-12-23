@@ -5,7 +5,7 @@ import { VAPID_SECRET } from '../push/service.js';
 import type { EventBus } from '../events/bus.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
-import { generateDeployKey, isDeployKeySecret, publicKeyOf } from '../git/ssh.js';
+import { deployKeyProject, generateDeployKey, isDeployKeySecret, publicKeyOf } from '../git/ssh.js';
 import { clearDeletedRefs } from '../config/cleanup.js';
 import type { InlineSecrets } from '../secrets/inline.js';
 import { secretRenamedTo } from '../secrets/renamed.js';
@@ -21,7 +21,7 @@ import { checkVersion, registerRoute, type RegisterDeps } from './register.js';
  */
 /**
  * Generated system secrets are never written by hand; the master's own keys (answer buttons, Web Push) may be deleted:
- * that rotates them, the master generates new ones on next use (API.md /push/key, VM-1248). Deploy keys never.
+ * that rotates them, the master generates new ones on next use (API.md /push/key, VM-1248). Deploy keys never while their project exists.
  */
 function refuseSystemSecret(name: string, op: 'write' | 'delete' = 'write'): void {
   if (name === ANSWER_KEY_SECRET && op === 'write') {
@@ -162,7 +162,9 @@ export function registerSecretRoutes(
   );
   registerRoute(api, routes.importSecrets, deps, ({ body, principal }) => transfer.import(body, actorOf(principal)));
   registerRoute(api, routes.deleteSecret, deps, ({ params, principal, expectVersion }) => {
-    refuseSystemSecret(params.name, 'delete');
+    // The deploy key of a project that is not on this master belongs to nothing (VM-2458).
+    const keyOf = deployKeyProject(params.name);
+    if (keyOf === undefined || deps.repos.projects.get(keyOf)) refuseSystemSecret(params.name, 'delete');
     const existing = vault.get(params.name);
     if (existing) expectVersion(existing);
     return atomic(() => {

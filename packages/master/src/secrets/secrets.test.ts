@@ -238,12 +238,14 @@ describe('/secrets API', () => {
   });
 
   it('refuses to replace or delete a project deploy key (system secret, task 345)', async () => {
-    vault.put({ name: 'VIBEM_DEPLOY_KEY_P1', value: VALUE, project_ids: [] });
-    const put = await call('POST', '/secrets', { name: 'VIBEM_DEPLOY_KEY_P1', value: `${VALUE}-x` });
+    const project = mdb.repos.projects.create({ slug: 'keyed', name: 'Keyed' });
+    const name = `VIBEM_DEPLOY_KEY_${project.id}`;
+    vault.put({ name, value: VALUE, project_ids: [] });
+    const put = await call('POST', '/secrets', { name, value: `${VALUE}-x` });
     expect(put.statusCode).toBe(409);
     expect(put.body).toContain('vibem git key rotate');
-    expect((await call('DELETE', '/secrets/VIBEM_DEPLOY_KEY_P1')).statusCode).toBe(409);
-    expect(vault.reveal('VIBEM_DEPLOY_KEY_P1')).toBe(VALUE);
+    expect((await call('DELETE', `/secrets/${name}`)).statusCode).toBe(409);
+    expect(vault.reveal(name)).toBe(VALUE);
     // Any case of the reserved prefix is refused (task 355).
     expect((await call('POST', '/secrets', { name: 'vibem_deploy_key_x', value: VALUE })).statusCode).toBe(409);
     expect(mdb.repos.secrets.get('vibem_deploy_key_x')).toBeUndefined();
