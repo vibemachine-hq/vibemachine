@@ -1,25 +1,23 @@
-// VM-2222: Claude Code reports every HTTP 429 as an assistant error `rate_limit`, also one that is no used-up plan
-// limit: "Server is temporarily limiting requests (not your usage limit)", "Request rejected (429) · this may be a
-// temporary capacity issue" (both in Claude Code's error reference, shown after its own retries). The adapter takes each
-// as a used-up plan window without a reset, so the account is `limited` for the default hour, for every project. The
-// same for Codex with an API key: "Rate limit reached … Please try again in 11.054s".
-// Expected: a short throttle takes the account out for minutes at most (or only this run fails).
+// Short throttles (VM-2334): an HTTP 429 that is no used-up plan limit takes the account out for minutes, not for the
+// default hour. The lines are a recorded 429 of Claude Code (VM-823) with the texts of its error reference.
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import type { Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ClaudeCodeAdapter } from '../../../../packages/agent-adapters/src/claude.js';
-import { CodexAdapter } from '../../../../packages/agent-adapters/src/codex.js';
-import { AccountService } from '../../../../packages/master/src/accounts/service.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
+import { AccountService } from './service.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { SecretVault } from '../secrets/vault.js';
+import { memoryDb } from '../../test/db.js';
 
 /** The lines Claude Code 2.1.337 printed for a 429 without usage-limit headers (VM-823), with another error text. */
 const RECORDED_TEXT = 'API Error: Request rejected (429) · Rate limit exceeded';
 const refused = (text: string) =>
-  readFileSync(new URL('../../vm-823/fixtures/claude-code-anthropic-compat-429.jsonl', import.meta.url), 'utf8')
+  readFileSync(
+    new URL('../../../../docs/research/vm-823/fixtures/claude-code-anthropic-compat-429.jsonl', import.meta.url),
+    'utf8',
+  )
     .replaceAll(RECORDED_TEXT, text)
     .split('\n')
     .filter(Boolean);
@@ -92,8 +90,16 @@ describe('Codex', () => {
     'Requested 12528. Please try again in 11.054s. Visit https://platform.openai.com/account/rate-limits to learn more.';
 
   it('a limit per minute takes the account out for minutes at most', () => {
-    const lines = [{ type: 'error', message: text }, { type: 'turn.failed', error: { message: text } }];
+    const lines = [
+      { type: 'error', message: text },
+      { type: 'turn.failed', error: { message: text } },
+    ];
     const codex = new CodexAdapter({ now: () => new Date(now) });
-    expect(feed(lines.map((l) => JSON.stringify(l)), codex).minutes).toBeLessThanOrEqual(10);
+    expect(
+      feed(
+        lines.map((l) => JSON.stringify(l)),
+        codex,
+      ).minutes,
+    ).toBeLessThanOrEqual(10);
   });
 });

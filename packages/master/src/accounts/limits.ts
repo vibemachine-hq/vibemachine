@@ -21,6 +21,7 @@ import {
   type Provider,
   type Run,
 } from '@vibem/shared';
+import { isShortThrottle } from '@vibem/agent-adapters';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 
@@ -80,8 +81,12 @@ export class LimitPolicy {
   }
 
   /** After a run ended: a `limited` run under `ask` (or `wait` past `max_hours` with `then: ask`) asks the owner. */
-  afterRun(run: Pick<Run, 'status' | 'project_id' | 'provider' | 'mode'>): InboxItem | null {
+  afterRun(
+    run: Pick<Run, 'status' | 'project_id' | 'provider' | 'mode'> & Partial<Pick<Run, 'reason'>>,
+  ): InboxItem | null {
     if (run.status !== 'limited') return null;
+    // A short throttle (VM-2334) is over before the owner could answer, and no usage limit.
+    if (isShortThrottle(run.reason ?? '', new Date(this.now))) return null;
     const project = this.opts.repos.projects.get(run.project_id);
     if (!project) return null;
     const config = this.config(project);

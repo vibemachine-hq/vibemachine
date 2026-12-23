@@ -17,7 +17,7 @@ import type {
   BackgroundTaskStatus,
   ProviderAdapter,
 } from '@vibem/shared';
-import { isAuthFailure, limitFromText } from './limits.js';
+import { isAuthFailure, limitFromText, throttleReset } from './limits.js';
 
 export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -174,7 +174,13 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       .join('\n');
     if (typeof ev.error === 'string') {
       // An API error rendered as an assistant message by the CLI: never the agent's prose.
-      if (ev.error === 'rate_limit') return [this.limit(text || 'usage limit reached', 'usage')];
+      if (ev.error === 'rate_limit') {
+        // Every HTTP 429 has this kind: a used-up plan window says so (or comes as a `rate_limit_event`), any other is a
+        // short throttle, whatever its words (VM-2334).
+        const message = text || 'usage limit reached';
+        const resetAt = limitFromText(message, this.now()) ? undefined : throttleReset(message, this.now());
+        return [resetAt ? { kind: 'limit', message, reason: 'usage', resetAt } : this.limit(message, 'usage')];
+      }
       if (ev.error === 'billing_error') return [this.limit(text || 'credit balance exhausted', 'credits')];
       const fromText = this.limitFromText(text);
       if (fromText) return [fromText];

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { AgentEvent } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from './claude.js';
-import { limitFromText, resetFromText } from './limits.js';
+import { isShortThrottle, limitFromText, resetFromText } from './limits.js';
 
 /** Output tokens of the n-th assistant line of the tool-call fixture. */
 const ctxOut = (n: number) =>
@@ -340,8 +340,30 @@ describe('limitFromText', () => {
     ["You've hit your weekly limit · resets Dec 13, 9am (UTC)", '2026-12-13T09:00:00.000Z'],
     ["You've hit your Opus limit · resets 7pm (UTC)", '2026-12-10T19:00:00.000Z'],
     ["You've hit your limit · resets 7pm (UTC)", '2026-12-10T19:00:00.000Z'],
+    ["You've reached your Opus 5 limit · resets 7pm (UTC)", '2026-12-10T19:00:00.000Z'],
   ])('%s → usage until %s', (text, resetAt) => {
     expect(limitFromText(text, now)).toEqual({ reason: 'usage', resetAt });
+  });
+  // Short throttles (VM-2334): the named wait (at least a minute), else five minutes; never the default hour.
+  it.each([
+    ['API Error: Server is temporarily limiting requests (not your usage limit)', 5 * 60_000],
+    ['API Error: Request rejected (429) · this may be a temporary capacity issue', 5 * 60_000],
+    ['exceeded retry limit, last status: 429 Too Many Requests, request id: abc', 5 * 60_000],
+    ['Rate limit reached for gpt-5.1 on tokens per min (TPM): Limit 30000. Please try again in 11.054s.', 60_000],
+    ['Rate limit reached for gpt-5.1 on requests per min (RPM): Limit 3. Please try again in 1m30.5s.', 90_500],
+    ['Rate limit reached for gpt-5.1 on requests per day (RPD): Limit 9. Please try again in 2h24m0s.', 8_640_000],
+  ])('throttle: %s', (text, ms) => {
+    expect(limitFromText(text, now)).toEqual({
+      reason: 'usage',
+      resetAt: new Date(now.getTime() + ms).toISOString(),
+    });
+    expect(isShortThrottle(text, now)).toBe(ms < 15 * 60_000);
+  });
+  it('a plan limit in a 429 stays a plan limit; a 429 of something else is no limit', () => {
+    const plan = "API Error: Request rejected (429) · You've hit your weekly limit";
+    expect(limitFromText(plan, now)).toEqual({ reason: 'usage' });
+    expect(isShortThrottle(plan, now)).toBe(false);
+    expect(limitFromText('MCP server docs failed to start: HTTP 429 Too Many Requests', now)).toBeNull();
   });
   it('is no limit for other errors', () => {
     expect(limitFromText('You have hit the wall: build failed', now)).toBeNull();
@@ -373,6 +395,10 @@ describe('resetFromText', () => {
     ['try again in 1 day, 3 hours and 5 minutes', '2026-11-26T13:05:00.000Z'],
     ['or try again at Dec 6th, 2026 9:00 AM.', '2026-12-06T09:00:00.000Z'],
     ['try again at Nov 28th, 2026 3:45 PM', '2026-11-28T15:45:00.000Z'],
+    ['Please try again in 11.054s. Visit', '2026-11-25T10:00:11.054Z'],
+    ['Please try again in 6m0s.', '2026-11-25T10:06:00.000Z'],
+    ['Please try again in 500ms.', '2026-11-25T10:00:00.500Z'],
+    ['try again in 1.5 seconds', '2026-11-25T10:00:01.500Z'],
   ])('codex: %s → %s', (text, iso) => {
     expect(resetFromText(text, now)).toBe(iso);
   });

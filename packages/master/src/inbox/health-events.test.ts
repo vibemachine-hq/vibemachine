@@ -127,6 +127,15 @@ describe('HealthEvents: crash loops, OOM kills, limit waits (task VM-167)', () =
     expect(h.onEvent(ended('limited', 'usage limit'))).toBeNull();
   });
 
+  it('a short throttle raises no wait item; a throttle of hours does (VM-2334)', () => {
+    const h = new HealthEvents({ repos: db.repos, events });
+    const throttle = 'API Error: Server is temporarily limiting requests (not your usage limit)';
+    expect(h.onEvent(ended('limited', throttle))).toBeNull();
+    expect(open()).toEqual([]);
+    const daily = 'Rate limit reached for gpt-5.1 on requests per day (RPD). Please try again in 2h24m0s.';
+    expect(h.onEvent(ended('limited', daily, { provider: 'codex' }))).toMatchObject({ urgency: 'low' });
+  });
+
   it('one wait item per provider and episode: projects join and leave it, the last one out resolves it (VM-1672)', () => {
     const h = new HealthEvents({ repos: db.repos, events });
     const blog = db.repos.projects.create({ slug: 'blog', name: 'Blog' }).id;
