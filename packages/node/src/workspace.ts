@@ -76,7 +76,9 @@ import {
   LFS_POINTER_MAX_BYTES,
   parseCatFileBatch,
   parseLfsPointer,
+  uploadLfsObjects,
   type LfsPointer,
+  type LfsProxy,
 } from './lfs.js';
 import { CLONE_PLAN_FILE, writeClonePlan, type ClonedRepo, type ClonePlan, type ClonePlanRepo } from './clone-plan.js';
 
@@ -1318,7 +1320,7 @@ export class WorkspaceManager {
         { env },
       );
       await this.checkPushedFiles(staging, repo, branch);
-      await this.pushLfsObjects(staging, repo, branch, credentials, env, opts.timeoutMs);
+      await this.pushLfsObjects(staging, repo, branch, credentials, env, ssh, opts.timeoutMs);
       await this.run(
         [
           '-C',
@@ -1416,6 +1418,7 @@ export class WorkspaceManager {
     branch: string,
     credentials: GitCredentials | undefined,
     env: Record<string, string>,
+    ssh: SshCredentials | undefined,
     timeoutMs?: number,
   ): Promise<void> {
     const pointers = await this.newLfsPointers(staging, branch);
@@ -1448,7 +1451,8 @@ export class WorkspaceManager {
       }
       return added;
     };
-    const blocked = await this.lfsBlocked(staging, repo, branch, env);
+    const proxy = lfsProxy(repo, env, ssh);
+    const blocked = await this.lfsBlocked(staging, repo, branch, !!proxy);
     if (blocked) {
       const added = await unknown(pointers);
       if (added.length > 0) throw refuse(added, blocked);
@@ -1456,6 +1460,7 @@ export class WorkspaceManager {
     }
     await this.run(['-C', staging, 'remote', 'set-url', 'origin', repo.remote]);
     try {
+      if (proxy) return await uploadLfsObjects(proxy, staging, pointers, missing, timeoutMs);
       await this.run(
         [
           '-C',
@@ -1487,12 +1492,8 @@ export class WorkspaceManager {
     staging: string,
     repo: WorkspaceRepo,
     branch: string,
-    env: Readonly<Record<string, string>>,
+    proxied: boolean,
   ): Promise<string | undefined> {
-    const proxied =
-      remoteProtocol(repo.remote) === 'ssh' || (env[PROXY_REPOS_ENV] ?? '').split(',').includes(repo.name);
-    if (env[SSH_PROXY_ENV] && proxied)
-      return "this repo is pushed through the master's git proxy, which takes no LFS files";
     const urls = await this.run([
       '-C',
       staging,
@@ -1510,6 +1511,7 @@ export class WorkspaceManager {
       .find((url) => url !== own);
     if (other !== undefined)
       return "the repo's .lfsconfig names another LFS server, and the node uploads only to the repo's own";
+    if (proxied) return undefined;
     const installed = await this.run(['lfs', 'version']).then(
       () => true,
       () => false,
@@ -2297,6 +2299,26 @@ function lfsEndpoint(remote: string): string | undefined {
   if (protocol !== 'http' && protocol !== 'https') return undefined;
   const url = remote.trim().replace(/\/+$/, '');
   return `${url.endsWith('.git') ? url : `${url}.git`}/info/lfs`;
+}
+/** The master's git proxy as the LFS server of a repo the node pushes through it (VM-2888), else undefined. */
+function lfsProxy(
+  repo: WorkspaceRepo,
+  env: Readonly<Record<string, string>>,
+  ssh: SshCredentials | undefined,
+): LfsProxy | undefined {
+  const base = env[SSH_PROXY_ENV];
+  if (!base || !ssh) return undefined;
+  const name =
+    remoteProtocol(repo.remote) === 'ssh'
+      ? sshRemoteSpellings(repo.remote)?.name
+      : (env[PROXY_REPOS_ENV] ?? '').split(',').find((n) => n === repo.name);
+  if (!name) return undefined;
+  return {
+    endpoint: `${base}/${name}.git/info/lfs`,
+    token: ssh.token,
+    ...(ssh.ca ? { ca: ssh.ca } : {}),
+    ...(ssh.resolve ? { resolve: ssh.resolve } : {}),
+  };
 }
 function credentialArgs(c: GitCredentials | undefined): string[] {
   return c ? credentialArgsFromEnv(gitOrigin(c.origin)) : [];

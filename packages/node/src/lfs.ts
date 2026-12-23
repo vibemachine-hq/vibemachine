@@ -3,10 +3,16 @@
  * the session's `.git/lfs/objects` and are normally uploaded by the pre-push hook of git-lfs, which the node never runs
  * (hooks of an untrusted repo). So the node links the session's contents into its staging repo when it imports the
  * branch, and before the push uploads them itself, or refuses the push when it cannot.
+ *
+ * Repos pushed through the master's git proxy (task VM-2888) are uploaded without git-lfs: it does not know git's
+ * `http.curloptResolve`, by which the node reaches the proxy under the name in the master's certificate.
  */
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { copyFile, link, lstat, mkdir, readdir, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import type { LookupFunction } from 'node:net';
 import { join } from 'node:path';
 
 /** git-lfs never takes a file of this size or more for a pointer. */
@@ -94,4 +100,116 @@ export async function hasLfsObject(staging: string, pointer: LfsPointer): Promis
   }
   await rm(path, { force: true });
   return false;
+}
+
+/** The master's git proxy as the node reaches it. */
+export interface LfsProxy {
+  /** `<proxy>/<repo>.git/info/lfs`. */
+  endpoint: string;
+  token: string;
+  ca?: string;
+  /** `<host>:<port>:<address>`, like git's `http.curloptResolve`. */
+  resolve?: string;
+}
+
+const LFS_JSON = 'application/vnd.git-lfs+json';
+/** A transfer may stand still this long. */
+const IDLE_MS = 120_000;
+
+/**
+ * Uploads through the master's git proxy what the server lacks of `pointers`; `missing` are those whose contents the
+ * staging repo has not. Throws with the reason when a file stays without its contents.
+ */
+export async function uploadLfsObjects(
+  proxy: LfsProxy,
+  staging: string,
+  pointers: readonly LfsPointer[],
+  missing: readonly LfsPointer[],
+  timeoutMs?: number,
+): Promise<void> {
+  const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  const absent = new Set(missing.map((p) => p.oid));
+  const wanted = [...new Map(pointers.map((p) => [p.oid, p])).values()].map(({ oid, size }) => ({ oid, size }));
+  for (let i = 0; i < wanted.length; i += 100) {
+    const body = Buffer.from(
+      JSON.stringify({ operation: 'upload', transfers: ['basic'], objects: wanted.slice(i, i + 100) }),
+    );
+    const answer = JSON.parse(
+      await send(proxy, 'POST', `${proxy.endpoint}/objects/batch`, body, body.length, signal),
+    ) as {
+      objects: (LfsPointer & { actions?: { upload?: { href: string } }; error?: { message: string } })[];
+    };
+    const told = new Map(answer.objects.map((o) => [o.oid, o]));
+    for (const { oid, size } of wanted.slice(i, i + 100)) {
+      const object = told.get(oid);
+      if (!object) throw new Error('the master did not answer for every file');
+      if (object.error) throw new Error(object.error.message);
+      const href = object.actions?.upload?.href;
+      if (!href) continue; // the server has it
+      if (absent.has(oid)) throw new Error('neither the session nor the server has the contents');
+      if (new URL(href).origin !== new URL(proxy.endpoint).origin)
+        throw new Error('the upload address is not the master');
+      await send(proxy, 'PUT', href, createReadStream(lfsObjectPath(staging, oid)), size, signal);
+    }
+  }
+}
+
+function send(
+  proxy: LfsProxy,
+  method: string,
+  href: string,
+  body: Buffer | NodeJS.ReadableStream,
+  length: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const url = new URL(href);
+  // `host:port:address`; an IPv6 address stands in brackets.
+  const pinned = /^([^:]+):(\d+):\[?([^\]]+)\]?$/.exec(proxy.resolve ?? '');
+  const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const address = pinned && pinned[1] === url.hostname && pinned[2] === port ? pinned[3]! : undefined;
+  const lookup: LookupFunction = (_host, options, callback) => {
+    const family = address!.includes(':') ? 6 : 4;
+    if (options.all) (callback as unknown as (e: null, a: object[]) => void)(null, [{ address, family }]);
+    else callback(null, address!, family);
+  };
+  return new Promise((resolve, reject) => {
+    const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
+      url,
+      {
+        method,
+        timeout: IDLE_MS,
+        headers: {
+          authorization: `Basic ${Buffer.from(`vibem-node:${proxy.token}`).toString('base64')}`,
+          accept: LFS_JSON,
+          'content-type': method === 'POST' ? LFS_JSON : 'application/octet-stream',
+          'content-length': length,
+        },
+        ...(proxy.ca ? { ca: proxy.ca } : {}),
+        ...(address ? { lookup } : {}),
+        ...(signal ? { signal } : {}),
+      },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (d: string) => (text += d));
+        res.on('error', reject);
+        res.on('end', () => {
+          const status = res.statusCode ?? 0;
+          if (status >= 200 && status < 300) return resolve(text);
+          let why = '';
+          try {
+            why = String((JSON.parse(text) as { message?: unknown }).message ?? '');
+          } catch {
+            // the status says it
+          }
+          reject(new Error(why || `the master answered HTTP ${status}`));
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('the master did not answer in time')));
+    req.on('error', reject);
+    if (Buffer.isBuffer(body)) return void req.end(body);
+    body.on('error', (err) => req.destroy(err));
+    body.pipe(req);
+  });
 }
