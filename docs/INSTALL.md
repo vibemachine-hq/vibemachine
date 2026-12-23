@@ -291,7 +291,8 @@ The proxy sends HSTS, passes WebSockets and live streams through, and sits at a 
 override sets `VIBEM_TRUSTED_PROXIES` to that address, so the master takes the client address and `https` from the
 proxy: the session cookie is `Secure`, and trusted networks (`VIBEM_TRUSTED_CIDRS`) see the browser's real address.
 Outside them the owner password is required as always. If you set `VIBEM_TRUSTED_PROXIES` yourself, include the
-proxy's address. Nodes and run containers may keep using `VIBEM_PORT` (nodes speak the master's internal TLS there),
+proxy's address. Nodes and run containers use `VIBEM_PORT`, not the proxy (nodes speak the master's internal TLS there;
+Nodes › Add node names that address also when you opened it through the proxy: set `VIBEM_RUN_MASTER_URL`),
 and app previews stay on the master's port. `scripts/proxy-it.sh` checks this setup in throwaway containers.
 
 ### The app on a phone

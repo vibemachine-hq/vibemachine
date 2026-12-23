@@ -70,7 +70,9 @@ one project.
   With `master+node` (default) the master joins itself after it listens (internal single-use join token, node named
   `$VIBEM_NODE_NAME`, else the host name; compose sets `master`) and runs the node agent in-process over loopback;
   each start re-registers that node, so no node token is stored (task 32). Role `node` joins once with
-  `VIBEM_MASTER_URL` + `VIBEM_JOIN_TOKEN` (node token in `/data/node.json`) and then runs `vibem-node run`.
+  `VIBEM_MASTER_URL` + `VIBEM_JOIN_TOKEN` (node token in `/data/node.json`) and then runs `vibem-node run`. It joins
+  again when it is given another join token than the stored identity came from (its SHA-256 is in `node.json`; an older
+  file without it is replaced only by the provisioning step, `VIBEM_JOIN_NEW=1`; VM-2465).
   The image's `HEALTHCHECK` (`vibem-healthcheck`) follows the role (task VM-454): master and `master+node` probe
   `GET /api/v1/health` on `VIBEM_PORT`; `node` runs `vibem-node health`, which reads the health file `vibem-node run`
   rewrites every 15 s and on every state change (`node-health.json` next to the node config, `$VIBEM_NODE_HEALTH_FILE`):

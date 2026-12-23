@@ -1,18 +1,18 @@
-// VM-2222: a machine whose node was removed (its data kept, the default) is added again through provisioning. The
-// node-service step starts the container on the kept volume `vibem-node-data`, where the removed node's node.json still
-// is: the image's entrypoint sees it, skips the join, and the node runs with the revoked token. The new join token is
-// never used, so the machine never becomes a node. Expected: the step that is given a new token joins with it.
-// The real script and the real entrypoint.sh, with stand-ins for docker, node and the root commands.
+// A machine that was a node before joins again (VM-2465): the kept volume holds the old node's node.json, and the
+// provisioning's node-service step, or another join token in the container's environment, replaces that identity; a
+// restart with the same token does not. The real script and the real entrypoint.sh, with stand-ins for docker, node and
+// the root commands.
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { nodeServiceScript } from '../../../../packages/master/src/nodes/provision-agent.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { nodeServiceScript } from './provision-agent.js';
 
 const ENTRYPOINT = resolve(import.meta.dirname, '../../../../images/vibemachine/entrypoint.sh');
 let dir: string;
-beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'nrem-reprov-'))));
+beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'vibem-rejoin-'))));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const stub = (name: string, body: string) => {
@@ -44,12 +44,20 @@ function nodeService(kept: Record<string, unknown> | null): string[] {
       `exec sh ${ENTRYPOINT}`,
     ].join('\n'),
   );
-  const script = nodeServiceScript({ image: 'vibemachine:dev', token: 'new-join-token', name: 'box', caFingerprint: 'sha256:aa' }) // secret-scan: allow (fake)
+  const script = nodeServiceScript({
+    image: 'vibemachine:dev',
+    token: 'new-join-token',
+    name: 'box',
+    caFingerprint: 'sha256:aa',
+  }) // secret-scan: allow (fake)
     .replaceAll('/var/lib/vibemachine/node', join(dir, 'data'))
     .replaceAll('/etc/vibemachine', join(dir, 'etc'));
   execFileSync('sh', ['-c', script], { env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, stdio: 'pipe' });
   if (!existsSync(log)) return [];
-  return readFileSync(log, 'utf8').trim().split('\n').map((l) => l.replace(/^\S*bin\.js /, ''));
+  return readFileSync(log, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => l.replace(/^\S*bin\.js /, ''));
 }
 
 const JOIN = 'join --master https://192.0.2.10:3100 --name box';
@@ -61,4 +69,46 @@ it('control: a fresh machine joins, then runs', () => {
 it('a machine whose node was removed joins again with its new token', () => {
   const old = { master: 'https://192.0.2.10:3100', name: 'box', node_id: 'OLD', token: 'revoked' };
   expect(nodeService(old)).toEqual([JOIN, 'run']);
+});
+
+describe('the entrypoint with a stored identity', () => {
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+  /** Starts the container's entrypoint; the commands its `node` got. */
+  function start(stored: Record<string, unknown>, env: Record<string, string>): string[] {
+    mkdirSync(join(dir, 'bin'));
+    const log = join(dir, 'node.log');
+    stub('node', `echo "$*" >> ${log}`);
+    writeFileSync(join(dir, 'node.json'), JSON.stringify(stored, null, 2));
+    execFileSync('sh', [ENTRYPOINT], {
+      env: {
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+        HOME: dir,
+        VIBEM_ROLE: 'node',
+        VIBEM_NODE_CONFIG: join(dir, 'node.json'),
+        VIBEM_MASTER_URL: 'https://192.0.2.10:3100',
+        ...env,
+      },
+      stdio: 'pipe',
+    });
+    return readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => l.replace(/^\S*bin\.js /, '').split(' ')[0]!);
+  }
+  const node = { master: 'https://192.0.2.10:3100', name: 'box', node_id: 'A', token: 't' };
+
+  it.each([
+    ['the same token', { ...node, join_token_sha256: sha('one') }, { VIBEM_JOIN_TOKEN: 'one' }, ['run']],
+    [
+      'the same token of the provisioning step',
+      { ...node, join_token_sha256: sha('one') },
+      { VIBEM_JOIN_TOKEN: 'one', VIBEM_JOIN_NEW: '1' },
+      ['run'],
+    ],
+    ['another token', { ...node, join_token_sha256: sha('one') }, { VIBEM_JOIN_TOKEN: 'two' }, ['join', 'run']],
+    ['no token', { ...node, join_token_sha256: sha('one') }, {}, ['run']],
+    ['an identity from before the hash', node, { VIBEM_JOIN_TOKEN: 'one' }, ['run']],
+  ] as const)('%s', (_name, stored, env, expected) => {
+    expect(start(stored, env)).toEqual(expected);
+  });
 });
