@@ -129,6 +129,11 @@ export function sendOnce(holdMs = 1500, now: () => number = Date.now) {
   };
 }
 
+/** Whether a press lands on a button (or its icon); fields and selects need the press's own default. */
+export function tapsButton(target: unknown): boolean {
+  return Boolean((target as Partial<Element> | null)?.closest?.('button'));
+}
+
 /** The composer's hint line: an optional note, the send keys and — with attachments — paste/drop. */
 export function composerHint(keysHint: string, attachments: boolean): string {
   return attachments ? `${keysHint} · paste or drop images and files` : keysHint;
@@ -212,6 +217,12 @@ export function Composer({
     }
   };
   const pickers = att && !closed;
+  // Safari focuses no button that is tapped but takes the focus from the text, which folds a phone's empty box and
+  // removes the button before its click (VM-2712): the text keeps the focus instead, as with the + button.
+  const keepText = (e: MouseEvent) => {
+    focusText(e);
+    if (phone && tapsButton(e.target) && document.activeElement === area.current) e.preventDefault();
+  };
   // Phones (VM-1632, design VM-1598 §5): one 56 px line (+ · text · send) until the composer is used; then the full
   // box with attach, image and the toolbar's chips. No hint line on phones.
   const phone = useMediaQuery(PHONE_QUERY);
@@ -282,7 +293,7 @@ export function Composer({
         />
         <div
           className={`flex shrink-0 items-center gap-1 ${compact ? 'pr-1.5' : 'min-w-0 px-1.5 pb-1.5'}`}
-          onMouseDown={focusText}
+          onMouseDown={keepText}
         >
           {pickers && !compact ? <AttachButtons att={att} disabled={busy} bare /> : null}
           {/* Phones: the pickers, the model chip and send fill the bar; context info stays desktop-only. */}

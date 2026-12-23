@@ -6812,7 +6812,25 @@ that approves without it gets 400 `revision_required` instead of a silent defaul
 the server or in the CLI would approve a plan nobody named. A counter, not a hash: step progress changes the stored
 plan but not what was approved. A run approving its own throwaway test machine proposes the plan itself and may leave it out.
 
-## Tools on a Linux machine without Docker (2026-12-23, VM-2711)
+### 2026-12-23 — Deploy targets are tested by the pipelines' own login; a test may end "not tested" (VM-2703)
+
+Changes the VM-817 note of 2026-12-06: the Test of a provider without an adapter answered `ok: false`, which counted as a
+failed health check, so a working target stood as failing for good. `docker`, `kubernetes` and `portainer` now have
+adapters that reuse the pipeline dry-run's login, so a test and a dry-run cannot disagree. A third outcome,
+`not_tested`, covers a provider without a test and a target the master cannot reach: steps connect from a node, so the
+master's view proves nothing. The price: a target that goes down shows as "not checked", not as failing, also when the
+master reached it before; an alert from the wrong place that no edit can clear was the worse error.
+
+### 2026-12-23 — A node without Docker is a host runtime node, not a broken one (VM-2705)
+
+Every node lists the docker runtime and `docker_ok: false` looked the same for "never installed" and "crashed". The master
+now keeps when Docker last answered (`docker_last_ok_at`); a node that takes host runs and never had it is *host only*.
+Offering the host runtime alone does not make it so: a normal root install offers both, and a Docker crash there must
+stay an error. The master stamps it, so older nodes need no update. An owner who removes Docker from a node for good
+says so with `runtime.allowed_runtimes: [host]`. A node whose Docker was already down when the master was updated reads
+as host only until Docker answers once.
+
+### 2026-12-23 — Tools on a Linux machine without Docker (VM-2711)
 
 A Linux node with the host runtime whose Docker daemon is not there installs its tools natively into the common `tools/`,
 with npm from the native bundle. No tool set of its own as on macOS: the builds and the session paths are the same, so

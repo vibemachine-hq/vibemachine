@@ -473,6 +473,20 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
       await expect(form).not.toHaveAttribute('data-compact', '');
       await expect(page.getByRole('button', { name: 'Attach files' })).toBeVisible();
       await expect(page.getByTestId('composer-box')).toContainText(/claude-|gpt-/);
+      // Safari focuses no tapped button but takes the focus from the text; the pickers open all the same (VM-2712).
+      await page.evaluate(() =>
+        addEventListener('mousedown', (e) => {
+          if (e.defaultPrevented || !(e.target as Element).closest('button')) return;
+          e.preventDefault();
+          (document.activeElement as HTMLElement | null)?.blur();
+        }),
+      );
+      for (const name of ['Attach files', 'Attach a photo']) {
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name }).tap();
+        await chooser;
+        await expect(composer).toBeFocused();
+      }
       // The chats live in the title's Section sheet; the top bar names the open one.
       const shop = await api<Item>(page, '/projects/shop');
       const idle = (

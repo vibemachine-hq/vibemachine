@@ -21,6 +21,7 @@ import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
 import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { GitLabIntegrationAdapter } from './git/gitlab-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
+import { DEPLOY_PROVIDERS, DeployIntegrationAdapter } from './integrations/deploy-adapter.js';
 import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
 import { MatrixIntegrationAdapter } from './integrations/notify-matrix.js';
 import { SlackIntegrationAdapter } from './integrations/notify-slack.js';
@@ -113,6 +114,8 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new JiraIntegrationAdapter());
   // Plane (cloud or self-hosted) as an issue tracker (VM-847).
   registry.registerBuiltin('adapter', new PlaneIntegrationAdapter());
+  // Deploy targets (VM-2703): Test and health log in as a pipeline's dry-run does.
+  for (const p of DEPLOY_PROVIDERS) registry.registerBuiltin('adapter', new DeployIntegrationAdapter(p));
   registry.registerBuiltin('adapter', new TelegramIntegrationAdapter());
   registry.registerBuiltin('adapter', new DiscordIntegrationAdapter());
   registry.registerBuiltin('adapter', new SlackIntegrationAdapter());

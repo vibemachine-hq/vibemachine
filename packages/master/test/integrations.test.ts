@@ -176,7 +176,7 @@ describe('integrations API (VM-817)', () => {
       needs_url: true,
       presets: [{ id: 'codeberg', label: 'Codeberg', url: 'https://codeberg.org', settings: {} }],
     });
-    expect(items.find((i) => i.provider === 'portainer')).toMatchObject({
+    expect(items.find((i) => i.provider === 'ssh')).toMatchObject({
       adapter: false,
       auth_methods: [],
       needs_url: null,
@@ -285,13 +285,17 @@ describe('integrations API (VM-817)', () => {
     // A spec provider without an adapter here can be recorded (migration, later milestones).
     const chat = await api('POST', '/integrations', {
       name: 'chat',
-      provider: 'portainer',
-      url: 'https://portainer.example.com',
+      provider: 'ssh',
+      url: 'https://box.example.com',
     });
     expect(chat.statusCode, chat.body).toBe(201);
     expect(chat.json()).toMatchObject({ kinds: ['deploy'], adapter: false });
     const t = (await api('POST', '/integrations/chat/test')).json();
-    expect(t).toMatchObject({ ok: false, error: expect.stringMatching(/no adapter for provider portainer/) });
+    expect(t).toMatchObject({
+      ok: false,
+      not_tested: true,
+      error: expect.stringMatching(/no connection test for provider ssh/),
+    });
   });
 
   it('Test connection reports capabilities and missing scopes, stores them and never returns the credential', async () => {

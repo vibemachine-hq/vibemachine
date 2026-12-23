@@ -134,6 +134,18 @@ describe('runChecks', () => {
     expect(cordoned.get('node.connection')?.status).toBe('warn');
   });
 
+  it('container runtime of a node without Docker that takes host runs is ok (VM-2705); Docker that went away is not', async () => {
+    const hb = { at: '2026-11-30T10:00:00.000Z', docker_ok: false, runtimes: ['docker', 'host'] };
+    const check = async (over: object) =>
+      (await byId(deps({ nodes: () => [node({ last_heartbeat: { ...hb, ...over } as never })] }))).get('node.runtime');
+    const none = await check({});
+    expect(none?.status).toBe('ok');
+    expect(none?.detail).toMatch(/has no Docker: its runs use the host runtime$/);
+    const lost = await check({ docker_last_ok_at: hb.at });
+    expect(lost?.status).toBe('fail');
+    expect(lost?.detail).toMatch(/is not running \(container runs cannot start there\)$/);
+  });
+
   it('container runtime (VM-30): docker_ok false → fail with a restart hint, true → ok, offline or unknown → no check', async () => {
     const hb = (docker_ok: boolean) => ({ at: '2026-11-30T10:00:00.000Z', docker_ok });
     const down = await byId(deps({ nodes: () => [node({ last_heartbeat: hb(false) })] }));

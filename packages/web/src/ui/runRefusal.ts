@@ -49,6 +49,14 @@ export function plainRefusal(message: string | null | undefined): PlainRefusal |
     const names = all.map(([n]) => n).join(', ');
     return { text: `No node is connected (${names}): start the node or check it on the Nodes page.`, fix: NODES };
   }
+  // Nodes without Docker and a run that needs containers (VM-2705).
+  if (all.every(([, why]) => /^has no Docker \(/.test(why))) {
+    const names = all.map(([n]) => n).join(', ');
+    return {
+      text: `This run needs Docker, and ${names} ${all.length === 1 ? 'has' : 'have'} none. Install Docker there, or set the project's runtime for these runs to host.`,
+      fix: NODES,
+    };
+  }
   // The account reasons are the same on every node in most cases: the first one decides the sentence.
   const acc = all.map(([node, why]) => ({ node, a: accountWhy(why) })).find((x) => x.a !== null);
   if (!acc?.a) return null;

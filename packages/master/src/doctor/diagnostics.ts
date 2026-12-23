@@ -18,6 +18,7 @@ import {
   type ActivityEvent,
   type DiagnoseRequest,
   type DiagnoseResult,
+  nodeDockerState,
   type DiagnosticsInspectResult,
   type DoctorCheck,
   type DoctorReport,
@@ -211,7 +212,9 @@ export class DiagnosticsService {
     ];
     if (hb) {
       const facts = [
-        hb.docker_ok === false ? 'Docker NOT running' : hb.docker_ok ? 'Docker ok' : null,
+        { ok: 'Docker ok', down: 'Docker NOT running', host_only: 'no Docker (host runtime only)', unknown: null }[
+          nodeDockerState(node)
+        ],
         hb.disk ? `disk ${hb.disk.free_mb} of ${hb.disk.total_mb} MB free` : null,
         hb.ram ? `RAM ${hb.ram.free_mb} of ${hb.ram.total_mb} MB free` : null,
         hb.temperature != null ? `${hb.temperature} °C` : null,

@@ -1703,11 +1703,12 @@ const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 export const STUCK_AFTER_MS = 10 * 60_000;
 
 const FIXABLE = /per-run max|no usable (\w+ )?account|labels: needs|no \w+ runtime|device|required mount/i;
-const NOT_ALLOWED = /not allowed \(node setting/i;
+const NOT_ALLOWED = /not allowed \(node setting|has no Docker \(/i;
 
 /**
  * Refusals only the owner can fix (task VM-117): run limits above a node's per-run max, missing labels/devices/runtime,
- * a required node mount whose source is missing (VM-226), a mode/runtime every node's settings refuse (VM-770),
+ * a required node mount whose source is missing (VM-226), a mode/runtime every node's settings refuse (VM-770) or, for
+ * container runs, every node without Docker (VM-2705),
  * no usable account. Busy nodes, full slots and offline nodes (the self-test reports those) are not counted, and
  * neither is a usage-limit wait (VM-446): an account refusal whose accounts are all only limited until a reset
  * (`no usable claude account (claude-a limited until …)`) is waiting, which the low-urgency limit-wait item reports.

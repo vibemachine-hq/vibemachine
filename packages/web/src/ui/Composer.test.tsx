@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ComposerAttachments } from './Attachments.js';
-import { Composer, ComposerChip, composerHint, composerReady, sendOnce, slashKey } from './Composer.js';
+import { Composer, ComposerChip, composerHint, composerReady, sendOnce, slashKey, tapsButton } from './Composer.js';
 import type { SlashCommand } from './slash.js';
 
 const att = (over: Partial<ComposerAttachments> = {}): ComposerAttachments =>
@@ -39,6 +39,13 @@ describe('Composer (task VM-70)', () => {
     expect(composerReady({ text: 'hi', att: att({ problem: 'Too many files' }) })).toBe(false);
     expect(composerReady({ text: 'hi', busy: true })).toBe(false);
     expect(composerReady({ text: 'hi', closed: true })).toBe(false);
+  });
+
+  it('keeps the focus in the text for a press on a button or its icon, not for other targets (VM-2712)', () => {
+    const inside = (tag: string) => ({ closest: (s: string) => (s === tag ? {} : null) });
+    expect(tapsButton(inside('button'))).toBe(true);
+    expect(tapsButton(inside('select'))).toBe(false);
+    expect(tapsButton(null)).toBe(false);
   });
 
   it('hint names paste/drop only where attachments are taken', () => {

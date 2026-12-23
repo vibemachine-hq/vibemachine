@@ -5,6 +5,7 @@
  * `fail` with the error, never an exception out of the run.
  */
 import type { Account, DoctorAction, DoctorCheck, DoctorStatus, Node } from '@vibem/shared';
+import { nodeDockerState, nodeTakesHostRuns } from '@vibem/shared';
 import { plural } from '@vibem/shared/light';
 import { MANIFEST_FILE } from '../backups/snapshot.js';
 
@@ -370,24 +371,28 @@ export function nodeConnection(
 /**
  * The `node.runtime` result of a node from its last heartbeat (SPEC §17.37 "container runtime", task VM-30): the node
  * reports `docker_ok` per heartbeat; null when it does not say or is offline. Shared with `DoctorService.state()`,
- * which applies it to the stored report so the node page never shows a stale "Docker is running" (task VM-605).
+ * which applies it to the stored report so the node page never shows a stale "Docker is running" (task VM-605). A node
+ * without Docker that takes host runs is ok (VM-2705).
  */
 export function nodeRuntime(
-  n: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat'>,
+  n: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat' | 'settings'>,
   at: Partial<Result> = { scope: 'node', node_id: n.id, node_name: n.name },
 ): Result | null {
-  const dockerOk = n.status === 'unreachable' ? undefined : n.last_heartbeat?.docker_ok;
-  if (dockerOk === false) {
+  const docker = n.status === 'unreachable' ? 'unknown' : nodeDockerState(n);
+  if (docker === 'host_only') {
+    return ok('node.runtime', 'Container runtime', `${n.name} has no Docker: its runs use the host runtime`, at);
+  }
+  if (docker === 'down') {
     return bad(
       'fail',
       'node.runtime',
       'Container runtime',
-      `Docker on ${n.name} is not running (runs cannot start there)`,
+      `Docker on ${n.name} is not running (${nodeTakesHostRuns(n) ? 'container runs' : 'runs'} cannot start there)`,
       `Start Docker on the machine: \`systemctl restart docker\` (logs: \`journalctl -u docker -n 100\`), or Diagnose with controller.`,
       at,
     );
   }
-  return dockerOk ? ok('node.runtime', 'Container runtime', `Docker on ${n.name} is running`, at) : null;
+  return docker === 'ok' ? ok('node.runtime', 'Container runtime', `Docker on ${n.name} is running`, at) : null;
 }
 
 const nodes: DoctorCheckDef = {

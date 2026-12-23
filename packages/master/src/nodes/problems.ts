@@ -7,6 +7,7 @@ import {
   FOLLOW_MASTER_WAIT_MS,
   updatesItself,
   NODE_UNREACHABLE_AFTER_MS,
+  nodeDockerState,
   nodeSetting,
   PROTOCOL_VERSION,
   type Node,
@@ -64,6 +65,19 @@ export function dockerDownSince(
   if (dockerOk !== false) return undefined;
   if (prev?.docker_ok === false) return prev.docker_down_since ?? prev.at ?? at;
   return at;
+}
+
+/**
+ * When Docker last answered (task VM-2705): `at` while it does, else the previous heartbeat's stamp (or, for a heartbeat
+ * stored before the stamp existed, its own time if Docker answered then). None = never on this node.
+ */
+export function dockerLastOkAt(
+  prev: Pick<NodeHeartbeat, 'at' | 'docker_ok' | 'docker_last_ok_at'> | null | undefined,
+  dockerOk: boolean | undefined,
+  at: string,
+): string | undefined {
+  if (dockerOk) return at;
+  return prev?.docker_last_ok_at ?? (prev?.docker_ok ? prev.at : undefined);
 }
 
 const ORDER: Record<NodeProblem['severity'], number> = { error: 0, warning: 1, info: 2 };
@@ -314,7 +328,8 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       since: Number.isFinite(beat) ? hb!.at : null,
     });
   }
-  if (hb?.docker_ok === false) {
+  // A node without Docker that takes host runs has no problem (VM-2705).
+  if (hb && nodeDockerState(n) === 'down') {
     add({
       code: 'docker_unavailable',
       severity: 'error',

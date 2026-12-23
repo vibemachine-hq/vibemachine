@@ -41,6 +41,8 @@ export interface IntegrationConfig {
 export interface IntegrationTestOutcome {
   ok: boolean;
   reachable: boolean;
+  /** Nothing was proven either way (VM-2703; the reason is in `error`): not ok, but no failure. */
+  not_tested?: boolean;
   version?: string | null;
   identity?: string | null;
   capabilities: readonly IntegrationCapability[];
@@ -58,7 +60,10 @@ export interface IntegrationHealthOutcome {
   error?: string | null;
   /** The provider's answer shows the credential is revoked or expired: `failing` at once (§17.44.3). */
   revoked?: boolean;
-  /** Nothing proves the credential yet (VM-2189, an account never checked or used): health stays `unknown`. */
+  /**
+   * Nothing proves the credential yet (VM-2189, an account never checked or used; VM-2703, a deploy target only a node
+   * can reach): health is `unknown`, whatever `ok` says.
+   */
   unchecked?: boolean;
 }
 
