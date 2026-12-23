@@ -6551,3 +6551,12 @@ read. It now reads all pages of the time window (at most 1000 runs, GitHub's own
 it is named by its file, and a pinned run by its id. To keep the calls few it records only runs something waits for and
 asks for the failed jobs of those alone; before, other runs of the page were recorded too. Naming the file is the cheaper
 form on a busy repo.
+
+### 2026-12-23 — A tracker issue moves its task only when the issue itself moved (VM-2426)
+
+The status sync compared the issue's mapped status with the task's. Those differ for good where no tracker status stands
+for the task's (Jira's To Do is backlog and ready alike, blocked has none), so untouched issues pulled ready and blocked
+tasks back. The link now keeps the issue's own last status (`remote_status`) and only a change of it counts. Links from
+before the update have none: their first pass only notes it, so a move made in the tracker right around the update is
+not taken over. An issue filed directly in a status mapped to ready still makes its trusted task ready, as before; for one
+taken in by a card the owner's answer decides.

@@ -5534,8 +5534,10 @@ error and syncs no issues rather than falling back to the repo host. Intake, car
 the done/cancelled report work as for git issues (links are `git_links` of the repo, numbered within the scope).
 Tracker issues also carry `taskStatus` (the integration's status mapping) and statuses sync both ways: the link's
 `reported` is the status both sides last agreed on (set when the task is created or merged); a task that moved since
-moves the issue (VibeMachine wins when both moved); an issue moved to a status mapped to backlog, ready, done or
-cancelled moves the task through the task service as the `system` (so an unapproved untrusted task does not become
+moves the issue (VibeMachine wins when both moved). The link's `remote_status` is the mapped status the issue itself had
+at the last comparison (VM-2426: it may differ from the task's, as Jira's To Do stands for backlog and ready and nothing
+stands for blocked); only an issue moved since, to a status mapped to backlog, ready, done or
+cancelled, moves the task through the task service as the `system` (so an unapproved untrusted task does not become
 ready; done only from review/verified, a done-category issue otherwise cancels a task nobody started as before); a move
 the task cannot make leaves a task note and the issue is moved back on the next pass. Statuses runs own (in progress,
 review, verified) are never taken from the tracker. `GitSyncReport.statuses_synced` counts the moves.

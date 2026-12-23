@@ -22,10 +22,24 @@ export interface GitLinkInput {
   intake_reason?: string | null;
   /** Issues: the task status already reported (a tracker's agreed status from the start, VM-846). */
   reported?: string | null;
+  /** Tracker issues: the issue's own mapped status now (VM-2426). */
+  remote_status?: string | null;
 }
 
 export type GitLinkUpdate = Partial<
-  Pick<GitLink, 'url' | 'title' | 'state' | 'task_ids' | 'run_id' | 'seen' | 'intake' | 'intake_reason' | 'reported'>
+  Pick<
+    GitLink,
+    | 'url'
+    | 'title'
+    | 'state'
+    | 'task_ids'
+    | 'run_id'
+    | 'seen'
+    | 'intake'
+    | 'intake_reason'
+    | 'reported'
+    | 'remote_status'
+  >
 >;
 
 /** Pull requests and synced issues (SPEC §17.13, task VM-21). */
@@ -54,6 +68,7 @@ export function gitLinkRepository({ db, newId, now }: RepoContext) {
           intake: input.intake ?? null,
           intake_reason: input.intake_reason ?? null,
           reported: input.reported ?? null,
+          remote_status: input.remote_status ?? null,
           created_at: at,
           updated_at: at,
         })
