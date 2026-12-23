@@ -92,6 +92,8 @@ export function MemoryPage({ project }: { project: Project }) {
   const entryId = params.get('entry');
   const list = useMemoryList(project.id, filter);
   const [q, setQ] = useState(filter.q);
+  // Kept here, so another entry can be read without losing the edit of the state (VM-2585).
+  const [stateDraft, setStateDraft] = useState<StateDraft | null>(null);
   const [creating, setCreating] = useState<{ supersedes: Memory | null } | null>(null);
   const set = (key: string, value: string | null) => {
     setParams(
@@ -291,7 +293,11 @@ export function MemoryPage({ project }: { project: Project }) {
               >
                 <Pill tone="yellow">state</Pill>
                 <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">Project state</span>
-                <span className="text-[11px] text-tx3">in every prompt</span>
+                {stateDraft && entryId !== 'state' ? (
+                  <span className="text-[11px] text-yellow">unsaved edit</span>
+                ) : (
+                  <span className="text-[11px] text-tx3">in every prompt</span>
+                )}
               </button>
             </li>
           ) : null}
@@ -341,7 +347,7 @@ export function MemoryPage({ project }: { project: Project }) {
           </button>
         ) : null}
         {entryId === 'state' ? (
-          <StateView project={project} />
+          <StateView project={project} draft={stateDraft} setDraft={setStateDraft} />
         ) : selected ? (
           <EntryView
             key={selected.id}
@@ -992,10 +998,17 @@ export function StateEditor({
   );
 }
 
-function StateView({ project }: { project: Project }) {
+function StateView({
+  project,
+  draft,
+  setDraft,
+}: {
+  project: Project;
+  draft: StateDraft | null;
+  setDraft: (draft: StateDraft | null) => void;
+}) {
   const qc = useQueryClient();
   const q = useProjectState(project.id);
-  const [draft, setDraft] = useState<StateDraft | null>(null);
   const save = useMutation({
     mutationFn: ({ body, ifVersion }: { body: string; ifVersion: number }) =>
       api.ops.putProjectState({ params: { id: project.id }, body: { body } }, { ifVersion }) as Promise<ProjectState>,

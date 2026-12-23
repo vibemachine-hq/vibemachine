@@ -3,8 +3,9 @@
  * buttons, a confirm `Dialog` and a list editor for `key=value` strings (labels, taints, work windows).
  */
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
+import { useTypedText } from '../ui/typedText.js';
 import { rovingTabIndexes } from '../ui/ariaKeys.js';
 import { ErrorLine } from '../ui/kit.js';
 
@@ -222,7 +223,10 @@ export function Button({
   );
 }
 
-/** Centered card on the scrim; Escape or the scrim closes it. */
+/**
+ * Centered card on the scrim; Escape, the scrim or ✕ closes it, after a question when that would lose typed text
+ * (VM-2585). A button of `actions` (Cancel) closes without one.
+ */
 export function Dialog({
   title,
   children,
@@ -247,13 +251,24 @@ export function Dialog({
   const root = useRef<HTMLDivElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back to the opener on close (VM-2052).
   useModal(root);
+  const typed = useTypedText(root);
+  const [asking, setAsking] = useState(false);
+  const latest = useRef(onClose);
   useEffect(() => {
-    // Only the modal on top closes (a confirmation over a dialog, VM-2052).
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && onClose();
+    latest.current = onClose;
+  });
+  const requestClose = useCallback(() => {
+    if (typed.unsaved()) setAsking(true);
+    else latest.current();
+  }, [typed]);
+  useEffect(() => {
+    // Only the modal on top closes (a confirmation over a dialog, VM-2052). Registered once, before the question's own
+    // listener: the Escape that closes the question must not reach this dialog as the top one.
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && requestClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  return (
+  }, [requestClose]);
+  const card = (
     <div
       ref={root}
       className={`fixed inset-0 z-50 flex justify-center p-4 ${anchor === 'top' ? 'items-start md:pt-[8vh]' : 'items-center'}`}
@@ -265,7 +280,7 @@ export function Dialog({
         aria-hidden="true"
         tabIndex={-1}
         className="absolute inset-0 cursor-default"
-        onClick={onClose}
+        onClick={requestClose}
       />
       <div
         role="dialog"
@@ -281,7 +296,7 @@ export function Dialog({
           <h2 id={id} className="text-[14px] font-[650] text-tx">
             {title}
           </h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="text-tx3 hover:text-tx">
+          <button type="button" aria-label="Close" onClick={requestClose} className="text-tx3 hover:text-tx">
             <X size={16} aria-hidden="true" />
           </button>
         </header>
@@ -289,6 +304,49 @@ export function Dialog({
         <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 pb-3">{actions}</footer>
       </div>
     </div>
+  );
+  return (
+    <>
+      {card}
+      {asking ? (
+        <DiscardQuestion
+          what="what you typed"
+          onKeep={() => setAsking(false)}
+          onDiscard={() => {
+            setAsking(false);
+            onClose();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** The question itself; Escape, ✕ and a click beside it keep the input. */
+export function DiscardQuestion({
+  what,
+  onKeep,
+  onDiscard,
+}: {
+  what: string;
+  onKeep: () => void;
+  onDiscard: () => void;
+}) {
+  return (
+    <Dialog
+      title={`Discard ${what}?`}
+      onClose={onKeep}
+      actions={
+        <>
+          <Button onClick={onKeep}>Keep editing</Button>
+          <Button kind="danger" onClick={onDiscard}>
+            Discard
+          </Button>
+        </>
+      }
+    >
+      <p>What you entered is not saved and will be lost.</p>
+    </Dialog>
   );
 }
 

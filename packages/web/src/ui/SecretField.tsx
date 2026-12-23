@@ -350,6 +350,7 @@ export function SecretField({
               aria-hidden="true"
             />
             <input
+              data-discard-ok
               aria-label={`Search vault secrets for ${label}`}
               className={`${FIELD} pl-8`}
               value={filter}

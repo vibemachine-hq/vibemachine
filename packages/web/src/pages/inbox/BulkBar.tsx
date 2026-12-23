@@ -18,7 +18,8 @@ import {
 } from '@vibem/shared';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { useModal } from '../../ui/useModal.js';
+import { isTopModal, useModal } from '../../ui/useModal.js';
+import { useDiscardGuard } from '../DiscardGuard.js';
 import { errorMessage } from '../../lib/api.js';
 import { toneVar } from '../../ui/kit.js';
 import { Button } from '../controls.js';
@@ -369,6 +370,7 @@ export function BulkConfirmDialog({
   const modalRoot = useRef<HTMLDivElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
   useModal(modalRoot);
+  const { requestClose, question } = useDiscardGuard({ dirty: !!reason.trim(), what: 'the reason', onClose: onCancel });
   const summary = bulkSummary(items, action, action === 'resolve' ? reason : null);
   const protectedCount = action === 'resolve' ? items.filter((i) => isProtected(i)).length : 0;
   const optionLabel = (type: InboxType, key: string) => {
@@ -377,14 +379,14 @@ export function BulkConfirmDialog({
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && isTopModal(modalRoot.current)) {
         e.preventDefault();
-        onCancel();
+        requestClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, [requestClose]);
   const short = protectedCount > 0 && reason.trim().length > 0 && reason.trim().length < REASON_MIN;
 
   return (
@@ -398,7 +400,7 @@ export function BulkConfirmDialog({
         aria-label="Close"
         tabIndex={-1}
         className="absolute inset-0 cursor-default"
-        onClick={onCancel}
+        onClick={requestClose}
       />
       <div
         role="dialog"
@@ -415,7 +417,7 @@ export function BulkConfirmDialog({
           <button
             type="button"
             aria-label="Cancel"
-            onClick={onCancel}
+            onClick={requestClose}
             className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
           >
             <X size={16} aria-hidden />
@@ -488,7 +490,7 @@ export function BulkConfirmDialog({
           </p>
         ) : null}
         <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-bd px-4 py-3 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
-          <Button onClick={onCancel}>Cancel</Button>
+          <Button onClick={requestClose}>Cancel</Button>
           <Button
             kind="primary"
             disabled={busy || summary.apply === 0}
@@ -498,6 +500,7 @@ export function BulkConfirmDialog({
           </Button>
         </footer>
       </div>
+      {question}
     </div>
   );
 }

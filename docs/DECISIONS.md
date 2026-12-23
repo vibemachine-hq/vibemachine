@@ -6798,3 +6798,9 @@ The dialog therefore preselected it on an up-to-date node, and without it the ma
 update of such a node could wait. `reinstall` is the first half alone; *Update anyway* sends it, and Force in the dialog
 only means "do not wait" and is never preselected. The dialog counts the runs the restarted node re-adopts (VM-1661)
 apart: they go on either way.
+
+### 2026-12-23 — Usage of an account does not bump its version (VM-2571)
+Every turn of a run raised the account's `version` through its usage counters, so on an account in use every owner edit
+with `If-Match` was stale. Counters, provider limit windows, `checked_at` and `last_ok_at` are telemetry, stored like
+node heartbeats (VM-729) without a bump. State changes (limited, invalid) still bump it: an owner who marks a login as
+working should see the newest refusal first. The on/off switch sends no `If-Match`: it sets one absolute value.
