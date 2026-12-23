@@ -4400,7 +4400,7 @@
   "priority": "2",
   "where": "packages/node/src/host/runtime.ts, envFileLine() (about :288): a line break is written as backslash and n; used by start() for the unit's EnvironmentFile. packages/node/src/host/runtime.test.ts:130 asserts the wrong form.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-secret-newlines.test.ts"
+   "packages/node/src/host/runtime.test.ts"
   ],
   "fail": "a multi-line secret arrives with its line breaks: Expected \"-----BEGIN KEY-----⏎AAAA⏎BBBB…\", Received \"-----BEGIN KEY-----\\nAAAA\\nBBBB\\n…\" (one line with backslash-n)",
   "reach": "1. The vault holds a secret with several lines, for example an SSH key (a secret type of its own), and allows it to a project. 2. The project uses the host runtime on a Linux node. 3. The node writes the secrets of the run to a file that systemd reads (EnvironmentFile). It writes each line break as backslash and n. 4. Inside double quotes systemd turns only an escaped quote, backslash, backtick and dollar sign back; any other backslash stays. 5. The agent gets one long line with \"\\n\" in it.",

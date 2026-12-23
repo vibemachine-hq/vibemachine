@@ -274,7 +274,8 @@ one project.
   layout is kept: mounts are `BindPaths=`/`BindReadOnlyPaths=` in the unit's mount namespace, top-level targets
   missing on the host (`/vibem`, `/nix`) get a `TemporaryFileSystem=` first (only the empty top directory appears on
   the host), `files` are staged in the node state dir and bound read-only, `/tmp` is private, `HOME` is a tmpfs
-  `/home/vibem` owned by the run user. Secrets go through a 0600 `EnvironmentFile=` deleted once the unit runs.
+  `/home/vibem` owned by the run user. Secrets go through a 0600 `EnvironmentFile=` deleted once the unit runs; their
+  values arrive unchanged, line breaks included (VM-2416).
   Limits: `MemoryMax`+`MemorySwapMax=0`, `CPUQuota`, `TasksMax`, `IOWeight=50`, `LimitCORE=0` (no core dumps into the checkout, as `--ulimit core=0` in Docker runs, task VM-678); disk quotas are not enforced.
   `User=`/`Group=` from the run's `uid:gid`; non-root runs get `NoNewPrivileges` (no sudo/setuid). Network `none` →
   `PrivateNetwork`; restricted egress (allowlists) is refused — it needs Docker. `OOMPolicy=continue` (a killed

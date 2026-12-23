@@ -134,9 +134,40 @@ describe('hostUnitArgs', () => {
   it('unit names and env file quoting', () => {
     expect(hostUnitName('01RUN0000000000000000000AB')).toBe('vibem-run-01run0000000000000000000ab');
     expect(hostUnitName('job_x.y')).toBe('vibem-run-job-x-y');
-    expect(envFileLine('T', 'a"b\\c$d\ne')).toBe('T="a\\"b\\\\c\\$d\\ne"');
+    expect(envFileLine('T', 'a"b\\c$d\ne')).toBe('T="a\\"b\\\\c\\$d\ne"');
+  });
+
+  it.each([
+    ['a key with line breaks', '-----BEGIN KEY-----\nAAAA\n\nBBBB\n-----END KEY-----\n'], // secret-scan: allow (fake)
+    ['CRLF line breaks', 'a\r\nb\r\n'],
+    ['JSON with escaped line breaks', '{\n  "key": "a\\nb\\\\"\n}\n'],
+    ['quotes, dollars, backslashes and backticks', 'a"b\\c$d`e\'f\\'],
+    ['a backslash before a line break, comment signs and outer spaces', ' a\\\n# b\n; c '],
+  ])('systemd reads the secret back unchanged: %s (VM-2416)', (_what, value) => {
+    expect(systemdValue(envFileLine('T', value))).toBe(value);
   });
 });
+
+/**
+ * The value systemd reads from a double-quoted env file line: parse_env_file_internal() in its src/basic/env-file.c
+ * unescapes only `"`, `\`, `` ` `` and `$`, joins a line ending in `\` and keeps any other backslash.
+ */
+function systemdValue(line: string): string {
+  const body = line.slice(line.indexOf('="') + 2);
+  let out = '';
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]!;
+    if (c === '"') return out;
+    if (c !== '\\') {
+      out += c;
+      continue;
+    }
+    const next = body[++i]!;
+    if ('"\\`$'.includes(next)) out += next;
+    else if (next !== '\n') out += `\\${next}`;
+  }
+  throw new Error('unterminated value');
+}
 
 /**
  * A fake systemd: `systemd-run` starts `/bin/sh -c WRAPPER vibem-run argv…` locally with the -E env, its stdout and
