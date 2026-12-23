@@ -2,19 +2,18 @@
  * The built-in notification channels' settings as their integration rows hold them (Settings v2, VM-1693): once
  * `notifications.<channel>.*` is dropped, a channel's sender reads the row named like the channel (provider = the
  * channel) in the shape the senders read today, so their `config()` builders stay as they are. The inverse of
- * {@link channelRowValues} (the data migration that moves the stored settings onto the rows).
+ * {@link channelRowValues} (the data migration that moves the stored settings onto the rows). ntfy, Discord and Matrix
+ * send with the whole row instead ({@link channelConfig}, VM-2398): what Test checks is what a notification uses.
  */
+import type { IntegrationConfig } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import type { NotifySettingChannel } from '../integrations/notify-channels-migration.js';
 
 /** What each channel's sender reads (the former `notifications.<channel>` objects). */
 export interface ChannelViews {
-  ntfy: { server: string; topic: string | null; token_secret: string | null };
   telegram: { bot_token_secret: string | null; chat_id: string | null; controller_chat: boolean };
-  discord: { secret: string | null; channel_id: string | null };
   slack: { secret: string | null; channel_id: string | null; app_token_secret: string | null };
-  matrix: { homeserver: string | null; token_secret: string | null; room: string | null };
   smtp: {
     server: string | null;
     security: 'starttls' | 'tls' | 'none' | null;
@@ -29,11 +28,8 @@ export interface ChannelViews {
 
 /** A channel without a row: nothing set up (the former defaults). */
 export const UNSET_CHANNELS: Readonly<ChannelViews> = {
-  ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
   telegram: { bot_token_secret: null, chat_id: null, controller_chat: false },
-  discord: { secret: null, channel_id: null },
   slack: { secret: null, channel_id: null, app_token_secret: null },
-  matrix: { homeserver: null, token_secret: null, room: null },
   smtp: {
     server: null,
     security: null,
@@ -72,20 +68,17 @@ export function channelRow<R extends Pick<IntegrationRow, 'name' | 'provider' | 
 type RowParts = Pick<IntegrationRow, 'url' | 'auth' | 'settings'>;
 
 /** A channel's settings as its row holds them; no row = {@link UNSET_CHANNELS}. */
-export function channelView<C extends NotifySettingChannel>(channel: C, row: RowParts | undefined): ChannelViews[C] {
+export function channelView<C extends keyof ChannelViews>(channel: C, row: RowParts | undefined): ChannelViews[C] {
   if (!row) return structuredClone(UNSET_CHANNELS[channel]);
   const s = row.settings;
   const secret = row.auth.method === 'none' ? null : str(row.auth.secret);
-  const views: { [K in NotifySettingChannel]: () => ChannelViews[K] } = {
-    ntfy: () => ({ server: str(row.url) ?? UNSET_CHANNELS.ntfy.server, topic: str(s.topic), token_secret: secret }),
+  const views: { [K in keyof ChannelViews]: () => ChannelViews[K] } = {
     telegram: () => ({
       bot_token_secret: secret,
       chat_id: str(s.chat_id),
       controller_chat: s.controller_chat === true,
     }),
-    discord: () => ({ secret, channel_id: str(s.channel_id) }),
     slack: () => ({ secret, channel_id: str(s.channel_id), app_token_secret: str(row.auth.extra.app_token) }),
-    matrix: () => ({ homeserver: str(row.url), token_secret: secret, room: str(s.room) }),
     smtp: () => ({
       server: str(row.url),
       security: s.security === 'starttls' || s.security === 'tls' || s.security === 'none' ? s.security : null,
@@ -101,9 +94,49 @@ export function channelView<C extends NotifySettingChannel>(channel: C, row: Row
 }
 
 /** A built-in channel's settings now: its row's ({@link channelRow}), else not set up. */
-export function channelSettings<C extends NotifySettingChannel>(
+export function channelSettings<C extends keyof ChannelViews>(
   repos: Pick<Repositories, 'integrations'>,
   channel: C,
 ): ChannelViews[C] {
   return channelView(channel, channelRow(repos.integrations.list(), channel));
+}
+
+/** What reading a row's secret needs of the vault. */
+export interface ChannelVault {
+  get(name: string): unknown;
+  reveal(name: string): string;
+}
+
+/**
+ * The adapter config of a built-in channel from its whole row ({@link channelRow}): url, all settings, the login
+ * method and user name as Test uses them (VM-2398), the secret read from the vault. Null without an enabled row or
+ * while the secret it names cannot be read.
+ */
+export function channelConfig(
+  repos: Pick<Repositories, 'integrations'>,
+  vault: ChannelVault | undefined,
+  channel: Exclude<NotifySettingChannel, keyof ChannelViews>,
+): IntegrationConfig | null {
+  const row = channelRow(repos.integrations.list(), channel);
+  if (!row) return null;
+  const { method, username } = row.auth;
+  const name = method === 'none' ? null : str(row.auth.secret);
+  let secret: string | null = null;
+  if (name) {
+    if (!vault?.get(name)) return null;
+    try {
+      secret = vault.reveal(name);
+    } catch {
+      return null;
+    }
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    provider: row.provider,
+    kinds: row.kinds,
+    url: str(row.url),
+    settings: row.settings,
+    auth: { method, username, secret, extra: {} },
+  };
 }

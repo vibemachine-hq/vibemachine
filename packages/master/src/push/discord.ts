@@ -9,7 +9,7 @@ import type { IntegrationAdapter, IntegrationConfig, InboxItem } from '@vibem/sh
 import type { Repositories } from '../db/index.js';
 import { DiscordIntegrationAdapter } from '../integrations/notify-discord.js';
 import { notificationSettings } from './answer-links.js';
-import { channelSettings } from './channel-rows.js';
+import { channelConfig } from './channel-rows.js';
 import type { PushUrgency } from './webpush.js';
 
 export interface DiscordDeps {
@@ -33,19 +33,11 @@ export class DiscordChannel {
     this.adapter = deps.adapter?.facets?.notify ? deps.adapter : new DiscordIntegrationAdapter();
   }
 
-  /** The secret's value and the channel id while the channel is set up (its integration enabled, the secret readable). */
-  configured(): { secret: string; channelId: string | null; uiUrl: string | null } | null {
-    const n = notificationSettings(this.deps.repos);
-    const d = channelSettings(this.deps.repos, 'discord');
-    if (!d.secret) return null;
-    if (!this.deps.vault?.get(d.secret)) return null;
-    let secret: string;
-    try {
-      secret = this.deps.vault.reveal(d.secret);
-    } catch {
-      return null;
-    }
-    return { secret, channelId: d.channel_id, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null };
+  /** The adapter config of the channel's row while it is set up (its integration enabled, the secret readable). */
+  configured(): { cfg: IntegrationConfig; uiUrl: string | null } | null {
+    const cfg = channelConfig(this.deps.repos, this.deps.vault, 'discord');
+    if (!cfg?.auth.secret) return null;
+    return { cfg, uiUrl: notificationSettings(this.deps.repos).ui_url?.replace(/\/+$/, '') ?? null };
   }
 
   /** Posts a notification; an inbox item lists its options and links to the item. Throws on API errors. */
@@ -55,7 +47,7 @@ export class DiscordChannel {
   ): Promise<void> {
     const c = this.configured();
     if (!c) return;
-    const facet = this.adapter.facets!.notify!(this.config(c));
+    const facet = this.adapter.facets!.notify!(c.cfg);
     const open = item && item.status === 'open' && item.options.length > 0;
     await facet.send({
       key: item?.id ?? n.tag ?? n.url,
@@ -70,19 +62,6 @@ export class DiscordChannel {
           }
         : {}),
     });
-  }
-
-  /** The adapter config of the channel's settings (read from its row). */
-  private config(c: { secret: string; channelId: string | null }): IntegrationConfig {
-    return {
-      id: 'notifications.discord',
-      name: 'discord',
-      provider: 'discord',
-      kinds: ['notify'],
-      url: null,
-      settings: c.channelId ? { channel_id: c.channelId } : {},
-      auth: { method: 'token', username: null, secret: c.secret, extra: {} },
-    };
   }
 
   async test(): Promise<{ ok: boolean; error: string | null }> {

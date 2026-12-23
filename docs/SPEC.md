@@ -4170,7 +4170,8 @@ routing stays in Settings.
   the enabled row of that provider named like the channel (`telegram`, `ntfy`, …), else the one migrated from the
   retired `notifications.<channel>` settings (data migration `VM-1693-notify-channels` moved them onto the rows once;
   a value still found under the old key is dropped with an owner notice that never echoes it). Its server is the
-  row's `url`, its credential the row's `auth` (vault secrets), its destination the row's `settings`; Settings ›
+  row's `url`, its credential the row's `auth` (vault secrets, with the login method and user name Test uses; the
+  nodes' master-down alert too, VM-2398), its destination the row's `settings`; Settings ›
   Notifications keeps the notification table (routing and approvals per channel, VM-1734). Editing a row's
   url, settings or credential is owner-only (integrations API), so a controller still cannot redirect a channel.
   *Telegram (task 88):* the owner's own bot (integration `telegram`: auth `token` = the bot token, settings `chat_id`,
@@ -4936,17 +4937,19 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   copied database leaves `idempotency_keys` empty (short-lived replay state, task VM-325; the database maintenance
   copies too). A
   backup is written to `<name>.partial` and renamed when complete; afterwards all but the newest `backups.keep`
-  (default 7) are deleted (and partial ones older than a day). A `backup` job takes it: `POST /backup` /
-  `vibem backup`, and scheduled every `backups.interval_hours` (default 24, null = off) — checked hourly against the
-  newest backup's age, so restarts neither skip nor repeat one; `GET /backups` / `vibem backup ls` list them. Locally,
+  (default 7) are deleted (and `.partial` ones older than a day), backups of chosen parts counted apart (Retention with
+  parts, below). A `backup` job takes it: `POST /backup` / `vibem backup`, and scheduled every
+  `backups.interval_hours` (default 24, null = off) — checked hourly against the age of the newest backup that holds
+  every part a scheduled one would take now, so restarts neither skip nor repeat one; `GET /backups` /
+  `vibem backup ls` list them. Locally,
   `vibem-master backup [--to DIR]` writes one next to a running master. **Restore** = `vibem-master restore <backup
   dir> [--force]` on the stopped master (it takes the master locks, so a running master refuses it): it checks the
   manifest, the database's sha256 and `integrity_check` before changing anything, refuses a data dir that already
   holds state unless `--force` (then that state moves to `<data>/pre-restore-<stamp>/`), copies everything back
   (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
-  `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
-  configured directory; with none yet it stays ok while the master is younger (since the owner setup) than its first
-  scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
+  `backups.*` keys are owner-only. The doctor's `backups` check counts backups that hold the database and
+  pre-migration copies in the configured directory, and names how many lack it (VM-2384); with none yet it stays ok
+  while the master is younger (since the owner setup) than its first scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
   **Parts** (VM-1530, manifest format 2): a backup may hold a subset of the parts `database` (with `doctor.json`),
   `vault_key`, `tls`, `git` (all repos, or chosen ones: then only `git/repos/<name>.git`, without the shared token
   file), `artifacts`, `transcripts`, `registry`, `node`. `POST /backup {parts?, repos?}` / `vibem backup --only
@@ -4961,6 +4964,11 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   database the current one stays), checks for clashes only with those parts, and says what the backup lacks (no
   database; no vault key: the secrets open only with the key they were written with). Format 1 backups (everything)
   restore as before.
+  **Retention with parts** (VM-2384): the newest `backups.keep` backups that hold every part of a scheduled one (as far
+  as the data dir has it; a pick of repos is not the `git` part) are kept and, counted apart, the newest `backups.keep`
+  others. The newest backup holding a part of the full or the scheduled selection also stays while no other kept one
+  has that part. So a backup of chosen parts neither delays a scheduled one nor pushes out what the master can be
+  restored from.
 - **Database maintenance** (task VM-461, part of the danger mode epic VM-457): repairs of the master's database
   through the running master instead of raw SQLite edits. `/admin/db/*` (API.md, next to `/backups`; `vibem admin
   db …`): a copy now (`POST /admin/db/backup`: `VACUUM INTO <backups dir>/<db file>.bak-<UTC stamp>`, consistent next
@@ -8104,7 +8112,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. Every registry use goes through the
   facet of its provider: `RegistryService.facet()` builds the config from the role's row (VM-1695; `registry.*` before)
   and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
-  → the provider guessed from the host when it has an adapter, else `oci`), so run image pushes, node and join pulls,
+  → the row's own provider (`github` → GHCR; an `oci` row the one its host names) when it has an adapter, else `oci`,
+  VM-2393), so run image pushes, node and join pulls,
   `POST /registry/test` and the registry cleanup answer as before. The catalog caches auth per origin, scope **and
   credential** (two integrations on one registry never share a login). Registry contract suite
   (`packages/master/test/registry-contract.ts`, on top of the adapter contract): push a fixed tiny image with the
@@ -8133,10 +8142,11 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   built-in registry (`packages/master/test/fake-harbor.ts`) in the gate and live against a real Harbor when
   `VIBEM_IT_HARBOR_*` is set (wiring Harbor into the test kit: VM-1177).
 - **GHCR and Docker Hub (task VM-836)**: `ghcr` (github.com only; auth a **classic** GitHub token — fine-grained
-  tokens cannot use GitHub Packages and Test says so; setting `owner` = user or organisation, default the token's
-  login; capabilities from `X-OAuth-Scopes` on `/user`: `read:packages` → pull and catalog, `write:packages` → push
+  tokens cannot use GitHub Packages and Test says so; setting `owner` = user or organisation, default the
+  login name `auth.username`; the registry role needs one of the two; capabilities from `X-OAuth-Scopes` on `/user`: `read:packages` → pull and catalog, `write:packages` → push
   and pull, `delete:packages` → delete) — the `github` git adapter's registry facet is the same, so one GitHub
-  integration serves git and GHCR. ghcr.io has no `/v2/_catalog` and no manifest delete: the facet lists
+  integration serves git and GHCR (github.com only; not with a GitHub App: GHCR takes no installation tokens, so the
+  registry role refuses it, VM-2393). ghcr.io has no `/v2/_catalog` and no manifest delete: the facet lists
   `/orgs|users/<owner>/packages?package_type=container` and their versions (a version's `name` = the manifest
   digest, `metadata.container.tags`) and deletes a version there; manifests are read from ghcr.io. `dockerhub` (auth
   the Docker ID + an access token; setting `namespace`, default the Docker ID; images `docker.io/<ns>/…`, the
@@ -8370,7 +8380,8 @@ like `notifications.*`: a controller that could re-point a role could route code
   choice is in its Settings › Integrations. The issue intake (`integrations.issue_intake.*`) is on the Trackers tab and
   in the project's Integrations section. Neither is a row of the settings groups any more.
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
-  `wrong_kind`); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
+  `wrong_kind`), the `registry` role only one with all a registry needs (address, namespace, login; else 400
+  `incomplete` naming the setting, VM-2393); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.
 - A repo may override `repo_host` with `repo.host` (mixed projects, §17.33; not implemented yet: one provider per
   project); generic remotes keep `repo.credential`.
