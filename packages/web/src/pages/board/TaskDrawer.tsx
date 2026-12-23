@@ -970,6 +970,7 @@ export function DrawerBody({
     notes: (
       <>
         <TaskNotes
+          key={task.id}
           task={task}
           project={project}
           section={(title, right, body) => (

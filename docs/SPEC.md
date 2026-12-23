@@ -4175,7 +4175,9 @@ event's `data.placement`.
   steer, takeover (and so Discuss from the Inbox, which opens the controller chat) — takes images and files: paste
   (Ctrl+V of a screenshot or copied files), drag & drop onto the composer, the file picker (paperclip) and the
   photo picker (`accept="image/*"`: camera or gallery on a phone). They show as thumbnails/chips with a remove button
-  until sent; a message may be attachments only. An image's **Annotate** button (task VM-1004) opens an editor with
+  until sent; a message may be attachments only. A large file's upload goes on while another page of the app is open and
+  its chip is back with the chat; an upload cut off by a reload is reported in the composer (`<name> was not uploaded:
+  …`, VM-2635). An image's **Annotate** button (task VM-1004) opens an editor with
   Rectangle, Arrow, Text and Blur (Undo, Clear): the canvas shows exactly what is sent, and Save renders a new PNG
   (`<name>-annotated.png`, note `annotated`) that replaces the attachment — marks are burned in, and Blur pixelates the
   region's own pixels (blocks of ~1/80 of the long side) before the other marks are drawn, so nothing under it

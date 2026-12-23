@@ -217,7 +217,11 @@ export function Composer({
   const phone = useMediaQuery(PHONE_QUERY);
   const [focused, setFocused] = useState(false);
   const compact =
-    phone && !focused && !value.trim() && !menuOpen && !(att && (att.drafts.length > 0 || att.busy || att.problem));
+    phone &&
+    !focused &&
+    !value.trim() &&
+    !menuOpen &&
+    !(att && (att.drafts.length > 0 || att.busy || att.problem || att.error));
   return (
     <form
       className={`relative flex flex-col gap-1.5 ${className}`}
