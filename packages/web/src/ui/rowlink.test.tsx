@@ -99,15 +99,19 @@ describe('rowClick', () => {
   });
 
   /** A fake row with one primary target; `hit` is what `closest(...)` finds for the clicked element. */
-  function setup(opts: { tag?: 'A' | 'BUTTON'; hitInRow?: boolean; selection?: string } = {}) {
+  function setup(
+    opts: { tag?: 'A' | 'BUTTON'; hitInRow?: boolean; hitOn?: string; selection?: string; portal?: boolean } = {},
+  ) {
     vi.stubGlobal('window', {
       open,
       getSelection: () => ({ isCollapsed: !opts.selection, toString: () => opts.selection ?? '' }),
     });
     const primary = { tagName: opts.tag ?? 'A', href: 'http://x/projects/shop', click: vi.fn() };
     const hit = { nested: true };
-    const row = { contains: (n: unknown) => n === hit, querySelector: () => primary };
-    const target = { closest: () => (opts.hitInRow ? hit : null) };
+    const target = {
+      closest: (sel: string) => (opts.hitInRow || (opts.hitOn && sel.split(',').includes(opts.hitOn)) ? hit : null),
+    };
+    const row = { contains: (n: unknown) => n === hit || (n === target && !opts.portal), querySelector: () => primary };
     const event = (over: Partial<MouseEvent<HTMLElement>> = {}) =>
       ({
         defaultPrevented: false,
@@ -145,6 +149,15 @@ describe('rowClick', () => {
     const selecting = setup({ selection: 'SHO-7' });
     rowClick(selecting.event());
     expect(selecting.primary.click).not.toHaveBeenCalled();
+  });
+
+  it('a click on the text of a dialog the row renders is not a click on the row (VM-2660)', () => {
+    for (const { primary, event } of [setup({ hitOn: '[role="dialog"]' }), setup({ portal: true })]) {
+      rowClick(event());
+      rowClick(event({ button: 1 }));
+      expect(primary.click).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    }
   });
 
   it('a button target (open/expand) only reacts to a plain left click', () => {
