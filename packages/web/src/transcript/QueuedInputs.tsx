@@ -3,14 +3,22 @@
  * on the master (VM-172) and show here, pinned above the composer — dimmed, with a `queued` badge and the time sent,
  * editable and removable until the turn ends. Then they go into the session together as one input and move into the
  * message list as one bubble where the agent got them (task VM-1416: several queued messages are one group here too).
+ * A sleeping session keeps the block (VM-2631): its queue waits for the wake-up.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { chatRequestAnswerLines, editedMessageOf, type ChatRequest, type RunInputRecord } from '@vibem/shared';
+import {
+  chatRequestAnswerLines,
+  editedMessageOf,
+  type ChatRequest,
+  type Run,
+  type RunInputRecord,
+} from '@vibem/shared';
 import { Pencil, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Button } from '../pages/controls.js';
+import { LIVE_STATUSES } from '../pages/runs/model.js';
 import { useChatRequests } from './chatRequestParts.js';
 import type { OwnerAnswer } from './model.js';
 import { answerOf, deliveryKey, useRunDelivery } from './owner.js';
@@ -134,8 +142,28 @@ function QueuedItem({ item, requests }: { item: RunInputRecord; requests: readon
   );
 }
 
-/** The block itself; nothing when no message waits. */
-export function QueuedInputs({ runId, live }: { runId: string; live: boolean }) {
+/** What the queued messages wait for: the turn's end, or the sleeping session's wake-up (VM-2631). */
+export function queuedHint(run: Pick<Run, 'status' | 'mode' | 'session_ref'>, count: number): string {
+  const one = count === 1;
+  if (run.status !== 'idle') {
+    return one
+      ? 'the agent is busy; it goes in when its turn ends.'
+      : `the agent is busy; these ${count} go in as one message, in order, when its turn ends.`;
+  }
+  if (!run.session_ref) {
+    // Nothing to resume: a controller starts over with the next message, a chat cannot go on (master `no_session`).
+    const next = run.mode === 'controller' ? 'your next message starts a new one without' : 'start a new chat for';
+    return `the agent did not get ${one ? 'it' : `these ${count}`} and this session can't wake; ${next} ${one ? 'it' : 'them'}.`;
+  }
+  return one
+    ? 'the session sleeps; it goes in when the session wakes, at the latest with your next message.'
+    : `the session sleeps; these ${count} go in, in order, when it wakes, at the latest with your next message.`;
+}
+
+/** The block itself, for a session that is not over; nothing when no message waits. */
+export function QueuedInputs({ run }: { run: Pick<Run, 'id' | 'status' | 'mode' | 'session_ref'> }) {
+  const runId = run.id;
+  const live = LIVE_STATUSES.has(run.status) || run.status === 'idle';
   const delivery = useRunDelivery(runId, live);
   const queued = queuedOf(delivery.data?.items);
   // Labels of queued answers come from the requests (VM-1417); the chat loads them anyway.
@@ -144,10 +172,7 @@ export function QueuedInputs({ runId, live }: { runId: string; live: boolean }) 
   return (
     <section aria-label="Queued messages" className="flex flex-col gap-1.5 px-4 pt-3">
       <p className="text-[12px] text-tx3">
-        <b className="font-semibold text-tx2">Queued</b> — the agent is busy;{' '}
-        {queued.length === 1
-          ? 'it goes in when its turn ends.'
-          : `these ${queued.length} go in as one message, in order, when its turn ends.`}
+        <b className="font-semibold text-tx2">Queued</b> — {queuedHint(run, queued.length)}
       </p>
       <ul
         data-queued-group={queued.length}

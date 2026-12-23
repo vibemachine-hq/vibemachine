@@ -313,6 +313,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               key={run.id}
               runId={run.id}
               live={live}
+              ended={!live && run.status !== 'idle'}
               offline={!!down}
               lean={parts.leanTranscript}
               // A live transcript follows its end inside its own box (VM-399): opening the run never scrolls the run
