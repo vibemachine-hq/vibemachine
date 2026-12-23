@@ -90,6 +90,16 @@ export function stageValue(rows: readonly ConfigRow[], editing: ConfigEditing, p
 }
 
 /**
+ * {@link stageValue} for a list others write to as well (agent requests, `POST /tools/list`): entries they add or remove
+ * before the save stay as they left them (VM-2591).
+ */
+export function stageList(rows: readonly ConfigRow[], editing: ConfigEditing, path: string, value: readonly string[]) {
+  const base = rows.find((r) => r.path === path)?.value;
+  if (!Array.isArray(base) || JSON.stringify(base) === JSON.stringify(value)) stageValue(rows, editing, path, value);
+  else editing.edit(path, { kind: 'set', value, base: base as string[] });
+}
+
+/**
  * A text field for a nullable string key: empty = null ("off" / host default). Shows a format error inline and
  * stages only valid values.
  */

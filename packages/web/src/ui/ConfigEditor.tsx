@@ -6,7 +6,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
@@ -24,6 +24,8 @@ import {
   draftToJson,
   invalidEdits,
   invalidEditsMessage,
+  rebaseLists,
+  rowsOf,
   showValue,
   stageModeDefault,
   undoModeEdit,
@@ -510,17 +512,19 @@ export function useConfigEditing(
   draftScope?: string,
 ): ConfigEditing {
   const qc = useQueryClient();
-  const [pending, setPending] = useState<Map<string, PendingEdit>>(() => readDraft(draftScope));
+  const [staged, setPending] = useState<Map<string, PendingEdit>>(() => readDraft(draftScope));
+  // Lists others write to follow the stored list until the save (VM-2591); everything else is as staged.
+  const pending = useMemo(() => rebaseLists(staged, rowsOf(doc)), [staged, doc]);
   useEffect(() => {
     if (!draftScope || typeof sessionStorage === 'undefined') return;
     try {
-      const text = draftToJson(pending);
+      const text = draftToJson(staged);
       if (text) sessionStorage.setItem(configDraftKey(draftScope), text);
       else sessionStorage.removeItem(configDraftKey(draftScope));
     } catch {
       // Storage full or off: the edits still live on this page.
     }
-  }, [draftScope, pending]);
+  }, [draftScope, staged]);
   useEffect(() => {
     if (pending.size === 0) return;
     // Closing the tab (or leaving the app) would lose them: the browser asks first.
@@ -577,11 +581,11 @@ export function useConfigEditing(
       setPending(new Map());
     },
     submit: () => {
-      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version, sent: pending });
+      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version, sent: staged });
     },
     submitForce:
       save.error instanceof ApiError && save.error.code === 'no_node_fits' && doc && !blocked
-        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true, sent: pending })
+        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true, sent: staged })
         : undefined,
     saving: save.isPending,
     error: invalidEditsMessage(invalid) ?? (save.error ? saveError(save.error) : null),
