@@ -1,7 +1,7 @@
 /** Split from screens.spec.ts (VM-1428): the project area. */
 import { expect, loadMs, test, type Page } from './fixtures.js';
 import { join } from 'node:path';
-import { watch, settle, check, api, SHOTS, base, type Item } from './helpers.js';
+import { watch, openProjectStatus, settle, check, api, SHOTS, base, type Item } from './helpers.js';
 
 /** A former test as one step of its flow; the routes it played back end with it (VM-1436). */
 async function step(page: Page, title: string, body: () => Promise<void>): Promise<void> {
@@ -707,11 +707,13 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     // Shop keeps the default workflow.mode direct; the seeded Sync Music project runs in parallel mode.
     const w = watch(page);
     await page.goto(`${base()}/projects/shop/board`);
+    await openProjectStatus(page);
     const line = page.getByTestId('project-phase-line');
     await expect(line).toHaveAttribute('data-phase', /^(dev|merge|test|idle)$/);
     await expect(line).toContainText(/^(Dev|Merge|Test) phase( · \d+ (min|h)[^:]* of \d+ h)?: \S|^Idle: \S/);
     await check(page, w, info, 'vm1787-project-phase');
     await page.goto(`${base()}/projects/sync-music/board`);
+    await openProjectStatus(page);
     await expect(page.getByTestId('project-scheduler-line').or(page.getByTestId('project-cannot-start'))).toBeVisible();
     await expect(line).toHaveCount(0);
   });
@@ -735,7 +737,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
   });
   await step(
     page,
-    'project header in simple mode at 1280 and 390 px: no meta line, active pill, phase line or lane fold; expert keeps them (VM-2198)',
+    'project header at 1280 and 390 px: one row, the name only in the top bar; simple mode has no phase line in its details (VM-2198, VM-2756)',
     async () => {
       const w = watch(page);
       const head = page.getByTestId('project-head');
@@ -747,19 +749,23 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await page.setViewportSize({ width: 1280, height: 860 });
         await page.goto(`${base()}/projects/shop/board`);
         await settle(page);
-        // Expert (the e2e master's mode): the meta line, the state pill and the direct-mode phase line.
-        await expect(head.getByTestId('project-meta')).toContainText('shop · prio');
-        await expect(head.getByText('active', { exact: true })).toBeVisible();
+        // One row under the top bar, which has the name with pencil and pin beside it.
+        const top = page.getByRole('banner');
+        await expect(top.getByRole('heading', { level: 1, name: 'Shop' })).toBeVisible();
+        await expect(top.getByRole('button', { name: 'Rename project' })).toBeVisible();
+        await expect(head.getByRole('heading', { name: 'Shop' })).toHaveCount(0);
+        await expect(head.getByText('active', { exact: true })).toHaveCount(0);
+        expect((await head.boundingBox())!.height, 'one row and the tabs').toBeLessThanOrEqual(110);
+        // Expert (the e2e master's mode): the direct-mode phase line in the details.
+        await openProjectStatus(page);
         await expect(page.getByTestId('project-phase-line')).toBeVisible();
 
         await setMode('simple');
         await page.reload();
         await settle(page);
-        await expect(head.getByRole('heading', { name: 'Shop' })).toBeVisible();
-        await expect(head.getByTestId('project-meta')).toHaveCount(0);
         await expect(head.getByText('active', { exact: true })).toHaveCount(0);
+        await openProjectStatus(page);
         await expect(page.getByTestId('project-phase-line')).toHaveCount(0);
-        await expect(head.getByTestId('project-scheduler-toggle')).toHaveCount(0);
         await check(page, w, info, 'vm2198-simple-header-1280');
 
         // Phones: the status strip has no phase item.
@@ -962,7 +968,7 @@ test('workshop: automations and schedules', async ({ page }, info) => {
 
   await step(
     page,
-    'workshop overview in simple mode at 1280 and 390 px: no slug/repo meta, repo URL or fetch line; Promote, runbook switch, last run and summaries on demand; expert keeps them (VM-2204)',
+    'workshop overview in simple mode at 1280 and 390 px: no repo URL or fetch line; Promote, runbook switch, last run and summaries on demand; expert keeps them (VM-2204)',
     async () => {
       const w = watch(page);
       const setMode = async (mode: 'simple' | 'expert') => {
@@ -987,7 +993,6 @@ test('workshop: automations and schedules', async ({ page }, info) => {
             await expect(repo).toBeVisible();
             await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
             if (mode === 'simple') {
-              await expect(page.getByTestId('project-meta')).toHaveCount(0);
               await expect(repo).toContainText('tools/uad');
               await expect(repo).toContainText('read-only');
               await expect(repo).not.toContainText('github.com');
@@ -1019,7 +1024,6 @@ test('workshop: automations and schedules', async ({ page }, info) => {
             } else {
               if (width === 1280) {
                 const head = page.getByTestId('project-head');
-                await expect(head.getByTestId('project-meta')).toContainText('tcl-tv-cleanup · 1 repo');
                 await expect(head.getByText('dormant', { exact: true })).toBeVisible();
                 await expect(head.getByRole('button', { name: 'Promote to product…' })).toBeVisible();
                 await expect(head.getByRole('button', { name: 'More actions' })).toHaveCount(0);

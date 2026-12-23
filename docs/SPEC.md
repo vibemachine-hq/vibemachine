@@ -2380,8 +2380,8 @@ closed after 5 h (max 4 h): waits for 2 dev runs, then merge and test`). With no
 `workflow.max_merge_test_runs`), then the next dev phase; with no dev work, tasks to verify go to test. An active merge
 or test run is its phase alone (only further test sessions join a running one). A forced mode keeps its rule. `GET
 /projects/:id/next-mode` (`vibem run mode`) carries `phase {current: dev|merge|test|idle, dev_since, max_hours}` in
-direct mode; the scheduler's lane streams say which phase they wait for. The project header shows it under the
-scheduler line (VM-1787: "Dev phase · 35 min of 4 h: more dev work", the reason without its phase prefix; the phone
+direct mode; the scheduler's lane streams say which phase they wait for. The project header shows it in the
+details of its status line (VM-2756; VM-1787: "Dev phase · 35 min of 4 h: more dev work", the reason without its phase prefix; the phone
 status strip has a "dev phase" item after the limits, its line in the sheet); parallel mode shows none.
 **`workflow.mode` parallel (task VM-1786):** no phases and no cycle size: every mode starts as soon as its work is
 ready, each up to its limit, beside the others (§17.35 "Parallel mode"). The choice (what a start without a mode takes,
@@ -4904,6 +4904,7 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
 4. **Projects** list (status, current task, last run, today's usage) → **Project** (VM-1440, design VM-1426; the Board's one-row toolbar with a Filters popover, filter chips, a "Lanes: N open" chip and Done limited to the last 7 days: VM-1441; every lane setting in Board › Lanes, a LaneDrawer per lane (`?lane_settings=<key>`), no Lanes tab: VM-1442; one swimlane per open lane with a compact header (state, progress, order tag, Settings, ⋮ Run in this order / Close lane), the blocker line, columns folded to "+ N more", an ordered lane's list inline and the closed lanes folded to one line: VM-1458; Board › Milestones a grouped table — Current, Open with work left (plan order, drag to reorder), Nothing left with a Check… action that records the acceptance check, Done collapsed — rows expanding in place, sort `?msort=progress|due`, the dependency graph at `?graph=1`, no Milestones tab: VM-1443; the Automation tab one page of compact rows — Pipelines, Rules, Schedules, Runbooks, each row with its trigger, last run, a switch or Run and a ⋮ menu, a section switch `?section=` at 1280 and the execution log as one line: VM-1445; Settings › Repos & Git — repo rows that open in place above the commit identity, the former Repos tab and Git section in one (`?section=git` opens it): VM-1446; the Workbench views Files · Terminal · Browser · Containers, Containers the former tab: VM-1447; the Controller tab lists the manual chats beside the controller — the controller pinned first, then the chats with New, `?chat=<id>` opens one, a switcher with New on phones, no empty "Pick a chat" pane: VM-1444; a product
    project has seven tabs, no More — Controller · Board · Runs · Workbench · Memory · Automation · Settings; the header
    carries **Needs you · N** (the project's open inbox items → `/inbox?project=<slug>`, hidden at 0), one status line
+   with the most important fact that opens the rest (VM-2756; the name with rename and pin stands in the top bar)
    and on a phone a ⋮ menu (Rename, Pin, Copy slug). Moved: Lanes and Milestones → Board views (`board?view=lanes|
    milestones`), Chats → the Controller tab (`controller?chat=<id>`), Containers → `workbench/containers`,
    Repos → `settings?section=repos`, Pipelines, Automations (rules + schedules) and Runbooks → **Automation**

@@ -24,3 +24,16 @@ export function PhoneBar({ children }: { children: ReactNode }) {
   if (slot === undefined) return <>{children}</>;
   return slot ? createPortal(children, slot) : null;
 }
+
+/**
+ * The desktop top bar's place beside the page title (VM-2756): a project page puts its pencil and pin there, or the
+ * rename form instead of the name. null while the shell has no such place, undefined outside the shell.
+ */
+export const TitleSlot = createContext<HTMLElement | null | undefined>(undefined);
+
+/** Renders `children` beside the top bar's title; in place outside the shell; nothing while the slot mounts. */
+export function BesideTitle({ children }: { children: ReactNode }) {
+  const slot = useContext(TitleSlot);
+  if (slot === undefined) return <>{children}</>;
+  return slot ? createPortal(children, slot) : null;
+}

@@ -10,10 +10,10 @@
  * turns the project's danger switches on (owner password, auto-revert) / off, marks the project done, archives and deletes it.
  */
 import { OnDemand, useKitMode } from '../../ui/simple.js';
-import { ReposPage } from '../repos/ReposPage.js';
+import { ReposPage, reposKey } from '../repos/ReposPage.js';
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ConfigDocument, Project } from '@vibem/shared';
+import type { ConfigDocument, Project, Repo } from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -342,6 +342,12 @@ function General({
   const sync = useConfigSync(project.id, doc?.version).data;
   const pendingSync = editing.pending.get('config_sync.enabled');
   const plain = useKitMode() === 'simple';
+  const repos = useQuery({
+    queryKey: reposKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
+    enabled: !plain,
+  });
   return (
     <div className="flex flex-col gap-3">
       <Card>
@@ -351,6 +357,14 @@ function General({
           {plain ? null : (
             <Fact label="Slug · key prefix">
               <span className="font-mono text-[12px]">{`${project.slug} · ${project.key_prefix}`}</span>
+            </Fact>
+          )}
+          {/* The project header no longer lists them (VM-2756). */}
+          {plain ? null : (
+            <Fact label="Repos">
+              <Link to={`${base}?section=repos`} className="text-blue hover:underline">
+                {repos.data ? `${repos.data.length} repo${repos.data.length === 1 ? '' : 's'}` : 'Repos & Git'}
+              </Link>
             </Fact>
           )}
           <Fact label="Status">

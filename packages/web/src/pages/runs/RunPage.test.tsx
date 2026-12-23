@@ -349,16 +349,16 @@ describe('empty transcript of a failed or lost run (VM-1234)', () => {
 });
 
 describe('the run page fits 1280×800 (VM-1235)', () => {
-  it('the project header is compact on a run page: one-line name, no plain scheduler line', () => {
+  it('the project header above a run is one row: no name, one status line, its details closed (VM-2756)', () => {
     const runPage = render(`/projects/shop/runs/${R}`);
     const head = runPage.slice(
       runPage.indexOf('data-testid="project-head"'),
       runPage.indexOf('aria-label="Project sections"'),
     );
-    expect(head).toMatch(/<h2 title="Shop" class="min-w-0 truncate font-\[650\]">/);
+    expect(head).not.toContain('<h2');
+    expect(head).toContain('aria-label="Rename project"');
+    expect(head).not.toContain('data-testid="project-status-details"');
     expect(runPage).not.toContain('data-testid="project-scheduler-line"');
-    const runs = render('/projects/shop/runs');
-    expect(runs).toMatch(/<h2 title="Shop" class="inline font-\[650\] whitespace-normal break-words">/);
   });
 });
 

@@ -114,6 +114,14 @@ export function watch(page: Page): Watch {
  * Waits until the screen settled: the shell is up, the requests it made have answered and rendered, transitions are
  * over (quiet(), no fixed sleep: VM-560) and no "Loading…" placeholder is left.
  */
+/** Opens the desktop project header's status details (VM-2756); phones show them in the Status sheet. */
+export async function openProjectStatus(page: Page): Promise<void> {
+  const line = page.getByTestId('project-headline');
+  await expect(line).toBeVisible();
+  if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
+  await expect(page.getByTestId('project-status-details')).toBeVisible();
+}
+
 export async function settle(page: Page): Promise<void> {
   await page.waitForLoadState('domcontentloaded');
   await expect(page.locator('#main, main').first()).toBeVisible();

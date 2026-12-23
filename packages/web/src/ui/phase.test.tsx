@@ -28,11 +28,13 @@ describe('work cycle phase (VM-1787)', () => {
       phase: 'dev',
       head: 'Dev phase · 1 h 12 min of 4 h',
       reason: 'waiting for 1 dev run, then merge and test',
+      short: '1 h 12 min of 4 h dev phase',
     });
     expect(phaseText(view('merge', 'merge phase: 1 merge run active, then the test phase'), NOW)).toEqual({
       phase: 'merge',
       head: 'Merge phase',
       reason: '1 merge run active, then the test phase',
+      short: 'merge phase',
     });
     expect(phaseText(view('test', 'test phase: after the merge phase'), NOW)?.head).toBe('Test phase');
     expect(phaseText(view('dev', 'dev phase: more dev work', '2026-12-13T11:25:00Z'), NOW)?.head).toBe(
@@ -42,6 +44,7 @@ describe('work cycle phase (VM-1787)', () => {
       phase: 'idle',
       head: 'Idle',
       reason: 'no work in any mode',
+      short: null,
     });
   });
 
