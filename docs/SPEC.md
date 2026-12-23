@@ -218,7 +218,8 @@ one project.
   `vibem-master` (with the master's settings), `vibem-node`, and the units (`User=` the system user `vibemachine` by
   default, VM-1665, or `--user`, created as a system user — `useradd`, BusyBox `adduser` on Alpine — and put in the
   `docker` group when there is one; `--user root` writes `VIBEM_HOST_RUNTIME=off` unless `--allow-root-runs`, so root
-  services start no host-runtime runs by accident; `Restart=on-failure`; `MemoryMax` = `--memory-max`, default 1G master / 512M node, VM-672). Role
+  services start no host-runtime runs by accident, and with it the host-run user `vibem` is created (VM-2711; `--purge`
+  removes it); `Restart=on-failure`; `MemoryMax` = `--memory-max`, default 1G master / 512M node, VM-672). Role
   `node` joins on the first install (as the service user). Re-running a
   newer bundle's `install.sh` upgrades (role and user from the installed settings/units; `--user` moves the install
   to another user, its data chowned) and restarts the units;
@@ -324,6 +325,12 @@ one project.
   fails; a rollback skips a set without the version; an MCP install succeeds when one set installs it (the built-in
   gitea server carries its darwin asset). Changes report `sets[] {platform, change | error}`. The darwin bundles and
   launchd install are VM-2168.
+  Tools of a Linux node without Docker (task VM-2711): a node with the host runtime whose Docker daemon is not there
+  (no socket, connection refused; asked on every install) fills the same `tools/` with `nativeToolInstaller` instead of
+  a run-image container: npm of the native bundle (`node/lib/node_modules/npm`), release binaries in the node, `uv` from
+  the machine's PATH with its paths rewritten to `/vibem/tools`. A daemon that is there but slow or failing keeps the
+  container installer. Host runs get the node's own Node.js at the end of PATH; Playwright without its system libraries
+  fails with the `install-deps` command; the conformance check (§17.31) is `skipped`.
   Run user and files (task 468): a root node runs host sessions as `VIBEM_HOST_RUN_USER` (default the dedicated
   system user `vibem`, created by the install — never the host's login user, whose home a run could read; `root`
   when the owner chooses; root runs stay `0:0`); without that user the host runtime stays off and the node log says

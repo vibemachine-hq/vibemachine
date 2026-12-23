@@ -8,8 +8,8 @@
 #   the provisioning probe (Linux executables for the machines a master provisions);
 #   node/bin/node: the official darwin Node.js of the same version as the build's `node` (the native modules were built
 #   for its ABI), from nodejs.org, checked against its SHASUMS256.txt, with its npm (node/lib/node_modules/npm,
-#   node/bin/npm): the node installs the darwin tools of macOS host runs with it (task VM-2169; Linux bundles have none,
-#   their tools install in run-image containers);
+#   node/bin/npm): the node installs the darwin tools of macOS host runs with it (task VM-2169; Linux bundles carry
+#   npm too, for machines without Docker, VM-2711);
 #   app/bin/gitleaks: gitleaks darwin, pinned by sha256 like the image's Linux one (MIT, THIRD_PARTY.md);
 #   images/native/install.sh, VERSION, ARCH and OS (= darwin: the installer refuses a bundle of the other OS).
 #

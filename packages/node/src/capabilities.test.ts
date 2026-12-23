@@ -16,6 +16,7 @@ afterEach(async () => {
   dir = undefined;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe('nodeCapabilities (task 254)', () => {
@@ -240,6 +241,34 @@ describe('nodeCapabilities (task 254)', () => {
     const linux = nodeCapabilities({ dataDir, env: {}, hostRuntime, hostToolPlatform: 'linux' });
     expect(opts(linux).hostTools).toBeUndefined();
     expect(linux.tools).toBeInstanceOf(ToolManager);
+  });
+
+  it('a Linux node without Docker installs natively into tools/ only when it has the host runtime (VM-2711)', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-caps-'));
+    vi.stubEnv('DOCKER_HOST', `unix://${join(dir, 'none.sock')}`);
+    const dataDir = new NodeDataDir(join(dir, 'node'));
+    await dataDir.init();
+    const installs: string[] = [];
+    const input = {
+      dataDir,
+      env: {},
+      hostToolPlatform: 'linux' as const,
+      hostToolInstaller: {
+        install: async (_pkg: string, _version: string, d: string) => {
+          installs.push(d);
+          await mkdir(join(d, 'bin'), { recursive: true });
+        },
+        smoke: () => Promise.resolve('1.0.0'),
+      },
+      toolRegistry: { latest: () => Promise.resolve('1.0.0') },
+    };
+    await expect(nodeCapabilities({ ...input, hostRuntime: null }).tools.update('codex')).rejects.toThrow(/none\.sock/);
+    expect(installs).toEqual([]);
+    const change = await nodeCapabilities({ ...input, hostRuntime: {} as never }).tools.update('codex', undefined, [], {
+      conformance: true, // its call needs a container: skipped, not failed
+    });
+    expect(change).toMatchObject({ current: '1.0.0', conformance: { status: 'skipped' } });
+    expect(installs).toEqual([join(dataDir.path('tools'), 'codex', '1.0.0')]);
   });
 });
 
