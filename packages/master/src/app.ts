@@ -4003,6 +4003,9 @@ export async function buildApp({
   app.addHook('preClose', async () => orphans?.stop());
   app.decorate('orphans', orphans);
   app.addHook('onReady', async () => nodeService?.start());
+  // Before the node sockets close (VM-2258): an interrupted step still gets its `script.stop`, and its run ends as
+  // interrupted instead of taking the lost connection for a failed step (a retry or rollback beside the running deploy).
+  app.addHook('preClose', async () => pipelineJobs?.stop());
   app.addHook('preClose', async () => nodeService?.stop());
   app.decorate('nodes', nodeService);
   // Per-run preview origins (tasks 253, 271): routes on the root instance for `<run>-<port>.<suffix>`; the suffix is
@@ -5367,10 +5370,7 @@ export async function buildApp({
             await pipelineRuns.recover();
             pipelineTriggers.start();
           });
-          app.addHook('onClose', async () => {
-            pipelineTriggers.stop();
-            await pipelineJobs.stop();
-          });
+          app.addHook('onClose', async () => pipelineTriggers.stop());
           outbox?.register(pipelineTriggers.consumer());
           bus?.subscribe((event) => {
             if (event.type !== 'inbox.answered' && event.type !== 'inbox.resolved') return;

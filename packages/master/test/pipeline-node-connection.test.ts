@@ -1,24 +1,21 @@
-// VM-2222 (core bug hunt 2026-12-22): a pipeline step on a node outlives the connection it was sent over. A master
-// shutdown closes the node sockets (preClose) before it aborts the pipeline jobs (onClose), so `script.stop` cannot be
-// sent; after a connection drop nobody sends it at all. The command (a deploy) runs on while its run is retried, rolled
-// back, resumed or followed by the next queued run; the shutdown itself can start the rollback.
-// Expected (SPEC §17.45.2, VM-1152): "A cancel (or master shutdown) sends `script.stop`: the node stops the step's
-// container"; §17.45.5: a deploy step must not run twice unasked.
+// A pipeline step on a node and the connection it was sent over (VM-2258, after VM-1152): a master shutdown stops the
+// step before it closes the node sockets, and the node stops the scripts of a connection that ended, before it starts
+// the next one. A retry, a rollback or a rerun never runs beside the deploy it replaces (SPEC §17.45.2, §17.45.5).
 import { randomBytes } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import type { NodeScriptRunMessage, PipelineRun } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeAgent, joinMaster, nodeHello } from '../../../../packages/node/src/index.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
+import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
 
 const until = async (what: () => boolean, ms = 8000) => {
   const end = Date.now() + ms;
@@ -37,6 +34,8 @@ let started: Script[];
 let stopped: string[];
 /** Scripts still running on the node (the fake node ends one only when it is told to stop). */
 let running: Map<string, () => void>;
+/** How long the fake container takes to stop. */
+let stopMs: number;
 
 const call = async (method: string, url: string, payload?: object) => {
   const res = await app!.inject({
@@ -63,6 +62,7 @@ beforeEach(async () => {
   started = [];
   stopped = [];
   running = new Map();
+  stopMs = 0;
   tokens = new TokenService({ repos: db.repos });
   vault = new SecretVault({ repos: db.repos, key: randomBytes(32) });
   owner = tokens.create({ scope: 'owner' }).secret;
@@ -99,7 +99,7 @@ beforeEach(async () => {
       },
       stopScript: (id) => {
         stopped.push(id);
-        running.get(id)?.();
+        setTimeout(() => running.get(id)?.(), stopMs);
         return Promise.resolve({ stopped: true });
       },
       releaseScriptWorkspace: () => Promise.resolve({ released: true }),
@@ -221,6 +221,23 @@ describe('the node connection drops for a moment while a pipeline step runs on i
     // Both attempts even share one checkout on the node (VM-1152).
     expect(started[1]!.workspace_key).toBe(started[0]!.workspace_key);
     expect({ runningAtOnce: running.size, stopped }).toEqual({ runningAtOnce: 1, stopped: [started[0]!.id] });
+  });
+
+  it('the next script waits until the container of the lost connection has stopped', async () => {
+    stopMs = 2000;
+    // The node gets the retry after 1 s, while the first attempt's container is still stopping.
+    await startDeploy('    retries: 1\n    retry_delay_seconds: 1\n');
+    await dropConnection();
+    const attempts = () => db.repos.pipelineRuns.list(db.repos.pipelines.list()[0]!.id)[0]!.steps[0]!.attempts;
+    await until(() => attempts() === 2);
+    expect({ attempts: attempts(), started: started.length, running: running.size }).toEqual({
+      attempts: 2,
+      started: 1,
+      running: 1,
+    });
+    await until(() => started.length > 1);
+    expect({ started: started.length, running: running.size }).toEqual({ started: 2, running: 1 });
+    expect(running.has(started[1]!.id)).toBe(true);
   });
 
   it('a rollback does not run beside the deploy it rolls back', async () => {
