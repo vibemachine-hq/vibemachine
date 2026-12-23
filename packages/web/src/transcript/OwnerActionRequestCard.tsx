@@ -75,7 +75,7 @@ function PendingAction({ request, spec }: { request: ChatRequest; spec: ChatRequ
     <RequestShell
       request={request}
       title={spec.title}
-      icon={<ShieldAlert size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+      icon={<ShieldAlert size={13} className="shrink-0" aria-hidden="true" />}
     >
       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2">
         <Pill tone={RISK_TONE[spec.risk]}>{`${spec.risk} risk`}</Pill>

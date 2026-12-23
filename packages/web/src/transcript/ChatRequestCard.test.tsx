@@ -39,6 +39,8 @@ describe('chat request card (task VM-994)', () => {
     const html = render(req());
     expect(html).toContain('data-state="pending"');
     expect(html).toContain('Request from the controller');
+    expect(html).toContain('data-asks="true"');
+    expect(html).toContain('border-ac');
     expect(html).toContain('Which region?');
     expect(html).toContain('deploy');
     expect(html).toContain('aria-label="Quick answers"');

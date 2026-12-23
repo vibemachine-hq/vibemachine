@@ -83,7 +83,7 @@ function PendingDiff({ request, spec }: { request: ChatRequest; spec: ChatReques
     <RequestShell
       request={request}
       title={spec.title}
-      icon={<GitCompare size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+      icon={<GitCompare size={13} className="shrink-0" aria-hidden="true" />}
     >
       <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2">
         <Pill tone="tx2">{DIFF_TARGET_LABELS[spec.target]}</Pill>

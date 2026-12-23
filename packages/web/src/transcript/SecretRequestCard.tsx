@@ -77,11 +77,7 @@ function PendingSecret({ request, spec, title }: { request: ChatRequest; spec: C
   };
   const action = mode === 'existing' ? 'Use this secret' : mode === 'generate' ? 'Generate key pair' : 'Store secret';
   return (
-    <RequestShell
-      request={request}
-      title={title}
-      icon={<KeyRound size={13} className="shrink-0 text-ac" aria-hidden="true" />}
-    >
+    <RequestShell request={request} title={title} icon={<KeyRound size={13} className="shrink-0" aria-hidden="true" />}>
       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2">
         <span className="rounded border border-bd bg-s2 px-1.5 py-px">{CHAT_SECRET_TYPE_LABELS[spec.type]}</span>
         <span className="flex items-center gap-1 text-tx3">

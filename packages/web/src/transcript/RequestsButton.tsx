@@ -1,9 +1,17 @@
 // The chat header's requests button (task VM-1363): the session's armed follow-ups and the requests that wait for the
-// owner, without scrolling the chat for their cards. A count badge; a panel with each follow-up's condition in words,
-// instruction, created and expiry and a Cancel, the open requests with a jump to their card, and the follow-ups that
+// owner, without scrolling the chat for their cards. The badge counts what waits for the owner (grey: armed
+// follow-ups alone); a panel with the open requests and a jump to their card, each follow-up's condition in words,
+// instruction, created and expiry and a Cancel, and the follow-ups that
 // fired, expired or were cancelled in the last 7 days (collapsed). The list is the chat's own request query, which
 // every live run event refreshes (SSE), so the panel follows arming, firing and cancelling as they happen.
-import type { ChatRequest, ChatRequestFollowUpAnswer, ChatRequestFollowUpSpec, ChatRequestKind } from '@vibem/shared';
+import {
+  chatRequestNeedsMe,
+  needsMeKindLabel,
+  type ChatRequest,
+  type ChatRequestFollowUpAnswer,
+  type ChatRequestFollowUpSpec,
+  type ChatRequestKind,
+} from '@vibem/shared';
 import { AlarmClock, ArrowDownToLine, ListChecks } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/api.js';
@@ -19,17 +27,8 @@ import { useBackCloses } from '../ui/backClose.js';
 /** How far back the panel's "recent" section reaches. */
 export const RECENT_DAYS = 7;
 
-/** Kinds that wait for the owner (progress, tables and charts need nothing from them). */
-const OPEN_KINDS: Partial<Record<ChatRequestKind, string>> = {
-  text: 'Question',
-  questions: 'Questions',
-  form: 'Form',
-  plan: 'Plan',
-  diff: 'Change',
-  owner_action: 'Action',
-  secret: 'Secret',
-  login: 'Sign-in',
-};
+/** A request kind's name, the same as on Needs me (VM-2762). */
+const kindLabel = (kind: ChatRequestKind) => needsMeKindLabel(`chat:${kind}`);
 
 export interface RequestsPanel {
   /** Armed follow-ups, the one firing soonest first (time-based) else the oldest. */
@@ -38,7 +37,7 @@ export interface RequestsPanel {
   open: ChatRequest[];
   /** Follow-ups that fired, expired or were cancelled in the last {@link RECENT_DAYS} days, newest first. */
   recent: ChatRequest[];
-  /** The badge: armed follow-ups and open requests. */
+  /** The orange badge: what waits for the owner. Armed follow-ups need nothing from them (VM-2762). */
   count: number;
 }
 
@@ -52,13 +51,13 @@ export function requestsPanel(items: readonly ChatRequest[], now = Date.now()): 
   const followUps = pending
     .filter((r) => r.kind === 'follow_up')
     .sort((a, b) => fireAt(a).localeCompare(fireAt(b)) || a.created_at.localeCompare(b.created_at));
-  const open = pending.filter((r) => OPEN_KINDS[r.kind] !== undefined);
+  const open = pending.filter(chatRequestNeedsMe);
   const since = now - RECENT_DAYS * 86_400_000;
   const recent = items
     .filter((r) => r.kind === 'follow_up' && r.state !== 'pending')
     .filter((r) => Date.parse(r.resolved_at ?? r.created_at) >= since)
     .sort((a, b) => (b.resolved_at ?? b.created_at).localeCompare(a.resolved_at ?? a.created_at));
-  return { followUps, open, recent, count: followUps.length + open.length };
+  return { followUps, open, recent, count: open.length };
 }
 
 /** `in 12 min`, `in 5 h`, `in 3 d`; `now` once it is due. */
@@ -92,7 +91,7 @@ const titleOf = (r: ChatRequest) => {
   const spec = r.spec as { title?: string };
   if (spec.title) return spec.title;
   if (r.kind === 'follow_up') return `Follow-up: ${followUpWhenLabel((r.spec as ChatRequestFollowUpSpec).when)}`;
-  return OPEN_KINDS[r.kind] ?? r.kind;
+  return kindLabel(r.kind);
 };
 
 /**
@@ -156,8 +155,10 @@ export function RequestsButton({ runId }: { runId: string }) {
   }, [open]);
   const panel = requestsPanel(requests.data ?? [], now);
   // Nothing armed, open or recent: no button (the bar stays as it was).
-  if (panel.count === 0 && panel.recent.length === 0) return null;
-  const label = `Follow-ups and requests: ${panel.followUps.length} follow-ups armed, ${panel.open.length} requests open`;
+  if (panel.count === 0 && panel.followUps.length === 0 && panel.recent.length === 0) return null;
+  // Nothing for the owner, only armed follow-ups: their number in grey, under their own icon.
+  const waits = panel.count === 0 && panel.followUps.length > 0;
+  const label = `Follow-ups and requests: ${panel.followUps.length} follow-ups armed, ${panel.open.length} requests waiting for you`;
   return (
     <div ref={root} className="shrink-0">
       <button
@@ -171,10 +172,10 @@ export function RequestsButton({ runId }: { runId: string }) {
           panel.count ? 'border-ac/50 text-ac' : 'border-bd text-tx3'
         }`}
       >
-        <ListChecks size={14} aria-hidden="true" />
-        {panel.count ? (
+        {waits ? <AlarmClock size={14} aria-hidden="true" /> : <ListChecks size={14} aria-hidden="true" />}
+        {panel.count || waits ? (
           <span data-testid="chat-requests-count" className="font-mono">
-            {panel.count}
+            {panel.count || panel.followUps.length}
           </span>
         ) : null}
       </button>
@@ -198,7 +199,7 @@ export function RequestsButton({ runId }: { runId: string }) {
   );
 }
 
-/** The panel's lists (VM-1363): armed follow-ups with Cancel, open requests with Show, recent ones collapsed. */
+/** The panel's lists (VM-1363): open requests with Show, armed follow-ups with Cancel, recent ones collapsed. */
 export function RequestsPanelBody({
   panel,
   now,
@@ -210,14 +211,6 @@ export function RequestsPanelBody({
 }) {
   return (
     <>
-      <section aria-label="Armed follow-ups" className="flex min-w-0 flex-col gap-2">
-        <h3 className="text-[11px] tracking-wide text-tx3 uppercase">{`Follow-ups (${panel.followUps.length})`}</h3>
-        {panel.followUps.length ? (
-          panel.followUps.map((r) => <FollowUpRow key={r.id} request={r} now={now} />)
-        ) : (
-          <p className="text-tx3">None armed.</p>
-        )}
-      </section>
       {panel.open.length ? (
         <section aria-label="Open requests" className="flex min-w-0 flex-col gap-1.5">
           <h3 className="text-[11px] tracking-wide text-tx3 uppercase">{`Open requests (${panel.open.length})`}</h3>
@@ -226,6 +219,14 @@ export function RequestsPanelBody({
           ))}
         </section>
       ) : null}
+      <section aria-label="Armed follow-ups" className="flex min-w-0 flex-col gap-2">
+        <h3 className="text-[11px] tracking-wide text-tx3 uppercase">{`Follow-ups (${panel.followUps.length})`}</h3>
+        {panel.followUps.length ? (
+          panel.followUps.map((r) => <FollowUpRow key={r.id} request={r} now={now} />)
+        ) : (
+          <p className="text-tx3">None armed.</p>
+        )}
+      </section>
       {panel.recent.length ? (
         <details className="min-w-0" data-testid="chat-requests-recent">
           <summary className="cursor-pointer text-[11px] tracking-wide text-tx3 uppercase">
@@ -251,7 +252,7 @@ function FollowUpRow({ request, now }: { request: ChatRequest; now: number }) {
       className="flex min-w-0 flex-col gap-1 rounded-md border border-bd bg-s2/40 px-2 py-1.5"
     >
       <p className="flex min-w-0 items-start gap-1.5">
-        <AlarmClock size={13} className="mt-0.5 shrink-0 text-ac" aria-hidden="true" />
+        <AlarmClock size={13} className="mt-0.5 shrink-0 text-tx3" aria-hidden="true" />
         <span className="min-w-0 font-semibold [overflow-wrap:anywhere] text-tx">{followUpWhenLabel(spec.when)}</span>
       </p>
       <p
@@ -294,7 +295,7 @@ function FollowUpRow({ request, now }: { request: ChatRequest; now: number }) {
 function OpenRow({ request, onJump }: { request: ChatRequest; onJump: () => void }) {
   return (
     <div data-testid="chat-requests-open" className="flex min-w-0 items-center gap-2">
-      <Pill tone="blue">{OPEN_KINDS[request.kind] ?? request.kind}</Pill>
+      <Pill tone="blue">{kindLabel(request.kind)}</Pill>
       <span className="min-w-0 flex-1 truncate text-tx" title={titleOf(request)}>
         {titleOf(request)}
       </span>

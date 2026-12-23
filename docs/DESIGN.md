@@ -560,7 +560,7 @@ palette still jumps to Activity, Jobs and History by name.
 - Skeletons for loading; errors inline with retry.
 
 ## Palette rule (owner 2026-11-24)
-Orange is the brand/accent family; **no purple or violet anywhere** (tokens, charts, illustrations). Orange = "needs you / primary"; status colours stay distinguishable by hue and lightness (blue, yellow, teal, green, red, gray).
+Orange is the brand/accent family; **no purple or violet anywhere** (tokens, charts, illustrations). Orange = "needs you / primary"; in a chat only a card with an open question or decision has the orange frame and tint, while tables, charts, files, watched runs and follow-ups have the normal border, and the requests badge counts only what waits for the owner (armed follow-ups alone: grey; VM-2762); status colours stay distinguishable by hue and lightness (blue, yellow, teal, green, red, gray).
 
 
 ## Account colours (task VM-348)

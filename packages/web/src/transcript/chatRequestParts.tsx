@@ -1,6 +1,6 @@
 // Shared parts of the chat request windows (task VM-994, VM-995): the query, the card chrome and the answer/dismiss
 // mutations, used by the text window (ChatRequestCard) and the secret window (SecretRequestCard).
-import { answerNoteOf, CHAT_ANSWER_NOTE_KINDS, type ChatRequest } from '@vibem/shared';
+import { answerNoteOf, CHAT_ANSWER_NOTE_KINDS, chatRequestNeedsMe, type ChatRequest } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, CircleSlash, MessageSquareMore } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -93,7 +93,11 @@ export function useRequestActions(request: ChatRequest) {
   return { answer, dismiss, busy: answer.isPending || dismiss.isPending, error: answer.error ?? dismiss.error };
 }
 
-/** The pending window's frame: who asks and when, the title, then the kind's body. */
+/**
+ * The card's frame: who asks and when, the title, then the kind's body. Orange (frame, tint, icon) only while it waits
+ * for the owner's answer; what is only shown (tables, charts, files, watched runs, follow-ups) has the normal border
+ * (VM-2762, DESIGN palette rule).
+ */
 export function RequestShell({
   request,
   title,
@@ -105,24 +109,28 @@ export function RequestShell({
   request: ChatRequest;
   title: string;
   icon?: ReactNode;
-  /** The words before the sender: a table or chart (VM-1003) is `Shown by`. */
+  /** The words before the sender: a table or chart (VM-1003) is `Shown by`, a follow-up `Follow-up set by`. */
   lead?: string;
   /** A live card that stays open after it was answered (VM-1001 progress) passes its state. */
   state?: ChatRequest['state'];
   children: ReactNode;
 }) {
   const titleId = `chat-request-${request.id}`;
+  const asks = state === 'pending' && chatRequestNeedsMe(request);
   return (
     <section
       data-testid="chat-request"
       data-state={state}
       data-kind={request.kind}
       aria-labelledby={titleId}
-      className="max-w-[72ch] min-w-0 rounded-lg border border-l-[3px] border-ac bg-s1 px-3 py-2.5"
-      style={{ background: 'color-mix(in srgb, var(--ac) 6%, var(--s1))' }}
+      data-asks={asks || undefined}
+      className={`max-w-[72ch] min-w-0 rounded-lg border bg-s1 px-3 py-2.5 ${asks ? 'border-l-[3px] border-ac' : 'border-bd'}`}
+      style={asks ? { background: 'color-mix(in srgb, var(--ac) 6%, var(--s1))' } : undefined}
     >
       <p className="flex items-center gap-1.5 text-[11px] text-tx3">
-        {icon ?? <MessageSquareMore size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+        <span className={`flex shrink-0 ${asks ? 'text-ac' : ''}`}>
+          {icon ?? <MessageSquareMore size={13} aria-hidden="true" />}
+        </span>
         <span>{`${lead} ${senderOf(request.created_by)} · `}</span>
         <time dateTime={request.created_at} title={messageFullTime(request.created_at)}>
           {messageTime(request.created_at)}

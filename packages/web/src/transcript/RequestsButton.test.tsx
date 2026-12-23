@@ -97,7 +97,7 @@ describe('requests panel model (VM-1363)', () => {
       'Smoke-test prod.',
     ]);
     expect(p.open.map((r) => r.kind)).toEqual(['plan', 'secret']);
-    expect(p.count).toBe(5);
+    expect(p.count).toBe(2);
     expect(p.recent.map((r) => r.state)).toEqual(['answered', 'cancelled']);
     expect(requestsPanel([], NOW)).toEqual({ followUps: [], open: [], recent: [], count: 0 });
   });
@@ -123,9 +123,14 @@ describe('requests button and panel (VM-1363)', () => {
   it('the button shows the count; nothing when there is nothing to list', () => {
     const html = render(<RequestsButton runId={RUN} />, items());
     expect(html).toContain('data-testid="chat-requests-button"');
-    expect(text(html)).toBe('5');
-    expect(html).toContain('aria-label="Follow-ups and requests: 3 follow-ups armed, 2 requests open"');
+    expect(text(html)).toBe('2');
+    expect(html).toContain('border-ac/50');
+    expect(html).toContain('aria-label="Follow-ups and requests: 3 follow-ups armed, 2 requests waiting for you"');
     expect(render(<RequestsButton runId={RUN} />, [])).toBe('');
+    // Only follow-ups: their number in grey (VM-2762).
+    const armed = render(<RequestsButton runId={RUN} />, items().slice(0, 3));
+    expect(text(armed)).toBe('3');
+    expect(armed).not.toContain('text-ac');
     // Only recent ones: the button stays (no badge), so the history is reachable.
     const recentOnly = render(<RequestsButton runId={RUN} />, items().slice(7, 8));
     expect(recentOnly).toContain('chat-requests-button');
