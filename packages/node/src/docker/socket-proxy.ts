@@ -27,6 +27,7 @@ import {
   tagTarget,
   ownedLabelFilter,
   ProxyDenied,
+  refuseFormBody,
   rewriteBuildQuery,
   rewriteContainerCreate,
   rewriteNetworkCreate,
@@ -330,7 +331,7 @@ export class RunDockerProxy {
         headers['content-type'] = 'application/json';
         headers['content-length'] = String(Buffer.byteLength(data));
         delete headers['transfer-encoding'];
-      }
+      } else refuseFormBody(req.headers['content-type']);
       const preq = request({ socketPath: this.opts.daemonSocket, method: req.method, path, headers }, (pres) => {
         if (onAnswer) {
           // Small JSON answers the proxy acts on (creates): read, act, then answer the client.

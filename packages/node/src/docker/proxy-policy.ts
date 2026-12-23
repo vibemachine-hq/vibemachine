@@ -469,6 +469,16 @@ export function rewriteVolumeCreate(body: Record<string, unknown>, run: ProxyRun
   return { ...body, Driver: 'local', Labels: withRunLabels(body.Labels, run) };
 }
 
+/**
+ * A body that is passed on unread must not be a form: the daemon merges form fields with the query parameters, which
+ * are what the policy checks.
+ */
+export function refuseFormBody(contentType: string | undefined): void {
+  if (/x-www-form-urlencoded|multipart\//i.test(contentType ?? '')) {
+    throw new ProxyDenied('form-encoded request bodies are not supported; use query parameters', 415);
+  }
+}
+
 /** Query of a legacy `POST /build`: labelled, never the host network, memory within the budget. */
 export function rewriteBuildQuery(query: URLSearchParams, run: ProxyRun): URLSearchParams {
   const q = new URLSearchParams(query);

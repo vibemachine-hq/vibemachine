@@ -80,12 +80,15 @@ describe('Docker socket proxies: request body field names (VM-2254)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const post = (socketPath: string, path: string, body: unknown): Promise<number> =>
+  const post = (socketPath: string, path: string, body: unknown, type?: string): Promise<number> =>
     new Promise((resolve, reject) => {
-      const req = request({ socketPath, method: 'POST', path: `/v1.47${path}` }, (res) => {
-        res.resume();
-        res.on('end', () => resolve(res.statusCode ?? 0));
-      });
+      const req = request(
+        { socketPath, method: 'POST', path: `/v1.47${path}`, headers: type ? { 'content-type': type } : {} },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.statusCode ?? 0));
+        },
+      );
       req.on('error', reject);
       req.end(JSON.stringify(body));
     });
@@ -181,6 +184,23 @@ describe('Docker socket proxies: request body field names (VM-2254)', () => {
       expect(await post(deploy.socketPath, path, { ...own, ...extra })).toBe(403);
     }
     expect(posted).toEqual([]);
+  });
+
+  it('form-encoded bodies are not passed on (VM-2852)', async () => {
+    for (const type of [
+      'application/x-www-form-urlencoded',
+      'Application/X-WWW-Form-Urlencoded; a=b',
+      'multipart/form-data; boundary=x',
+    ]) {
+      for (const path of ['/build?remote=x', '/images/app/tag?repo=app&tag=1', '/images/create?fromImage=x']) {
+        expect(await post(run.socketPath, path, {}, type), `run: ${path} ${type}`).toBe(415);
+      }
+      expect(await post(deploy.socketPath, '/build?remote=x', {}, type), `deploy: ${type}`).toBe(415);
+    }
+    expect(posted).toEqual([]);
+    expect(await post(run.socketPath, '/build?remote=x', {}, 'application/x-tar')).toBe(201);
+    // Bodies the proxy reads go on as JSON whatever the client calls them (curl -d).
+    expect(await post(run.socketPath, '/volumes/create', { Name: 'v' }, 'application/x-www-form-urlencoded')).toBe(201);
   });
 
   it('forwards the checked spelling, other fields and data keys as given', async () => {
