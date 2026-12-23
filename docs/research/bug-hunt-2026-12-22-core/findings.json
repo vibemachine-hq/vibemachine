@@ -159,7 +159,7 @@
   "size": "S",
   "where": "install.sh:83 (3100 is the option's default), 906-908 (.env is written from it), 717 (the check for a busy port is skipped while the master runs), 797 (the dry run prints it); the address next to it is read back from the old .env (line 874)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/inst-rerun-resets-port.test.ts"
+   "scripts/install-rerun.test.mjs"
   ],
   "fail": "Five tests: a plain re-run and a re-run with a new --host write port 3100 instead of 3107; the dry run names http://192.0.2.10:3100; --port 3100, held by another service, is written to .env instead of refused; the registry and the extra compose file of the first install are gone from .env. (control: a re-run that repeats --port keeps everything, passes)",
   "reach": "1. A master was installed with `--port 3107`. 2. install.sh runs again as the documentation describes it, without the port: to repair, to move to another `--version`, or with `--host` after an address change. 3. .env is written anew from the options' defaults. `--update` is not affected: it passes the port itself (install.sh:566).",

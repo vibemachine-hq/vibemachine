@@ -123,7 +123,9 @@ one project.
   (`install.sh` / `install.sh-source`), `VIBEM_INSTALL_DIR`, `VIBEM_INSTALL_VERSION`; lines below a marker are the
   user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
-  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
+  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. A re-run takes the port, address,
+  registry, run image, extra compose files and `--from-source` from `.env` unless given again (VM-2238; `--published`
+  leaves `--from-source`), and refuses a new port that is in use. `--from-source` clones the tag and builds,
   `--no-start`, `--uninstall [--purge]`, `--dry-run` (checks and the plan, writes nothing). `scripts/install-it.sh`
   checks it in a throwaway project. **macOS (VM-2165):** the same container install on Apple Silicon and Intel with
   Docker Desktop, OrbStack or Colima (detected from the docker context and daemon, never installed; missing or stopped:
