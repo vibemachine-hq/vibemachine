@@ -273,6 +273,75 @@ describe('Jira issues in the provider sync: intake and status both ways (VM-846)
     expect(r.issues_closed).toBe(1);
   });
 
+  describe('the default status mapping: To Do stands for backlog and ready, nothing for blocked (VM-2426)', () => {
+    const add = async (settings: object = {}) => {
+      const cfg = config();
+      tracker = new JiraIntegrationAdapter({ fetch: jira.fetch }).facets.tracker({
+        ...cfg,
+        settings: { project: 'SHOP', ...settings },
+      });
+      jira.add(1, { summary: 'Own idea', reporter: JIRA_ME });
+      await pass();
+    };
+    const ready = () => tasks.update(taskOf(1), { status: 'ready', reason: 'approved by the owner' }, OWNER);
+    /** The task's status after each of four passes in which nobody touches the issue. */
+    const later = async () => {
+      const seen: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        await pass();
+        seen.push(taskOf(1).status);
+      }
+      return seen;
+    };
+
+    it('a ready task stays ready, and still follows an issue somebody moves', async () => {
+      await add();
+      ready();
+      expect(await later()).toEqual(['ready', 'ready', 'ready', 'ready']);
+      expect(jira.issues.get('SHOP-1')!.status).toBe('To Do');
+      expect(link(1)).toMatchObject({ reported: 'ready', remote_status: 'backlog' });
+      jira.move('SHOP-1', 'In Progress');
+      await pass();
+      expect(taskOf(1).status).toBe('ready'); // runs own in progress
+      jira.move('SHOP-1', 'To Do');
+      await pass();
+      expect(taskOf(1).status).toBe('backlog');
+    });
+
+    it('a blocked task stays blocked', async () => {
+      await add();
+      ready();
+      tasks.act(taskOf(1), 'block', OWNER, 'waits for the design');
+      expect(await later()).toEqual(['blocked', 'blocked', 'blocked', 'blocked']);
+    });
+
+    it('a task that went back to ready after a start moves its issue to To Do and stays ready', async () => {
+      await add();
+      ready();
+      tasks.act(taskOf(1), 'start', OWNER);
+      await pass();
+      expect(jira.issues.get('SHOP-1')!.status).toBe('In Progress');
+      mdb.repos.tasks.update(taskOf(1).id, { status: 'ready' });
+      expect(await later()).toEqual(['ready', 'ready', 'ready', 'ready']);
+      expect(jira.issues.get('SHOP-1')!.status).toBe('To Do');
+    });
+
+    it('a link from before the update only notes the status of its issue', async () => {
+      await add();
+      ready();
+      await pass();
+      mdb.repos.gitLinks.update(link(1).id, { remote_status: null });
+      expect(await later()).toEqual(['ready', 'ready', 'ready', 'ready']);
+    });
+
+    it('with a Jira status mapped to ready the issue moves there', async () => {
+      await add({ status_map: { 'Selected for Development': 'ready' } });
+      ready();
+      expect(await later()).toEqual(['ready', 'ready', 'ready', 'ready']);
+      expect(jira.issues.get('SHOP-1')!.status).toBe('Selected for Development');
+    });
+  });
+
   it('a tracker that cannot be used holds the issues back instead of reading the repo host', async () => {
     sync = new ProviderSync({
       repos: mdb.repos,

@@ -6,11 +6,13 @@
  * - `config` — the owner's `host_setup` config text, in a unit like the run's own (same user, mounts, env, limits);
  * - `repo` — the workspace's `.vibemachine/setup.sh`, like `config` (the run user — root only for root runs, so the
  *   repo, which agents write, never gains more than the run itself has); remembered per project and run user kind.
- * A failed script is not remembered (the next host run tries again); concurrent runs share one execution.
+ * A failed script is not remembered (the next host run tries again); concurrent runs share one execution. A stopped run
+ * stops waiting at once; the script ends with the last run that waits for it, `config` and `repo` already with the run
+ * whose unit they use (its workspace and account go away), and a run still waiting starts it again (VM-2417).
  */
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
-import type { Runtime, RuntimeSpec } from '@vibem/shared';
+import type { Runtime, RuntimeHandle, RuntimeSpec } from '@vibem/shared';
 
 /** Where the `host_setup` script is staged inside the unit (read-only bind). */
 export const HOST_SETUP_PATH = '/tmp/vibem-host-setup.sh';
@@ -22,6 +24,10 @@ export const ROOT_SETUP_PATH = '/tmp/vibem-root-setup.sh';
 export const REPO_SETUP_FILE = '.vibemachine/setup.sh';
 /** Lines of output kept for the run log and the failure reason. */
 const TAIL_LINES = 40;
+/** Time limit of a script when the caller names none. */
+export const HOST_SETUP_LIMIT_MS = 60 * 60_000;
+/** The longest delay a timer takes. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export type HostSetupKind = 'root' | 'config' | 'repo';
 
@@ -37,6 +43,26 @@ export interface HostSetupOutcome {
   exitCode?: number | null;
   /** Last lines of the script's output. */
   tail?: string;
+  /** The run was stopped before the script finished (`ran`: and the script was stopped with it). */
+  stopped?: boolean;
+}
+
+export interface HostSetupWait {
+  /** The run's stop signal. */
+  signal?: AbortSignal;
+  /** After this long the script is stopped and counts as failed; the limit of the run that starts it counts. */
+  limitMs?: number;
+  /** Time a stopped script gets between SIGINT and SIGKILL, asked when it is stopped. */
+  graceMs?: () => number;
+}
+
+/** A script that runs now, with the runs that wait for it. */
+interface Execution {
+  waiters: number;
+  handle?: RuntimeHandle;
+  /** Why the node ended the script. */
+  ended?: { why: 'stopped' | 'limit'; graceMs: number };
+  outcome: Promise<HostSetupOutcome>;
 }
 
 const STAGED: Record<HostSetupKind, string> = {
@@ -51,7 +77,7 @@ function isRootUser(user: string | undefined): boolean {
 }
 
 export class HostSetups {
-  private readonly running = new Map<string, Promise<HostSetupOutcome>>();
+  private readonly running = new Map<string, Execution>();
 
   constructor(private readonly dir: string) {}
 
@@ -78,7 +104,8 @@ export class HostSetups {
 
   /**
    * Runs the script when its hash has not run successfully yet (see the module comment for the kinds). `base` = the
-   * run's own spec (user, mounts, env, limits).
+   * run's own spec (user, mounts, env, limits). A run stopped meanwhile gets `stopped`; when the script ends with it,
+   * only after it is gone, so that nothing uses the run's workspace any more.
    */
   async ensure(
     projectId: string,
@@ -86,39 +113,99 @@ export class HostSetups {
     runtime: Runtime,
     base: RuntimeSpec,
     kind: HostSetupKind = 'config',
+    wait: HostSetupWait = {},
   ): Promise<HostSetupOutcome> {
     const file = this.file(projectId, kind, base, setup.sha256);
-    if ((await readFile(file, 'utf8').catch(() => '')).trim() === setup.sha256) return { ran: false, ok: true };
     const key = `${file}:${setup.sha256}`;
-    let pending = this.running.get(key);
-    if (!pending) {
-      pending = this.execute(file, setup, runtime, setupSpec(kind, setup, base)).finally(() =>
-        this.running.delete(key),
-      );
-      this.running.set(key, pending);
+    for (;;) {
+      const known = (await readFile(file, 'utf8').catch(() => '')).trim() === setup.sha256;
+      if (wait.signal?.aborted) return { ran: false, ok: false, stopped: true };
+      if (known) return { ran: false, ok: true };
+      let x = this.running.get(key);
+      const starter = !x;
+      if (!x) {
+        const own = (x = { waiters: 0 } as Execution);
+        const limitMs = Math.min(wait.limitMs ?? HOST_SETUP_LIMIT_MS, MAX_TIMER_MS);
+        x.outcome = this.execute(x, file, setup, runtime, setupSpec(kind, setup, base), limitMs).finally(() => {
+          if (this.running.get(key) === own) this.running.delete(key);
+        });
+        this.running.set(key, x);
+      }
+      const outcome = await this.join(x, starter && kind !== 'root', wait);
+      // It ended with another run: this one starts it again.
+      if (outcome.stopped && !wait.signal?.aborted) continue;
+      return outcome;
     }
-    return pending;
+  }
+
+  /** Waits for a script until the run is stopped; the script ends with its last waiter, or with `owner`. */
+  private async join(x: Execution, owner: boolean, { signal, graceMs }: HostSetupWait): Promise<HostSetupOutcome> {
+    x.waiters++;
+    let waits = true;
+    // At once, not when the caller gets its answer: runs stopped together must see each other gone.
+    const leave = () => {
+      if (waits) x.waiters--;
+      waits = false;
+    };
+    let onAbort: (() => void) | undefined;
+    const left = new Promise<HostSetupOutcome>((resolve, reject) => {
+      onAbort = () => {
+        leave();
+        if (!owner && x.waiters > 0) return resolve({ ran: false, ok: false, stopped: true });
+        this.end(x, 'stopped', graceMs?.() ?? 10_000);
+        x.outcome.then(resolve, reject);
+      };
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([x.outcome, left]);
+    } finally {
+      leave();
+      signal?.removeEventListener('abort', onAbort!);
+    }
+  }
+
+  private end(x: Execution, why: 'stopped' | 'limit', graceMs: number): void {
+    if (x.ended) return;
+    x.ended = { why, graceMs };
+    // Not started yet: execute() stops it once it has.
+    void x.handle?.stop(graceMs).catch(() => undefined);
   }
 
   private async execute(
+    x: Execution,
     file: string,
     setup: HostSetupScript,
     runtime: Runtime,
     spec: RuntimeSpec,
+    limitMs: number,
   ): Promise<HostSetupOutcome> {
     const lines: string[] = [];
     let exit;
+    const timer = setTimeout(() => this.end(x, 'limit', 10_000), limitMs);
+    timer.unref?.();
     try {
-      const handle = await runtime.start(spec);
+      const handle = (x.handle = await runtime.start(spec));
+      if (x.ended) void handle.stop(x.ended.graceMs).catch(() => undefined);
       for await (const line of handle.output()) {
         lines.push(line);
         if (lines.length > TAIL_LINES) lines.shift();
       }
       exit = await handle.wait();
     } catch (err) {
-      return { ran: true, ok: false, exitCode: null, tail: (err as Error).message };
+      const stopped = x.ended?.why === 'stopped' ? { stopped: true } : {};
+      return { ran: true, ok: false, exitCode: null, tail: (err as Error).message, ...stopped };
+    } finally {
+      clearTimeout(timer);
     }
     const tail = lines.join('\n');
+    // Never remembered, whatever its exit code: a script may catch the signal and end with 0.
+    if (x.ended?.why === 'stopped') return { ran: true, ok: false, exitCode: exit.exitCode, tail, stopped: true };
+    if (x.ended) {
+      const note = `stopped: not finished after ${Math.round(limitMs / 60_000)} min`;
+      return { ran: true, ok: false, exitCode: exit.exitCode, tail: tail ? `${tail}\n${note}` : note };
+    }
     if (exit.exitCode !== 0) return { ran: true, ok: false, exitCode: exit.exitCode, tail };
     await mkdir(join(file, '..'), { recursive: true });
     await writeFile(file, `${setup.sha256}\n`);

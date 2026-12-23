@@ -132,7 +132,7 @@ export class HealthWatch {
       }
     }
     // Checks of the watched kinds that no longer report (a node removed, an account deleted) count as good.
-    for (const item of health.openWith(KEY)) {
+    for (const item of health.episodesWith(KEY)) {
       const key = item.dedup_key!;
       const check = key.slice(KEY.length).split('@')[0]!;
       if (seen.has(key) || !ids.has(kindOf(check)) || DAILY_ONLY.test(check)) continue;
@@ -143,7 +143,8 @@ export class HealthWatch {
 
   /** `started`: when the tick's checks read their facts; an item opened later is not judged by them (VM-352). */
   private recover(health: HealthItems, key: string, cfg: WatchConfig, out: InboxItem[], started: number): void {
-    const open = health.open(key);
+    // Also a failure the owner acknowledged: its quiet time ends with the recovery (VM-2372).
+    const open = health.episode(key);
     if (!open) {
       this.good.delete(key);
       return;

@@ -1,9 +1,6 @@
 /**
- * VM-2222: second file of gchat-got-it-hides-next-outage. An automation's failure item is resolved by its next success,
- * but `resolveFailure` (app.ts) only looks at open items: after "Got it" the success does not end the quiet time, so the
- * next failure within 24 h makes no item.
- * Expected: SPEC §17.37 "Got it" (VM-447): the key is quiet "until the condition clears … so the next failure is a new
- * episode".
+ * An automation's next success ends the quiet time after "Got it" on its failure item, so the failure after it raises a
+ * new one (SPEC §17.37, VM-447; VM-2372, found by bug hunt VM-2222). The other checks: src/inbox/health-got-it.test.ts.
  */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -12,14 +9,14 @@ import { join } from 'node:path';
 import type { Automation } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenServerOnTestPort } from '../../../../packages/master/test/ports.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { memoryDb } from './db.js';
+import { listenServerOnTestPort } from './ports.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;

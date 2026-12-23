@@ -261,6 +261,8 @@ export const gitLinks = sqliteTable(
     intake_reason: text('intake_reason'),
     /** Issues: the task status already reported on the issue (task VM-1227: `close_on_done` off reports once). */
     reported: text('reported'),
+    /** Tracker issues: the mapped status the issue had when last compared with its task (VM-2426). */
+    remote_status: text('remote_status'),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),
   },

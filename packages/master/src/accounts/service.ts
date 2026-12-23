@@ -452,7 +452,7 @@ export class AccountService {
       });
       // Back to ok (all node logins too): its open re-login items have nothing left to ask.
       if (patch.state === 'ok') {
-        for (const item of this.health.openWith(reloginKey(account.id))) {
+        for (const item of this.health.episodesWith(reloginKey(account.id))) {
           this.health.resolve(item.dedup_key!, `set back to ok by ${actor}`);
         }
       }

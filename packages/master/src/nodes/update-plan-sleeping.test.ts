@@ -1,20 +1,18 @@
-// VM-2222 (core bug hunt 2026-12-22): an update plan for a node's machine (POST /nodes/:id/update) waits for the node's
-// *active* runs, else 409 `runs_active` (SPEC §17.36). The app counts `idle` sessions as active too, so a controller or
-// chat that sleeps on the node (SPEC §10: "not ended … no node reservation") refuses every plan there, for ever: it
-// never ends by itself. Everywhere else active means queued, starting or running (drain, node removal, node.update).
-// Expected: the plan runs. Real app and route; only the probe on the machine is a stand-in.
-import type { Project } from '@vibem/shared';
+// An update plan for a node's machine (POST /nodes/:id/update) waits for the node's active runs, else 409 `runs_active`
+// (SPEC §17.36). A session that sleeps there, or a work run kept on a usage limit, is not active: it has no container on
+// the machine and does not end by itself, so waiting for it refused every plan (VM-2358, found by bug hunt VM-2222).
+// Real app and route; only the probe on the machine is a stand-in.
+import { PROBE_PROTOCOL, type Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import type { ProbeSocket } from '../../../../packages/master/src/nodes/probes.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { PROBE_PROTOCOL } from '../../../../packages/shared/src/index.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { createLogger } from '../logger.js';
+import type { ProbeSocket } from './probes.js';
+import { Redactor } from '../redact.js';
+import { memoryDb } from '../../test/db.js';
 
 /** The probe on the machine: every command succeeds. */
 class FakeProbe implements ProbeSocket {
@@ -105,7 +103,7 @@ const session = (mode: 'controller' | 'chat' | 'dev', status: 'idle' | 'running'
     node_id: nodeId,
   } as never);
 
-describe('VM-2222 an approved update plan for a machine', () => {
+describe('an approved update plan for a machine', () => {
   it('control: runs on a node without sessions, and waits for a running one', async () => {
     bootstrap();
     const run = session('dev', 'running');
@@ -115,10 +113,14 @@ describe('VM-2222 an approved update plan for a machine', () => {
     expect(probe.ran).toEqual(['apt-get -y upgrade']);
   });
 
-  it('runs although a controller sleeps on the node', async () => {
-    bootstrap();
-    session('controller', 'idle');
-    expect(app.nodes!.activeRuns(nodeId)).toBe(0); // what a drain of the same node waits for
-    expect(await update()).toEqual({ status: 200, ok: true });
-  });
+  it.each(['controller', 'chat', 'dev'] as const)(
+    'runs although an idle %s session is kept on the node',
+    async (mode) => {
+      bootstrap();
+      const run = session(mode, 'idle');
+      expect(app.nodes!.activeRuns(nodeId)).toBe(0); // what a drain of the same node waits for
+      expect(await update()).toEqual({ status: 200, ok: true });
+      expect(db.repos.runs.get(run.id)!.status).toBe('idle');
+    },
+  );
 });
