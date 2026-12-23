@@ -6452,3 +6452,10 @@ not take the remote's mark away. Existing names are trusted by the last add or r
 in projects the owner created. Repos of other projects that a bare entry names stop syncing with an error that gives
 both ways out. An issue call without `repo` follows the project's own repos and asks when they lead to several tracker
 projects.
+
+### 2026-12-23 — A waiting `/compact` is an input of its own (VM-2352)
+
+Claude Code reads everything after `/compact` as instructions for the summary, so joining the waiting messages (VM-1416)
+lost the ones behind the command and turned the command behind a message into plain text. The queue now goes in as up to
+three inputs, one per turn: the messages before the command, the command, the messages after it. When the messages move
+to a fresh session, the command is dropped: there is nothing to compact.

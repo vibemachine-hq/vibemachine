@@ -367,6 +367,23 @@ export function joinQueued(texts: readonly string[]): string {
   return texts.join(QUEUED_SEPARATOR);
 }
 
+/**
+ * Whether the session's CLI runs this input as its compaction command (VM-2352): it takes everything after `/compact`
+ * as instructions for the summary, so the command never shares an input with a message.
+ */
+function isCompactInput(provider: string, text: string): boolean {
+  return COMPACT_PROVIDERS.has(provider) && /^\s*\/compact(?:\s|$)/.test(text);
+}
+
+/**
+ * How many of the waiting messages go in as the next input (VM-2352): all of them, unless a `/compact` waits — the
+ * messages before it, then the command alone, then the rest, each at the end of the turn before.
+ */
+function nextInputCount(provider: string, texts: readonly string[]): number {
+  const at = texts.findIndex((t) => isCompactInput(provider, t));
+  return at < 0 ? texts.length : Math.max(at, 1);
+}
+
 /** Held messages' stored files as message attachments for a fresh session (VM-1297). */
 function heldAsMessageAttachments(held: readonly HeldInput[]): AttachmentInput[] {
   return held.flatMap((m) =>
@@ -2210,6 +2227,13 @@ export class RunService {
           reason: 'no_session',
         });
       }
+    }
+    // Messages still held from a resume that failed and this one do not fit one input (a `/compact` among them,
+    // VM-2352): it queues behind them, and the queue resumes the session below, one input per turn.
+    const waiting = stored ? [] : (this.queuedInput.get(run.id) ?? []).map((m) => m.text);
+    if (run.status === 'idle' && nextInputCount(run.provider, [...waiting, message]) <= waiting.length) {
+      queued = true;
+    } else if (run.status === 'idle') {
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
       // Messages still held from a resume that failed go in first, in order (VM-1297, VM-172).
       const held = stored ? [] : this.takeHeld(run.id);
@@ -2349,12 +2373,13 @@ export class RunService {
 
   /**
    * The held messages into a running session with live input at a turn's end (task VM-172): together, in order, as one
-   * message. A refusal (it is letting go) keeps them for the resume.
+   * message; around a `/compact` one input per turn (VM-2352), the rest stays held. A refusal (it is letting go) keeps
+   * them for the resume.
    */
   private async deliverHeld(run: Run): Promise<void> {
-    const list = this.queuedInput.get(run.id);
-    if (!list?.length || !LIVE_INPUT_PROVIDERS.has(run.provider) || !this.dispatcher?.input) return;
-    this.queuedInput.delete(run.id);
+    if (!LIVE_INPUT_PROVIDERS.has(run.provider) || !this.dispatcher?.input) return;
+    const list = this.takeNextInput(run);
+    if (!list.length) return;
     this.busy.add(run.id);
     const files = list.flatMap((m) => m.attachments);
     try {
@@ -3045,7 +3070,9 @@ export class RunService {
     const waiting = this.queuedInput.get(run.id) ?? [];
     this.queuedInput.delete(run.id);
     if (waiting.length) this.dropped(run, waiting, 'held for the usage limit reset', 'system');
+    // A waiting `/compact` is no message (VM-2352): joined with the others it would swallow them.
     const extra = waiting
+      .filter((h) => !isCompactInput(run.provider, h.text))
       .filter((h) => !turn.some((t) => h.text.includes(t.text) || t.text.includes(h.text)))
       .map((h) => ({ text: h.text, actor: h.actor, item_id: null, created_at: h.created_at, via: h.via ?? null }));
     const account = run.account_id ? this.opts.repos.accounts?.get(run.account_id) : undefined;
@@ -3701,11 +3728,21 @@ export class RunService {
     return list;
   }
 
+  /** Takes the held messages that go in as the session's next input; what follows a `/compact` stays (VM-2352). */
+  private takeNextInput(run: Run): HeldInput[] {
+    const list = this.takeHeld(run.id);
+    const count = nextInputCount(
+      run.provider,
+      list.map((m) => m.text),
+    );
+    if (count < list.length) this.queuedInput.set(run.id, list.slice(count));
+    return list.slice(0, count);
+  }
+
   /** Resumes an idle session with the messages queued while it ran (task 450); a failure is logged, not thrown. */
   private resumeQueued(run: Run): void {
-    const list = this.queuedInput.get(run.id);
-    if (!list?.length) return;
-    this.queuedInput.delete(run.id);
+    const list = this.takeNextInput(run);
+    if (!list.length) return;
     const text = joinQueued(list.map((m) => m.text));
     // Already published and stored when they came in (task 537): resume with what was stored.
     const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
@@ -3914,8 +3951,11 @@ export class RunService {
       .list({ run_id: run.id, types: ['run.input'], since: slept, limit: 50, order: 'asc' })
       .filter((e) => e.type === 'run.input' && typeof (e.data as { text?: unknown }).text === 'string');
     if (!inputs.length) return null;
-    const texts = inputs.map((e) => (e.data as { text: string }).text).filter((t) => t.trim());
-    if (!texts.length) return null;
+    const all = inputs.map((e) => (e.data as { text: string }).text).filter((t) => t.trim());
+    if (!all.length) return null;
+    // A `/compact` among them is not for the fresh session (VM-2352).
+    const messages = all.filter((t) => !isCompactInput(run.provider, t));
+    const texts = messages.length ? messages : all.slice(0, 1);
     const via = viaMeta(inputs.map((e) => ({ via: viaOf(e.data as JsonObject) })));
     return { text: joinQueued(texts), actor: inputs.at(-1)!.actor, attachments: [], via: viaOf(via) };
   }
@@ -3932,11 +3972,18 @@ export class RunService {
     const why = cause.why;
     // Messages held while it resumed (VM-1297) go to the fresh session after the one it was resumed with, not dropped
     // with the old session (VM-252: nothing is lost).
-    const held = this.takeHeld(run.id);
+    // A `/compact` among them is dropped (VM-2352): a fresh session has nothing to compact, and as the start of its
+    // opening message the command would swallow the rest.
+    const waiting = this.takeHeld(run.id);
+    const [compacts, held] = [true, false].map((c) =>
+      waiting.filter((m) => isCompactInput(run.provider, m.text) === c),
+    ) as [HeldInput[], HeldInput[]];
+    if (compacts.length) this.dropped(run, compacts, 'a fresh session has nothing to compact', 'system');
     if (held.length) {
+      const first = isCompactInput(run.provider, pending.text) ? [] : [pending.text];
       pending = {
         ...pending,
-        text: joinQueued([pending.text, ...held.map((m) => m.text)]),
+        text: joinQueued([...first, ...held.map((m) => m.text)]),
         attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
         via: pending.via ?? viaOf(viaMeta(held)),
       };
