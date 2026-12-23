@@ -1470,6 +1470,12 @@ describe('owner-fixable refusals (VM-770)', () => {
     expect(
       ownerFixable('no node can take the run: pi: design runs not allowed (node setting runtime.allowed_modes)'),
     ).toBe(true);
+    // Nodes without Docker (VM-2705): only while no other node is just busy.
+    const noDocker = 'mac: has no Docker (it takes host runtime runs only)';
+    expect(ownerFixable(`no node can take the run: ${noDocker}`)).toBe(true);
+    expect(ownerFixable(`no node can take the run: ${noDocker}; pi: at its run limit (capacity.max_runs 1)`)).toBe(
+      false,
+    );
     expect(
       ownerFixable('no node can take the run: pi: runtime host not allowed (node setting runtime.allowed_runtimes)'),
     ).toBe(true);

@@ -5,6 +5,7 @@
  * licence and third-party notices; "Copy diagnostics" puts all of it on the clipboard as plain text.
  */
 import { useQuery } from '@tanstack/react-query';
+import { nodeOfferedRuntimes } from '@vibem/shared';
 import type { AuthMe, MasterStorage, Node, VersionInfo } from '@vibem/shared';
 import { Copy, Download } from 'lucide-react';
 import { promptInstall, useInstallState, type InstallState } from '../../lib/pwa.js';
@@ -111,9 +112,9 @@ export function nodeBuildState(n: Node, info: VersionInfo): 'current' | 'differs
   return strip(n.build) === strip(info.build) ? 'current' : 'differs';
 }
 
-/** Run runtimes a node offers (task 467); a node that never said = `docker` only. */
+/** Run runtimes a node offers (task 467); a node that never said = `docker` only, one without Docker = `host`. */
 export function nodeRuntimes(n: Node): string {
-  return (n.last_heartbeat?.runtimes ?? ['docker']).join(', ');
+  return nodeOfferedRuntimes(n).join(', ');
 }
 
 /** `3 d 4 h` since its connection was greeted; offline: when it was last seen (task VM-26). */

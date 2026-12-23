@@ -354,6 +354,11 @@ export const NodeHeartbeat = named(
      * until Docker is back (set by the master; task VM-606): when Docker went down, not the latest heartbeat.
      */
     docker_down_since: Timestamp.optional(),
+    /**
+     * Master receipt time of the last heartbeat with `docker_ok: true`, carried over while Docker is down (set by the
+     * master; task VM-2705). Absent = Docker never answered on this node, see `nodeDockerState`.
+     */
+    docker_last_ok_at: Timestamp.optional(),
     cpu: z.number().optional(),
     load: z.array(z.number()).optional(),
     /**

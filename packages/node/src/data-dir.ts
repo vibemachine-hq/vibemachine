@@ -162,6 +162,11 @@ export interface SessionDataInput {
   pins?: Readonly<Record<string, string>>;
   /** The tool set mounted at `/vibem/tools` (task VM-2169; default `linux`): darwin builds for macOS host runs. */
   toolPlatform?: ToolPlatform;
+  /**
+   * A host run (task VM-2711): there is no run image with a Node.js, and the npm tools and the vibem CLI start with
+   * `#!/usr/bin/env node`, so the node's own one ends the PATH (the machine's, when it has one, comes first).
+   */
+  host?: boolean;
 }
 
 /** Proof that this process holds an account's single-writer lock (from {@link AccountLocks.acquire}). */
@@ -523,7 +528,8 @@ export class NodeDataDir {
     mounts.push({ source: this.path('nix'), target: NIX_MOUNT, readonly: true });
     env.MANPATH = `${nix.man.join(':')}:`;
     // A macOS host session has no run image: the Mac's own system paths, not the Linux ones (task VM-2169).
-    const systemPath = platform === 'linux' ? DEFAULT_SESSION_PATH : darwinSessionPath();
+    const linuxPath = input.host ? `${DEFAULT_SESSION_PATH}:${dirname(process.execPath)}` : DEFAULT_SESSION_PATH;
+    const systemPath = platform === 'linux' ? linuxPath : darwinSessionPath();
     env.PATH = [...(cli ? [SESSION_PATHS.cli] : []), ...bins, ...nix.bins, systemPath].join(':');
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');

@@ -10,7 +10,20 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { Runtime } from '@vibem/shared';
@@ -995,16 +1008,47 @@ export const nativeExec: NativeExec = (argv, opts) =>
     });
   });
 
-/** System paths of a native install's commands (macOS; Homebrew's for `uv`). */
+/** Errors of a call to a Docker daemon that is not there (no socket, nothing listens, not ours); a slow one is not. */
+const DOCKER_ABSENT = new Set(['ENOENT', 'ECONNREFUSED', 'EACCES', 'EPERM', 'ENOTFOUND']);
+
+/** Whether `probe` (any call to the Docker daemon) fails because this machine has no reachable Docker (VM-2711). */
+export async function dockerAbsent(probe: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await probe();
+    return false;
+  } catch (err) {
+    return DOCKER_ABSENT.has(String((err as NodeJS.ErrnoException | null)?.code));
+  }
+}
+
+/**
+ * The installer of a Linux node with the host runtime (task VM-2711): `container` where Docker is there, `native` on a
+ * machine without it. Asked on every install, so Docker that comes or goes later is seen; both fill the same `tools/`
+ * with Linux builds at the same session paths.
+ */
+export function dockerOrNativeInstaller(opts: {
+  absent: () => Promise<boolean>;
+  container: ToolInstaller;
+  native: ToolInstaller;
+}): ToolInstaller {
+  const pick = async () => ((await opts.absent()) ? opts.native : opts.container);
+  return {
+    install: async (...args) => (await pick()).install(...args),
+    smoke: async (...args) => (await pick()).smoke(...args),
+  };
+}
+
+/** System paths of a native install's commands (Homebrew's for `uv` on macOS). */
 const NATIVE_SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin';
 
 /**
  * Installs tools natively on the node's own OS (task VM-2169: darwin builds for macOS host runs, where a Mac may have
- * no Docker and the run image's Linux builds would not run): npm of the node's Node.js (the darwin native bundle
- * carries it next to `node/bin/node`, as the official Node.js archives do), `uv` from the node's PATH for PyPI tools,
+ * no Docker and the run image's Linux builds would not run; task VM-2711: Linux machines without Docker): npm of the
+ * node's Node.js (the native bundles carry it next to `node/bin/node`, as the official Node.js archives do), `uv` from the node's PATH for PyPI tools,
  * and release binaries downloaded and verified in-process. Post-install steps (Playwright's browser download) run in
  * `sh` with `$TOOL_DIR` = the version dir. The version dir is the real path sessions see: the macOS host runtime maps
- * `/vibem/tools` to it, so absolute paths uv writes stay valid.
+ * `/vibem/tools` to it, so absolute paths uv writes stay valid. A Linux host run sees the dir only at its session path
+ * (a bind mount; the data dir itself is closed to the run user): `sessionPaths` rewrites them.
  */
 export function nativeToolInstaller(
   opts: {
@@ -1019,6 +1063,10 @@ export function nativeToolInstaller(
     exec?: NativeExec;
     fetch?: typeof fetch;
     timeoutMs?: number;
+    /** Make uv installs work at their session path instead of the real one (Linux, VM-2711). */
+    sessionPaths?: boolean;
+    /** The OS whose advice errors give (default this one). */
+    platform?: NodeJS.Platform;
   } = {},
 ): ToolInstaller {
   const node = opts.node ?? process.execPath;
@@ -1027,6 +1075,8 @@ export function nativeToolInstaller(
   const exec = opts.exec ?? nativeExec;
   const f = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 10 * 60_000;
+  const uvAdvice =
+    (opts.platform ?? process.platform) === 'darwin' ? 'brew install uv' : 'put the uv binary into /usr/local/bin';
   const baseEnv = (home: string, extra: Record<string, string> = {}): Record<string, string> => ({
     PATH: `${nodeBin}:${NATIVE_SYSTEM_PATH}`,
     HOME: home,
@@ -1041,7 +1091,8 @@ export function nativeToolInstaller(
   const run = async (argv: readonly string[], env: Record<string, string>, cwd: string, ms = timeoutMs) => {
     const { code, output } = await exec(argv, { env, cwd, timeoutMs: ms });
     if (code !== 0) {
-      const tail = output.trim().split('\n').slice(-5).join(' | ').slice(0, 500);
+      // The end: the reason comes after the progress bars of a download, which can be longer than all of it.
+      const tail = output.trim().split('\n').slice(-5).join(' | ').slice(-500);
       throw new Error(`exit ${code ?? 'killed'}: ${tail}`);
     }
     return output;
@@ -1074,7 +1125,7 @@ export function nativeToolInstaller(
           const script =
             'export UV_TOOL_DIR="$TOOL_DIR/uv" UV_TOOL_BIN_DIR="$TOOL_DIR/bin" UV_PYTHON_INSTALL_DIR="$TOOL_DIR/python" ' +
             'UV_CACHE_DIR="$HOME/uv-cache" UV_LINK_MODE=copy UV_PYTHON_PREFERENCE=only-managed\n' +
-            `command -v "$UV" >/dev/null || { echo "uv is not installed on this node (brew install uv)" >&2; exit 127; }\n` +
+            `command -v "$UV" >/dev/null || { echo "uv is not installed on this node (${uvAdvice})" >&2; exit 127; }\n` +
             `"$UV" tool install --python ${UV_TOOL_PYTHON} "$TOOL_PKG"\n` +
             'chmod -R a+rX "$TOOL_DIR"' +
             (o.postInstall ? `\n${o.postInstall}` : '');
@@ -1083,6 +1134,7 @@ export function nativeToolInstaller(
             baseEnv(home, { TOOL_DIR: dir, TOOL_PKG: `${pkg}==${version}`, UV: uv }),
             home,
           );
+          if (opts.sessionPaths && o.sessionDir) await relocate(dir, o.sessionDir);
           return;
         }
         if (!existsSync(npmCli)) {
@@ -1096,13 +1148,46 @@ export function nativeToolInstaller(
           ['/bin/sh', '-euc', script],
           baseEnv(home, { TOOL_DIR: dir, TOOL_PKG: `${pkg}@${version}`, NODE: node, NPM_CLI: npmCli }),
           home,
-        );
+        ).catch((err: unknown) => {
+          // A Playwright browser on a machine without its system libraries (the run image has them, a server does not).
+          const lib = /error while loading shared libraries: ([^\s:]+)/.exec(message(err))?.[1];
+          if (!lib || pkg !== 'playwright') throw err;
+          throw new Error(
+            `the browser needs system libraries this machine does not have (${lib}); install them as root with: ` +
+              `env PATH="${nodeBin}:$PATH" npm exec --yes -- playwright@${version} install-deps`,
+          );
+        });
       });
     },
     smoke(dir, bin) {
       return withHome((home) => run([join(dir, 'bin', bin), '--version'], baseEnv(home), home, 60_000));
     },
   };
+}
+
+/**
+ * Rewrites the absolute paths under `from` that an install wrote into its own files (script interpreters, pyvenv.cfg,
+ * links) to `to`, where sessions see the directory (VM-2711). Binary files are left alone.
+ */
+export async function relocate(from: string, to: string): Promise<void> {
+  const inside = (p: string) => p === from || p.startsWith(`${from}/`);
+  for (const e of await readdir(from, { recursive: true, withFileTypes: true })) {
+    const path = join(e.parentPath, e.name);
+    if (e.isSymbolicLink()) {
+      const target = await readlink(path);
+      if (!inside(target)) continue;
+      await rm(path);
+      await symlink(to + target.slice(from.length), path);
+    } else if (e.isFile()) {
+      const body = await readFile(path);
+      if (!body.includes(from) || body.includes(0)) continue;
+      await writeFile(
+        path,
+        body.toString('latin1').replaceAll(Buffer.from(from).toString('latin1'), () => to),
+        'latin1',
+      );
+    }
+  }
 }
 
 /** A release binary on the node itself: download, sha256 (pinned and/or the checksums file), extract, `bin/<bin>`. */

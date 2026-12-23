@@ -101,6 +101,11 @@ export interface HostRuntimeOptions {
    * session dirs, account dirs and caches are its own). Off for a node that is not root (its runs are itself).
    */
   chownRw?: boolean;
+  /**
+   * The node's data dir when the run user cannot enter it (a root node's is 0700 root, VM-2711): workspaces are bound
+   * at their own paths below it, so a run gets an empty directory there that holds only its mounts.
+   */
+  closedDir?: string;
   /** How long `start` waits for the unit to run (default 10 s). */
   startTimeoutMs?: number;
   /** Tells whether a host path exists (tests). */
@@ -205,7 +210,12 @@ export interface StagedFile {
 export function hostUnitArgs(
   spec: RuntimeSpec,
   staged: { files: readonly StagedFile[]; envFile: string | null; io?: IoPaths },
-  opts: { ioWeight?: number; exists?: (path: string) => boolean; volumeDir?: (name: string) => string } = {},
+  opts: {
+    ioWeight?: number;
+    exists?: (path: string) => boolean;
+    volumeDir?: (name: string) => string;
+    closedDir?: string;
+  } = {},
 ): string[] {
   if (spec.egress) throw new Error('restricted network egress needs the docker runtime (host runs cannot enforce it)');
   const exists = opts.exists ?? existsSync;
@@ -256,6 +266,9 @@ export function hostUnitArgs(
     // later units bind straight onto the host's directory and leave stubs there).
     if (top === '/vibem' || !exists(top)) roots.add(top);
   }
+  // Root enters every directory; other users need the way to their mounts opened.
+  const closed = opts.closedDir;
+  if (closed && user && !isRoot(user) && targets.some((t) => t.startsWith(`${closed}/`))) roots.add(closed);
   for (const r of [...roots].sort()) prop(`TemporaryFileSystem=${r}:ro`);
   for (const m of spec.mounts ?? []) {
     const source = m.type === 'volume' ? (opts.volumeDir?.(m.source) ?? m.source) : m.source;
@@ -665,6 +678,7 @@ export class HostRuntime implements Runtime {
         ...(this.opts.ioWeight !== undefined ? { ioWeight: this.opts.ioWeight } : {}),
         ...(this.opts.exists ? { exists: this.opts.exists } : {}),
         volumeDir: (name) => this.volumeDir(name),
+        ...(this.opts.closedDir ? { closedDir: this.opts.closedDir } : {}),
       },
     );
     if (spec.fullAccess) await this.grantSudo(unit, dir, spec);

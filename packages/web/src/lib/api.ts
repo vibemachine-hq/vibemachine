@@ -2,9 +2,33 @@
  * The UI's API client: same-origin, the owner session cookie, and the zod-free client core (`@vibem/shared/light`)
  * so no schemas end up in the bundle. Types come from `@vibem/shared` (type-only imports).
  */
-import { ApiError, createClient } from '@vibem/shared/light';
+import { ApiError, createClient, type FetchLike } from '@vibem/shared/light';
 
 export const api = createClient({ baseUrl: '', credentials: 'same-origin', idempotencyKeys: 'auto' });
+
+/** The browser refuses keepalive requests whose bodies are together above 64 KiB; some room for what it counts too. */
+export const KEEPALIVE_MAX_BYTES = 60 * 1024;
+let keepaliveBytes = 0;
+
+/** `fetch` with `keepalive` while the bodies on their way fit its limit; a larger one goes the normal way (best effort). */
+export const keepaliveFetch: FetchLike = async (url, init) => {
+  const size = new TextEncoder().encode(init.body ?? '').length;
+  if (keepaliveBytes + size > KEEPALIVE_MAX_BYTES) return globalThis.fetch(url, init);
+  keepaliveBytes += size;
+  try {
+    return await globalThis.fetch(url, { ...init, keepalive: true });
+  } finally {
+    keepaliveBytes -= size;
+  }
+};
+
+/** The client for requests that must outlive the page: sent when it is hidden, closed or reloaded. */
+export const leavingApi = createClient({
+  baseUrl: '',
+  credentials: 'same-origin',
+  idempotencyKeys: 'auto',
+  fetch: keepaliveFetch,
+});
 
 export { ApiError };
 

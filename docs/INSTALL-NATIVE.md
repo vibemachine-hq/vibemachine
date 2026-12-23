@@ -33,7 +33,8 @@ master's Nodes › Add node). `--port`, `--user`, `--allow-root-runs`, `--memory
 Runs go into Docker containers when Docker is there: without it the one line installs Docker Engine (`apt-get install
 docker.io` on Debian and Ubuntu) and says so; `--no-docker` skips that. On other distributions install Docker Engine
 first. Without Docker runs need the host runtime (systemd transient units: weaker isolation), which starts units as
-root, so it needs `--user root --allow-root-runs` (below); the installer says so.
+root, so it needs `--user root --allow-root-runs` (below); the installer says so. See
+[Without Docker](#without-docker).
 
 Every GitHub release and nightly pre-release since v0.5.1 carries the bundles for amd64 and arm64 (their checksums
 also in `SHA256SUMS`); `.github/workflows/images.yml` cuts them from the published image (`scripts/release-bundles.sh`).
@@ -90,6 +91,29 @@ choose another one at the first install. It is not written when `VIBEM_HOST` nam
 one), nor on a Mac without a running Docker, where host runs use `127.0.0.1`; run `install.sh` again after Docker is
 there.
 
+### Without Docker
+
+```sh
+curl -fsSL …/install.sh | sudo sh -s -- --native --no-docker --user root --allow-root-runs
+```
+
+A Linux machine without Docker runs sessions on the `host` runtime only, so set it for the project: `runtime.dev`,
+`runtime.test` and `runtime.merge` = `host` (VM-2711), or once in the global settings, which the global controller
+follows too (controllers and chats use `runtime.dev`).
+
+- **Run user:** the sessions run as the system user `vibem`, never as root. `install.sh` creates it with
+  `--allow-root-runs` and `--uninstall --purge` removes it; `VIBEM_HOST_RUN_USER` in the settings file names another one.
+- **Tools:** Claude Code, Codex and the other tools are installed on the machine itself, into
+  `/var/lib/vibemachine/node/tools`, with the npm the bundle carries; nothing goes into the system. The sessions also get
+  the bundle's Node.js, after the machine's own one. As soon as Docker is there, installs use the run image again.
+- **Browsers:** Playwright's Chromium needs system libraries that a server usually lacks. Its install then fails and
+  names the missing library and the command that installs them, for example
+  `sudo env PATH="/opt/vibemachine/current/node/bin:$PATH" npm exec --yes -- playwright@<version> install-deps`
+  (Debian and Ubuntu). Runs that use no browser do not need it.
+- **MCP servers from PyPI** (`uvx`) need `uv`: put its binary into `/usr/local/bin`.
+- **Not without Docker:** what runs in containers of its own, such as browser sessions, Nix packages, the sign-in to an
+  account from the web UI and the format check after a CLI update (skipped). Use an account with an API key or a token.
+
 ### Service user
 
 A new install runs its services as the system user `vibemachine` (VM-1665): `useradd --system` (BusyBox `adduser -S`
@@ -98,7 +122,7 @@ user). When Docker is installed the user joins the `docker` group, so its runs g
 later needs `install.sh` run again (it adds the group then). The host runtime starts systemd units and needs root
 services, so a `vibemachine` install has none. `--user root` installs write `VIBEM_HOST_RUNTIME=off` into the
 settings: root services start no host-runtime runs unless `--allow-root-runs` (on a first install or an upgrade; it
-removes that line), for a machine without Docker where weaker isolation is accepted.
+removes that line and creates the run user `vibem`), for a machine without Docker where weaker isolation is accepted.
 
 Upgrades keep the install's user (`install.conf`): an install made as `root` before VM-1665 stays `root` with its host
 runtime as it was. To move it to the system user, run the newer bundle's `install.sh --user vibemachine` (or `--native
