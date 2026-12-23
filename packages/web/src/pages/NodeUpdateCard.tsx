@@ -10,8 +10,10 @@ import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
+import { readJobLog } from '../lib/jobLog.js';
 import { ago } from '../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, StatusPill, toneVar } from '../ui/kit.js';
+import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { Button, Dialog } from './controls.js';
 
 type UpdateState = NonNullable<Node['update']>;
@@ -158,15 +160,16 @@ export function NodeUpdateBanner({ node: n }: { node: Node }) {
 }
 
 function useUpdateJob(jobId: string | null) {
+  const qc = useQueryClient();
+  const queryKey = ['jobs', 'node-update', jobId];
   return useQuery({
-    queryKey: ['jobs', 'node-update', jobId],
+    queryKey,
     enabled: jobId !== null,
     queryFn: async () => {
-      const [job, logs] = await Promise.all([
-        api.ops.getJob({ params: { id: jobId! } }) as Promise<Job>,
-        api.ops.listJobLogs({ params: { id: jobId! }, query: { limit: 500 } as never }),
-      ]);
-      return { job, lines: logs.items as JobLogLine[] };
+      // The job first: once it has ended nothing polls again, and its log must hold the last lines (VM-2536).
+      const job = (await api.ops.getJob({ params: { id: jobId! } })) as Job;
+      const known = qc.getQueryData<{ lines: JobLogLine[] }>(queryKey)?.lines;
+      return { job, lines: await readJobLog(jobId!, known) };
     },
     refetchInterval: (q) => (q.state.data && ACTIVE.has(q.state.data.job.status) ? 3000 : false),
   });
@@ -177,6 +180,7 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
   const [open, setOpen] = useState(false);
   const u = n.update;
   const q = useUpdateJob(u?.job?.id ?? null);
+  const follow = useFollowEnd<HTMLPreElement>(q.data?.lines.length ?? 0);
   if (!u) return null;
   const running = jobActive(u);
   const job = q.data?.job;
@@ -215,6 +219,7 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
           {q.error ? <ErrorLine className="break-words">{errorMessage(q.error)}</ErrorLine> : null}
           {q.data?.lines.length ? (
             <pre
+              {...follow}
               className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-bd bg-bg p-2 font-mono text-[11px] leading-[1.45] text-tx2"
               data-testid="update-log"
             >

@@ -10,12 +10,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
 import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
+import { readJobLog } from '../lib/jobLog.js';
 import { ago, fullTime, until } from '../ui/format.js';
 import { Card, Chip, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { SortBar, SortTh, statusRank, useTableSort, type SortColumns } from '../ui/sort.js';
 import { Button } from './controls.js';
@@ -338,6 +340,7 @@ export function JobsPage() {
       )}
       {selected ? (
         <JobDrawer
+          key={selected.id}
           job={selected}
           where={<JobScope job={selected} projects={projects} nodes={nodes} />}
           creator={projects.find((p) => p.id === selected.project_id)}
@@ -486,10 +489,16 @@ function JobDrawer({
   const live = !JOB_TERMINAL.includes(job.status);
   const logs = useQuery({
     queryKey: jobLogsKey(job.id),
-    queryFn: async () =>
-      (await api.ops.listJobLogs({ params: { id: job.id }, query: { limit: 500 } as never })).items as JobLogLine[],
+    queryFn: () => readJobLog(job.id, qc.getQueryData<JobLogLine[]>(jobLogsKey(job.id))),
     refetchInterval: live ? 3000 : false,
   });
+  // The last lines (why it failed) come with the end of the job, after the last poll (VM-2536).
+  const wasLive = useRef(live);
+  const { refetch } = logs;
+  useEffect(() => {
+    if (wasLive.current && !live) void refetch();
+    wasLive.current = live;
+  }, [live, refetch]);
   const refresh = () => void qc.invalidateQueries({ queryKey: ['jobs'] });
   const cancel = useMutation({ mutationFn: () => api.ops.cancelJob({ params: { id: job.id } }), onSuccess: refresh });
   const retry = useMutation({ mutationFn: () => api.ops.retryJob({ params: { id: job.id } }), onSuccess: refresh });
@@ -499,6 +508,7 @@ function JobDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const lines = logs.data ?? [];
+  const follow = useFollowEnd<HTMLPreElement>(lines.length);
   const download = () => {
     const text = lines.map((l) => `${l.at} [#${l.attempt}] ${l.line}`).join('\n');
     const url = URL.createObjectURL(new Blob([`${text}\n`], { type: 'text/plain' }));
@@ -596,6 +606,7 @@ function JobDrawer({
             // The terminal surface in both themes, the latest line with the orange cursor (DESIGN §2, §4 LogViewer;
             // VM-432), like the node log (VM-706).
             <pre
+              {...follow}
               data-surface="terminal"
               className="min-h-0 flex-1 overflow-auto rounded-md bg-[#0B0D10] p-2 font-mono text-[11px] leading-[17px] whitespace-pre-wrap text-[#D7DBE0] [overflow-wrap:anywhere]"
             >
