@@ -3316,7 +3316,9 @@ interactive chat (or a terminal in the container). `Release` → project loop re
 Implemented (task 81; the terminal is task 169): `POST /runs/:id/takeover` — the node interrupts the agent but keeps
 the session (protocol 19 `run.stop.keep`: exit outcome `idle`, session dir and worktree kept); the run is `idle` with
 `takeover`, the scheduler starts nothing in the project meanwhile, and the owner's messages (`POST /runs/:id/input`,
-the run page's message box, `vibem run say`) resume the same provider session interactively on the same branch.
+the run page's message box, `vibem run say`) resume the same provider session interactively on the same branch. While
+its node or account is unavailable a message is refused with 409 `resume_blocked` and the run stays taken over: unlike a
+sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424).
 `POST /runs/:id/release` ends it like a stopped run: what it committed merges into `merge_to`, the loop resumes.
 
 ## 7. Scheduler

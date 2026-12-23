@@ -4635,7 +4635,7 @@
   "priority": "2",
   "where": "packages/master/src/runs/service.ts:2135 input() (the wakeBlocker check has no takeover exception), :3758 wakeElsewhere(), :3843 continueLost(): every run that is not a controller is replaced by a session of mode `chat`",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/step-takeover-message-ends-run.test.ts"
+   "packages/master/src/runs/service.test.ts"
   ],
   "fail": "its account is at the usage limit: AssertionError: expected { status: 'stopped', worktree_dropped: true, started: [ 'chat' ] } to deeply equal { status: 'idle', worktree_dropped: false, started: [] }\nits node is disconnected for a moment: expected { status: 'stopped', started: [ 'chat' ] } to deeply equal { status: 'idle', started: [] }\nThe control passes: with account and node available the same session resumes.",
   "reach": "1. The owner takes over a running dev, test or merge run. It goes idle; its session and working copy stay on the node. 2. Its account reaches the usage limit or is switched off, or its node is draining or not connected, as during every node update. 3. Another account or node could start a chat. 4. The owner writes the next message in the run page's box, which says \"your message resumes it\". The master finds the obstacle, ends the taken-over run as stopped (\"refreshed\"), tells the node to drop the kept session, and starts a new chat elsewhere with the message.",
