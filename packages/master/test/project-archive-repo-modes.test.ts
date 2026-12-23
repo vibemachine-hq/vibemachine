@@ -1,20 +1,18 @@
-// VM-2222: a project import drops each repo's `integration` and `issue_sync`: a repo that stays on its remote and works
-// through pull requests arrives as `direct`, so the next run's work is merged straight into `merge_to` without the
-// review of a pull request, and issue sync stops. No note says so.
-// Expected (SPEC §17.16): "external remotes stay", and the issue links of kept repos travel because "else the issue
-// intake would take their open issues again as new tasks", which presumes that issue sync goes on.
-// Three ways: the target has the provider, the target gets it later (`move-git`), and one provider without a service.
+// VM-2245 (bug hunt VM-2222): a project import dropped each repo's `integration` and `issue_sync`, so a repo that worked
+// through pull requests arrived as `direct` and the next run's work was merged without a review; no note said so.
+// SPEC §17.16: both stay where they can work, also with a git provider that is added later; else a note names them.
 import type { Project, ProjectArchive, ProjectImportResult, Repo } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { ExtensionRegistry } from '../../../../packages/shared/src/index.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { repoModes } from '../src/projects/import.js';
+import { memoryDb } from './db.js';
+import { ExtensionRegistry } from '@vibem/shared';
 
 interface Master {
   db: MasterDatabase;
@@ -91,7 +89,7 @@ async function onForge(from: Master): Promise<{ repo: Repo; archive: ProjectArch
   return { repo: set.body, archive };
 }
 
-describe('VM-2222 repo settings over export and import', () => {
+describe('repo modes over export and import', () => {
   it('the target has the same git provider: the connected repo keeps its pull request mode and issue sync', async () => {
     const server = forge();
     const { repo, archive } = await onForge(await start(new ExtensionRegistry().register('git', server)));
@@ -145,9 +143,65 @@ describe('VM-2222 repo settings over export and import', () => {
     expect(res.body.repos).toMatchObject([{ name: code.name, action: 'kept' }]);
     const copy = dst.db.repos.repos.getByName(res.body.project!.id, code.name)!;
     expect(copy.merge_to).toBe('develop'); // control: the other repo settings travel
-    expect({ integration: copy.integration, issue_sync: copy.issue_sync }, `notes: ${res.body.notes.join(' | ')}`).toEqual({
+    expect(
+      { integration: copy.integration, issue_sync: copy.issue_sync },
+      `notes: ${res.body.notes.join(' | ')}`,
+    ).toEqual({
       integration: 'pull_request',
       issue_sync: true,
+    });
+  });
+
+  it('a target where the mode cannot work says so, in the dry run too', async () => {
+    const { repo, archive } = await onForge(await start(new ExtensionRegistry().register('git', forge())));
+    // The provider of that name here has no pull requests.
+    const plain = Object.assign(new FakeGitProvider(), { name: 'forge' });
+    const target = await start(new ExtensionRegistry().register('git', plain));
+    for (const dry_run of [true, false]) {
+      const res = await target.call<ProjectImportResult>('POST', '/projects/import', { archive, dry_run });
+      expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+      const text = res.body.notes.join('\n');
+      expect(text).toContain(`repo ${repo.name}: pull request mode is off here`);
+      expect(text).toContain(`repo ${repo.name}: issue sync is off here`);
+      if (dry_run) continue;
+      const copy = target.db.repos.repos.getByName(res.body.project!.id, repo.name)!;
+      expect(modeOf(copy)).toEqual({ integration: 'direct', issue_sync: false });
+    }
+  });
+});
+
+describe('repoModes', () => {
+  const row = { name: 'app', integration: 'pull_request', issue_sync: true };
+  const at = (action: 'kept' | 'remote' | 'provisioned', extra: object = {}) => ({
+    row: { ...row, ...extra },
+    input: { name: 'app', role: 'code' as const, remote: 'https://git.example.com/a/app.git' },
+    action,
+  });
+  const git = Object.assign(forge(), { listIssues: () => Promise.resolve([]) });
+
+  it('another remote keeps the pull request mode, never issue sync', () => {
+    const out = repoModes(at('remote'), git, false);
+    expect(out.set).toEqual({ integration: 'pull_request' });
+    expect(out.notes).toEqual([expect.stringContaining('issue sync is off here (the repo has another remote)')]);
+  });
+
+  it('nothing stays on a repo provisioned anew, one no provider hosts, or one with its own credential', () => {
+    for (const out of [
+      repoModes(at('provisioned'), git, true),
+      repoModes(at('kept'), git, false, false),
+      repoModes(at('kept', { credential: 'TOKEN' }), git, false),
+    ]) {
+      expect(out.set).toEqual({});
+      expect(out.notes).toHaveLength(2);
+    }
+  });
+
+  it('a provider that lists no issues keeps the pull request mode; a direct repo needs no note', () => {
+    const noIssues = { name: 'bitbucket', capabilities: git.capabilities };
+    expect(repoModes(at('kept'), noIssues, false).set).toEqual({ integration: 'pull_request' });
+    expect(repoModes(at('kept', { integration: 'direct', issue_sync: false }), git, false)).toEqual({
+      set: {},
+      notes: [],
     });
   });
 });

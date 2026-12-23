@@ -33,6 +33,7 @@ import { putRules, splitRuleExtras } from '../prompts/rules-migration.js';
 import type { TranscriptStore } from '../transcripts/store.js';
 import { searchRows } from '../transcripts/service.js';
 import { BUILTIN_KIND, provisionedOnImport, type RepoHistory } from './history.js';
+import { checkIntegration } from './repos.js';
 import type { ProjectService, SecretLookup } from './service.js';
 
 type Row = Record<string, unknown>;
@@ -66,8 +67,14 @@ export interface ProjectImporterOptions {
    * project. `current` = it if it exists yet, `ensure` creates it on first use (the global controller's).
    */
   internal?: { current(): Project | undefined; ensure(): Promise<Project> };
-  /** The git provider of a project (pushes the internal workspace's history with its credential). */
-  gitFor?: { forProject(projectId: string): Pick<GitProvider, 'gitCredential'> };
+  /**
+   * The git provider of a project (pushes the internal workspace's history with its credential; says whether a repo's
+   * pull request mode and issue sync work here, VM-2245) and the one a new project would get (the dry run's answer).
+   */
+  gitFor?: {
+    forProject(projectId: string): Pick<GitProvider, 'gitCredential'> & ModeProvider;
+    forNewProject?(name?: string): { git: ModeProvider };
+  };
 }
 
 /** Entities whose rows have a unique name (or key) per project: an import into an existing project must not clash. */
@@ -119,6 +126,9 @@ const WITH_ID: readonly ProjectArchiveEntity[] = [
   'git_links',
   'runs',
 ];
+
+/** What decides whether a repo's pull request mode and issue sync work on a git provider. */
+type ModeProvider = Pick<GitProvider, 'name' | 'capabilities' | 'listIssues'>;
 
 interface PlannedRepo {
   row: Row;
@@ -207,7 +217,12 @@ export class ProjectImporter {
       ...(histories.has(r.input.name) ? { history: true } : {}),
     }));
     checkRows(archive);
+    // The archived git provider that is not here yet (VM-1544) stays the project's: the project needs it (runs held, one
+    // inbox item) until the integration exists and `move-git` onto it connects the repos.
+    const pendingProvider = input.git_provider ? undefined : missing.missing_refs.git_providers?.[0];
     if (input.dry_run) {
+      const git = pendingProvider ? undefined : this.newProjectGit(gitProvider);
+      for (const r of repos) notes.push(...repoModes(r, git, pendingProvider !== undefined).notes);
       return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes, ...partsOf(archive) };
     }
 
@@ -243,13 +258,15 @@ export class ProjectImporter {
       projects.delete(created.id);
       throw invalid(`the archive could not be imported: ${(err as Error).message}`);
     }
+    const git = this.opts.gitFor?.forProject(created.id);
     for (const r of repos) {
-      const row = r.pending && this.opts.db.repos.repos.getByName(created.id, r.input.name);
-      if (row) this.opts.db.repos.repos.update(row.id, { ...r.pending });
+      const row = this.opts.db.repos.repos.getByName(created.id, r.input.name);
+      if (!row) continue;
+      const modes = repoModes(r, git, pendingProvider !== undefined, row.provider_access);
+      notes.push(...modes.notes);
+      const later = { ...r.pending, ...modes.set };
+      if (Object.keys(later).length) this.opts.db.repos.repos.update(row.id, later);
     }
-    // The archived git provider that is not here yet (VM-1544) stays the project's: the project needs it (runs held, one
-    // inbox item) until the integration exists and `move-git` onto it connects the repos.
-    const pendingProvider = input.git_provider ? undefined : missing.missing_refs.git_providers?.[0];
     if (pendingProvider) projects.update(created.id, { git_provider: pendingProvider });
     for (const r of repoReport) {
       const row = this.opts.db.repos.repos.getByName(created.id, r.name);
@@ -617,6 +634,15 @@ export class ProjectImporter {
         `the integration (Settings › Integrations), then connect the repos (vibem project move-git <project> --to ${name})`,
     );
     return undefined;
+  }
+
+  /** The git provider a new project gets (`name`, else the master's default); none when this master cannot say. */
+  private newProjectGit(name: string | undefined): ModeProvider | undefined {
+    try {
+      return this.opts.gitFor?.forNewProject?.(name).git;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Re-links the archived repos (see the file comment). */
@@ -1020,6 +1046,53 @@ function importableFollowups(e: ProjectArchive['entities']): Row[] {
   return e.followups.filter(
     (r) => r.status === 'waiting' && r.kind !== 'answered' && taskIds.has(r.task_id) && taskIds.has(r.ref_id),
   );
+}
+
+/**
+ * The pull request mode and issue sync of an archived repo here (VM-2245). Without the mode the next run's work would be
+ * merged with no review, so it stays wherever it can work: on a repo that keeps its remote, and with a git provider that
+ * is still missing (`waiting`: runs are held until it exists). Issue sync stays only with the same remote, like the issue
+ * links: another repo's open issues would all become tasks. What cannot stay is named in a note. `access`: the git
+ * provider here hosts the repo (unknown on a dry run: assumed).
+ */
+export function repoModes(
+  repo: Pick<PlannedRepo, 'row' | 'input' | 'action'>,
+  git: ModeProvider | undefined,
+  waiting: boolean,
+  access = true,
+): { set: { integration?: 'pull_request'; issue_sync?: true }; notes: string[] } {
+  const { row, input, action } = repo;
+  const kept = action === 'kept';
+  const refusal = (mode: { integration?: string; issue_sync?: boolean }): string | null => {
+    if (action === 'provisioned') return 'the repo is provisioned anew';
+    if (mode.issue_sync && !kept) return 'the repo has another remote';
+    if (waiting && kept) return null;
+    if (!git || !access) return 'no git provider here hosts the repo';
+    try {
+      checkIntegration({ ...mode, credential: row.credential, remote: input.remote }, git);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  const set: { integration?: 'pull_request'; issue_sync?: true } = {};
+  const notes: string[] = [];
+  if (row.integration === 'pull_request') {
+    const why = refusal({ integration: 'pull_request' });
+    if (why === null) set.integration = 'pull_request';
+    else {
+      notes.push(
+        `repo ${input.name}: pull request mode is off here, finished work is merged directly (${why}); turn it on in ` +
+          'the repo settings before you resume the project',
+      );
+    }
+  }
+  if (row.issue_sync === true) {
+    const why = refusal({ issue_sync: true });
+    if (why === null) set.issue_sync = true;
+    else notes.push(`repo ${input.name}: issue sync is off here (${why})`);
+  }
+  return { set, notes };
 }
 
 /**

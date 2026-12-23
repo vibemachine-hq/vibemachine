@@ -5561,7 +5561,10 @@ request/issue links of repos provisioned anew or given another remote. Travels a
 (on their task, signed as before), project pipelines with the names of their secrets (values never; they arrive
 **disabled** so a copy beside its source never deploys twice — the owner enables them, manual starts work meanwhile),
 `merged`/`deployed` follow-ups (rewritten to the new task keys) and the links of repos that stay on the same remote (else
-the issue intake would take their open issues again as new tasks).
+the issue intake would take their open issues again as new tasks). A repo's pull request mode and issue sync travel too
+(VM-2245): both stay on a repo that keeps its remote when the git provider here supports them, and for later when that
+provider is still missing; a repo given another remote keeps only the pull request mode. What cannot stay is named in a
+note, on a dry run too, because its finished work is then merged directly.
 Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
 tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
