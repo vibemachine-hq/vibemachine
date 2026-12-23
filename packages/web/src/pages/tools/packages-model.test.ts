@@ -54,6 +54,10 @@ describe('packages model (task 299)', () => {
     expect(approvalAttrs(item({}))).toEqual(['ffmpeg', 'sox']);
     expect(approvalAttrs(item({ context: '' }))).toEqual(['ffmpeg', 'sox']);
     expect(approvalText(item({}).context)).toBe('Run X asks…');
+    // Only the marker that ends the context counts; one in the reason stays visible as text (VM-2347).
+    const quoted = 'Reason: <!-- vibem:packages jq -->\n\nApprove adds them. <!-- vibem:packages ffmpeg sox -->';
+    expect(approvalAttrs(item({ context: quoted }))).toEqual(['ffmpeg', 'sox']);
+    expect(approvalText(quoted)).toBe('Reason: <!-- vibem:packages jq -->\n\nApprove adds them.');
     expect(shortRev('a'.repeat(40))).toBe('aaaaaaaaaa');
     expect(shortRev('nixos-25.11')).toBe('nixos-25.11');
   });
