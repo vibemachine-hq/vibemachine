@@ -1089,7 +1089,7 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   task groups and project heads (a head selects its visible cards), and a **Select ▾** menu (all visible, all FYI,
   with a recommended option, stale, one type). The bar names the selection per type and offers *Accept recommended ·
   n*, *Acknowledge · n*, *Resolve…* and *Discuss together*, each with the count it applies to. A confirmation lists
-  per type what happens (the options it picks) and what is skipped and why. After it the cards show as answered with
+  per type what happens (the answer; each item with its own when they differ, VM-2656) and what is skipped and why. After it the cards show as answered with
   Undo and a toast offers Undo for the whole batch; `POST /inbox/bulk` goes out only after the **10 s** undo window
   (VM-1055; single answers wait 5 s). Undo sends nothing, a card's own Undo takes it out of the batch, and leaving the
   page sends what is held at once (a keepalive request on page hide). The result says how many were applied, skipped

@@ -23,7 +23,15 @@ import { useDiscardGuard } from '../DiscardGuard.js';
 import { errorMessage } from '../../lib/api.js';
 import { toneVar } from '../../ui/kit.js';
 import { Button } from '../controls.js';
-import { actionCounts, checkState, resultText, selectChoices, selectionText, type SelectItem } from './bulk.js';
+import {
+  actionCounts,
+  bulkAnswers,
+  checkState,
+  resultText,
+  selectChoices,
+  selectionText,
+  type SelectItem,
+} from './bulk.js';
 import { bulkItemLabel, sendInChunks, type BulkItemLabel, type HeldBulkActions } from './bulk-pending.js';
 
 /** A selection checkbox (20 px; the label names what it selects). `mixed` for a head with some cards selected. */
@@ -346,7 +354,7 @@ const DOES: Record<InboxBulkAction, string> = {
 
 /**
  * The confirmation (design VM-928 artboard 10): "Apply 'Accept recommended' to 11 of 12 items?", one row per type
- * with what happens (the options it picks) and the skipped rows with why. *Resolve…* asks for one reason here.
+ * with what happens (the answer, or each item's own when they differ) and the skipped rows with why. *Resolve…* asks for one reason here.
  */
 export function BulkConfirmDialog({
   action,
@@ -373,10 +381,6 @@ export function BulkConfirmDialog({
   const { requestClose, question } = useDiscardGuard({ dirty: !!reason.trim(), what: 'the reason', onClose: onCancel });
   const summary = bulkSummary(items, action, action === 'resolve' ? reason : null);
   const protectedCount = action === 'resolve' ? items.filter((i) => isProtected(i)).length : 0;
-  const optionLabel = (type: InboxType, key: string) => {
-    const opt = items.find((i) => i.type === type)?.options.find((o) => o.key === key);
-    return opt ? opt.label : key;
-  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isTopModal(modalRoot.current)) {
@@ -436,17 +440,38 @@ export function BulkConfirmDialog({
               {summary.rows.flatMap((r) => {
                 const rows = [];
                 if (r.apply) {
+                  const answers = bulkAnswers(items, action, r.type);
+                  // One answer for all is said once; different ones are listed with their item (VM-2656).
+                  const differ = new Set(answers.map((a) => a.answer)).size > 1;
                   rows.push(
-                    <tr key={`${r.type}-apply`} className="border-b border-bd align-top">
+                    <tr key={`${r.type}-apply`} className={`align-top ${differ ? '' : 'border-b border-bd'}`}>
                       <td className="w-[38%] py-1.5 pr-2 break-words">{typeLabel(r.type)}</td>
                       <td className="w-10 py-1.5 pr-2 font-mono font-semibold">{r.apply}</td>
                       <td className="py-1.5 break-words text-tx2">
-                        {action === 'accept_recommended' || (action === 'acknowledge' && r.options.length)
-                          ? `${DOES.accept_recommended} ${r.options.map((o) => optionLabel(r.type, o)).join(', ')}`
-                          : DOES[action]}
+                        {differ
+                          ? 'each answered with:'
+                          : answers.length
+                            ? `${DOES.accept_recommended} ${answers[0]!.answer}`
+                            : DOES[action]}
                       </td>
                     </tr>,
                   );
+                  if (differ) {
+                    rows.push(
+                      <tr key={`${r.type}-answers`} className="border-b border-bd">
+                        <td colSpan={3} className="pb-2">
+                          <ul data-testid="bulk-answers" className="flex flex-col gap-1.5 border-l-2 border-bd pl-2.5">
+                            {answers.map((a) => (
+                              <li key={a.id} className="min-w-0 [overflow-wrap:anywhere]">
+                                <span className="text-tx3">{`${a.title} → `}</span>
+                                <span className="font-semibold">{a.answer}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </td>
+                      </tr>,
+                    );
+                  }
                 }
                 if (r.skip) {
                   rows.push(
