@@ -167,18 +167,28 @@ export class RegistryCleanup {
 
   /**
    * Every project's images, grouped by the registry its effective setting names (one catalog listing per registry
-   * and namespace). Projects without a usable setting are skipped; `onError` hears a failed registry.
+   * and namespace). Projects without a usable setting are skipped; `onError` hears a failed registry. Whose a
+   * repository is depends on every project of its registry and namespace, whatever their credentials, also with `only`
+   * one listed and with projects in the trash, which can be restored (VM-2403).
    */
   async inventory(only?: Project, onError?: (msg: string) => void): Promise<ProjectImages[]> {
-    const projects = only ? [only] : this.deps.repos.projects.list({}).filter((p) => !p.deleted_at);
-    const groups = new Map<string, { facet: RegistryFacet; registry: string; ns: string; projects: Project[] }>();
-    for (const project of projects) {
+    const groups = new Map<
+      string,
+      { facet: RegistryFacet; registry: string; ns: string; place: string; projects: Project[] }
+    >();
+    /** Registry and namespace → every project whose images live there. */
+    const sharing = new Map<string, Project[]>();
+    for (const project of this.deps.repos.projects.list({})) {
       let where: ReturnType<RegistryService['locate']>;
       try {
         where = this.deps.registry.locate(project);
       } catch {
         continue;
       }
+      const ns = where.namespace.toLowerCase();
+      const place = `${where.registry} ${ns}`;
+      sharing.set(place, [...(sharing.get(place) ?? []), project]);
+      if (only ? project.id !== only.id : project.deleted_at) continue;
       const secret = where.secret && this.deps.vault?.get(where.secret) ? where.secret : null;
       const key = `${where.origin} ${where.namespace} ${where.username} ${secret ?? ''}`;
       let g = groups.get(key);
@@ -190,7 +200,7 @@ export class RegistryCleanup {
           onError?.(`${where.registry}: ${(err as Error).message}`);
           continue;
         }
-        g = { registry: where.registry, ns: where.namespace.toLowerCase(), facet, projects: [] };
+        g = { registry: where.registry, ns, place, facet, projects: [] };
       }
       g.projects.push(project);
       groups.set(key, g);
@@ -205,7 +215,7 @@ export class RegistryCleanup {
         continue;
       }
       // Longest slug first: `shop-api-run` belongs to project shop-api, not shop.
-      const bySlug = [...g.projects].sort((a, b) => b.slug.length - a.slug.length);
+      const bySlug = [...sharing.get(g.place)!].sort((a, b) => b.slug.length - a.slug.length);
       const owned = new Map<string, string[]>();
       for (const repo of repos) {
         const name = repo.slice(g.ns.length + 1);

@@ -4088,7 +4088,7 @@
   "priority": "2",
   "where": "packages/master/src/registry/cleanup.ts:146 (inventory: `const projects = only ? [only] : …`), used by the assignment at :182-189 (`bySlug.find(name.startsWith(slug + '-'))`); callers request() :345-360 (preview) and the job runner :418 (deletion)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/chan-project-cleanup-takes-other-projects-images.test.ts"
+   "packages/master/src/registry/cleanup.test.ts"
   ],
   "fail": "Two tests fail (the deletion job with keep 0, the preview of the 409 with keep 1), the control (usage over all projects assigns three versions to each) passes.\nAssertionError: expected { shop: [], shopApi: [] } to deeply equal { shop: [], shopApi: ['v1','v2','v3'] }",
   "reach": "1. Two projects share a registry and namespace (the normal global setting) and one slug is the start of the other: shop and shop-api. 2. The owner or a global controller runs `vibem registry cleanup --project shop --keep 0 --yes` or `--keep 1 --yes` (or POST /registry/cleanup with project). 3. The inventory holds only project shop, so `<ns>/shop-api-server` matches the prefix `shop-` and is cleaned with it. The web UI sends no project, so only the CLI, the API and MCP reach it.",
