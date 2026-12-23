@@ -29,7 +29,7 @@ import {
   type Uploader,
 } from './attachmentsModel.js';
 import { AnnotateDialog } from './AnnotateDialog.js';
-import { idbStore, registerComposer, type DraftAttachmentStore } from './drafts.js';
+import { idbStore, isSentFile, registerComposer, type DraftAttachmentStore } from './drafts.js';
 import { useGlobalEffectiveConfig } from './slots.js';
 import {
   applyUploads,
@@ -59,6 +59,8 @@ export interface ComposerAttachments {
   replace(id: string, file: File): Promise<void>;
   clear(): void;
   payload(): MessageAttachment[];
+  /** The ids of what `payload` sends, for `draftSent`. */
+  ids(): string[];
   /** For the composer's textarea/input: pasted files become attachments, pasted text stays text. */
   onPaste(e: ClipboardEvent): void;
   /** Opens the file picker (the paperclip) of the composer's buttons; false when none is shown (`/attach`, VM-80). */
@@ -105,6 +107,11 @@ export function useComposerAttachments(
         reload: (targets, part) => {
           if (part === 'attachments' && draftKey && targets.includes(draftKey)) setSwaps((n) => n + 1);
         },
+        sent: (to, message) => {
+          if (to !== draftKey) return;
+          setDrafts((prev) => (message.files.length ? prev.filter((d) => !message.files.includes(d.id)) : prev));
+          setError(null);
+        },
       }),
     [draftKey],
   );
@@ -117,7 +124,7 @@ export function useComposerAttachments(
     store.get(draftKey).then(
       (saved) => {
         if (!live) return;
-        const restored = restoreDrafts(saved ?? []);
+        const restored = restoreDrafts((saved ?? []).filter((d) => !isSentFile(d.id)));
         setDrafts(restored.drafts);
         if (restored.lost) setError(restored.lost);
         setLoadedKey(draftKey);
@@ -206,6 +213,7 @@ export function useComposerAttachments(
       setError(null);
     },
     payload: () => toPayload(drafts),
+    ids: () => drafts.map((d) => d.id),
     onPaste: (e) => {
       const files = filesOf(e.clipboardData);
       if (files.length === 0) return;

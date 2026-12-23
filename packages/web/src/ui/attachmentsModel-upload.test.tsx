@@ -29,6 +29,7 @@ function composer(drafts: AttachmentDraft[], extra: Partial<ComposerAttachments>
     remove: noop,
     replace: async () => undefined,
     clear: noop,
+    ids: () => drafts.map((d) => d.id),
     payload: () => toPayload(drafts),
     onPaste: noop,
     pickFiles: () => false,
