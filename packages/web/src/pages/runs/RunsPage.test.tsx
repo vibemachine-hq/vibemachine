@@ -113,6 +113,16 @@ describe('RunsPage in both modes (VM-2200)', () => {
     }
   });
 
+  it('the statistics stand below the runs, the task title above the run id, and the open runs are Live (VM-2757)', () => {
+    expect(expert.indexOf('data-testid="cycle-metrics"')).toBeGreaterThan(expert.lastIndexOf('data-run-id='));
+    for (const html of [simple, expert]) {
+      const row = html.slice(html.indexOf('data-run-id='), html.indexOf('</tr>', html.indexOf('data-run-id=')));
+      expect(row.indexOf('Checkout: apply VAT per country')).toBeLessThan(row.indexOf('data-row-link'));
+      expect(html).toContain('>Live<');
+      expect(html).not.toContain('>Active<');
+    }
+  });
+
   it('both modes name the first task as a link with "+1 more"; simple mode words the mode pill', () => {
     for (const html of [simple, expert]) {
       expect(html).toContain('data-testid="run-task"');
