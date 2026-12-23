@@ -11,7 +11,8 @@
 # for the user (no root); a node dry-run; a directory with spaces is refused. --native (VM-2168, a stub darwin bundle in
 # a file:// release): without root a LaunchAgent install, as root (VIBEM_INSTALL_UID=0) a LaunchDaemon one, a wrong
 # checksum refused; --update --native finds the LaunchAgent install's install.conf and hands the darwin bundle to
-# vibem self-update; --uninstall --purge --native runs the installed bundle's installer.
+# vibem self-update; --uninstall --purge --native runs the installed bundle's installer. Last the documented
+# `… | sh` through a pipe up to the running master, with a stand-in docker whose `compose run` reads its stdin (VM-2231).
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -72,6 +73,21 @@ case "$*" in
   info) ;;
   "version --format {{.Server.Version}}") echo 27.4.0 ;;
   "compose version --short") [ "$rt" != nocompose ] || exit 1; echo 2.31.0 ;;
+  # The start (only with $STUB_UP, the file that says the master runs). `compose run` without -d forwards stdin like
+  # the real one, so it eats a script that sh is still reading from a pipe.
+  "compose pull" | "compose up -d "* | "compose run "* | "compose ps -q master" | "compose logs master" | "inspect "* | "wait "* | "rm "* | "exec "*)
+    [ -n "${STUB_UP:-}" ] || { echo "docker stand-in: unexpected call: $*" >&2; exit 1; }
+    case "$*" in
+      "compose run -d "*) echo cid ;;
+      "compose run "*) cat >/dev/null; echo 991 ;;
+      "compose up "*) : >"$STUB_UP" ;;
+      "compose ps "*) [ ! -e "$STUB_UP" ] || echo cid ;;
+      "compose logs "*) echo "Setup code: ABCD-1234" ;;
+      "inspect "*) echo healthy ;;
+      "wait "*) echo 0 ;;
+      "exec "*) echo true ;;
+    esac
+    ;;
   *) echo "docker stand-in: unexpected call: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -205,6 +221,19 @@ if [ "$rc" = 0 ] && [ -f "$env_file" ] && grep -qx "VIBEM_INSTALL_DIR=$HOME/Libr
   [ "$(find "$HOME/Library/VibeMachine" ! -user "$(id -u)" | wc -l | tr -d ' ')" = 0 ]; then
   ok "--no-start: compose files and .env in ~/Library/VibeMachine, owned by this user"
 else bad "--no-start (exit $rc)"; fi
+
+# 8. The documented line: the script on stdin, through to the running master.
+rm -rf "$HOME/Library/VibeMachine"
+rc=0
+# macOS's sh is bash, which reads a piped script line by line; dash reads ahead and would hide a command eating it.
+piped="sh"
+[ "$(uname -s)" = Darwin ] || ! command -v bash >/dev/null 2>&1 || piped="bash --posix"
+# shellcheck disable=SC2002,SC2086 # $piped split on purpose; a pipe like curl's, not a file as stdin (a shell can seek back in a file)
+cat "$INSTALL" | STUB_UP="$tmp/up" PATH="$WITH" $piped -s -- --version "$VERSION" --host 192.0.2.44 >"$tmp/out" 2>&1 || rc=$?
+if [ "$rc" = 0 ] && [ -e "$tmp/up" ] && has "VibeMachine $VERSION is running: http://192.0.2.44:3100" && has "setup code ABCD-1234" &&
+  grep -qx "VIBEM_DOCKER_GID=991" "$env_file"; then
+  ok "… | sh: the whole script runs, the master starts, URL and setup code printed"
+else bad "… | sh (exit $rc)"; fi
 
 if [ "$fails" != 0 ]; then
   echo "$fails macOS installer check(s) failed"

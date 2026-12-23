@@ -35,7 +35,7 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2228 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2229 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2230 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
-| VM-2231 | P1 | Installer (macOS, Docker Compose) | install.sh on macOS: the documented curl \| sh stops after 'Pulling the images' with exit code 0 and starts nothing, because docker compose run reads the rest of the script | `repro/inst-macos-curl-pipe-install-stops.test.ts` | `01MAEQGTKYX5EE6CS7SRC5Q6XN` |
+| VM-2231 | P1 | Installer (macOS, Docker Compose) | install.sh on macOS: the documented curl \| sh stops after 'Pulling the images' with exit code 0 and starts nothing, because docker compose run reads the rest of the script | fixed: `scripts/install-macos-pipe.test.mjs` | `01MAEQGTKYX5EE6CS7SRC5Q6XN` |
 | VM-2254 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2255 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2270 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |

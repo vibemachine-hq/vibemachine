@@ -96,7 +96,7 @@
   "priority": "1",
   "where": "install.sh:969 (macOS step: `sg=\"$(compose run --rm --no-deps -T --user 0:0 --entrypoint sh \"$role\" -c 'stat -c %g /var/run/docker.sock' …)\"`, no </dev/null) and install.sh:521 compose()",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/inst-macos-curl-pipe-install-stops.test.ts"
+   "scripts/install-macos-pipe.test.mjs"
   ],
   "fail": "AssertionError: expected { status: +0, started: false, …(1) } to match object { status: +0, started: true }\n- \"started\": true, + \"started\": false\nThe control (the same install.sh run from a file with the same stubs) passes.\nChecked with the real client too: docker-compose 5.6.1 against a fake Docker API on a private unix socket creates the container with OpenStdin=true AttachStdin=true, and 400 script lines waiting on stdin are all gone after `compose run --rm --no-deps -T … -c 'stat …'` (0 left).",
   "reach": "1. A Mac with Docker Desktop, OrbStack or Colima. 2. The one line of README / docs/INSTALL.md › macOS: `curl -fsSL …/install.sh | sh` (also `| sh -s -- --role node --master … --token …` from Nodes › Add node). 3. sh reads the script from the pipe piece by piece; `compose run` has `--interactive` on by default (-T only drops the TTY), so it forwards the shell's stdin, which is the unread rest of install.sh, to the container. 4. sh then reads end of file and leaves with status 0. Linux does not go through this line (the group is read with stat on the host; the chown step uses `run -d`, which does not attach).",
