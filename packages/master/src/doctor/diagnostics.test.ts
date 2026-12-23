@@ -262,6 +262,12 @@ describe('DiagnosticsService (task VM-30)', () => {
     await expect(
       svc.inspect({ node: 'gpu-box', command: { script: 'rm -rf /var/lib/docker' } }, 'controller:global'),
     ).rejects.toThrow(/only reading commands/);
+    // Changes in another spelling (VM-2439; all of them in provision-guard.test.ts).
+    for (const script of ["printf 'reboot' | sudo -s", 'nmcli d dis eth0', "echo 'data -delete' | xargs find"]) {
+      await expect(svc.inspect({ node: 'gpu-box', command: { script } }, 'controller:global'), script).rejects.toThrow(
+        /only reading commands/,
+      );
+    }
     for (const script of ['journalctl -u docker -n 100 --no-pager', 'systemctl status docker', 'docker ps -a']) {
       const r = await svc.inspect({ node: 'gpu-box', command: { script } }, 'controller:global');
       expect(r.result.ok, script).toBe(true);

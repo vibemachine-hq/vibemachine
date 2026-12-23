@@ -9,8 +9,9 @@
  */
 import { posix } from 'node:path';
 import type { ProbeCommand, ProvisionDanger } from '@vibem/shared';
-import { inspectsOnly } from './provision-inspect.js';
+import { inspectsOnly, isReadingTool } from './provision-inspect.js';
 import { parseShell, quoteArgv, type ShellWord } from './provision-shell.js';
+import { changesNetwork, NETWORK_TOOLS } from './provision-tools.js';
 
 /** The command as a shell script (argv words quoted). */
 function scriptOf(c: ProbeCommand): string {
@@ -171,9 +172,9 @@ const DANGER_PATH_LIST: Record<ProvisionDanger, string[]> = {
 const DANGER_COMMANDS: Record<ProvisionDanger, RegExp[]> = {
   network: [
     /\bufw\s+(--\S+\s+)*(enable|disable|allow|deny|reject|limit|delete|insert|reset|default|route|reload)\b/,
-    /\b(ip6?tables|ebtables|arptables)(-legacy|-nft)?\s+(.*\s)?(-[AIDRFPXNZE]\b|--(append|insert|delete|replace|flush|policy|new-chain|delete-chain|zero|rename-chain))/,
+    /\b(ip6?tables|ebtables|arptables)(-legacy|-nft)?\s+(.*\s)?(-[nvxw]*[AIDRFPXNZE]\b|--(app|ins|del|rep|fl|pol|new|zero|ren))/,
     /\b(ip6?tables|ebtables)-restore\b|\bnft\s+(-\S+\s+)*(add|delete|flush|insert|replace|create|destroy|-f\b)/,
-    /\bfirewall-cmd\s+(.*\s)?--(add|remove|set|change|reload|complete-reload|permanent|panic|new|delete|runtime-to-permanent)/,
+    /\bfirewall-cmd\s+(.*\s)?--(add|rem|set|cha|rel|com|per|pan|new|del|run)/,
     /\bnmcli\s+(-\S+\s+)*(c|con|connection|d|dev|device|r|radio|n|networking|g|general)\s+(up|down|modify|mod|delete|del|add|disconnect|off|set|reload|hostname|reapply|connect)\b/,
     /\bnetplan\s+(apply|try|set|generate)\b|\b(ifdown|ifup|wg-quick|dhclient\s+-r)\b/,
     /\bip\s+(-\S+\s+)*(link|l|addr|address|a|route|r|rule|ru|neigh|n|tunnel|xfrm)\s+(set|add|del|delete|flush|change|replace|append)\b/,
@@ -245,6 +246,70 @@ function changes(cleaned: string, depth = 0): boolean {
   );
 }
 
+/** Programs that run another command given in their arguments. */
+const LAUNCHERS =
+  /^(sudo|doas|env|nice|ionice|timeout|nohup|time|exec|builtin|stdbuf|busybox|command|xargs|su|runuser|chroot|setsid|unshare|nsenter|watch|systemd-run|flock|eval|trap|(ba|da|z|k|a|mk)?sh)$/;
+const SHELL_WORDS = /^([A-Za-z_]\w*\+?=.*|[{}!]|if|then|else|elif|do|while|until)$/s;
+
+/** Whether this simple command runs a network tool in a changing form, directly or through launchers. */
+function runsNetworkChange(words: ShellWord[], depth: number): boolean {
+  let launched = false;
+  let option = false;
+  for (let i = 0; i < words.length; i++) {
+    const v = words[i]!.value;
+    const name = posix.basename(v);
+    if (Object.hasOwn(NETWORK_TOOLS, name)) return changesNetwork(name, words.slice(i + 1));
+    if (LAUNCHERS.test(name)) {
+      if (name === 'command' && /^-p?[vV]$/.test(words[i + 1]?.value ?? '')) return false;
+      launched = true;
+      option = false;
+    } else if (!launched) {
+      if (name === 'find') {
+        return words.some(
+          (w, k) => k > i && /^-(exec|execdir|ok|okdir)$/.test(w.value) && runsNetworkChange(execOf(words, k), depth),
+        );
+      }
+      if (!SHELL_WORDS.test(v)) return false;
+    } else if (/\s/.test(v)) {
+      // Code of a nested shell, `eval` or `trap`.
+      if (networkToolChanges(v, depth + 1)) return true;
+    } else if (v.startsWith('-')) option = true;
+    else if (!SHELL_WORDS.test(v)) {
+      // Another program: what follows are its arguments. After an option it may be the option's value (`-u root`).
+      if (isReadingTool(name) || !(option || /^\d|^\//.test(v))) return false;
+      option = false;
+    }
+  }
+  return false;
+}
+
+/** The command of a `find -exec` at `at`. */
+function execOf(words: ShellWord[], at: number): ShellWord[] {
+  const rest = words.slice(at + 1);
+  const end = rest.findIndex((w, k) => w.value === ';' || (w.value === '+' && rest[k - 1]?.value === '{}'));
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
+/**
+ * Whether the script runs a network tool in a changing form, short verbs included (`ip l se`, `nmcli d dis`): judged on
+ * the words the shell sees, so text that only mentions such a command (`echo`, `grep`) does not count.
+ */
+function networkToolChanges(script: string, depth = 0): boolean {
+  if (depth > 4) return false;
+  const parsed = parseShell(script);
+  if (parsed) {
+    return (
+      parsed.commands.some((c) => runsNetworkChange(c.words, depth)) ||
+      parsed.substitutions.some((s) => networkToolChanges(s, depth + 1))
+    );
+  }
+  // A script the reader cannot follow: its plain words, command by command.
+  return script
+    .split(/[;&|\n()`'"]+/)
+    .map((part) => part.split(/\s+/).flatMap((value) => (value ? [{ value, dynamic: false, quoted: false }] : [])))
+    .some((words) => runsNetworkChange(words, depth));
+}
+
 /** Whether the command changes the machine (anything beyond inspecting it). */
 export function mutatesMachine(c: ProbeCommand): boolean {
   return !inspectsOnly(scriptOf(c)) || changes(judged(c)) || commandDangers(c).length > 0;
@@ -260,6 +325,7 @@ export function commandDangers(c: ProbeCommand): ProvisionDanger[] {
   for (const kind of ['network', 'disk', 'kernel'] as const) {
     if (
       DANGER_COMMANDS[kind].some((r) => r.test(cleaned)) ||
+      (kind === 'network' && networkToolChanges(scriptOf(c))) ||
       (changing && (DANGER_PATHS[kind].test(cleaned) || pathDanger(kind, paths)))
     ) {
       out.push(kind);

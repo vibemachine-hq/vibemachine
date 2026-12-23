@@ -15,6 +15,8 @@
  * - **Turn** (VM-2263): the rules decide when a run starts, not when it is created. A queued run whose turn comes
  *   outside the windows waits for the next one (`window_policy: skip`: it is skipped). A run a restart interrupted
  *   goes on at any time.
+ * - **Closed project** (VM-2423): a project that is archived, done or in the trash starts nothing. Its runs that did not
+ *   start are cancelled, a running one goes on to its end, and a manual run or a rerun is refused.
  * - **Cancel** stops the current step and runs nothing else (no rollback). **Rerun** starts a new run of the same
  *   version with the same trigger and vars from a step, copying earlier steps' outputs.
  * - **Results**: events `pipeline.started|succeeded|failed|cancelled`; a failed run keeps one open, non-blocking inbox
@@ -47,7 +49,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import type { JobContext, JobService } from '../jobs/index.js';
-import { inWindows } from './rules.js';
+import { closedProject, inWindows } from './rules.js';
 import { summary, type PipelineCaller, type PipelineService } from './service.js';
 import type { PipelineTargets } from './targets.js';
 
@@ -74,7 +76,7 @@ const LOG_FLUSH_MS = 1000;
 const PENDING_LINE_MAX = 64 * 1024;
 
 export interface PipelineRunServiceDeps {
-  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'history' | 'jobs' | 'inbox'>;
+  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'history' | 'jobs' | 'inbox' | 'projects'>;
   pipelines: PipelineService;
   /** The pipelines' own job queue (`kinds.only: ['pipeline_run']`). */
   jobs: JobService;
@@ -387,6 +389,7 @@ export class PipelineRunService {
     const p = this.deps.pipelines.get(ref, projectRef, caller);
     this.mayRun(p, caller);
     if (!p.enabled) throw HttpError.conflict(`pipeline ${p.name} is disabled`);
+    this.projectOpen(p.project_id);
     // Runs start only pipelines meant to be started by hand (§17.45.3); the owner and controllers start any.
     if (caller.kind === 'run' && !p.triggers.some((t) => t.type === 'manual')) {
       throw new HttpError(403, 'forbidden', `pipeline ${p.name} has no manual trigger: runs cannot start it`);
@@ -427,6 +430,12 @@ export class PipelineRunService {
     if (p.project_id === null && caller.kind !== 'owner') {
       throw new HttpError(403, 'forbidden', 'global pipelines are the owner’s (SPEC §17.45.6)');
     }
+  }
+
+  /** Refuses a start by hand in a closed project, as run starts do (SPEC §4.1). */
+  private projectOpen(projectId: string | null): void {
+    const closed = closedProject(this.deps.repos, projectId);
+    if (closed) throw HttpError.conflict(`${closed}; bring it back before running its pipelines`);
   }
 
   private stepIndex(def: PipelineDefinition, step: string | number): number {
@@ -591,8 +600,12 @@ export class PipelineRunService {
     return next && this.runs.get(next.id);
   }
 
-  /** Runs waiting for their window that are inside it now are queued (the schedules tick calls it). */
+  /**
+   * The waiting runs, on the triggers' tick: those of a closed project end, those waiting for their window that are
+   * inside it now are queued. Returns how many were queued.
+   */
   tickWindows(): number {
+    for (const run of this.runs.byStatus(['queued', 'waiting_window', 'waiting_approval'])) this.endIfClosed(run);
     let n = 0;
     const pipelines = new Set<string>();
     for (const run of this.runs.byStatus(['waiting_window'])) {
@@ -664,7 +677,9 @@ export class PipelineRunService {
   private dispatch(pipelineId: string): void {
     this.endOrphans(pipelineId);
     const rules = this.rulesOf(pipelineId);
-    for (const r of this.runs.list(pipelineId, ['queued'])) if (!r.job_id) this.heldByWindow(r);
+    for (const r of this.runs.list(pipelineId, ['queued'])) {
+      if (!r.job_id && !this.endIfClosed(r)) this.heldByWindow(r);
+    }
     const queued = this.runs.list(pipelineId, ['queued']).filter((r) => !r.job_id); // newest first
     const replace = rules?.concurrency === 'replace';
     // `queue`: a run that a restart interrupted goes on before another one starts, then the oldest.
@@ -697,6 +712,18 @@ export class PipelineRunService {
   }
 
   /**
+   * Cancels a run that did not start and whose project is closed (VM-2423). Not a run that a restart interrupted: it
+   * goes on to its end like a running one. True when it ended.
+   */
+  private endIfClosed(run: PipelineRun): boolean {
+    if (run.started_at) return false;
+    const closed = closedProject(this.deps.repos, run.project_id);
+    if (!closed) return false;
+    this.cancelRun(run, 'system', closed, false);
+    return true;
+  }
+
+  /**
    * A queued run outside its pipeline's windows leaves the queue: it waits for the next window, or is skipped
    * (`window_policy: skip`; a run of a pipeline with approval waits, the owner approved it). Not a run that a restart
    * interrupted, nor one that already stopped a running run to take its place. True when the run may not start.
@@ -723,6 +750,7 @@ export class PipelineRunService {
     this.mayRun(pipeline, caller);
     // A disabled pipeline starts no run (§17.45.7), also not by rerunning an old one (VM-1802).
     if (!pipeline.enabled) throw HttpError.conflict(`pipeline ${pipeline.name} is disabled`);
+    this.projectOpen(pipeline.project_id);
     if (!PIPELINE_RUN_TERMINAL.includes(old.status)) {
       throw HttpError.conflict(`run ${old.id} is ${old.status}: rerun it when it has ended`);
     }
@@ -949,6 +977,9 @@ export class PipelineRunService {
   /** The `pipeline_run` job runner. */
   private async execute(ctx: JobContext): Promise<JsonObject> {
     const runId = String(ctx.params['run_id'] ?? '');
+    // The project may have been closed since the job was queued: then the run ends here, and its job with it.
+    const waiting = this.runs.get(runId);
+    if (waiting?.status === 'queued') this.endIfClosed(waiting);
     const queued = this.runs.get(runId);
     if (!queued || queued.status !== 'queued') {
       // Removed, cancelled while queued, or ended by a shutdown that requeued the job: nothing runs twice, and the

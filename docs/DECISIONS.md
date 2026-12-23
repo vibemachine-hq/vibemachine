@@ -6602,6 +6602,14 @@ and names them in the run's git errors. Keeping the session dir for them instead
 tasks for up to 7 days over a forgotten branch. Only commits made since the run was created count, so a pull request an
 agent fetched to look at is neither taken over nor saved. Not covered: a detached HEAD in an extra `git worktree`.
 
+### 2026-12-23 — Pipelines of a closed project start nothing (VM-2423)
+
+Triggers and waiting runs looked only at the pipeline's own switch, so an archived or trashed project went on deploying.
+A done project counts too, as for schedules (VM-2819). The status is checked where runs start and on the 30 s tick, not
+by switching the pipelines off when the project closes: so a resumed project has them as the owner left them. A skipped
+trigger is recorded as fired, else the last missed nightly deploy would run the moment the project is resumed. A running
+deploy is not cut off, because half a deploy is worse than a finished one. A start by hand is refused as for agent runs.
+
 ### 2026-12-23 — The built-in registry keeps what a tag needs, nothing else (VM-2444)
 
 Its garbage collection counted every manifest as in use, so the images below a deleted index and the former images of a
@@ -6611,6 +6619,15 @@ reach it. An image that a deployment pins by digest therefore needs a tag of its
 recipe does). It keeps an hour after losing its tag, so that a pull can end. A repository with an upload in progress is
 skipped until the next collection: a push longer than an hour has sent its other layers long before its manifest, and
 nothing tells which of them belong to it. That may delay the freed space by a day.
+
+### 2026-12-23 — The provisioning guard lists allowed forms, not refused ones (VM-2439)
+
+The inspection allowlist named tools, but for several of them it only refused known changing options and verbs. Tools
+accept shortened and bundled spellings, so every such list has gaps. For the tools whose options or verbs decide
+(requests, `tar`, `sed`, the network tools, wrappers) the guard now lists the reading forms, and the same check decides
+the `network` danger inside approved steps. The cost: an unusual but harmless option (`curl -o /dev/null`,
+`xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
+interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
 
 ### 2026-12-23 — `check_ci` fails when GitHub does not show all checks (VM-2463)
 
