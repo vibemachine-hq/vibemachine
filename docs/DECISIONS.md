@@ -6635,3 +6635,12 @@ A refused list of check runs read as "no checks", which counts as green, so a me
 Either list refused (check runs or commit statuses) now fails the step, also with `check: <name>`: a red status of that
 name could be in the refused list. An App without `Commit statuses: Read` that passed so far has to be given it; the
 error names it. The CI poll still takes the one list it can read, because it only files the failures it sees.
+
+### 2026-12-23 — A rerun of a CI run is another completion (VM-2469)
+
+"Recorded once per host run" (VM-1421) meant one completion seen by the webhook and by the poll. GitHub keeps the run's
+id when failed jobs are run again, so a nightly that turned green on the second attempt was dropped, and what waited for
+its success did not start. Runs are now recorded once per attempt. Where an attempt is unknown (events of an older
+master) the conclusion tells a rerun apart; the time does not, as GitHub changes `updated_at` for other reasons too. A
+rerun also keeps the creation time GitHub filters by: the poll asks for runs up to 7 days older, but reads no more pages
+for them. A rerun of an older run is seen by the webhook only.
