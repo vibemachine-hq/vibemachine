@@ -2203,6 +2203,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    (the io dir bound at `/vibem/io`, `StandardInput=null`), and the node polls the unit's state for its end (a unit
    that exited 0 is unloaded, which reads as exit 0; a failed one keeps its exit status or signal). Output is read
    from the files as the reader asks for it, so a stalled reader holds nothing and the command never waits for it.
+   Since VM-2285 the unit also writes its exit code to its io dir (`exit`), which counts once systemd has no unit of
+   that name: a unit gone without one was cut off (a reboot), never exit 0.
    The adoption state of a host run names its unit and the byte offsets of both files the transcript has
    (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
    workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
@@ -2210,6 +2212,13 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    interactive sessions without a stdin relay (they resume from idle), runs of a runtime whose sessions are node
    child processes (the macOS host runtime), and runs whose container or unit is gone. The heartbeat lists the
    adoptable runs (`adoptable_runs`): a node update waits only for the others (§4.7.0).
+   **Sessions cut off (VM-2285):** a session nobody stopped that ended without its agent's final result on SIGKILL,
+   SIGTERM, Docker's 255 (power cut) or without an exit code, and not for memory or pids, was cut off with its machine
+   or its Docker. Found so at the start of a node it is not re-adopted: the run is `lost` and its work salvaged
+   (VM-155), an interactive one goes `idle`. Seen by a node that is stopping itself, it is left to the next node
+   process. Seen by a node that goes on, an interactive session goes `idle`; any run that died on a signal before the
+   final result fails, and its uncommitted changes become the `WIP from lost run <id>` commit before the push (kept on
+   the node and tried again when that fails, `work_kept`, §3.3).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
 7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.

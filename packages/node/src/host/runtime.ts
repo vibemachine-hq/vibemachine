@@ -146,15 +146,19 @@ export function literalCommand(argv: string[], systemd: number | null): { flags:
 
 /** Wrapper that runs the command as a foreground child and reports OOM kills of the unit's cgroup (see the header). */
 export const HOST_WRAPPER = [
+  // The exit code goes to the io dir too (VM-2285): systemd forgets a unit that exited 0, and every unit at a reboot.
+  'exit_file="$1/exit"; shift',
   'cg=$(sed -n "s/^0:://p" /proc/self/cgroup 2>/dev/null)',
   'events="/sys/fs/cgroup${cg}/memory.events"',
   'oom_kills() { while read -r k v; do [ "$k" = oom_kill ] && { echo "$v"; return; }; done <"$events"; echo 0; }',
-  'if [ -n "$cg" ] && [ -r "$events" ]; then',
-  '  before=$(oom_kills); trap : INT TERM HUP; "$@"; status=$?; after=$(oom_kills)',
+  'before=""; if [ -n "$cg" ] && [ -r "$events" ]; then before=$(oom_kills); fi',
+  'trap : INT TERM HUP; "$@"; status=$?',
+  'if [ -n "$before" ]; then',
+  '  after=$(oom_kills)',
   `  [ "$after" -gt "$before" ] && echo "${OOM_MARKER}$((after - before)) process(es) killed by the OOM killer (unit memory limit)" >&2`,
-  '  exit "$status"',
   'fi',
-  'exec "$@"',
+  'echo "$status" 2>/dev/null >"$exit_file"',
+  'exit "$status"',
 ].join('\n');
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -278,6 +282,23 @@ function parseShow(out: string): Record<string, string> {
   return r;
 }
 
+/**
+ * How a unit ended: a failed one stays loaded with its exit status or signal; one that exited 0 is unloaded, like every
+ * unit after a reboot, so then the code its command wrote counts (VM-2285).
+ */
+function unitExit(
+  show: Readonly<Record<string, string>>,
+  written: number | null,
+): { exitCode: number | null; signal?: string } {
+  if (show.LoadState !== 'loaded' || !show.ExecMainCode) return { exitCode: written };
+  const status = Number(show.ExecMainStatus);
+  if (show.ExecMainCode === '1') return { exitCode: status };
+  if (show.ExecMainCode === '2' || show.ExecMainCode === '3') {
+    return { exitCode: 128 + status, signal: SIGNALS[status] ?? `SIG${status}` };
+  }
+  return { exitCode: written };
+}
+
 /** systemd-quoted env file line (`NAME="value"` with `\`, `"`, `$` and newlines escaped). */
 /** Unit states that are only reached after the main process started (the EnvironmentFile was read). */
 /** Output the macOS host runtime's line buffer holds before a reader's backpressure pauses its pipes (VM-1972). */
@@ -313,11 +334,25 @@ export interface IoPaths {
   fifo: string;
   out: string;
   err: string;
+  /** The command's exit code, written by {@link HOST_WRAPPER}; empty while it runs and after it was cut off. */
+  exit: string;
 }
 
 function ioPaths(runDir: string): IoPaths {
   const dir = join(runDir, 'io');
-  return { dir, fifo: join(dir, STDIN_FIFO), out: join(runDir, 'out.log'), err: join(runDir, 'err.log') };
+  return {
+    dir,
+    fifo: join(dir, STDIN_FIFO),
+    out: join(runDir, 'out.log'),
+    err: join(runDir, 'err.log'),
+    exit: join(dir, 'exit'),
+  };
+}
+
+/** The exit code the unit's command left (VM-2285): null = cut off before it ended; units of older nodes left none. */
+async function writtenExit(path: string): Promise<number | null> {
+  const text = await readFile(path, 'utf8').catch(() => '0');
+  return /^\d+\s*$/.test(text) ? Number(text) : null;
 }
 
 /** Bytes of each output file a node process consumed, up to a line end (`<out>:<err>`, VM-1673). */
@@ -546,6 +581,8 @@ export class HostRuntime implements Runtime {
     });
     await writeFile(io.out, '');
     await writeFile(io.err, '');
+    await writeFile(io.exit, '');
+    await chmod(io.exit, 0o666); // the unit's command runs as the run's user
     const props = hostUnitArgs(
       spec,
       { files, envFile, io },
@@ -567,7 +604,7 @@ export class HostRuntime implements Runtime {
     };
     await writeFile(join(this.unitsDir(), `${unit}.json`), JSON.stringify(state), { mode: 0o600 });
     const command = literalCommand(
-      ['/bin/sh', '-c', HOST_WRAPPER, 'vibem-run', ...relayArgv(HOST_IO_DIR, spec.argv)],
+      ['/bin/sh', '-c', HOST_WRAPPER, 'vibem-run', HOST_IO_DIR, ...relayArgv(HOST_IO_DIR, spec.argv)],
       await this.systemdVersion(),
     );
     // Without `--wait`/`--pipe` (VM-1673): the unit outlives this process; its output goes to files read below.
@@ -629,7 +666,7 @@ export class HostRuntime implements Runtime {
 
   /**
    * Re-adopts a unit a previous node process started (VM-1673, SPEC §6.1 step 4): running, or ended while no node
-   * watched it (a failed unit keeps its result; a unit that exited 0 is gone, which reads as exit 0). Output continues
+   * watched it (a failed unit keeps its result; the exit code of one that is gone is in its io dir). Output continues
    * after `cursor` (what the previous process consumed, {@link RuntimeHandle.cursor}); a session whose input is still
    * open takes input again through its stdin relay. Throws for a unit this runtime does not know.
    */
@@ -711,6 +748,7 @@ export class HostRuntime implements Runtime {
         ).stdout,
       );
       const stderrTail = await readTail(io.err, 4096);
+      const written = await writtenExit(io.exit);
       await this.systemctl('reset-failed', `${unit}.service`);
       for (const f of leftovers) await unlink(f).catch(() => undefined);
       if (state.fullAccess) await this.revokeSudo(unit);
@@ -718,17 +756,9 @@ export class HostRuntime implements Runtime {
       if (readers === 0) await closeFiles();
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
-      // A unit that exited 0 is unloaded (its result gone); a failed one stays loaded with its exit status or signal.
-      let exitCode: number | null = 0;
-      let sig = signal;
-      if (show.LoadState === 'loaded' && show.ExecMainCode) {
-        const status = Number(show.ExecMainStatus);
-        if (show.ExecMainCode === '1') exitCode = status;
-        else if (show.ExecMainCode === '2' || show.ExecMainCode === '3') {
-          exitCode = 128 + status;
-          sig ??= SIGNALS[status] ?? `SIG${status}`;
-        }
-      }
+      const end = unitExit(show, written);
+      const exitCode = end.exitCode;
+      const sig = signal ?? end.signal;
       const oom = show.Result === 'oom-kill' || (exitCode !== 0 && stderrTail.includes(OOM_MARKER));
       // The command's last stderr lines for a crash's reason (VM-758); the run image's markers dropped.
       const { rest } = splitStderrTail(stderrTail);
@@ -867,6 +897,14 @@ export class HostRuntime implements Runtime {
       out.push({ id: unit, runId: state.runId, state: running ? 'running' : 'exited', labels: state.labels });
     }
     return out;
+  }
+
+  /** How an ended unit ended (VM-2285), without touching it; exit code null = cut off, e.g. by a reboot. */
+  async exitOf(id: string): Promise<Pick<RuntimeExit, 'exitCode' | 'oom'>> {
+    const props = ['Result', 'ExecMainCode', 'ExecMainStatus', 'LoadState'].flatMap((p) => ['-p', p]);
+    const show = parseShow((await this.systemctl('show', `${id}.service`, ...props)).stdout);
+    const { exitCode } = unitExit(show, await writtenExit(ioPaths(this.runDir(id)).exit));
+    return { exitCode, ...(show.Result === 'oom-kill' ? { oom: true } : {}) };
   }
 
   /**

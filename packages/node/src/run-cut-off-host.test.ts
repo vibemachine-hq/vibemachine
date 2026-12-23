@@ -1,13 +1,11 @@
-// VM-2222 (core bug hunt 2026-12-22): after a reboot of the node's machine a host run that was cut off is reported as
-// finished. Its transient systemd unit is gone, the node's state file is not; "a unit that exited 0 is gone, which
-// reads as exit 0" (host/runtime.ts adopt), so the re-adopted run ends `succeeded: agent finished` without any result
-// and the master merges its half-done branch. Expected: a run whose unit is gone is "not adopted, and reaped +
-// salvaged" (SPEC §6.1 step 4, VM-1673), its uncommitted work saved (owner decision, VM-155); never a success.
+// VM-2285 (from the core bug hunt VM-2222): after a reboot of the node's machine the transient systemd unit of a host run
+// is gone, the node's state file is not. Without the exit code its command writes at its end the run was cut off: it is
+// not re-adopted but salvaged (SPEC §6.1 step 4, VM-1673), never a success whose half-done branch is merged.
 // Real RunExecutor and HostRuntime on the harness's fake systemd.
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { join } from 'node:path';
-import { ClaudeCodeAdapter } from '../../../../packages/agent-adapters/src/index.js';
-import { HostRuntime } from '../../../../packages/node/src/host/runtime.js';
+import { ClaudeCodeAdapter } from '@vibem/agent-adapters';
+import { HostRuntime } from './host/runtime.js';
 import {
   Containers,
   die,
@@ -24,7 +22,7 @@ import {
   until,
   world,
   type World,
-} from './node-harness.js';
+} from '../test/run-harness.js';
 
 let w: World;
 let systemd: ReturnType<typeof fakeSystemd>;
