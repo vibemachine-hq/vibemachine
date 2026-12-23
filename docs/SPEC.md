@@ -4167,7 +4167,8 @@ routing stays in Settings.
   the enabled row of that provider named like the channel (`telegram`, `ntfy`, …), else the one migrated from the
   retired `notifications.<channel>` settings (data migration `VM-1693-notify-channels` moved them onto the rows once;
   a value still found under the old key is dropped with an owner notice that never echoes it). Its server is the
-  row's `url`, its credential the row's `auth` (vault secrets), its destination the row's `settings`; Settings ›
+  row's `url`, its credential the row's `auth` (vault secrets, with the login method and user name Test uses; the
+  nodes' master-down alert too, VM-2398), its destination the row's `settings`; Settings ›
   Notifications keeps the notification table (routing and approvals per channel, VM-1734). Editing a row's
   url, settings or credential is owner-only (integrations API), so a controller still cannot redirect a channel.
   *Telegram (task 88):* the owner's own bot (integration `telegram`: auth `token` = the bot token, settings `chat_id`,
