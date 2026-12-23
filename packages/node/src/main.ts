@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
@@ -181,6 +182,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
         name: joined.node.name,
         node_id: joined.node.id,
         token: joined.token,
+        join_token_sha256: createHash('sha256').update(token).digest('hex'),
         ...(ca ? { ca } : {}),
       });
       io.out(`joined ${joined.node.name}  ${joined.node.id}  (config ${configPath})`);

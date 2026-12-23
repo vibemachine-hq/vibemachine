@@ -16,6 +16,7 @@
  * gone (VM-555). Every create, script and removal is an
  * Activity event (`test_machine.created|exec|removed`) on the run and the node.
  */
+import type { RequestAddress } from '../nodes/bootstrap-url.js';
 import {
   NodeExecResult,
   NodeTestMachine,
@@ -112,7 +113,7 @@ export interface TestMachinesDeps {
   now?: () => number;
   log?: (msg: string) => void;
   /** A provisioning token bound to the machine (task VM-535); absent = no autonomous provisioning on this master. */
-  bootstrap?: (tm: { run_id: string; id: string }, actor: string, host: string | undefined) => ProvisionTokenCreated;
+  bootstrap?: (tm: { run_id: string; id: string }, actor: string, from: RequestAddress) => ProvisionTokenCreated;
   /** The probe registered from the machine's bootstrap line (task VM-554); absent = always null. */
   probeOf?: (tm: { run_id: string; id: string }) => string | null;
   /** After a machine was removed (any reason): its probe, sessions and test node go too (task VM-535). */
@@ -560,14 +561,14 @@ export class TestMachines {
    * `POST /runs/:id/test-machines/:tm/bootstrap` (task VM-535): a one-time bootstrap line bound to the machine; the
    * probe it installs is the run's to provision.
    */
-  async bootstrap(run: Run, tmId: string, actor: string, host: string | undefined): Promise<ProvisionTokenCreated> {
+  async bootstrap(run: Run, tmId: string, actor: string, from: RequestAddress): Promise<ProvisionTokenCreated> {
     if (!this.deps.bootstrap) throw new HttpError(503, 'unavailable', 'this master has no autonomous provisioning');
     if (!ACTIVE.has(run.status)) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}`, { reason: 'run_not_active' });
     }
     const tm = await this.find(run, tmId);
     this.gate(run, this.deps.nodes.load(tm.node_id));
-    const created = this.deps.bootstrap({ run_id: run.id, id: tm.id }, actor, host);
+    const created = this.deps.bootstrap({ run_id: run.id, id: tm.id }, actor, from);
     this.deps.events?.publish({
       type: 'test_machine.bootstrap',
       actor,

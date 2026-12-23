@@ -1,13 +1,30 @@
 /**
  * The address a new machine fetches the bootstrap script from (task VM-201). The CLI often talks to the master over
  * loopback (the host wrapper runs it inside the master container), so the request's own origin is no good there; the
- * master picks the best address it knows instead and says when it only knows a loopback one.
+ * master picks the best address it knows instead and says when it only knows a loopback one. The same for a request
+ * that came through a trusted HTTPS proxy (VM-2465): the proxy answers with a certificate of its own, which no machine
+ * that pins the master's internal CA accepts.
  */
 import { isIP } from 'node:net';
+import type { FastifyRequest } from 'fastify';
 
-export interface BootstrapUrlInput {
-  /** `Host` header of the request that created the token (`host[:port]`). */
+/** How a request reached the master. */
+export interface RequestAddress {
+  /** `Host` header (`host[:port]`). */
   requestHost?: string | undefined;
+  /** It came through a trusted proxy (`VIBEM_TRUSTED_PROXIES`): the host is the proxy's address. */
+  viaProxy?: boolean;
+}
+
+/** The address of a request; `ips` is set only on a master with trusted proxies. */
+export function requestAddress(request: Pick<FastifyRequest, 'headers' | 'ips'>): RequestAddress {
+  return {
+    requestHost: request.headers.host,
+    viaProxy: request.ips !== undefined && request.headers['x-forwarded-proto'] !== undefined,
+  };
+}
+
+export interface BootstrapUrlInput extends RequestAddress {
   /** `VIBEM_RUN_MASTER_URL`: how run containers reach the master — the published port. */
   runMasterUrl?: string | undefined;
   /** `VIBEM_PUBLIC_HOSTS`: names and addresses the owner reaches the master by. */
@@ -74,7 +91,8 @@ function splitHostHeader(value: string): { host: string; port: number | undefine
 /** Picks the bootstrap origin: request host → VIBEM_RUN_MASTER_URL → VIBEM_PUBLIC_HOSTS → certificate addresses. */
 export function bootstrapUrl(input: BootstrapUrlInput): BootstrapUrl {
   const req = input.requestHost ? splitHostHeader(input.requestHost) : null;
-  if (req && !isLoopbackHost(req.host)) {
+  const proxy = input.viaProxy && req && !isLoopbackHost(req.host) ? bare(req.host) : null;
+  if (req && !isLoopbackHost(req.host) && !proxy) {
     return { origin: `http://${hostPart(req.host)}${req.port ? `:${req.port}` : ''}`, warning: null };
   }
   let run: URL | null = null;
@@ -83,26 +101,33 @@ export function bootstrapUrl(input: BootstrapUrlInput): BootstrapUrl {
   } catch {
     run = null;
   }
-  // The published port: VIBEM_RUN_MASTER_URL knows it; else the port the request came in on, else the listen port.
-  const port = run?.port ? Number(run.port) : (req?.port ?? input.listenPort);
+  // Without a port of its own, VIBEM_RUN_MASTER_URL with the proxy's name is the proxy too.
+  if (run && proxy && !run.port && bare(run.hostname) === proxy) run = null;
+  // The published port: VIBEM_RUN_MASTER_URL knows it; else the port the request came in on (a proxy's is its own),
+  // else the listen port.
+  const port = run?.port ? Number(run.port) : ((proxy ? undefined : req?.port) ?? input.listenPort);
+  const why = proxy
+    ? `You reached the master through the proxy ${proxy}, and a node cannot join through a proxy`
+    : 'You reached the master over loopback';
   const publicHosts = (input.publicHosts ?? []).map((h) => h.trim()).filter((h) => h && !isLoopbackHost(h));
   if (run && !isLoopbackHost(run.hostname)) {
     const named = publicHosts.some((h) => bare(h) === bare(run.hostname));
     if (named || !isLikelyInternal(run.hostname)) {
       return {
         origin: `http://${hostPart(run.hostname)}${run.port ? `:${run.port}` : ''}`,
-        warning: `You reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (${run.hostname}) — the new machine must reach it`,
+        warning: `${why}; this line uses VIBEM_RUN_MASTER_URL (${run.hostname}) — the new machine must reach it`,
       };
     }
   }
   const pick = (hosts: readonly string[]) =>
     [...hosts.filter((h) => !isLikelyInternal(h)), ...hosts.filter((h) => isLikelyInternal(h))][0];
-  const fromPublic = pick(publicHosts);
+  // The proxy's own name last: the master may answer there on its own port, another address surely is the master's.
+  const fromPublic = pick(publicHosts.filter((h) => bare(h) !== proxy)) ?? proxy;
   if (fromPublic) {
     return {
       origin: `http://${hostPart(fromPublic)}:${port}`,
       warning:
-        `You reached the master over loopback; this line uses ${fromPublic} from VIBEM_PUBLIC_HOSTS on port ${port}` +
+        `${why}; this line uses ${fromPublic}${fromPublic === proxy ? '' : ' from VIBEM_PUBLIC_HOSTS'} on port ${port}` +
         (run?.port ? '' : ' (if the master is published under another port, change it)'),
     };
   }
@@ -112,7 +137,7 @@ export function bootstrapUrl(input: BootstrapUrlInput): BootstrapUrl {
     return {
       origin: `http://${hostPart(fromCert)}:${port}`,
       warning:
-        `You reached the master over loopback; this line uses ${fromCert}, an address of the master's host` +
+        `${why}; this line uses ${fromCert}, an address of the master's host` +
         (isLikelyInternal(fromCert) ? ' that looks container-internal' : '') +
         ` — check the new machine reaches it, or set VIBEM_PUBLIC_HOSTS / VIBEM_RUN_MASTER_URL`,
     };
