@@ -4189,6 +4189,8 @@ export async function buildApp({
         void runService
           ?.finishSoftStops()
           .catch((err: unknown) => app.log.warn({ err }, 'finishing soft stops failed'));
+        // Sessions whose wake-up failed and whose messages still wait (VM-2477).
+        void runService?.retryWakes().catch((err: unknown) => app.log.warn({ err }, 'waking sessions again failed'));
         // Runs waiting for their automatic setup retry (VM-1744) whose backoff is over go to their node again.
         void runService
           ?.dispatchSetupRetries()

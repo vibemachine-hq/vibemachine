@@ -3520,6 +3520,8 @@ export class RunExecutor {
     let secretValues: string[] = [];
     /** The session stays on this node for a resume after its usage limit (VM-1677). */
     let limitKept = false;
+    /** A resume that ended before its agent started (VM-2477): the session stays asleep as it was. */
+    let stillAsleep = false;
     /** Repos whose post-run git failed, and whether it ran at all (VM-2283). */
     const unpushed: string[] = [];
     let postRunDone = false;
@@ -4613,6 +4615,22 @@ export class RunExecutor {
       clearInterval(rolloutTimer);
       // A step left open ended the run: a failure (with its error) or a stop (task VM-54).
       if (open) done(exit.outcome === 'failed' ? 'failed' : 'warn', { output: exit.reason });
+      // A wake-up that never started the agent ends nothing (VM-2477): Docker restarting, a folder not mounted, an
+      // account being logged in. Only a stop (without `keep`) or the end of the session gives the session dir up.
+      if (run.resume_session && !adoption && !left && (!entry.handle || clone?.failure)) {
+        if (exit.outcome === 'failed') {
+          stillAsleep = true;
+          limitKept = !run.interactive;
+          exit = {
+            ...exit,
+            ...(run.interactive ? { outcome: 'idle' } : { outcome: 'limited', session_kept: true }),
+            resume_failed: true,
+          };
+        } else if (exit.outcome === 'stopped' && entry.keepSession) {
+          stillAsleep = true;
+          exit = { ...exit, outcome: 'idle' };
+        }
+      }
       if (entry.timer) clearTimeout(entry.timer);
       if (entry.warn?.timer) clearTimeout(entry.warn.timer);
       this.dropInputTimers(entry.input);
@@ -4647,7 +4665,9 @@ export class RunExecutor {
         }
         // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
         // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
-        if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
+        if (stillAsleep && (this.kept.has(run.id) || !ws)) {
+          // Kept since it went to sleep, and only that long (its expiry counts from there); its shells stay open.
+        } else if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
           const kept: KeptSession = {
             projectId: run.project_id,
             projectSlug: run.project_slug,

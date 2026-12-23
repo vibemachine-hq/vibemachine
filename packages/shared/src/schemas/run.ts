@@ -153,6 +153,13 @@ export const RunStamps = named(
      */
     limit_kept_at: z.string().max(40).optional(),
     /**
+     * What the last resume of a kept run changed (VM-2477): the account the session was on and why it was kept. Both
+     * come back when the wake-up fails before the agent starts.
+     */
+    limit_resume: z.object({ account_id: Ulid.nullable(), reason: z.string().max(4000).nullable() }).optional(),
+    /** When a wake-up of a kept run last failed before its agent started (VM-2477): tried again 5 min later. */
+    wake_failed_at: z.string().max(40).optional(),
+    /**
      * A kept run steps aside while the limit policy lets the project use the other provider (VM-2328): it does not
      * count as the project's active run until the provider has a usable account again.
      */

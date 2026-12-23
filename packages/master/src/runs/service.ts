@@ -361,6 +361,13 @@ interface HeldInput {
   turn: TurnMessage[];
 }
 
+/** A session whose wake-up failed before its agent started is woken again after this long, doubling (VM-2477). */
+const WAKE_RETRY_MS = 5 * 60_000;
+const WAKE_RETRY_MAX_MS = 60 * 60_000;
+function wakeRetryDelay(failed: number): number {
+  return Math.min(WAKE_RETRY_MS * 2 ** Math.min(failed - 1, 10), WAKE_RETRY_MAX_MS);
+}
+
 /** What a session was woken with: goes to a fresh session when the old one cannot go on. */
 interface WakeMessage {
   text: string;
@@ -477,6 +484,13 @@ export class RunService {
    * provider no longer has the conversation, the message goes into a fresh session instead of being lost.
    */
   private readonly resumedWith = new Map<string, WakeMessage>();
+  /**
+   * The messages a sleeping session is being woken with, until its next turn starts (VM-2477): a wake-up that fails
+   * before the agent started puts them back in front of the queue.
+   */
+  private readonly wokenWith = new Map<string, HeldInput[]>();
+  /** Failed wake-ups in a row and when the waiting messages wake the session again ({@link retryWakes}, VM-2477). */
+  private readonly wakeRetry = new Map<string, { failed: number; at: number }>();
   /** Sessions whose resume found no conversation (an `error` event with reason `resume_not_found`, task VM-252). */
   private readonly resumeLost = new Set<string>();
   /** The latest delivered/dropped messages per run (task VM-172; in memory, bounded). */
@@ -2239,6 +2253,17 @@ export class RunService {
     let queued = false;
     /** The node refused it (the session is letting go): only the idle resume delivers it. */
     let refused = false;
+    /** The wake-up failed on the node already (VM-2477): the message is back in the queue. */
+    let requeued = false;
+    const heldNow = (): HeldInput => ({
+      id,
+      text: message,
+      actor,
+      attachments: prepared.node,
+      created_at: new Date(this.now()).toISOString(),
+      via: viaOf(meta),
+      turn,
+    });
     if (run.status === 'running' || resuming) {
       // Held while a turn runs (VM-172) — for every provider, so the sender can still edit or remove it — and for a
       // session without live input until it is idle (task 450).
@@ -2273,31 +2298,39 @@ export class RunService {
       const held = stored ? [] : this.takeHeld(run.id);
       const heldFiles = held.flatMap((m) => m.attachments);
       const resumeFiles = [...heldFiles, ...prepared.node];
+      // Before the node is asked: its failed wake-up may be reported before the answer is handled here. Queued
+      // messages (`stored`) were noted by the caller.
+      if (!stored) this.wokenWith.set(run.id, [...held, heldNow()]);
+      const first = this.wokenWith.get(run.id)?.[0]?.id;
       try {
         await dispatcher.resume(
           run,
           joinQueued([...held.map((m) => m.text), message]),
           ...(resumeFiles.length ? [resumeFiles] : []),
         );
-        this.busy.add(run.id);
-        for (const m of held) this.turnGot(run, m.id, m.turn);
+        requeued = this.isQueued(run.id, first);
+        if (!requeued) this.busy.add(run.id);
+        if (!requeued) for (const m of held) this.turnGot(run, m.id, m.turn);
         // Queued messages (`stored`) are recorded with their own ids by the caller.
-        if (!stored) this.turnGot(run, id, turn);
+        if (!stored && !requeued) this.turnGot(run, id, turn);
         // Kept until the session's next turn starts: a lost conversation continues in a fresh session (VM-252).
         // Queued messages (`stored`) were stored already; their text carries the notes about their files.
-        this.resumedWith.set(run.id, {
-          text: joinQueued([...held.map((m) => m.text), text]),
-          actor,
-          attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
-          via: viaOf(meta) ?? viaOf(viaMeta(held)),
-          turn: [...held.flatMap((m) => m.turn), ...turn],
-        });
+        if (!requeued) {
+          this.resumedWith.set(run.id, {
+            text: joinQueued([...held.map((m) => m.text), text]),
+            actor,
+            attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
+            via: viaOf(meta) ?? viaOf(viaMeta(held)),
+            turn: [...held.flatMap((m) => m.turn), ...turn],
+          });
+        }
         this.resumeLost.delete(run.id);
-        if (held.length) {
+        if (held.length && !requeued) {
           group = held[0]!.id;
           this.delivered(run, held, group);
         }
       } catch (err) {
+        this.wokenWith.delete(run.id);
         // Back in front of anything that came in meanwhile: the next resume takes them.
         if (held.length) this.queuedInput.set(run.id, [...held, ...(this.queuedInput.get(run.id) ?? [])]);
         // The node was not reachable: the session stays resumable. A node already running it (a resume from
@@ -2321,9 +2354,9 @@ export class RunService {
     const at = new Date(this.now()).toISOString();
     if (queued) {
       const list = this.queuedInput.get(run.id) ?? [];
-      list.push({ id, text: message, actor, attachments: prepared.node, created_at: at, via: viaOf(meta), turn });
+      list.push(heldNow());
       this.queuedInput.set(run.id, list);
-    } else {
+    } else if (!requeued) {
       this.remember({
         id,
         run_id: run.id,
@@ -2350,11 +2383,11 @@ export class RunService {
       data: {
         text,
         input_id: id,
-        state: queued ? 'queued' : 'delivered',
+        state: queued || requeued ? 'queued' : 'delivered',
         resumed: run.status === 'idle',
         mode: run.mode,
         ...meta,
-        ...(queued ? { queued: true } : {}),
+        ...(queued || requeued ? { queued: true } : {}),
         ...(group ? { group } : {}),
         ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
       } as unknown as JsonObject,
@@ -2362,7 +2395,7 @@ export class RunService {
     if (queued) {
       // It may have gone idle or ended its turn meanwhile (the node's report raced this message): deliver now.
       const now = this.opts.repos.runs.get(run.id) as Run | undefined;
-      if (now?.status === 'idle') this.resumeQueued(now);
+      if (now?.status === 'idle') void this.resumeQueued(now);
       else if (now?.status === 'running' && !refused && !this.busy.has(run.id)) void this.deliverHeld(now);
     }
     return this.opts.repos.runs.get(run.id) as Run;
@@ -2378,7 +2411,11 @@ export class RunService {
       // The resume found no conversation (task VM-252): handled when the session ends.
       if (ev.kind === 'error' && ev.reason === 'resume_not_found') this.resumeLost.add(runId);
       // A turn started: the resume worked.
-      if (TURN_EVENTS.has(ev.kind)) this.resumedWith.delete(runId);
+      if (TURN_EVENTS.has(ev.kind)) {
+        this.resumedWith.delete(runId);
+        this.wokenWith.delete(runId);
+        this.wakeRetry.delete(runId);
+      }
       if (ev.kind === 'result') {
         this.busy.delete(runId);
         ended = true;
@@ -3585,18 +3622,31 @@ export class RunService {
   /**
    * An interactive session was let go after its idle time or lost its node process (task 360): `idle` keeps it
    * resumable (no end, no merge); published as `run.idle`.
+   * `wake` (VM-2477): it was being woken and its agent never started — `failed` on the node (published as
+   * `run.wake_failed`: it did not go to sleep again, it still sleeps), or `interrupted` by a node restart. The messages
+   * it was woken with wait again; after a failure they wake it after a while ({@link retryWakes}), or the next one does.
    */
-  idle(reported: Run, reason: string, actor: string, opts: { limitKept?: boolean } = {}): Run {
+  idle(
+    reported: Run,
+    reason: string,
+    actor: string,
+    opts: { limitKept?: boolean; wake?: 'failed' | 'interrupted' } = {},
+  ): Run {
     this.opts.repos.runs.setStopRequest(reported.id, null);
     // The stored run, not the caller's copy: a refresh may have marked it since (task VM-93).
     const run = (this.opts.repos.runs.get(reported.id) as Run | undefined) ?? reported;
     if (ENDED_RUN_STATUSES.has(run.status)) return run;
+    const woken = this.wokenWith.get(run.id);
+    this.wokenWith.delete(run.id);
+    if (opts.wake) this.requeue(run, woken ?? []);
     // Refreshed mid-turn (task VM-99): the turn ended before the node acted on the stop — the session ends now instead
     // of waiting idle, where the next message would resume it (and the idle reason would hide the refresh).
     if (refreshPending(run)) {
       void this.stop({ ...run, status: 'idle' }, actor, run.reason!).catch(() => undefined);
       return (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     }
+    if (opts.wake === 'failed') return this.stillAsleep(run, reason, actor);
+    this.wakeRetry.delete(run.id);
     if (opts.limitKept) {
       try {
         this.opts.onLimitKept?.({ ...run, reason });
@@ -3629,9 +3679,104 @@ export class RunService {
     });
     // Let go after its turn (task VM-172): no turn runs; held messages resume it.
     this.busy.delete(run.id);
-    if (this.queuedInput.has(run.id)) this.resumeQueued(updated);
+    if (this.queuedInput.has(run.id)) void this.resumeQueued(updated);
     else this.refreshPastCritical(updated);
     return updated;
+  }
+
+  /** Puts the messages of a wake-up that never reached the agent back in front of the queue (VM-2477). */
+  private requeue(run: Run, list: readonly HeldInput[]): void {
+    this.busy.delete(run.id);
+    this.resumedWith.delete(run.id);
+    if (!list.length) return;
+    const ids = new Set(list.map((m) => m.id));
+    this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+    const history = this.inputHistory.get(run.id);
+    if (history) {
+      this.inputHistory.set(
+        run.id,
+        history.filter((r) => !ids.has(r.id)),
+      );
+    }
+    for (const m of list) {
+      this.opts.repos.controllerTurnInputs?.clear(run.id, m.id);
+      this.opts.events?.publish({
+        type: 'run.input.requeued',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `${runLabel(run)}: message from ${m.actor} waits again (the session did not wake)`,
+        data: { input_id: m.id, ...(m.via ? { via: m.via } : {}) } as unknown as JsonObject,
+      });
+    }
+  }
+
+  private isQueued(runId: string, inputId: string | undefined): boolean {
+    return inputId !== undefined && !!this.queuedInput.get(runId)?.some((m) => m.id === inputId);
+  }
+
+  /**
+   * A wake-up failed before the agent started (VM-2477): the session sleeps on. A work run kept on a usage limit gets
+   * back the account its session is on and why it was kept, and its 36 h go on (LimitedSessions tries again).
+   */
+  private stillAsleep(run: Run, error: string, actor: string): Run {
+    const at = new Date(this.now()).toISOString();
+    const kept = WORK_RUN_MODES.has(run.mode) && !run.takeover;
+    const before = kept ? run.stamps?.limit_resume : undefined;
+    // Its old account may have been removed meanwhile: it stays on the one it moved to.
+    const account = before?.account_id && this.opts.repos.accounts?.get(before.account_id) ? before.account_id : null;
+    let retryAt: string | null = null;
+    if (!kept && this.queuedInput.get(run.id)?.length) {
+      const failed = (this.wakeRetry.get(run.id)?.failed ?? 0) + 1;
+      const next = this.now() + wakeRetryDelay(failed);
+      this.wakeRetry.set(run.id, { failed, at: next });
+      retryAt = new Date(next).toISOString();
+    }
+    const failure = `the session could not wake: ${error}`.slice(0, 1800);
+    const reason = kept
+      ? (before?.reason ?? failure)
+      : `${failure}; it stays asleep, ` +
+        (retryAt
+          ? `the next message or a retry at ${retryAt.slice(11, 16)} UTC wakes it`
+          : 'the next message wakes it');
+    return this.atomic(() => {
+      const updated = this.opts.repos.runs.update(run.id, {
+        status: 'idle',
+        reason,
+        ...(account ? { account_id: account } : {}),
+        ...(kept ? { stamps: { wake_failed_at: at } } : {}),
+      }) as Run;
+      this.opts.events?.publish({
+        type: 'run.wake_failed',
+        actor,
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `${runLabel(run)}: ${failure}`,
+        data: { run: updated, error, retry_at: retryAt } as unknown as JsonObject,
+      });
+      return updated;
+    });
+  }
+
+  /**
+   * Wakes sessions whose last wake-up failed and whose messages still wait (VM-2477): 5 min after the first failure,
+   * then twice as long each time, at most an hour. Checked with the wake-up tick.
+   */
+  async retryWakes(): Promise<void> {
+    for (const [id, retry] of [...this.wakeRetry]) {
+      if (retry.at > this.now()) continue;
+      const run = this.opts.repos.runs.get(id) as Run | undefined;
+      if (!run || ENDED_RUN_STATUSES.has(run.status) || !this.queuedInput.get(id)?.length) {
+        this.wakeRetry.delete(id);
+        continue;
+      }
+      if (run.status !== 'idle') continue;
+      // Also when the node refuses the start: no report of a failed wake-up comes then.
+      retry.at = this.now() + wakeRetryDelay(retry.failed + 1);
+      await this.resumeQueued(run);
+    }
   }
 
   /**
@@ -3700,6 +3845,8 @@ export class RunService {
       status: 'starting',
       reason: null,
       ...(moving ? { account_id: moveTo!.id } : {}),
+      // What comes back if the wake-up fails on the node (VM-2477).
+      stamps: { limit_resume: { account_id: now.account_id, reason: now.reason?.slice(0, 4000) ?? null } },
     }) as Run;
     try {
       await dispatcher.resume(
@@ -3884,15 +4031,18 @@ export class RunService {
   }
 
   /** Resumes an idle session with the messages queued while it ran (task 450); a failure is logged, not thrown. */
-  private resumeQueued(run: Run): void {
+  private async resumeQueued(run: Run): Promise<void> {
     const list = this.takeNextInput(run);
     if (!list.length) return;
     const text = joinQueued(list.map((m) => m.text));
     // Already published and stored when they came in (task 537): resume with what was stored.
     const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
     const turn = list.flatMap((m) => m.turn);
-    void this.input(run, text, list.at(-1)!.actor, [], stored, viaMeta(list), undefined, turn).then(
+    this.wokenWith.set(run.id, list);
+    await this.input(run, text, list.at(-1)!.actor, [], stored, viaMeta(list), undefined, turn).then(
       (into) => {
+        // The wake-up failed on the node already: they wait again (VM-2477).
+        if (this.isQueued(run.id, list[0]!.id)) return;
         // Not when it went to a fresh session (VM-959): that one's start recorded it.
         if (into.id === run.id && !ENDED_RUN_STATUSES.has(into.status)) {
           for (const m of list) this.turnGot(run, m.id, m.turn);
@@ -3900,6 +4050,7 @@ export class RunService {
         this.delivered(run, list);
       },
       (err: unknown) => {
+        this.wokenWith.delete(run.id);
         // Still resumable: the messages stay queued for the next try (task VM-172).
         this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
         this.opts.log?.('resuming a session with queued messages failed', {
@@ -3919,6 +4070,8 @@ export class RunService {
       this.resumeLost.delete(run.id) || (status === 'failed' && !!run.session_ref && NO_CONVERSATION.test(reason));
     const remembered = this.resumedWith.get(run.id);
     this.resumedWith.delete(run.id);
+    this.wokenWith.delete(run.id);
+    this.wakeRetry.delete(run.id);
     if (lost && status === 'failed' && (run.mode === 'controller' || run.mode === 'chat') && !run.takeover) {
       // What it was resumed with; after a master restart the in-memory record is gone, the activity log still has it.
       const pending = remembered ?? this.unansweredInput(run);

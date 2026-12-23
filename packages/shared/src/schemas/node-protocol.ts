@@ -1957,6 +1957,11 @@ export const NodeRunExitMessage = z.object({
    * reports `run.salvaged`. Older masters drop the field and refuse the credentials.
    */
   work_kept: z.literal(true).optional(),
+  /**
+   * A resume failed before its agent started (VM-2477), `reason` says why: the node kept the session as it was, still
+   * asleep (`idle`, a work run kept on a limit `limited` + `session_kept`). Absent from older nodes.
+   */
+  resume_failed: z.literal(true).optional(),
 });
 export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
 

@@ -814,6 +814,12 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.endGit(run.id);
     // An idle interactive session keeps no device: the next message acquires them again (task 519).
     this.opts.devices?.release(run.id);
+    // A wake-up that failed before its agent started (VM-2477): the session sleeps on, its messages wait again.
+    if (msg.resume_failed && run.session_ref && this.opts.runs.idle) {
+      this.opts.runs.idle(run, why || 'the session did not start', `node:${nodeId}`, { wake: 'failed' });
+      if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+      return;
+    }
     // An interactive session let go after its idle time (task 360): resumable, not ended (no merge yet).
     if (msg.outcome === 'idle' && this.opts.runs.idle) {
       this.opts.runs.idle(run, why || 'idle', `node:${nodeId}`);
@@ -997,7 +1003,14 @@ export class NodeRunDispatcher implements RunDispatcher {
         this.opts.devices?.release(run.id);
         // An interactive session with a provider session id resumes on the next message (task 360).
         if (isInteractive(run) && run.session_ref && this.opts.runs.idle) {
-          this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system');
+          // One that was still waking up never got the messages it was woken with (VM-2477).
+          const wake = run.status === 'starting' ? { wake: 'interrupted' as const } : {};
+          this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system', wake);
+          continue;
+        }
+        // A kept run whose wake-up went with the node process sleeps on: the node still has its session (VM-2477).
+        if (run.status === 'starting' && run.session_ref && run.stamps?.limit_kept_at && this.opts.runs.idle) {
+          this.opts.runs.idle(run, `the node restarted${why}`, 'system', { wake: 'failed' });
           continue;
         }
         this.opts.runs.end(run, 'lost', `the node restarted${why}; the session is gone`, 'system');

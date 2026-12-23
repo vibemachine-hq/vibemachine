@@ -532,6 +532,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   .define(v1('run.input.dropped', loose({ input_id: z.string(), dropped_at: z.string(), reason: z.string() })))
   .define(v1('run.input.updated', loose({ input_id: z.string(), text: z.string() })))
+  // The wake-up it was sent with failed before the agent started (VM-2477): it waits again.
+  .define(v1('run.input.requeued', loose({ input_id: z.string(), via: z.string().optional() })))
   .define(v1('run.input.superseded', loose({ input_id: z.string(), by: z.string(), stopped: z.boolean() })))
   .define(v1('run.turn_stopped', loose({ stopped_at: z.string(), mode: z.string() })))
   // A parallel test session became its pass's gate session (task VM-657): the previous one ended without succeeding.

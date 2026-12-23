@@ -172,6 +172,12 @@ export class TelegramChannel {
       case 'run.input.delivered':
         if (this.waiting.delete(id)) this.open(run);
         return;
+      case 'run.input.requeued':
+        // Its wake-up failed (VM-2477): no turn runs, its turn begins when it is delivered.
+        if (row.data?.['via'] !== 'telegram') return;
+        this.turns.delete(run);
+        this.waiting.set(id, { until: null });
+        return;
       case 'run.input.dropped':
         this.waiting.delete(id);
         return;

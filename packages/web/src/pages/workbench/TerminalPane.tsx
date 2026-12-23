@@ -36,7 +36,14 @@ import { WorkspaceBanner } from './WorkspaceHelpers.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 /** Run events that change which run terminals exist or accept input (task 490). */
-const RUN_STATE_EVENTS = new Set(['run.started', 'run.takeover', 'run.released', 'run.ended', 'run.idle']);
+const RUN_STATE_EVENTS = new Set([
+  'run.started',
+  'run.takeover',
+  'run.released',
+  'run.ended',
+  'run.idle',
+  'run.wake_failed',
+]);
 
 export const terminalsKey = (projectId: string) => ['terminals', 'project', projectId] as const;
 

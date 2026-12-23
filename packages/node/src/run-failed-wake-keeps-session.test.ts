@@ -1,20 +1,18 @@
-// VM-2222: a sleeping session (chat, controller, run kept on a usage limit) is woken, and the node fails before the
-// agent's container starts: Docker is restarting, a network folder is not mounted, or a Codex account is being logged in again. The session had been
-// kept for days for exactly this wake-up, but execute() treats the attempt like the end of a run: it forgets the kept
-// session and deletes its folder - the worktree with the commits that were never pushed and the CLI's conversation.
-// Expected: SPEC 6.4 (VM-1677): "A failed resume is retried after 5 min"; SPEC 10 (VM-288): "Kept sessions survive a
-// node restart ... so the next message resumes it".
+// VM-2477 (from the core bug hunt VM-2222): a sleeping session (chat, controller, run kept on a usage limit) is woken, and
+// the node fails before the agent's container starts: Docker is restarting, a network folder is not mounted, or an account
+// is being logged in again. The session stays asleep in its folder - the worktree with the commits that were never pushed
+// and the CLI's conversation - and the node reports it so (`resume_failed`; SPEC 6.4, 10). Only a stop gives it up.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ClaudeCodeAdapter } from '../../../../packages/agent-adapters/src/index.js';
-import { FakeRuntime } from '../../../../packages/shared/src/testing/index.js';
-import type { Runtime } from '../../../../packages/shared/src/index.js';
-import { AccountLocks, NodeDataDir } from '../../../../packages/node/src/data-dir.js';
-import { RunExecutor, type RunChannel, type RunStart } from '../../../../packages/node/src/runs.js';
-import { WorkspaceManager, type WorkspaceRepo } from '../../../../packages/node/src/workspace.js';
+import { ClaudeCodeAdapter } from '@vibem/agent-adapters';
+import { FakeRuntime } from '@vibem/shared/testing';
+import type { Runtime } from '@vibem/shared';
+import { AccountLocks, NodeDataDir } from './data-dir.js';
+import { RunExecutor, type RunChannel, type RunStart } from './runs.js';
+import { WorkspaceManager, type WorkspaceRepo } from './workspace.js';
 
 const RUN = '01M8A0000000000000000000R1';
 let tmp: string;
@@ -22,7 +20,7 @@ let runtime: FakeRuntime;
 let docker: { down: boolean };
 let locks: AccountLocks;
 let ex: RunExecutor;
-let exits: { outcome: string; reason?: string | null }[];
+let exits: { outcome: string; reason?: string | null; session_kept?: true; resume_failed?: true }[];
 let session: string;
 
 const git = (cwd: string, ...args: string[]) =>
@@ -55,7 +53,7 @@ beforeEach(async () => {
     },
   }) as unknown as Runtime;
   const workspace = new WorkspaceManager(join(tmp, 'work'), undefined, { protocols: ['file'] });
-  session = workspace.sessionDir('alpha', RUN);
+  session = join(tmp, 'work/alpha/sessions', RUN);
   ex = new RunExecutor({
     runtime: engine,
     workspace,
@@ -115,9 +113,7 @@ const chat = (extra: Partial<RunStart> = {}): RunStart =>
 const answer = () =>
   runtime.script({
     hang: true,
-    output: [
-      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'hi', session_id: 'S1' }),
-    ],
+    output: [JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'hi', session_id: 'S1' })],
     echo: () => [],
     exec: () => 'VIBEM_AUTOCOMMIT none\n',
   });
@@ -154,8 +150,47 @@ it('control: a wake-up that works keeps the folder', async () => {
 it('a message that arrives while Docker restarts does not cost the session its folder', async () => {
   await asleep();
   docker.down = true;
-  await wake();
+  expect(await wake()).toBe('idle');
+  expect(exits.at(-1)).toMatchObject({
+    resume_failed: true,
+    reason: expect.stringContaining('ECONNREFUSED') as string,
+  });
   expect(notes()).toBe('three days of notes\n');
+  expect(ex.hasKeptSession(RUN)).toBe(true);
+  // Docker is back: the next message goes on in the same folder.
+  docker.down = false;
+  answer();
+  expect(await wake()).toBe('idle');
+  expect(exits.at(-1)).not.toHaveProperty('resume_failed');
+  expect(notes()).toBe('three days of notes\n');
+});
+
+it('a run kept on a usage limit stays kept when its wake-up fails', async () => {
+  await asleep();
+  docker.down = true;
+  await ex.start(chat({ mode: 'dev', resume_session: 'S1', interactive: undefined, limit_keep: { after_s: 300 } }));
+  await vi.waitFor(() => expect(exits).toHaveLength(2), 4000);
+  expect(exits[1]).toMatchObject({ outcome: 'limited', session_kept: true, resume_failed: true });
+  expect(notes()).toBe('three days of notes\n');
+});
+
+it('a session stopped while it wakes up is over: its folder goes', async () => {
+  await asleep();
+  const login = await locks.acquire('claude-pi', 'login', { timeoutMs: 1000 });
+  await ex.start(chat({ resume_session: 'S1', prompt: 'go on' }));
+  await ex.stop(RUN, 'stopped by owner');
+  await vi.waitFor(() => expect(exits).toHaveLength(2), 4000);
+  await login.release();
+  expect(exits[1]).toMatchObject({ outcome: 'stopped', reason: 'stopped by owner' });
+  expect(notes()).toBe('deleted');
+});
+
+it('a first start that fails is no kept session', async () => {
+  docker.down = true;
+  await ex.start(chat());
+  await vi.waitFor(() => expect(exits).toHaveLength(1), 4000);
+  expect(exits[0]).toMatchObject({ outcome: 'failed' });
+  expect(existsSync(session)).toBe(false);
 });
 
 it('a message that arrives while the account is being logged in again does not cost the session its folder', async () => {

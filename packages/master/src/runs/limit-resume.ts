@@ -138,6 +138,11 @@ export class LimitedSessions {
     if (this.resuming.has(run.id)) return false;
     const target = this.target(run);
     if ('why' in target || this.opts.held?.(run)) return false;
+    // Its last wake-up failed on the node past the 36 h (VM-2477): it ends like one whose resume was refused then.
+    if (this.wakeFailedAt(run) - this.keptAt(run) >= (this.opts.maxKeepMs ?? LIMIT_KEEP_MAX_MS)) {
+      await this.expire(run, null);
+      return false;
+    }
     const { account, from } = target;
     this.resuming.add(run.id);
     try {
@@ -171,10 +176,15 @@ export class LimitedSessions {
     return kept.filter((r) => !this.resuming.has(r.id));
   }
 
-  /** Whether its last resume failed only just now. */
+  /** Whether its last resume failed only just now: refused, or on the node before the agent started (VM-2477). */
   private resting(run: Run): boolean {
-    const last = this.failed.get(run.id);
-    return last !== undefined && this.now() - last < LIMIT_RESUME_RETRY_MS;
+    const last = Math.max(this.failed.get(run.id) ?? 0, this.wakeFailedAt(run));
+    return last > 0 && this.now() - last < LIMIT_RESUME_RETRY_MS;
+  }
+
+  /** When its last wake-up failed on the node, else 0. */
+  private wakeFailedAt(run: Run): number {
+    return Date.parse(run.stamps?.wake_failed_at ?? '') || 0;
   }
 
   private over(run: Run): boolean {

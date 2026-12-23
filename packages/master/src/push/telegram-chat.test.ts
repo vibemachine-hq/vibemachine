@@ -129,6 +129,23 @@ describe('Telegram chat with the global controller (task VM-842)', () => {
     expect((msg('sendMessage').at(-1)!.body.text as string).length).toBe(4001);
   });
 
+  it('a message whose wake-up failed waits: its turn opens when it is delivered after all (VM-2477)', async () => {
+    const { tg } = setup();
+    updates = [chatMessage(1, 'How is the backlog?')];
+    await tg.poll();
+    const row = (type: string) => ({ type, run_id: 'RUN1', data: { input_id: 'I1', via: 'telegram' } });
+    const activity = (type: string) => listeners.forEach((l) => l({ type: 'activity', data: row(type) } as never));
+    activity('run.input.requeued');
+    // Another turn of the session is not its answer.
+    emit('RUN1', [{ kind: 'text', text: 'not the answer' }, { kind: 'result' }]);
+    await flush();
+    expect(msg('sendMessage')).toHaveLength(0);
+    activity('run.input.delivered');
+    emit('RUN1', [{ kind: 'text', text: '3 tasks open.' }, { kind: 'result' }]);
+    await flush();
+    expect(msg('sendMessage').map((c) => c.body.text)).toEqual(['3 tasks open.']);
+  });
+
   it('messages and button presses from other chats are ignored and audited', async () => {
     const { tg, confirmation } = setup();
     const item = confirmation();

@@ -6660,3 +6660,13 @@ its success did not start. Runs are now recorded once per attempt. Where an atte
 master) the conclusion tells a rerun apart; the time does not, as GitHub changes `updated_at` for other reasons too. A
 rerun also keeps the creation time GitHub filters by: the poll asks for runs up to 7 days older, but reads no more pages
 for them. A rerun of an older run is seen by the webhook only.
+
+### 2026-12-23 — A wake-up that never started the agent is no end (VM-2477)
+
+The node treated every error of a run as its end and deleted the session's folder, also when a session asleep for days
+was only being woken and Docker was restarting. It now reports such a session as still asleep, with `resume_failed`. The
+outcome stays `idle` / `limited` + `session_kept`, so an older master keeps the session as well. The messages wait on
+the master and wake the session again after 5 min, doubling to an hour. Trying at once, as after an ordinary idle, would
+loop for as long as the cause lasts. The retries have no limit of their own: the session's 14 days and a kept run's 36 h
+end them, so neither starts again on a failed wake-up. The waiting messages are in the master's memory like all held
+ones: after a master restart the next message wakes the session.
