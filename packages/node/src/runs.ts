@@ -442,6 +442,8 @@ interface ActiveRun {
   /** A started host run's user and workspace (terminals into it, task 482). */
   hostShell?: { user: string; cwd: string };
   stopReason?: string;
+  /** That stop was a kill: a session taken over only after it (VM-2284) gets no grace either. */
+  stopKill?: boolean;
   /**
    * The background-job hold gave up (VM-596): the node stopped the session and the background processes it left; the
    * run still ends `succeeded` when the agent's last result was ok.
@@ -974,6 +976,7 @@ export class RunExecutor {
           : {}),
         adopted: true,
         ...(a.host ? { host: true, hostShell: a.host } : {}),
+        ...(a.stop ? { stopReason: a.stop.reason, keepSession: a.stop.keep === true } : {}),
       };
       this.active.set(id, entry);
       channel.adoptTranscript?.(id);
@@ -992,30 +995,46 @@ export class RunExecutor {
    * on this node, and without a new run token — then the session goes on in {@link execute}. A master that ended the
    * run meanwhile (lost after the grace, stopped) refuses: the container is stopped and its work salvaged like a lost
    * run's (task VM-155). A master too old to keep the token gets the run stopped and finished normally (post-run git).
+   * Neither a stop of the node nor one of the run is a refusal (VM-2284): the first leaves the session and its record
+   * to the next node process, the second still takes the session over and stops it then ({@link readopt}), so its
+   * commits are pushed and its exit is reported.
    */
   private async adoptRun(state: RunState, entry: ActiveRun, channel: RunChannel): Promise<void> {
     const a = state.adopt!;
     const id = a.run.id;
-    const signal = AbortSignal.any([entry.abort.signal, this.closing.signal]);
+    const closing = this.closing.signal;
     let secrets: Record<string, string> | null = null;
     let refused: string;
     try {
-      secrets = await this.adoptSecrets(id, channel, signal);
+      secrets = await this.adoptSecrets(id, channel, entry.abort.signal);
     } catch (err) {
       refused = err instanceof Error ? err.message : String(err);
-      if ((err as { code?: string }).code === 'unsupported' && !signal.aborted) {
+      if ((err as { code?: string }).code === 'unsupported' && !closing.aborted) {
         secrets = await channel.requestSecrets(id).catch(() => null);
         entry.stopReason ??= `the node agent restarted and the master cannot re-adopt the session (${refused})`;
       }
     }
     if (!secrets) {
-      this.opts.log?.(`run ${id}: not re-adopted (${refused!}); its container is stopped and its work salvaged`);
+      if (closing.aborted && !entry.stopReason) {
+        this.opts.log?.(`run ${id}: the node stops before the master answered; its session goes on without it`);
+        return; // the next node process adopts or salvages it
+      }
+      this.opts.log?.(
+        `run ${id}: not re-adopted (${refused!}); its container is stopped` +
+          (closing.aborted ? '' : ' and its work salvaged'),
+      );
       const handle = await this.adoptRuntime(a)!.adopt!(a.container, a.cursor ? { cursor: a.cursor } : {}).catch(
         () => undefined,
       );
-      await handle?.stop(this.closing.signal.aborted ? 0 : (this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
+      await handle?.stop(closing.aborted ? 0 : (this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
+      if (closing.aborted) {
+        // Stopped while its node stops too: the next node process adopts the ended container and reports the stop.
+        const stop = { reason: entry.stopReason!, ...(entry.keepSession ? { keep: true } : {}) };
+        await this.saveRunState(a.run, state.ws, { ...a, stop }).catch(() => undefined);
+        this.active.delete(id);
+        return;
+      }
       this.active.delete(id);
-      if (this.closing.signal.aborted) return; // the next node process adopts or salvages it
       await this.saveRunState(a.run, state.ws).catch(() => undefined);
       if (!this.salvaging.has(id)) await this.salvageRun({ run: state.run, ws: state.ws });
       return;
@@ -1023,17 +1042,23 @@ export class RunExecutor {
     await this.execute(a.run, entry, channel, { state: a, ws: state.ws, secrets });
   }
 
-  /** The env of a re-adopted run (VM-1661), retried while the node is not connected yet; throws the master's refusal. */
-  private async adoptSecrets(id: string, channel: RunChannel, signal: AbortSignal): Promise<Record<string, string>> {
+  /**
+   * The env of a re-adopted run (VM-1661), retried while the node is not connected yet; throws the master's refusal.
+   * Only a stop of the node ends the wait: a stop of the run (`stopped`, VM-2284) asks again at once, since the master
+   * that sent it is there.
+   */
+  private async adoptSecrets(id: string, channel: RunChannel, stopped: AbortSignal): Promise<Record<string, string>> {
+    const closing = this.closing.signal;
     for (;;) {
-      if (signal.aborted) throw new Error('stopped before the master answered');
+      if (closing.aborted) throw new Error('the node stopped before the master answered');
+      const wake = stopped.aborted ? closing : AbortSignal.any([stopped, closing]);
       try {
         return await channel.requestSecrets(id, { adopt: true });
       } catch (err) {
         const code = (err as { code?: string }).code;
         if (code !== 'disconnected' && code !== 'timeout') throw err;
       }
-      await abortableDelay(this.opts.adoptRetryMs ?? 2_000, signal);
+      await abortableDelay(this.opts.adoptRetryMs ?? 2_000, wake);
     }
   }
 
@@ -1052,6 +1077,10 @@ export class RunExecutor {
     });
     // A session without live input whose prompt the previous process may not have ended (VM-1673): ended now.
     if (!state.stdinOpen) handle.endInput?.();
+    if (run.interactive) {
+      entry.session = run;
+      entry.ws = adoption.ws;
+    }
     entry.handle = handle;
     entry.adopted = true;
     // Docker-in-run: a new proxy on the same socket path; the session sees it through its mounted directory.
@@ -1081,8 +1110,8 @@ export class RunExecutor {
             : 'Its stdin is closed: no steer or live input for this session.'),
     });
     this.opts.log?.(`run ${run.id}: re-adopted after line ${state.lines}`);
-    // A stop that came while the env was fetched.
-    if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+    // A stop that came while the env was fetched (VM-2284: also one that waited for the node to come back).
+    if (entry.stopReason) this.stopSession(entry, handle, entry.stopKill === true);
     return handle;
   }
 
@@ -2699,6 +2728,7 @@ export class RunExecutor {
     if (keep && !entry.stopReason) entry.keepSession = true;
     if (salvage) entry.salvage = true;
     entry.stopReason ??= reason;
+    if (kill) entry.stopKill = true;
     entry.abort.abort();
     // A push on demand importing the branch keeps the container frozen for a moment (task VM-154).
     await entry.frozen;
@@ -2723,16 +2753,20 @@ export class RunExecutor {
       }
       input.wrapUp = undefined;
     }
-    if (handle) {
-      // A stopped chat keeps its work (task 501): leftovers become a WIP commit before the interrupt; a kill or a
-      // takeover (which resumes the same worktree) skip it.
-      const leftovers =
-        entry.session && !kill && !entry.keepSession
-          ? this.commitSessionLeftovers(entry.session, entry)
-          : Promise.resolve();
-      void leftovers.finally(() => handle.stop(kill ? 0 : (this.opts.stopGraceMs ?? 10_000))).catch(() => undefined);
-    }
+    if (handle) this.stopSession(entry, handle, kill);
     return true;
+  }
+
+  /**
+   * Interrupts a session, killed after the grace or at once with `kill`. A stopped chat keeps its work (task 501):
+   * leftovers become a WIP commit before the interrupt; a kill or a takeover (which resumes the same worktree) skip it.
+   */
+  private stopSession(entry: ActiveRun, handle: RuntimeHandle, kill: boolean): void {
+    const leftovers =
+      entry.session && !kill && !entry.keepSession
+        ? this.commitSessionLeftovers(entry.session, entry)
+        : Promise.resolve();
+    void leftovers.finally(() => handle.stop(kill ? 0 : (this.opts.stopGraceMs ?? 10_000))).catch(() => undefined);
   }
 
   /**
@@ -3500,11 +3534,18 @@ export class RunExecutor {
         // Adoptable again by the next node process, from where this one stands.
         await this.trackAdoption(entry, ws, { ...adoption.state, tally });
         if (adoption.state.leaseKey) {
-          lease = await this.opts.locks.acquire(adoption.state.leaseKey, run.id, {
-            timeoutMs: this.opts.accountWaitMs ?? 60_000,
-            signal: AbortSignal.any([entry.abort.signal, this.closing.signal]),
-            mode: 'session',
-          });
+          // A stop must not end the run here (VM-2284): the stopped one still needs its post-run git and exit, and the
+          // session of a node that stops goes on. Both do without the lease.
+          lease = await this.opts.locks
+            .acquire(adoption.state.leaseKey, run.id, {
+              timeoutMs: entry.stopReason ? 0 : (this.opts.accountWaitMs ?? 60_000),
+              signal: this.closing.signal,
+              mode: 'session',
+            })
+            .catch((err: unknown) => {
+              if (entry.stopReason || this.closing.signal.aborted) return undefined;
+              throw err;
+            });
         }
       } else {
         // A resumed interactive run (task 360): its transcript continues after what the master stores.
@@ -5077,6 +5118,8 @@ export interface AdoptState {
   warnSent?: boolean;
   /** Docker-in-run: the proxy a re-adopting process starts again on the same socket path. */
   docker?: AdoptDocker;
+  /** The run was stopped while the node process that was taking it over stopped too (VM-2284); `keep`: a takeover. */
+  stop?: { reason: string; keep?: boolean };
   savedAt: string;
 }
 

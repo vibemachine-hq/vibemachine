@@ -2176,7 +2176,10 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    the restart, the line the transcript continues after and the gap. Docker closed the session's stdin with the old
    attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session without a stdin relay (below) takes no steer
    or live input; its turn's result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
-   grace, stopped) refuses: the container is stopped and its work salvaged (VM-155). A master too old for `adopt`
+   grace, stopped) refuses: the container is stopped and its work salvaged (VM-155). Only that answer is a refusal
+   (VM-2284): a node agent stopped again before the master answered (also one refused for its protocol) leaves the
+   session and its record to the next process, and a stop of the run that arrives meanwhile (VM-2014) still takes the
+   session over and stops it then, so its commits are pushed and its exit is reported. A master too old for `adopt`
    gets the run stopped and finished normally (post-run git). Docker-in-run (task 97): the proxy socket lives in a
    directory of its own (`<session>/docker/docker.sock`, else `<data>/sock/<run>/docker.sock`) that the container
    mounts at `/run/vibem-docker` (`DOCKER_HOST=unix:///run/vibem-docker/docker.sock`; the socket file is also mounted
