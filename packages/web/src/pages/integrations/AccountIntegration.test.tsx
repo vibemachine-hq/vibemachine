@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Integration } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AccountIntegration } from './AccountIntegration.js';
+import { AccountHealth } from './AccountIntegration.js';
 import { INTEGRATIONS_KEY } from './query.js';
 
 const now = '2026-12-08T10:00:00.000Z';
@@ -43,21 +43,21 @@ const html = (r: Integration) => {
   client.setQueryData(INTEGRATIONS_KEY, [r]);
   return renderToString(
     <QueryClientProvider client={client}>
-      <AccountIntegration id={r.id} name={r.name} />
+      <AccountHealth id={r.id} />
     </QueryClientProvider>,
   );
 };
 
-describe('AccountIntegration (VM-1247)', () => {
+describe('AccountHealth (VM-1247)', () => {
   it('prints the health error as text under the pill', () => {
     const out = html(row);
     expect(out).toContain('health degraded');
     expect(out).toMatch(/text-red[^>]*>vault secret CLAUDE_SETUP_TOKEN not found</);
   });
 
-  it('no text for a healthy or switched-off account', () => {
-    expect(html({ ...row, health: { ...row.health, state: 'ok', error: null } })).not.toContain('text-red');
-    expect(html({ ...row, enabled: false })).not.toMatch(/>vault secret CLAUDE_SETUP_TOKEN not found</);
+  it('nothing for a healthy or switched-off account: the state says it (VM-2781)', () => {
+    expect(html({ ...row, health: { ...row.health, state: 'ok', error: null } })).toBe('');
+    expect(html({ ...row, enabled: false })).toBe('');
   });
 
   it('the pill wraps inside the State column and the error is never cut short (VM-1324)', () => {
