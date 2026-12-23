@@ -5691,6 +5691,10 @@ those fields change; `tasks.delete` or `milestones.edit` to undo a creation; `mi
 (§17.45.6). A project's status is never restored: it moves only through the project's own actions. Nothing in a trashed
 project is reverted (409 `project_deleted`). An undo skips such items with the reason, in the preview too; an undo by a
 caller that is denied `tasks.history_revert` is refused (403).
+A restored task follows the rules of an edit (VM-2247): a link to a deleted task or milestone is left out, and so is one
+that would form a cycle (a task whose old parent does not fit keeps its present one; the event's summary names what was
+left out). The milestones and parents it leaves or joins are updated as after an edit. An undo of several tasks judges each link by what
+the others get back, and decides what to skip before it writes anything.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
