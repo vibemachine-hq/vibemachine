@@ -16,7 +16,9 @@ import {
   diffValueText,
   filterItems,
   flatten,
+  historyKind,
   pickItem,
+  scopedItems,
   versionSummary,
 } from './HistoryPage.js';
 
@@ -139,6 +141,76 @@ describe('task picker over every task (VM-698)', () => {
     expect(html).toContain('SHO-999 (not found)');
     expect(html).not.toContain('task · SHO-1 ');
     expect(html).not.toContain('Revert');
+  });
+});
+
+describe('skills and pipelines (VM-2541)', () => {
+  const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
+  const render = (query: string) => {
+    const c = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    c.setQueryData(PROJECTS_KEY, [project]);
+    c.setQueryData(
+      ['skills', 'list', 'history'],
+      [
+        { id: 'builtin:handoff', name: 'handoff', scope: 'builtin', project_id: null },
+        { id: 'S1', name: 'deploy', scope: 'global', project_id: null },
+        { id: 'S2', name: 'audit', scope: 'project', project_id: 'P1' },
+      ],
+    );
+    c.setQueryData(['pipelines', 'list', 'all'], [{ id: 'L1', name: 'ship', project_id: 'P1' }]);
+    for (const [kind, id] of [
+      ['skill', 'S1'],
+      ['pipeline', 'L1'],
+    ] as const)
+      c.setQueryData(
+        ['history', kind, id],
+        [
+          { ...entry(2, { content: 'new' }), entity: kind },
+          { ...entry(1, { content: 'old' }, 'create'), entity: kind },
+        ],
+      );
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location={`/activity/history?${query}`}>
+          <HistoryPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it("a skill's link shows its versions, diff and Revert, not the global config", () => {
+    const html = render('entity=skill&id=S1');
+    expect(html).toContain('skill · deploy · Global');
+    expect(html).toContain('- content: &quot;old&quot;');
+    expect(html).toContain('+ content: &quot;new&quot;');
+    expect(html).toContain('Revert to v1');
+    expect(html).not.toContain('global layer');
+    expect(html).not.toContain('handoff');
+    expect(html).not.toContain('aria-label="Project"');
+  });
+
+  it("a pipeline's link shows its versions and links to the pipeline", () => {
+    const html = render('entity=pipeline&id=L1');
+    expect(html).toContain('pipeline · ship · Shop');
+    expect(html).toContain('href="/projects/shop/automation/pipelines/ship"');
+    expect(html).toContain('Revert to v1');
+  });
+
+  it('an unknown skill or entity type offers no Revert', () => {
+    expect(render('entity=skill&id=S9')).toContain('Skill S9 not found');
+    const html = render('entity=widget&id=1');
+    expect(html).toContain('No history of');
+    for (const h of [html, render('entity=skill&id=S9')]) expect(h).not.toMatch(/Revert to|global layer/);
+    expect(historyKind(null)).toBe('config');
+    expect(historyKind('widget')).toBeNull();
+  });
+
+  it('items carry their scope, by name', () => {
+    const rows = [
+      { id: '1', name: 'b', project_id: null },
+      { id: '2', name: 'a', project_id: 'P1' },
+    ];
+    expect(scopedItems(rows, [project]).map((i) => i.label)).toEqual(['a · Shop', 'b · Global']);
   });
 });
 

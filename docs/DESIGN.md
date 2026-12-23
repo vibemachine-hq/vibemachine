@@ -467,7 +467,8 @@ palette still jumps to Activity, Jobs and History by name.
   `#runbooks`, `automation/pipelines/…`). Settings › Automations and `/pipelines` use the same rows (with the full
   execution log; the global Pipeline button stays primary); a workshop's Runbooks tab too (+ Runbook primary).
   Environments left with VM-991: deploys are pipelines.
-- **History & undo** (`History`): entity-type + project selects; version list of the selected entity; diff between
+- **History & undo** (`History`): entity-type + project selects (skills and pipelines: one list, global and projects'
+  own; VM-2541); version list of the selected entity; diff between
   two versions with actor/time/event id and **Revert to vN** (creates a new version); `UndoPreview` card for "undo by
   actor / time range" — conflicting later owner edits stay unchecked with a yellow notice.
 - **Node detail** (VM-220 design, approved 2026-12-02, `docs/design/proposals/VM-220/`; built by VM-221: header, tabs at
@@ -503,6 +504,8 @@ palette still jumps to Activity, Jobs and History by name.
 - Modals (dialogs, sheets, modal drawers, the phone task drawer; `ui/useModal.ts`, VM-2052): focus moves in when one
   opens, Tab and Shift+Tab stay inside, the page behind is `inert`, Escape closes only the top one, and focus returns
   to the control that opened it (the menu's button when the opener was a menu item).
+- Closing a form with unsaved input (Escape, a click beside it, ✕, Cancel) asks "Discard …?" first: Keep editing /
+  Discard; an untouched form closes at once (`useDiscardGuard`, `pages/DiscardGuard.tsx`; New/Edit task, VM-2529).
 - Numbers, ids, paths, commands, token counts always mono.
 - Entity values are links (VM-2156): a node, account, project, task, run, milestone, pipeline, job, inbox item, … shown
   anywhere (cards, detail views, table cells) renders through `EntityLink` (`ui/EntityLink.tsx`): a real href to its

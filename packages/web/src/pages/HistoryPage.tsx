@@ -1,12 +1,21 @@
 /**
  * History & undo (task 381, artboard History; SPEC §17.18, API.md "Global" /history): pick an entity (global config,
- * project settings, a task or a milestone), see every stored version newest first, the field diff of the selected
+ * project settings, a task, a milestone, a skill or a pipeline: VM-2541), see every stored version newest first, the field diff of the selected
  * version against the one before it, and revert to that earlier version (applied as a new version). Below: undo by
  * actor and time range — a dry-run preview of `POST /history/undo`, then apply. VM-1129: a sort row over the versions
  * (`?sort=`: time newest first by default, actor, change).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, Automation, HistoryEntry, HistoryUndoResult, Milestone, Task } from '@vibem/shared';
+import type {
+  ActivityEvent,
+  Automation,
+  HistoryEntry,
+  HistoryUndoResult,
+  Milestone,
+  Pipeline,
+  Skill,
+  Task,
+} from '@vibem/shared';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
@@ -18,14 +27,30 @@ import { useLiveSearchParams } from '../ui/searchParams.js';
 import { boardKey, loadBoard } from './board/model.js';
 import { Button, Dialog } from './controls.js';
 
-export type HistoryKind = 'config' | 'project' | 'task' | 'milestone';
+export type HistoryKind = 'config' | 'project' | 'task' | 'milestone' | 'skill' | 'pipeline';
 
 export const HISTORY_KINDS: { id: HistoryKind; label: string }[] = [
   { id: 'config', label: 'Global config' },
   { id: 'project', label: 'Project settings' },
   { id: 'task', label: 'Tasks' },
   { id: 'milestone', label: 'Milestones' },
+  { id: 'skill', label: 'Skills' },
+  { id: 'pipeline', label: 'Pipelines' },
 ];
+
+/** The entity types with an item select. Skills and pipelines are global or a project's: one list, no project select. */
+const ITEM_NAMES: Partial<Record<HistoryKind, string>> = {
+  task: 'Task',
+  milestone: 'Milestone',
+  skill: 'Skill',
+  pipeline: 'Pipeline',
+};
+
+/** The entity type of a link; an unknown one is null — never silently the global config with its Revert (VM-2541). */
+export function historyKind(entity: string | null): HistoryKind | null {
+  if (!entity) return 'config';
+  return HISTORY_KINDS.find((k) => k.id === entity)?.id ?? null;
+}
 
 /** Fields that change on every write and say nothing (the API's diff omits them too). */
 const BOOKKEEPING = new Set(['version', 'updated_at']);
@@ -123,6 +148,19 @@ export const UNDO_RANGES = [
 /** A pickable item of the task / milestone select. */
 export type PickItem = { id: string; label: string; /** Another id the link may use (a task's ULID). */ alt?: string };
 
+/** Skills or pipelines as select items: `deploy · Shop`, `deploy · Global`, by name. */
+export function scopedItems(
+  rows: readonly { id: string; name: string; project_id: string | null }[],
+  projects: readonly { id: string; name: string }[],
+): PickItem[] {
+  return rows
+    .map((x) => {
+      const scope = x.project_id ? (projects.find((p) => p.id === x.project_id)?.name ?? 'project') : 'Global';
+      return { id: x.id, label: `${x.name} · ${scope}` };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
 /**
  * The item the page shows (VM-698): the linked one (`?id=`, a task key or ULID), else the first. A linked id that is not among the items
  * is `missing` — never silently the first item, whose Revert the owner did not ask for.
@@ -149,7 +187,7 @@ const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] te
 export function HistoryPage() {
   // Live: two filter changes in a row both stay in the URL (VM-1449).
   const [params, setParams] = useLiveSearchParams();
-  const kind = (HISTORY_KINDS.find((k) => k.id === params.get('entity'))?.id ?? 'config') as HistoryKind;
+  const kind = historyKind(params.get('entity'));
   const projects = useProjects();
   const projectRef = params.get('project');
   const project =
@@ -182,16 +220,47 @@ export function HistoryPage() {
         .items as Milestone[],
     enabled: kind === 'milestone' && !!project,
   });
+  const skills = useQuery({
+    queryKey: ['skills', 'list', 'history'],
+    queryFn: async () => (await api.ops.listSkills({ query: { limit: 200 } as never })).items as Skill[],
+    enabled: kind === 'skill',
+  });
+  const pipelines = useQuery({
+    queryKey: ['pipelines', 'list', 'all'],
+    queryFn: async () => (await api.ops.listPipelines({ query: { limit: 200 } as never })).items as Pipeline[],
+    enabled: kind === 'pipeline',
+  });
+  // Built-in skills come with the release: no versions.
+  const scoped =
+    kind === 'skill'
+      ? (skills.data ?? []).filter((s) => s.scope !== 'builtin')
+      : kind === 'pipeline'
+        ? (pipelines.data ?? [])
+        : [];
   const items: PickItem[] =
     kind === 'task'
       ? [...(tasks.data ?? [])].sort(byKey).map((t) => ({ id: t.key, alt: t.id, label: `${t.key} ${t.title}` }))
       : kind === 'milestone'
         ? (milestones.data ?? []).map((m) => ({ id: m.id, label: m.title }))
-        : [];
+        : scopedItems(scoped, projects.data ?? []);
   const picked = pickItem(items, itemRef);
-  const listLoaded = kind === 'task' ? tasks.isSuccess : kind === 'milestone' ? milestones.isSuccess : true;
-  const missing = (kind === 'task' || kind === 'milestone') && listLoaded && picked.missing;
+  const itemName = kind ? ITEM_NAMES[kind] : undefined;
+  const byProject = kind === 'project' || kind === 'task' || kind === 'milestone';
+  const list = { task: tasks, milestone: milestones, skill: skills, pipeline: pipelines }[kind as string];
+  const missing = !!list?.isSuccess && picked.missing;
   const entityId = kind === 'config' ? 'global' : kind === 'project' ? (project?.id ?? null) : picked.id;
+  const scopedRow = scoped.find((x) => x.id === entityId);
+  const scopedProject = (projects.data ?? []).find((p) => p.id === scopedRow?.project_id) ?? null;
+  const entityLink = (): EntityRef | null => {
+    if (kind === 'skill') return { kind: 'skill' };
+    if (kind === 'pipeline')
+      return scopedRow ? { kind: 'pipeline', project: scopedProject?.slug, name: scopedRow.name } : null;
+    if (!project || !entityId) return null;
+    if (kind === 'project') return { kind: 'project', slug: project.slug };
+    if (kind === 'task') return { kind: 'task', project: project.slug, key: entityId };
+    if (kind === 'milestone') return { kind: 'milestone', project: project.slug, id: entityId };
+    return null;
+  };
   const shown = kind === 'task' ? filterItems(items, search, entityId) : items;
 
   return (
@@ -203,19 +272,20 @@ export function HistoryPage() {
         <select
           aria-label="Entity type"
           className={`${field} max-md:flex-1`}
-          value={kind}
+          value={kind ?? ''}
           onChange={(e) => {
             setSearch('');
             set({ entity: e.target.value, id: null, v: null });
           }}
         >
+          {kind ? null : <option value="">Pick a type</option>}
           {HISTORY_KINDS.map((k) => (
             <option key={k.id} value={k.id}>
               {k.label}
             </option>
           ))}
         </select>
-        {kind !== 'config' ? (
+        {byProject ? (
           <select
             aria-label="Project"
             className={`${field} max-w-[220px] max-md:max-w-none max-md:flex-1`}
@@ -242,15 +312,15 @@ export function HistoryPage() {
             onChange={(e) => setSearch(e.target.value)}
           />
         ) : null}
-        {kind === 'task' || kind === 'milestone' ? (
+        {itemName ? (
           <select
-            aria-label={kind === 'task' ? 'Task' : 'Milestone'}
+            aria-label={itemName}
             className={`${field} max-w-[480px] max-md:w-full max-md:max-w-none md:min-w-[320px]`}
             title={items.find((i) => i.id === entityId)?.label}
             value={entityId ?? ''}
             onChange={(e) => set({ id: e.target.value, v: null })}
           >
-            {items.length === 0 ? <option value="">{kind === 'task' ? 'No tasks' : 'No milestones'}</option> : null}
+            {items.length === 0 ? <option value="">{`No ${kind}s`}</option> : null}
             {missing ? <option value="">{`${itemRef} (not found)`}</option> : null}
             {items.length > 0 && shown.length === 0 && !missing ? <option value="">No match</option> : null}
             {shown.map((i) => (
@@ -261,9 +331,15 @@ export function HistoryPage() {
           </select>
         ) : null}
       </header>
-      {missing ? (
-        <EmptyState title={`${kind === 'task' ? 'Task' : 'Milestone'} ${itemRef} not found`}>
-          {`${project?.name ?? 'This project'} has no ${kind} ${itemRef}: it was deleted or the link is wrong. Pick another one above.`}
+      {!kind ? (
+        <EmptyState title={`No history of "${params.get('entity')}"`}>
+          The link names a type this page does not know. Pick one above.
+        </EmptyState>
+      ) : list?.error ? (
+        <Note tone="red">{`Could not load the ${kind}s: ${errorMessage(list.error)}`}</Note>
+      ) : missing ? (
+        <EmptyState title={`${itemName} ${itemRef} not found`}>
+          {`${byProject ? `${project?.name ?? 'This project'} has` : 'There is'} no ${kind} ${itemRef}: it was deleted or the link is wrong. Pick another one above.`}
         </EmptyState>
       ) : entityId ? (
         <Versions
@@ -276,26 +352,20 @@ export function HistoryPage() {
                 ? `project · ${project?.name ?? ''}`
                 : `${kind} · ${items.find((i) => i.id === entityId)?.label ?? entityId}`
           }
-          link={
-            !project
-              ? null
-              : kind === 'project'
-                ? { kind: 'project', slug: project.slug }
-                : kind === 'task'
-                  ? { kind: 'task', project: project.slug, key: entityId }
-                  : kind === 'milestone'
-                    ? { kind: 'milestone', project: project.slug, id: entityId }
-                    : null
-          }
-          project={kind === 'config' ? null : project}
+          link={entityLink()}
+          project={byProject ? project : scopedProject}
           selected={params.get('v')}
           onSelect={(v) => set({ v })}
         />
-      ) : projects.isPending || tasks.isFetching || milestones.isFetching ? (
+      ) : projects.isPending || list?.isFetching ? (
         <Note>Loading…</Note>
       ) : (
         <EmptyState title="Nothing to show">
-          {kind === 'project' ? 'No project yet.' : `This project has no ${kind}s yet.`}
+          {kind === 'project'
+            ? 'No project yet.'
+            : byProject
+              ? `This project has no ${kind}s yet.`
+              : `There are no ${kind === 'skill' ? 'custom skills' : 'pipelines'} yet.`}
         </EmptyState>
       )}
       <UndoCard />
@@ -352,6 +422,8 @@ function Versions({
       void qc.invalidateQueries({ queryKey: ['config'] });
       void qc.invalidateQueries({ queryKey: ['projects'] });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
+      void qc.invalidateQueries({ queryKey: ['skills'] });
+      void qc.invalidateQueries({ queryKey: ['pipelines'] });
     },
     // A refused revert closes the dialog too: the reason shows inline under the diff (VM-656: the modal hid it).
     onError: () => setConfirm(false),
@@ -469,6 +541,8 @@ function Versions({
             </>
           }
         >
+          {/* What is reverted, by name (VM-2541). */}
+          <span className="mb-1.5 block font-semibold break-words text-tx">{title}</span>
           {`The content of v${previous.version} is saved as a new version v${latest.version + 1}`}
           {latest.version > current.version ? `, which also drops the changes after v${current.version}` : ''}
           {'. Nothing is lost: every version stays in the history.'}
@@ -545,6 +619,8 @@ function UndoCard() {
         void qc.invalidateQueries({ queryKey: ['config'] });
         void qc.invalidateQueries({ queryKey: ['tasks'] });
         void qc.invalidateQueries({ queryKey: ['projects'] });
+        void qc.invalidateQueries({ queryKey: ['skills'] });
+        void qc.invalidateQueries({ queryKey: ['pipelines'] });
       }
     },
   });

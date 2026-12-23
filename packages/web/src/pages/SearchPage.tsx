@@ -204,6 +204,14 @@ export function hitHref(
   return hit.type === 'task' ? `/projects/${slug}/board?task=${id}` : `/projects/${slug}/memory?entry=${id}`;
 }
 
+/**
+ * The query field's text once the URL's query became `q` (VM-2542): the field's own write (`written`) coming back leaves
+ * what the user typed, its spaces and anything typed since; any other query (a top-bar search, Back) replaces it.
+ */
+export function fieldText(text: string, q: string, written: string): string {
+  return q === written || q === text.trim() ? text : q;
+}
+
 /** `/search` URL for a query (and optional type/project filters). */
 export function searchHref(q: string, types: readonly SearchType[] = [], project: string | null = null): string {
   const p = new URLSearchParams();
@@ -328,18 +336,27 @@ export function SearchPage() {
 
   // The field follows the URL (top-bar searches while on this page) and pushes typing into it after 300 ms.
   const [text, setText] = useState(q);
-  useEffect(() => setText(q), [q]);
+  const written = useRef(q);
+  useEffect(() => {
+    const own = written.current;
+    written.current = q;
+    setText((t) => fieldText(t, q, own));
+  }, [q]);
+  const writeQuery = (typed: string) => {
+    written.current = typed.trim();
+    set({ q: written.current || null });
+  };
   const debounced = useDebounced(text, 300);
   const typedRef = useRef(debounced);
   useEffect(() => {
     // Only a change of the debounced text writes the URL (a URL change alone must not write stale text back).
     if (typedRef.current === debounced) return;
     typedRef.current = debounced;
-    if (debounced.trim() !== q) set({ q: debounced.trim() || null });
+    if (debounced.trim() !== q) writeQuery(debounced);
   }, [debounced, q]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    set({ q: text.trim() || null });
+    writeQuery(text);
   };
 
   const listKey = searchKey(q, types, project, SEARCH_PAGE_LIMIT, sinceId || null);

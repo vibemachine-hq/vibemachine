@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, Run, RunGroup, RunStats, UsageEfficiency, UsageReport } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { efficiencyKey } from './usage/EfficiencySection.js';
@@ -11,6 +11,7 @@ import { periodOf, previousOf } from './usage/period.js';
 import {
   chartCsv,
   axisBuckets,
+  bucketLabel,
   chartStart,
   shortDuration,
   rangeStart,
@@ -145,6 +146,24 @@ describe('usage helpers', () => {
     expect(count('7d', 'day')).toBe(7);
     expect(count('30d', 'day')).toBe(30);
     expect(count('24h', 'hour')).toBe(24);
+  });
+});
+
+describe('chart labels in other time zones (VM-2540)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(['UTC', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo'])('%s: the last bar is today', (tz) => {
+    vi.stubEnv('TZ', tz);
+    const now = Date.parse('2026-12-22T18:22:00Z');
+    expect(new Date(now).getHours()).toBe({ UTC: 18, 'America/New_York': 13, 'America/Los_Angeles': 10 }[tz] ?? 3);
+    const since = rangeStart('7d', now);
+    const buckets = usageBuckets({ since, until: new Date(now).toISOString(), by: 'day', series: [] });
+    expect(axisBuckets(buckets).map((b) => bucketLabel(b.at, 'day'))).toEqual(['16 Dec', '19 Dec', '22 Dec']);
+  });
+
+  it('hours stay in the local time zone', () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    expect(bucketLabel(Date.parse('2026-12-22T18:00:00Z'), 'hour')).toBe('13:00');
   });
 });
 
