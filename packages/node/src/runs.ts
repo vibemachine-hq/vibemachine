@@ -2617,8 +2617,8 @@ export class RunExecutor {
 
   /**
    * Commits what is uncommitted in every writable repo of a checkout as `<subject> <n>`, inside `handle`'s container
-   * (hooks off, the workshop auto-commit script); the workspace repo excludes the nested repos. Throws the collected
-   * errors after trying every repo.
+   * (hooks off, the workshop auto-commit script); the workspace repo excludes the nested repos. Returns the repos that
+   * got a commit; throws the collected errors after trying every repo.
    */
   private async commitWorktree(
     ws: PreparedWorkspace,
@@ -2629,9 +2629,10 @@ export class RunExecutor {
     identity?: GitIdentity,
     /** The checkout's session is dead: git locks it left are stale and removed first (VM-2256). */
     staleLocks = false,
-  ): Promise<void> {
-    if (!handle.exec) return;
+  ): Promise<string[]> {
+    if (!handle.exec) return [];
     const errors: string[] = [];
+    const committed: string[] = [];
     for (const p of ws.repos) {
       if (p.readonly || !p.branch) continue;
       const excludes =
@@ -2648,7 +2649,10 @@ export class RunExecutor {
         const marker = /^VIBEM_AUTOCOMMIT (\S+)(.*)$/m.exec(out);
         if (!marker) throw new Error(out.trim().slice(-500) || 'no output');
         if (marker[1] === 'error') throw new Error((marker[2] ?? '').trim().slice(0, 500));
-        if (marker[1] !== 'none') log(`committed leftovers in ${p.name} as ${marker[1]}`);
+        if (marker[1] !== 'none') {
+          committed.push(p.name);
+          log(`committed leftovers in ${p.name} as ${marker[1]}`);
+        }
       } catch (err) {
         errors.push(`${p.name}: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
@@ -2656,6 +2660,7 @@ export class RunExecutor {
       }
     }
     if (errors.length) throw new Error(errors.join('; '));
+    return committed;
   }
 
   /**
@@ -2673,17 +2678,21 @@ export class RunExecutor {
       `WIP from chat ${run.id.slice(-8).toLowerCase()}`,
       (msg) => this.opts.log?.(`run ${run.id}: ${msg}`),
       run.git_identity,
-    ).catch((err: Error) => this.opts.log?.(`run ${run.id}: committing leftovers failed: ${err.message}`)));
+    ).then(
+      () => undefined,
+      (err: Error) => this.opts.log?.(`run ${run.id}: committing leftovers failed: ${err.message}`),
+    ));
   }
 
   /**
    * After an answered turn of a session without live input (Codex exec; task 523) the agent's container has exited:
    * a short-lived, network-less run-image container on the same worktree commits what the turn left — as the
    * workshop's per-turn auto-commit (`Workshop chat turn <n>`, task 439) or else as `WIP from chat <id> <n>`
-   * (task 501). Failures are logged; the session still goes idle.
+   * (task 501). Also after a turn that ended the session with an error (VM-2499; `ended`: git locks it left are stale).
+   * Returns the repos that got a commit, or null after a failure, which is logged; the session still goes idle.
    */
-  private async commitAfterExit(run: RunStart, ws: PreparedWorkspace): Promise<void> {
-    if (!ws.repos.some((r) => !r.readonly && r.branch)) return;
+  private async commitAfterExit(run: RunStart, ws: PreparedWorkspace, ended = false): Promise<string[] | null> {
+    if (!ws.repos.some((r) => !r.readonly && r.branch)) return [];
     const log = (msg: string) => this.opts.log?.(`run ${run.id}: ${msg}`);
     let handle: RuntimeHandle | undefined;
     try {
@@ -2709,9 +2718,10 @@ export class RunExecutor {
         network: 'none',
       });
       const subject = run.autocommit ? WORKSHOP_TURN_SUBJECT : `WIP from chat ${run.id.slice(-8).toLowerCase()}`;
-      await this.commitWorktree(ws, handle, subject, log, run.git_identity);
+      return await this.commitWorktree(ws, handle, subject, log, run.git_identity, ended);
     } catch (err) {
       log(`committing the turn failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
     } finally {
       await handle?.stop(0).catch(() => undefined);
     }
@@ -4692,6 +4702,25 @@ export class RunExecutor {
           wipLeft = true;
           this.opts.log?.(`run ${run.id}: WIP commit of the cut-off session failed: ${err.message}; tried again`);
         });
+      } else if (
+        // A chat or controller that ends by itself, with an error or on a usage limit, loses nothing either (VM-2499).
+        // One that was let go or stopped committed before; a kill gives the work up.
+        run.interactive &&
+        ws &&
+        !entry.host &&
+        !entry.stopReason &&
+        !entry.leftovers &&
+        !entry.salvage &&
+        !cloneStep.failure &&
+        exit.outcome !== 'idle'
+      ) {
+        const saved = await this.commitAfterExit(run, ws, true);
+        if (!saved) wipLeft = true;
+        // The branch of a failed chat is pushed but not merged: its end says where the files are.
+        else if (saved.length && exit.outcome === 'failed') {
+          const where = `; the files it left uncommitted are on ${run.branch} (${saved.join(', ')})`;
+          exit = { ...exit, reason: `${(exit.reason ?? '').slice(0, 2000 - where.length)}${where}` };
+        }
       }
       // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
       begin('push');

@@ -16,6 +16,7 @@ import {
   DEFAULT_CONFIG,
   MCP_SECRET_REF,
   parseExternalSecretRef,
+  REDACTED,
   Redactor,
   secretEnvName,
   resolveConfig,
@@ -414,7 +415,9 @@ export class McpService {
    */
   import(req: McpImportRequest, writer: McpWriter = OWNER): McpImportResult {
     const dryRun = req.dry_run ?? true;
-    const parsed = parseMcpImport(req.text, req.format);
+    const redactor = this.deps.vault?.redactor;
+    const clean = <T>(value: T): T => (redactor ? redactor.redactValues(value) : value);
+    const parsed = parseMcpImport(req.text, req.format, clean);
     const projectId = req.project !== undefined ? this.projectId(req.project) : null;
     const secretProjects = projectId ? [projectId] : [];
     const skipped = [...parsed.skipped];
@@ -432,6 +435,16 @@ export class McpService {
             : undefined;
       if (reason) {
         skipped.push({ name: raw.name, reason });
+        continue;
+      }
+      const lost = (['env', 'headers'] as const).flatMap((field) =>
+        Object.entries((raw[field] ?? {}) as Record<string, string>)
+          .filter(([, v]) => (hasRef(v) ? clean(v) : v).includes(REDACTED))
+          .map(([key]) => `${field}.${key}`),
+      );
+      if (lost.length) {
+        const why = `would hold ${REDACTED}: give the value alone, or {{secret:NAME}} for a stored secret`;
+        skipped.push({ name: raw.name, reason: `${lost.join(', ')} ${why}` });
         continue;
       }
       const input: McpServerCreate = { ...raw, ...(req.project !== undefined ? { project: req.project } : {}) };
@@ -914,15 +927,20 @@ export class McpService {
     if (problems.length > 0) throw HttpError.badRequest(problems.join('; '), { problems });
   }
 
-  /** Imported env/header values as inputs: literal secrets become pasted values (`{value}`), the rest stays text. */
+  /**
+   * Imported env/header values as inputs: literal secrets become pasted values (`{value}`), the rest stays text. A value
+   * the vault knows is a secret whatever its key says (VM-2870).
+   */
   private importValues(map: Record<string, string>): Record<string, McpValueInput> {
     const out: Record<string, McpValueInput> = {};
+    const redactor = this.deps.vault?.redactor;
     for (const [key, value] of Object.entries(map)) {
       // `${VAR}` naming a vault secret becomes a vault reference; other run-env references stay.
       const text = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, name: string) =>
         this.deps.vault?.get(name) ? `{{secret:${name}}}` : m,
       );
-      out[key] = looksSecret(key, text) ? { value: text } : text;
+      const known = !hasRef(text) && !!redactor && redactor.redactValues(text) !== text;
+      out[key] = known || looksSecret(key, text) ? { value: text } : text;
     }
     return out;
   }

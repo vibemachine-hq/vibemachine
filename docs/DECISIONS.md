@@ -6740,3 +6740,9 @@ small request, but no state, and the rights are checked each time. Transfers do 
 drops a connection that is silent for 30 s. Projects whose `.lfsconfig` names another LFS server cannot push new
 pointers from a run, as already decided for the node (VM-2410). The node uploads through the proxy with its own few
 requests, not with git-lfs, which cannot be given the address behind the certificate's name.
+
+### 2026-12-23 — A chat that ends with an error commits its files too (VM-2499)
+
+Only sleep and a stop were covered; a Codex chat at its usage limit lost everything it had changed in that turn. Every
+end the owner did not ask for now commits first. A kill still gives the work up. Work runs that end `failed` or
+`limited` keep their rules: they are told to commit, and a run at a limit keeps its session.
