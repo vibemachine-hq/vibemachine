@@ -1,5 +1,9 @@
 // Zod-free constants of the project and settings archives, shared with the CLI bundle (`@vibem/shared/light`).
 export const SETTINGS_ARCHIVE_FORMAT = 'vibem-settings-archive';
+export const SETTINGS_ARCHIVE_VERSION = 1;
+export const SETTINGS_ARCHIVE_MAX_BYTES = 16 * 1024 * 1024;
+/** Starts the note of an import whose config the master refused (the rest is imported, `config` is then empty). */
+export const SETTINGS_CONFIG_REFUSED = 'the config was not imported';
 
 /**
  * Parts an export can pick (task VM-1487; default all). Repos always travel (a new project needs them). `settings` =
