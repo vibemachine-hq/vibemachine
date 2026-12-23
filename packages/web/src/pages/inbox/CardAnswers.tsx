@@ -172,7 +172,18 @@ export function OptionButton({
 }
 
 /** The card after a click: what was answered, by whom, and Undo while the answer is held. */
-export function AnsweredRow({ held, onUndo, onRetry }: { held: HeldAnswer; onUndo: () => void; onRetry: () => void }) {
+export function AnsweredRow({
+  held,
+  task = null,
+  onUndo,
+  onRetry,
+}: {
+  held: HeldAnswer;
+  /** The task's key where no row above names it (VM-2760). */
+  task?: string | null;
+  onUndo: () => void;
+  onRetry: () => void;
+}) {
   const failed = held.state === 'failed';
   return (
     <div
@@ -193,6 +204,12 @@ export function AnsweredRow({ held, onUndo, onRetry }: { held: HeldAnswer; onUnd
           <span className="text-red"> · {held.error}</span>
         ) : (
           <span className="text-tx3">
+            {task ? (
+              <>
+                {' · '}
+                <span className="font-mono text-[12px]">{task}</span>
+              </>
+            ) : null}
             {' · you · '}
             {held.state === 'waiting' ? 'just now' : 'sending…'}
           </span>
@@ -218,6 +235,31 @@ export function AnsweredRow({ held, onUndo, onRetry }: { held: HeldAnswer; onUnd
       ) : null}
     </div>
   );
+}
+
+/**
+ * Whether a held answer's card is out of view (VM-2760): the card has its own Undo, so the toast shows only then. Under
+ * half of the card on the screen, or no card in the list, counts as out of view.
+ */
+export function useCardOutOfView(id: string | null): boolean {
+  const [out, setOut] = useState(false);
+  useEffect(() => {
+    setOut(false);
+    if (!id) return;
+    const card = document.getElementById(`inbox-item-${id}`);
+    if (!card) {
+      setOut(true);
+      return;
+    }
+    // The bottom margin is the phones' tab bar and the desktop status bar.
+    const seen = new IntersectionObserver((e) => setOut(e.at(-1)!.intersectionRatio < 0.5), {
+      rootMargin: '0px 0px -56px 0px',
+      threshold: 0.5,
+    });
+    seen.observe(card);
+    return () => seen.disconnect();
+  }, [id]);
+  return out;
 }
 
 /** Bottom-left toast of the newest held answer, with Undo and the window's progress bar (red with Retry on failure). */
@@ -434,7 +476,7 @@ export function CardAnswers({
           }}
         />
       ) : null}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3 empty:hidden">
         {footStart}
         <AutoAnswerHint item={item} />
         {item.gate ? (

@@ -45,6 +45,9 @@ describe('ProjectGroupView', () => {
     expect(render({})).toContain('aria-expanded="true"');
     expect(render({ flat: true })).not.toContain('aria-expanded');
     expect(render({ flat: true })).toContain('class="sr-only"');
+    // Phones: the project once, as a sticky heading (VM-2760); its own inbox has the name in the page head.
+    expect(render({ flat: true })).toMatch(/sticky[^>]*>.*<h2[^>]*>Shop<\/h2>/);
+    expect(render({ flat: true, bare: true })).not.toContain('<h2');
     expect(render({ bare: true })).not.toContain('aria-expanded');
   });
 

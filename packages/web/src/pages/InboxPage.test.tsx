@@ -157,8 +157,38 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('max-md:min-h-11');
     // Grouped by project (VM-929): Shop first, global items under Platform last.
     expect(html.indexOf('aria-label="Project Shop"')).toBeLessThan(html.indexOf('aria-label="Project Platform"'));
-    expect(html).toContain('Not tied to a task');
-    expect(html).toContain('Not tied to a project');
+    expect(html).toContain('aria-label="Not tied to a task"');
+    expect(html).toContain('aria-label="Not tied to a project"');
+  });
+
+  it('a task with one item is one card that names the task; the row comes with the second item (VM-2760)', () => {
+    const task = { id: '01JTASK0000000000000000001', key: 'SHO-1', title: 'Checkout', status: 'ready' as const };
+    const one = { ...question, tasks: [task] };
+    const lone = render('/inbox', [one]);
+    expect(lone).toContain('data-testid="card-task"');
+    expect(lone).not.toContain('aria-controls="inbox-task-');
+    const two = render('/inbox', [one, { ...one, id: '01JITEM000000000000000000X' }]);
+    expect(two).not.toContain('data-testid="card-task"');
+    expect(two.match(/aria-controls="inbox-task-/g)).toHaveLength(1);
+    expect(two).not.toContain('· oldest');
+  });
+
+  it('a closed digest is its title and Open: no chips, no options (VM-2760)', () => {
+    const ref = { id: 'x', title: 'Which region?', type: 'question', status: 'open', answer: null };
+    const digest = item({
+      id: '01JITEM000000000000000000Y',
+      type: 'digest',
+      title: 'Morning digest',
+      options: [{ key: 'read', label: 'Read' }],
+      default_option: 'read',
+      refs: [{ ...ref, answered_by: null, answered_at: null }] as unknown as NonNullable<InboxItem['refs']>,
+    });
+    const html = render('/inbox', [digest]);
+    expect(html).toMatch(/>Open<\/button>/);
+    expect(html).not.toContain('data-testid="inbox-refs"');
+    expect(html).not.toContain('data-testid="option-line"');
+    const open = render(`/inbox?item=${digest.id}`, [digest], (c) => c.setQueryData(inboxItemKey(digest.id), digest));
+    expect(open).toContain('data-testid="inbox-refs"');
   });
 
   it('a card naming other inbox items shows each one’s live status as a chip (VM-1074)', () => {
@@ -200,7 +230,7 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('border-color:var(--yellow)');
   });
 
-  it('header counters, the toolbar, type chips of both sets and the project filter are present (VM-929)', () => {
+  it('header counters, the toolbar, type chips and the project filter are present (VM-929)', () => {
     const html = render('/inbox', [question, approval]);
     for (const s of [
       'Open',
@@ -208,14 +238,16 @@ describe('inbox screen (task 67)', () => {
       'Archive',
       'To answer',
       'FYI',
-      'Owner checks',
-      'Limits',
-      'Health',
+      'Questions',
+      'Approvals',
       'All projects',
       'Most urgent first',
     ]) {
       expect(html).toContain(s);
     }
+    // Only types with items have a chip (VM-2760).
+    for (const s of ['Owner checks', 'Limits', 'Health'])
+      expect(html).not.toMatch(new RegExp(`<button[^>]*aria-pressed[^>]*>(?:(?!<\\/button>).)*${s}`));
     expect(html).toContain('<option value="global">Platform</option>');
     expect(html).toContain('<option value="shop">Shop</option>');
     expect(html).toMatch(/aria-checked="true"[^>]*><span[^>]*>All/);
@@ -255,6 +287,8 @@ describe('inbox screen (task 67)', () => {
       </QueryClientProvider>,
     );
     expect(archive).toMatch(/<option value="archive" selected="">Archive<\/option>/);
+    // The select says it; no "Showing Archive" line (VM-2760).
+    expect(archive).not.toContain('aria-label="Active filters"');
   });
 
   it('empty open inbox says agents need nothing; loading state while nothing is cached', () => {
@@ -421,7 +455,8 @@ describe('inbox helpers (task 67)', () => {
 
 describe('type chips', () => {
   it('no chip holds another button: a press anywhere on Owner checks filters (VM-2678)', () => {
-    const html = render('/inbox', [question]);
+    // A chosen type keeps its chip without items (VM-2760).
+    const html = render('/inbox?type=owner_task', [question]);
     const chips = html.match(/<button[^>]*aria-pressed="[^"]*"[^>]*>[\s\S]*?<\/button>/g) ?? [];
     const owner = chips.find((c) => c.includes('Owner checks'));
     expect(owner).toContain('title="An owner check asks you to confirm');
