@@ -901,9 +901,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
   and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
   while the task is still in the backlog). Nobody sends that message again, so when the controller cannot take it
-  now — its session is queued or starting, or a fresh one is refused (no node) — it is held the same way and goes in
-  once a controller session runs (`run.started`) or at the queue's next retry (VM-2018; also a chat follow-up's
-  instruction, VM-1002). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  now — its session is queued or starting, asleep on a node that is away (VM-2226), or a fresh one is refused (no
+  node) — it is held the same way and goes in once a controller session runs (`run.started`), a node connects or at the
+  queue's next retry (VM-2018; also a chat follow-up's instruction, VM-1002, and a progress card's outcome). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
   never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
@@ -3823,7 +3823,8 @@ event's `data.placement`.
   while the master was down or the session slept still fires. When the condition holds the master answers the request
   `{fired_at, met: true, note}` — stored first — and delivers `[follow-up <id> fired] <title> → <what happened>`, the
   instruction and how to report back, through the input path: a sleeping session wakes, a refreshed controller's
-  current session gets it. A condition that can no longer hold (the task cancelled, the run ended without a push, the
+  current session gets it. A controller that cannot take it now gets it from its queue (§4.3); a chat has no queue, so
+  what did not reach an open chat is sent again every 30 s until it does (`delivered_to` set, VM-2226). A condition that can no longer hold (the task cancelled, the run ended without a push, the
   run, item or job gone) fires with `met: false` (`cannot happen`). Nobody answers one (409 `not_answerable`); it
   expires after 7 days by default, or an hour after its time (at most 30 days), and an expired one tells the session
   (`[follow-up <id> expired] …`). The session records what it did with `vibem chat follow-up result <id> "<line>"
