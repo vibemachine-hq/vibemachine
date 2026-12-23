@@ -428,7 +428,8 @@ along, export them on the old master and import them on the new one (owner token
    schedules, pipelines and node settings. On the new master, after the secrets: `vibem settings import
    vibemachine.vibem-settings.json --dry-run`, then without `--dry-run`. Integrations restricted to projects arrive
    disabled until those projects exist; node settings wait for the node to join: run the same import again after the
-   project imports and the node joins (what exists is kept). `vibem integration test <name>` shows that an imported
+   project imports and the node joins (what exists is kept). In the browser: Settings › Updates & backups, card Move to
+   another master (expert mode), which shows the plan before it imports. `vibem integration test <name>` shows that an imported
    secret works.
 6. **Projects on an external git provider** (a Gitea or GitHub integration): import links their repos by URL. With the
    integration of that name here (settings import first) they are connected at once; without it the project names

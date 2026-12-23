@@ -7,6 +7,7 @@ import type { ChatRequest, InboxItem, Job, Project, Run, Task } from '@vibem/sha
 import { followUpConditionText, instructionHead, parseFollowUpWhen } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
+import { HttpError } from '../src/errors.js';
 import { ChatFollowUps } from '../src/runs/chat-follow-ups.js';
 import { ChatRequests } from '../src/runs/chat-requests.js';
 import { memoryDb } from './db.js';
@@ -16,6 +17,8 @@ let project: Project;
 let other: Project;
 let clock: number;
 let delivered: { run: string; text: string }[];
+/** The session cannot take messages now (its node is away). */
+let away: boolean;
 
 beforeEach(() => {
   // The database's clock (event times) starts with the services' clock and runs on by a second per write.
@@ -24,6 +27,7 @@ beforeEach(() => {
   other = mdb.repos.projects.create({ name: 'Other', slug: 'other' } as never) as Project;
   clock = Date.parse('2026-12-07T02:00:00.000Z');
   delivered = [];
+  away = false;
 });
 afterEach(() => mdb.close());
 
@@ -35,6 +39,7 @@ function service(): ChatRequests {
     followUps: new ChatFollowUps({ repos: mdb.repos, now }),
     now,
     deliver: async (run, _project, text) => {
+      if (away) throw HttpError.conflict("the session can't wake", { reason: 'resume_blocked' });
       delivered.push({ run: run.id, text });
       return run;
     },
@@ -576,5 +581,38 @@ describe('follow-ups: deployed in another project (VM-1112)', () => {
     await svc.sweepFollowUps();
     expect(svc.get(req.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
     expect(delivered.map((d) => d.text)).toEqual([expect.stringContaining(`succeeded (run ${deploy.id})`)]);
+  });
+});
+
+describe('follow-ups a session could not take (VM-2226)', () => {
+  it('an open chat gets it with a later sweep, once, also after a master restart', async () => {
+    const chat = session('chat', 'idle');
+    const ended = session('chat', 'idle');
+    const at = '2026-12-07T02:30:00.000Z';
+    const svc = service();
+    const req = followUp(svc, chat, { on: 'time', at });
+    const lapsed = followUp(svc, chat, { on: 'task_done', task: task().key }, 'Never happens.');
+    const gone = followUp(svc, ended, { on: 'time', at });
+    away = true;
+    clock = Date.parse(at);
+    await svc.sweepFollowUps();
+    clock = Date.parse(lapsed.expires_at);
+    await svc.sweepFollowUps();
+    await tick();
+    expect(svc.get(req.id, undefined)).toMatchObject({ state: 'answered', delivered_to: null });
+    expect(svc.get(lapsed.id, undefined)).toMatchObject({ state: 'expired', delivered_to: null });
+    expect(delivered).toEqual([]);
+
+    mdb.repos.runs.update(ended.id, { status: 'stopped' } as never);
+    away = false;
+    const restarted = service();
+    await restarted.sweepFollowUps();
+    await restarted.sweepFollowUps();
+    expect(delivered.map((d) => [d.run, d.text])).toEqual([
+      [chat.id, expect.stringContaining(`[follow-up ${req.id} fired]`)],
+      [chat.id, expect.stringContaining(`[follow-up ${lapsed.id} expired]`)],
+    ]);
+    expect(restarted.get(req.id, undefined).delivered_to).toBe(chat.id);
+    expect(restarted.get(gone.id, undefined).delivered_to).toBeNull();
   });
 });

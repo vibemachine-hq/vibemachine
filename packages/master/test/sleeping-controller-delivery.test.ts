@@ -1,20 +1,15 @@
-/**
- * VM-2222: a fired chat follow-up (or the outcome of a progress card) for a SLEEPING controller session is lost when the
- * session cannot wake right now (its node is not connected yet, as always in the first seconds after a master restart,
- * when the start-up sweep fires what became due while the master was down). The card says answered, nothing is held.
- * Expected: SPEC §4.3 / DECISIONS 2026-12-15 (VM-2018): the master's own messages nobody sends again are held in
- * `controller_pending` when the controller cannot take them now ("a fresh session is refused, a 409/503 such as no node").
- * VM-2018 holds them only for an ENDED session (control test below); an open, sleeping one still loses them.
- */
+// VM-2226 (bug hunt VM-2222): a fired chat follow-up, or the outcome of a progress card, for a SLEEPING controller session
+// that cannot wake now (its node has not reconnected, as in the first seconds after a master restart) was answered and
+// lost. It is held in `controller_pending` like the messages for an ended session (VM-2018).
 import type { Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance | undefined;
@@ -91,7 +86,7 @@ async function fireFollowUp(sessionStatus: 'idle' | 'stopped') {
   };
 }
 
-describe('VM-2222 master messages for a sleeping controller session that cannot wake now', () => {
+describe('VM-2226 master messages for a sleeping controller session that cannot wake now', () => {
   it('control: the follow-up of an ended session is held for the controller (VM-2018)', async () => {
     expect(await fireFollowUp('stopped')).toEqual({ state: 'answered', reachedOrHeld: true, logged: [] });
   });
