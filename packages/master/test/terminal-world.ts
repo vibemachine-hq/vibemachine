@@ -39,7 +39,7 @@ export function terminalWorld(db: MasterDatabase, end: () => Promise<WorkspaceSh
     shells: async () =>
       ({ container: 'box', user: '1000:1000', dir: '/ws', close: () => (closing ??= end()) }) as never,
   });
-  const merged: { id: string; pushed: WorkspaceShellEnd['pushed'] }[] = [];
+  const merged: { id: string; pushed: readonly WorkspaceShellEnd['pushed'][number][] }[] = [];
   const events: { type: string; actor?: string; data?: { pushed?: unknown[] } }[] = [];
   const revoked: string[] = [];
   /** Lets a test stand in for the node channel's timeout (NodeService.terminal), a lost answer, an older master. */
