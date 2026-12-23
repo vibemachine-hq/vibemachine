@@ -51,6 +51,8 @@ export interface TaskInput {
   paths?: string[];
   /** Extra checks on top of the standard verification (VM-1746). */
   verification?: string | null;
+  /** A test run for document-only work (VM-2736); null = by its type. */
+  test_verification?: boolean | null;
   /** Default: the source. */
   created_by?: string;
 }
@@ -163,6 +165,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             done_at: null,
             paths: input.paths ?? [],
             verification: input.verification ?? null,
+            test_verification: input.test_verification ?? null,
           })
           .returning()
           .get();

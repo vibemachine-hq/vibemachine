@@ -388,6 +388,7 @@ import {
 } from './observability/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService, type TaskActor } from './tasks/index.js';
+import { DocumentReviews } from './tasks/document-review.js';
 import { unclaimedReview } from './tasks/test-scope.js';
 import { isVariant } from './tasks/design-variants.js';
 import {
@@ -3161,6 +3162,8 @@ export async function buildApp({
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
   // The post-run merge queue (task 52); the scheduler asks it whether merges are in flight (VM-183).
   let runMerges: MergeService | undefined;
+  // Closes document-only tasks at review without a test run (VM-2736); set with the task service below.
+  let documentReviews: DocumentReviews | undefined;
   // Secret scan before every platform merge (task VM-1133, `security.secret_scan`).
   const mergeScan = db
     ? new MergeSecretScan({
@@ -3320,6 +3323,8 @@ export async function buildApp({
                   branchPaths: (repo: Repo, branch: string) => mergeScan.branchPaths(repo, branch),
                 }
               : {}),
+            // Document-only tasks close once their work is merged (VM-2736).
+            onSettled: (runId: string) => documentReviews?.afterRun(runId),
             // The project's pre-merge gate (VM-1696/VM-1702), read per merge.
             preGate: (projectId: string) => projectConfigOf(db.repos, projectId).merge.pre_gate,
             // A run that worked on untrusted input waits for the owner (VM-856): an owner-only card.
@@ -4709,6 +4714,17 @@ export async function buildApp({
           },
         });
         mirrorTaskService = taskService;
+        const documents = (documentReviews = new DocumentReviews({ repos: db.repos, tasks: taskService }));
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            try {
+              documents.onEvent(event);
+            } catch (err) {
+              app.log.error({ err }, 'closing a document-only task failed');
+            }
+          });
+          app.addHook('onClose', async () => off());
+        }
         registerMilestoneRoutes(api, { repos: db.repos }, milestones);
         // Pause points (task VM-95): checked on task/milestone events, pause the project and ask to resume.
         if (projectService) {

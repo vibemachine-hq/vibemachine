@@ -928,6 +928,14 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   `ready` with a rejection note and `attempts+1`. Projects may switch this off (`require_test_verification: false`):
   then a dev run's `review` applies the verification at once — `done`, or `verified` + approval with `owner_review`
   (task 51).
+- **Document-only work closes without a test run** (VM-2736): a `research` task
+  (`task_types.research.test_verification: false`, the default), or a task of another type with
+  `test_verification: false` (`true` = always a test run, null = by type), goes from review to `done` (`verified` with
+  `owner_review`) once every run that worked on it changed only `task_types.research.write_paths` and its work is on
+  the merge branch: at review when that merged it, else after the run-end merge. The note `No test run: …` in its
+  history says why. A path outside, a run whose changes are not known (lost, failed push, no path list, from before
+  VM-2736), unmerged work, or extra checks (`verification`) on the task mean a normal test run. Runs keep what they
+  changed in `stamps.doc_changes` and `stamps.landed_repos`.
 - `attempts >= max_attempts` → `blocked` + inbox item with the diagnosis.
 - The owner or a controller moves a `ready` task back to `backlog` with `unready` (task 542; on the board: drag it
   below the To do column's backlog divider); runs cannot.
@@ -1903,7 +1911,8 @@ models:   # the model table (VM-1675, §17.23): per session mode and provider th
 task_types:
   research: { write_paths: ["docs/proposals/**", "docs/research/**"], max_tasks: 3,
               guards: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50,
-                        self_raise_max: 50 } }
+                        self_raise_max: 50 },
+              test_verification: false }   # VM-2736: no test run when only write_paths changed
   design:   { write_paths: ["docs/design/**"], max_tasks: 3, guards: { …, self_raise_max: null },
               approval: owner, concurrency: 1, variants: [] }
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
