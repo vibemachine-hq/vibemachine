@@ -167,5 +167,7 @@ describe('MCP sidecars (VM-1058)', () => {
 
   it('scrubs secret values', () => {
     expect(scrubSecrets(`token ${SECRET} end`, { T: SECRET, S: 'abc' })).toBe('token *** end');
+    // A value that contains another is replaced whole, in any order (VM-2452).
+    expect(scrubSecrets(`a-${SECRET}-b`, { T: SECRET, L: `a-${SECRET}-b` })).toBe('***');
   });
 });

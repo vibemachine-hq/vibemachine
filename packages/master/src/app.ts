@@ -1087,7 +1087,7 @@ export async function buildApp({
         ...(secretVault ? { vault: secretVault } : {}),
         ...(inlineSecrets ? { inline: inlineSecrets } : {}),
         ...(bus ? { events: bus } : {}),
-        redact: (text) => redactor.redactString(text),
+        redact: (text, own, mask) => redactor.redactString(text, own, mask),
         healthMinutes: () => {
           try {
             return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.integrations
@@ -1190,7 +1190,7 @@ export async function buildApp({
           vault: secretVault,
           ...(bus ? { events: bus } : {}),
           ...(inlineSecrets ? { usedSecrets: () => inlineSecrets.uses() } : {}),
-          redact: (text) => redactor.redactString(text),
+          redact: (text, own, mask) => redactor.redactString(text, own, mask),
           now,
         })
       : undefined;
@@ -5376,7 +5376,7 @@ export async function buildApp({
                     },
                   }
                 : {}),
-              redact: (text) => redactor.redactString(text),
+              redact: (text, own) => redactor.redactString(text, own),
               ...(bus ? { events: bus } : {}),
               now,
               ...(pipelineTiming ?? {}),

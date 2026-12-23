@@ -21,6 +21,7 @@ import {
   type LiveSmokeProvider,
   type LiveSmokeReport,
   type LiveSmokeResult,
+  maskValues,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -220,7 +221,7 @@ export interface LiveSmokeDeps {
   fetch?: FetchLike;
   /** Every secret something uses, with who uses it (InlineSecrets.uses): the main-account guard. */
   usedSecrets?: () => Iterable<[string, readonly { label: string }[]]>;
-  redact?: (text: string) => string;
+  redact?: (text: string, own?: readonly string[], mask?: string) => string;
   now?: () => number;
   checks?: Partial<Record<LiveSmokeProvider, SmokeCheck>>;
 }
@@ -266,10 +267,8 @@ export class LiveSmokeService {
 
   private scrub(text: string | null | undefined, values: readonly string[]): string | null {
     if (text == null) return null;
-    let out = text;
-    for (const v of values) if (v.length >= 4) out = out.split(v).join('***');
-    if (this.deps.redact) out = this.deps.redact(out);
-    return out.slice(0, TEXT_MAX);
+    const out = this.deps.redact ? this.deps.redact(text, values, '***') : text;
+    return maskValues(out, values, { mask: '***' }).slice(0, TEXT_MAX);
   }
 
   async run(providers: readonly LiveSmokeProvider[] | undefined, actor: string): Promise<LiveSmokeReport> {

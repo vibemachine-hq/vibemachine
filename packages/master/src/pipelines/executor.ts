@@ -42,6 +42,7 @@ import {
   type PipelineRunStep,
   type PipelineRunTrigger,
   type PipelineStep,
+  maskValues,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -95,8 +96,8 @@ export interface PipelineRunServiceDeps {
    * external ones before it starts (VM-1218); [] when it is unknown or not usable by the project.
    */
   integrationCredentials?: (ref: string, projectId: string | null) => string[];
-  /** The master's redactor (known secrets and patterns). */
-  redact?: (text: string) => string;
+  /** The master's redactor (known secrets and patterns); `own` values are replaced in the same pass. */
+  redact?: (text: string, own?: readonly string[]) => string;
   events?: EventBus;
   now?: () => number;
   /** Waits (retry delays); resolves early when the signal aborts. Tests pass a fast one. */
@@ -169,7 +170,7 @@ export function parseOutputs(
 export class RunRedactor {
   private readonly values: string[] = [];
 
-  constructor(private readonly base?: (text: string) => string) {}
+  constructor(private readonly base?: (text: string, own: readonly string[]) => string) {}
 
   add(value: string): void {
     const parts = [value, ...value.split(/\r?\n/).map((l) => l.trim())].filter((v) => v.length >= 4);
@@ -204,9 +205,7 @@ export class RunRedactor {
   }
 
   redact(text: string): string {
-    let out = text;
-    for (const v of this.values) out = out.split(v).join('[REDACTED]');
-    return this.base ? this.base(out) : out;
+    return maskValues(this.base ? this.base(text, this.values) : text, this.values);
   }
 }
 

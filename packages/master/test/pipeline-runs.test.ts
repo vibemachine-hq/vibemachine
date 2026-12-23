@@ -17,6 +17,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { parseOutputs, RunRedactor, StepLog, stepEnvName } from '../src/pipelines/executor.js';
+import { Redactor } from '../src/redact.js';
 import { webhookSignature } from '../src/pipelines/rules.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
@@ -564,5 +565,13 @@ describe('executor helpers (VM-988)', () => {
     r.add('abcd');
     r.add('abcdefgh\nsecond-line');
     expect(r.redact('x abcdefgh y abcd z second-line known')).toBe('x [REDACTED] y [REDACTED] z [REDACTED] [KNOWN]');
+  });
+
+  it("replaces the run's values in one pass with the vault's, so the longer one goes whole (VM-2452)", () => {
+    const vault = new Redactor();
+    vault.addSecret('user=orders_app;pw=fake-91'); // secret-scan: allow (fake)
+    const r = new RunRedactor((t, own) => vault.redactString(t, own));
+    r.add('orders_app');
+    expect(r.redact('x user=orders_app;pw=fake-91 y orders_app')).toBe('x [REDACTED] y [REDACTED]');
   });
 });

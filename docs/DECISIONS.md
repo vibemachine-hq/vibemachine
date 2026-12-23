@@ -6609,3 +6609,13 @@ A done project counts too, as for schedules (VM-2819). The status is checked whe
 by switching the pipelines off when the project closes: so a resumed project has them as the owner left them. A skipped
 trigger is recorded as fired, else the last missed nightly deploy would run the moment the project is resumed. A running
 deploy is not cut off, because half a deploy is worse than a finished one. A start by hand is refused as for agent runs.
+
+### 2026-12-23 — The built-in registry keeps what a tag needs, nothing else (VM-2444)
+
+Its garbage collection counted every manifest as in use, so the images below a deleted index and the former images of a
+moving tag stayed on the master's disk for good. It now starts from the tags. The former image of a moved tag does not
+count as "previous": the policy counts tagged versions, no list shows an untagged one, and a rollback by tag could not
+reach it. An image that a deployment pins by digest therefore needs a tag of its own (one tag per build, as the image
+recipe does). It keeps an hour after losing its tag, so that a pull can end. A repository with an upload in progress is
+skipped until the next collection: a push longer than an hour has sent its other layers long before its manifest, and
+nothing tells which of them belong to it. That may delay the freed space by a day.

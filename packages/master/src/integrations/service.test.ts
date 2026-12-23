@@ -18,6 +18,7 @@ describe('integration health (VM-817)', () => {
   let adapter: FakeIntegrationAdapter;
   let notifier: FakeIntegrationAdapter;
   let service: IntegrationService;
+  let vault: SecretVault;
   let clock: number;
   let minutes: number;
 
@@ -29,7 +30,8 @@ describe('integration health (VM-817)', () => {
     notifier = new FakeIntegrationAdapter('fakenotify', ['notify']);
     const registry = new ExtensionRegistry().register('adapter', adapter).register('adapter', notifier);
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
-    const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 3), redactor: new Redactor() });
+    const redactor = new Redactor();
+    vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 3), redactor });
     service = new IntegrationService({
       repos: mdb.repos,
       registry,
@@ -37,6 +39,7 @@ describe('integration health (VM-817)', () => {
       inline: new InlineSecrets(vault, events),
       events,
       healthMinutes: () => minutes,
+      redact: (text, own, mask) => redactor.redactString(text, own, mask),
       now: () => clock,
     });
   });
@@ -54,6 +57,15 @@ describe('integration health (VM-817)', () => {
     );
   const openItems = () => mdb.repos.inbox.list({ status: 'open', type: 'health' });
   const healthEvents = () => mdb.repos.events.list({ type: 'integration.health', limit: 50 }).map((e) => e.data.state);
+
+  it('masks a vault value whole when it contains the credential of the integration (VM-2452)', async () => {
+    const hub = add();
+    const long = `Server=db;User=${TOKEN};Pw=fake-91`; // secret-scan: allow (fake)
+    vault.put({ name: 'ORDERS_DB', value: long });
+    adapter.healthQueue = [{ ok: false, error: `no login: ${long} with ${TOKEN}` }];
+    await service.checkHealth(hub.id);
+    expect(service.get(hub.id).health.error).toBe('no login: [REDACTED] with ***');
+  });
 
   it('degraded after one failure, failing with one item after two, resolved by the next success', async () => {
     const hub = add();
