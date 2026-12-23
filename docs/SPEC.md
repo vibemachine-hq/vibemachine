@@ -1181,8 +1181,9 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   it, and the owner gets a `notice` "Controller did the owner check: <key> <title> — Done|Failed" with the evidence
   (linked to the task, no push). It goes back to the owner — `handled_by` cleared, the reason in the thread
   ("Handed back to you by the Controller: …"), announced again as `inbox.created` so it pushes — when the controller
-  says `vibem inbox say <id> "needs the owner: <why>"`, when no controller session can take it, and when nobody
-  answered within 24 h (the inbox sweep). Checks the owner or a controller raise themselves are not classified.
+  says `vibem inbox say <id> "needs the owner: <why>"`, when no controller session can take it (one that is queued,
+  starting or waking can: the check is held and goes in once it runs, like run requests, design reviews and guard
+  holds, VM-2355), and when nobody answered within 24 h (the inbox sweep). Checks the owner or a controller raise themselves are not classified.
   `owner` = always the owner: nothing is classified and **Take this check** is refused (409) for the project's checks;
   `off` = nothing is classified (every check is the owner's; Take this check in danger mode still works).
   Tests: `packages/master/test/owner-check-route.test.ts`, `packages/master/src/inbox/owner-check-router.test.ts`.

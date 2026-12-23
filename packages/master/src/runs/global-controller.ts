@@ -434,7 +434,12 @@ export class GlobalController {
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { meta?: JsonObject; hold_if_unavailable?: boolean; chat?: string | null; orMain?: boolean } = {},
+    opts: {
+      meta?: JsonObject;
+      hold_if_unavailable?: boolean | 'starting';
+      chat?: string | null;
+      orMain?: boolean;
+    } = {},
   ): Promise<Run> {
     const { chat, orMain, ...rest } = opts;
     const id = this.chatOf(chat, { orMain: orMain ?? false });

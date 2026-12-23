@@ -1,24 +1,19 @@
-/**
- * VM-2222: two messages of the master to a project controller in a row, with no session running: the first one starts a
- * session, the second one meets it `queued` or `starting` and is refused (409 controller_starting). VM-2018 holds such
- * messages (`hold_if_unavailable`) for follow-ups and diagnoses, but not for owner checks and design reviews: the second
- * check goes back to the owner, with a push, although the controller could do it a minute later.
- * Expected: SPEC §4.5 "Controller first" (VM-1761): a check goes back "when no controller session can take it"; VM-2018: "a
- * message nobody sends again … is held … and goes in once a controller session runs".
- */
+// VM-2355 (found by bug hunt VM-2222): a message of the master to a project controller whose session was queued, starting
+// or waking was refused (409 controller_starting), so the owner check or run request behind it went to the owner. SPEC
+// §4.5 "Controller first": a check goes back only "when no controller session can take it".
 import type { InboxItem, Run, Task, WaitOwnerBody } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ControllerRequests } from '../../../../packages/master/src/inbox/controller-requests.js';
-import { InboxService } from '../../../../packages/master/src/inbox/service.js';
-import { TaskService, type TaskActor } from '../../../../packages/master/src/tasks/index.js';
-import { settle, world } from './gchat-world.js';
+import { ControllerRequests } from './controller-requests.js';
+import { InboxService } from './service.js';
+import { TaskService, type TaskActor } from '../tasks/index.js';
+import { controllerWorld, settle } from '../../test/controller-world.js';
 
-let w: ReturnType<typeof world>;
+let w: ReturnType<typeof controllerWorld>;
 let tasks: TaskService;
 let inbox: InboxService;
 
 beforeEach(() => {
-  w = world();
+  w = controllerWorld();
   w.svc.startPendingDelivery();
   tasks = new TaskService({ db: w.mdb, events: w.events, now: () => w.clock.now });
   inbox = new InboxService({
@@ -26,13 +21,16 @@ beforeEach(() => {
     tasks,
     events: w.events,
     now: () => w.clock.now,
-    // As app.ts wires it (:4668).
+    // As app.ts wires it.
     discussWith: async (item, message, actor) => {
-      const sent = await w.svc.controllerSend(w.shop, message, actor, [], { item_id: item.id });
+      const sent = await w.svc.controllerSend(w.shop, message, actor, [], {
+        item_id: item.id,
+        hold_if_unavailable: 'starting',
+      });
       return { run_id: sent.run?.id ?? null };
     },
   });
-  // As app.ts wires it (:4736).
+  // As app.ts wires it.
   w.events.subscribe((e) => {
     if (e.type !== 'inbox.created') return;
     const item = e.data as unknown as InboxItem;
@@ -104,7 +102,8 @@ describe('messages of the master to a controller whose session is just starting'
 
   it('an owner check that comes while a sleeping session wakes stays with the controller', async () => {
     const session = (await w.svc.controllerSend(w.shop, 'plan the release', 'owner')).run!;
-    w.ready(session.id);
+    w.mdb.repos.runs.update(session.id, { status: 'running', session_ref: 'S1' } as never);
+    w.turnEnds(session.id);
     w.svc.idle(w.stored(session.id), 'idle', 'system');
     await w.svc.controllerSend(w.shop, 'and the changelog', 'owner'); // resumes it: `starting` until the node reports it
     expect(w.stored(session.id).status).toBe('starting');
@@ -114,12 +113,22 @@ describe('messages of the master to a controller whose session is just starting'
     expect({ by: item(id).handled_by, sent: got(id) }).toEqual({ by: `controller:${w.shop.id}`, sent: 1 });
   });
 
+  it('no session and none can start (no node): the check still goes back to the owner at once', async () => {
+    for (const n of w.mdb.repos.nodes.list()) w.mdb.repos.nodes.update(n.id, { status: 'cordoned' } as never);
+    const id = ownerCheck(1);
+    await settle();
+    expect(item(id).handled_by).toBeNull();
+    expect(item(id).thread.at(-1)!.text).toMatch(/could not take it/);
+    expect(w.mdb.repos.controllerPending.list()).toEqual([]);
+  });
+
   it("a run's request to its controller (vibem request) is not turned into a question to the owner", async () => {
     const requests = new ControllerRequests({
       inbox,
       reload: (id) => w.mdb.repos.inbox.get(id),
-      // As app.ts wires it (:4853).
-      send: (project, text, actor, itemId) => w.svc.controllerSend(project, text, actor, [], { item_id: itemId }),
+      // As app.ts wires it.
+      send: (project, text, actor, itemId) =>
+        w.svc.controllerSend(project, text, actor, [], { item_id: itemId, hold_if_unavailable: 'starting' }),
     });
     const r = testRun();
     const ask = (summary: string) =>

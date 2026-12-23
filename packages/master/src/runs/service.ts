@@ -2742,7 +2742,7 @@ export class RunService {
     text: string,
     actor: string,
     attachments: AttachmentInput[] = [],
-    opts: { meta?: JsonObject; hold_if_unavailable?: boolean; chat?: string | null } = {},
+    opts: { meta?: JsonObject; hold_if_unavailable?: boolean | 'starting'; chat?: string | null } = {},
   ): Promise<Run> {
     const sent = await this.controllerSend(project, text, actor, attachments, opts);
     if (sent.run) return sent.run;
@@ -2838,7 +2838,8 @@ export class RunService {
    * `hold_if_unavailable` (VM-2018): a message nobody sends again (a fired follow-up, a system notice) is held the
    * same way when the controller cannot take it now — its session is queued or starting (409 `controller_starting`)
    * or a fresh one is refused (no node) — and goes in once a controller session runs (`run.started`) or at the next
-   * retry. `text: null` (delivering what is held) always keeps what is held on such a refusal.
+   * retry. `text: null` (delivering what is held) always keeps what is held on such a refusal. `'starting'` (VM-2355)
+   * holds it only while a session is queued or starting: a sender with a fallback (the owner) takes any other refusal.
    */
   async controllerSend(
     project: Project,
@@ -2849,7 +2850,7 @@ export class RunService {
       item_id?: string | null;
       meta?: JsonObject;
       skip_if_limited?: boolean;
-      hold_if_unavailable?: boolean;
+      hold_if_unavailable?: boolean | 'starting';
       /** The global controller chat (VM-2120); null/absent = the main chat. */
       chat?: string | null;
     } = {},
@@ -2905,7 +2906,10 @@ export class RunService {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (!refused) {
         const why = unavailable(err);
-        if (why && !opts.skip_if_limited && (opts.hold_if_unavailable || text === null)) {
+        const hold =
+          text === null ||
+          (opts.hold_if_unavailable === 'starting' ? controllerStarting(err) : opts.hold_if_unavailable === true);
+        if (why && !opts.skip_if_limited && hold) {
           return this.holdUnavailable(project, fresh, why, current, chat);
         }
         throw err;
@@ -4733,4 +4737,11 @@ export function retryResources(r: RunResources): WantedResources {
 function unavailable(err: unknown): string | null {
   if (!(err instanceof HttpError) || (err.statusCode !== 409 && err.statusCode !== 503)) return null;
   return err.message.slice(0, 300);
+}
+
+/** Whether a controller refused a message only because its session is queued or starting: it takes it soon (VM-2355). */
+function controllerStarting(err: unknown): boolean {
+  return (
+    err instanceof HttpError && (err.details as { reason?: unknown } | undefined)?.reason === 'controller_starting'
+  );
 }

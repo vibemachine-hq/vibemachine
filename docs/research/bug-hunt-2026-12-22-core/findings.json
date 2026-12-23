@@ -2406,8 +2406,7 @@
   "priority": "2",
   "where": "packages/master/src/runs/service.ts: resumeLimited and resumeHold/resumeRoom (they check the budget hold and free slots only); packages/master/src/runs/limit-resume.ts tick (asks only whether the node is connected); packages/master/src/projects/trash.ts (LIVE_RUN_STATUSES has no `idle`, so delete does not refuse because of a kept run); packages/master/src/projects/service.ts act (archive and done do not look at runs); packages/master/src/nodes/service.ts drain/activeRuns (kept runs are not counted)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/mdl-kept-run-resumes-in-archived-project.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-kept-run-resumes-on-drained-node.test.ts"
+   "packages/master/src/runs/limit-kept-closed.test.ts"
   ],
   "fail": "Archive, done, delete: AssertionError: expected [ <run id> ] to deeply equal [] (the master told the node to resume the run).\nDrained node, status `cordoned (drain)`: AssertionError: a run started on the drained node, now starting: expected [ <run id> ] to deeply equal [].\nThe controls pass: in an active project on a ready node the same run is meant to resume.",
   "reach": "1. A dev, test or merge run hits the usage limit of its account after more than 5 minutes of work. It is kept idle on its node, for up to 36 hours. 2a. The owner archives the project, sets it to done or deletes it. All three are accepted and the run stays idle. 2b. Or the owner drains the node, for maintenance or an update. The drain does not count the idle run, so the node reads as drained and empty. 3. The limit resets, or another account becomes usable. The check that runs every minute resumes the run. The tests use the real app, its routes and that check; only the node is a stand-in.",
@@ -2756,9 +2755,8 @@
   "verification": "\n1. I read LiveAnswers.targets: its first line returns nobody for an item without a project, before it looks at who created it. No other listener tells the session. The global controller's prompt says to wait for the answer to a proposal filed with propose --global, and the CLI files that with no project. The test goes through the real inbox service and fails on its assertion; the control on a project passes. The live inbox has no such proposal yet, but the path fails every time, so priority 2 stays.\n2. I read LiveAnswers.targets: only running and idle sessions count, and nobody is told otherwise. The session itself would take the message, because input accepts a waking session since VM-172, so the filter is the only reason. Both tests fail on their assertions, the control passes, and the run.started event of the test has the shape dispatch.ts sends. Lowered from 2 to 3: controllers file few cards today (they ask in chat windows), and the second answer must come within seconds of the first.\n3. I read LiveAnswers.targets and its wiring in app.ts: it takes the newest open controller session of the internal project and never looks at the chat. An inbox card stores no run for a controller (run_id is null), so the card cannot name its chat either; the spec sends such cards to the main chat. The test fails on its assertion, the control passes. Lowered from 2 to 3: it needs several open chats, a card the global controller filed on a project, and a side chat whose session is the newest. In the live inbox there is one such card among about 140.",
   "dup_check": "\n1. vibem task similar \"live answer global controller chat\" --all, \"propose global answer\"; bugs-dec.txt (proposal, controller): no match.\n2. vibem task similar \"live answer controller sleeping second answer lost\", \"answers in a row controller starting not delivered\" --all: VM-2018 (follow-ups), VM-2045 (diagnoses), VM-659 (limit), VM-2226 (cannot wake) are other senders or states; bugs-dec.txt (answer, starting): no match.\n3. vibem task similar \"live answer global controller chat\" --all; bugs-dec.txt (chat, controller): nothing about answers and chats. VM-141 built live answers, VM-2120 the chats.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-global-item-answer-not-told.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-live-answer-while-starting.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-live-answer-wrong-chat.test.ts"
+   "packages/master/src/inbox/live-answers.test.ts",
+   "packages/master/src/inbox/live-answers-controller.test.ts"
   ],
   "paths": [
    "packages/master/src/inbox/live-answers.ts",
@@ -2816,7 +2814,7 @@
   "size": "S",
   "where": "packages/master/src/app.ts:4668-4678 (discussWith for owner checks), :4753 (design reviews), :4856 (run requests), :3027 (guard holds): controllerSend without hold_if_unavailable; packages/master/src/runs/service.ts:3183-3187 (409 controller_starting)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-owner-check-handed-back-while-starting.test.ts"
+   "packages/master/src/inbox/controller-starting.test.ts"
   ],
   "fail": "3 failed | 1 passed (control: one check alone). Two owner checks at once: the second one is { by: null, sent: 0 } instead of { by: 'controller:<project>', sent: 1 }: handed back to the owner, never sent. The same for one check while a sleeping session wakes. Two run requests: routed_to [ 'controller', 'owner' ].",
   "reach": "1. No session of the project controller runs, or it sleeps. 2. Any message starts or wakes it: it is 'queued' or 'starting' until the node reports it, normally seconds, minutes on a busy node. 3. In this time a run sends a check with vibem task wait-owner, or asks its controller with vibem request, or a guard pauses a run and asks the controller. Test runs often do several of these in a row: the first one starts the session, the second one meets it starting. 4. controllerSend answers 409 controller_starting; sendToController hands the check back (\"the Controller could not take it (the controller session is queued; send the message once it runs)\"), a request gets \"Owner: please decide\".",

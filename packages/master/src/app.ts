@@ -3053,7 +3053,10 @@ export async function buildApp({
       ask: async (run, text, itemId) => {
         const project = repos.projects.get(run.project_id);
         if (!project) throw new Error('project not found');
-        const sent = await runService.controllerSend(project, text, 'system', [], { item_id: itemId });
+        const sent = await runService.controllerSend(project, text, 'system', [], {
+          item_id: itemId,
+          hold_if_unavailable: 'starting',
+        });
         if (!sent.run && !sent.queued) throw new Error('no Controller session could take it');
       },
       tell: (run, text) => runService.steer(run, text, 'system'),
@@ -4733,12 +4736,16 @@ export async function buildApp({
             ? {
                 discussWith: async (item: InboxItem, message: string, actor: string) => {
                   const project = item.project_id ? db.repos.projects.get(item.project_id) : undefined;
+                  // A check the master routes waits for a session that is just starting instead of going back to the
+                  // owner (VM-2355); the owner's own Discuss gets the 409 and is sent again.
+                  const hold = actor === 'owner' ? {} : { hold_if_unavailable: 'starting' as const };
                   // A project in the trash has no controller (task VM-677): the global controller discusses it.
                   if (!project || project.status === 'deleted')
-                    return { run_id: (await globalController.say(message, actor)).id };
+                    return { run_id: (await globalController.say(message, actor, [], hold)).id };
                   // Held for the controller's usage limit (task VM-645): the item gets the note, no session yet.
                   const sent = await runService.controllerSend(project as Project, message, actor, [], {
                     item_id: item.id,
+                    ...hold,
                   });
                   return { run_id: sent.run?.id ?? null };
                 },
@@ -4817,7 +4824,10 @@ export async function buildApp({
           const designReviews = new DesignReviewRouter({
             repos: db.repos,
             send: (project, text, actor, itemId) =>
-              runService.controllerSend(project, text, actor, [], { item_id: itemId }),
+              runService.controllerSend(project, text, actor, [], {
+                item_id: itemId,
+                hold_if_unavailable: 'starting',
+              }),
             note: (item, text) => {
               const current = db.repos.inbox.get(item.id);
               if (current) inbox.message(current, text, 'system');
@@ -4920,7 +4930,10 @@ export async function buildApp({
                 inbox,
                 reload: (id) => db.repos.inbox.get(id),
                 send: (project, text, actor, itemId) =>
-                  runService.controllerSend(project, text, actor, [], { item_id: itemId }),
+                  runService.controllerSend(project, text, actor, [], {
+                    item_id: itemId,
+                    hold_if_unavailable: 'starting',
+                  }),
                 // VM-1046: a request to place tasks in the lane they are in already is refused up front.
                 ...(laneService
                   ? {
