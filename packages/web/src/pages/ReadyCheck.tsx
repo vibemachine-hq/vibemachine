@@ -8,6 +8,7 @@
 import { plainRefusal } from '../ui/runRefusal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, DoctorReport, DoctorState, Node, Run, RunPreview, RunPreviewRefused } from '@vibem/shared';
+import { nodeDockerState } from '@vibem/shared';
 import { Check, CircleDashed, Play, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
@@ -48,7 +49,17 @@ export interface ReadyInput {
   preview: RunPreview | RunPreviewRefused | undefined;
 }
 
-const nodeReady = (n: Node) => n.status === 'ready' && n.last_heartbeat?.docker_ok !== false;
+/**
+ * How a ready node can run the first task: in containers, on the host runtime (it has no Docker, or the start's dry run
+ * placed a host run there; VM-2705), or not at all while its Docker is down.
+ */
+function nodeRuns(n: Node, preview: ReadyInput['preview']): 'container' | 'host' | null {
+  if (n.status !== 'ready') return null;
+  const docker = nodeDockerState(n);
+  if (docker === 'host_only') return 'host';
+  if (docker !== 'down') return 'container';
+  return preview && 'node' in preview && preview.runtime === 'host' && preview.node.id === n.id ? 'host' : null;
+}
 
 /** The ready check's items, in order (VM-1750). */
 export function readyChecks(i: ReadyInput): ReadyItem[] {
@@ -83,17 +94,23 @@ export function readyChecks(i: ReadyInput): ReadyItem[] {
             },
   );
   const nodes = i.nodes ?? [];
-  const ready = nodes.filter(nodeReady);
-  const dockerDown = nodes.find((n) => n.status === 'ready' && n.last_heartbeat?.docker_ok === false);
+  const inContainers = nodes.filter((n) => nodeRuns(n, i.preview) === 'container').map((n) => n.name);
+  const onHost = nodes.filter((n) => nodeRuns(n, i.preview) === 'host').map((n) => n.name);
+  const dockerDown = nodes.find((n) => n.status === 'ready' && nodeDockerState(n) === 'down');
   items.push(
     i.nodes === undefined
       ? { key: 'node', label: 'Node ready', state: 'pending', detail: 'Checking…', fix: null }
-      : ready.length
+      : inContainers.length || onHost.length
         ? {
             key: 'node',
             label: 'Node ready',
             state: 'ok',
-            detail: `${ready.map((n) => n.name).join(', ')}: ready, container runtime running`,
+            detail: [
+              inContainers.length ? `${inContainers.join(', ')}: ready, container runtime running` : null,
+              onHost.length ? `${onHost.join(', ')}: ready, runs use the host runtime` : null,
+            ]
+              .filter(Boolean)
+              .join('; '),
             fix: null,
           }
         : {

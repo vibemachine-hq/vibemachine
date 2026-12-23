@@ -143,7 +143,7 @@ const MOUNTS_WATCH_PROTOCOL = 32;
 import { HealthItems } from '../inbox/health.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
-import { dockerDownSince, OVERLOAD_SILENCE_MS, overloadedBeat } from './problems.js';
+import { dockerDownSince, dockerLastOkAt, OVERLOAD_SILENCE_MS, overloadedBeat } from './problems.js';
 import { resolveNodeItems } from '../inbox/health.js';
 
 /** The part of a WebSocket the hub uses (the `ws` socket in production, a fake in unit tests). */
@@ -3083,14 +3083,16 @@ export class NodeService {
     // The node's own clock in `at` gives the clock skew for the self-test (task VM-121); `at` becomes receipt time.
     const received = this.now();
     const sent = typeof rest.at === 'string' ? Date.parse(rest.at) : NaN;
-    const { clock_skew_ms: _ignored, docker_down_since: _ignoredDown, ...fields } = rest;
+    const { clock_skew_ms: _ignored, docker_down_since: _ignoredDown, docker_last_ok_at: _ignoredOk, ...fields } = rest;
     const at = new Date(received).toISOString();
     const downSince = dockerDownSince(node.last_heartbeat, fields.docker_ok, at);
+    const lastOk = dockerLastOkAt(node.last_heartbeat, fields.docker_ok, at);
     const stamped: NodeHeartbeat = {
       ...fields,
       at,
       ...(Number.isFinite(sent) ? { clock_skew_ms: sent - received } : {}),
       ...(downSince ? { docker_down_since: downSince } : {}),
+      ...(lastOk ? { docker_last_ok_at: lastOk } : {}),
     };
     this.repos.nodes.recordHeartbeat(nodeId, stamped);
     try {

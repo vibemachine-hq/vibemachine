@@ -15,6 +15,8 @@ import { clearNodeRemoving, markNodeRemoving, nodeQueryEnabled } from './node-re
 import {
   isTestNode,
   MAX_SHARED_RUNS_LIMIT,
+  nodeDockerState,
+  nodeOfferedRuntimes,
   nodeSettingIssue,
   reserveExplanation,
   TEST_NODE_LABEL,
@@ -1263,7 +1265,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
             <Tag>{n.arch}</Tag>
             {cores !== null && <Tag>{cores} cores</Tag>}
             {ram !== null && <Tag>{mb(ram)}</Tag>}
-            {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
+            {nodeDockerState(n) === 'down' && <Pill tone="red">docker down</Pill>}
           </div>
         </div>
         <div className="ml-auto flex flex-wrap gap-2 max-md:order-2 max-md:ml-0 max-md:w-full">
@@ -1339,7 +1341,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
 function NodeFacts({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const gpus = n.devices.filter((d) => d.kind === 'gpu');
-  const runtimes = hb?.runtimes ?? ['docker'];
+  const runtimes = nodeOfferedRuntimes(n);
   return (
     <div
       className="flex basis-full flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2 max-md:order-1 md:-mt-0.5"

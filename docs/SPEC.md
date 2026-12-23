@@ -608,12 +608,19 @@ one project.
   only: production, run and node images stay native and runs never register binfmt (CLAUDE.md rule 4, decision
   2026-12-02). Setting it up: a default-on provisioning step (§17.36) or the optional manual step of
   docs/INSTALL-NODE.md.
+- **Nodes without Docker** (task VM-2705, `nodeDockerState` in `packages/shared`): `docker_ok: false` means *host only*,
+  not broken, when the node takes host runs (it reports the `host` runtime, `runtime.allowed_runtimes` has `host`,
+  `runtime.network_ceiling` is `full`) and Docker never answered on it (no `docker_last_ok_at`) or docker runs are not
+  allowed there. Such a node has no `docker_unavailable` problem, its `node.runtime` self-test is ok, the ready check
+  counts it as ready, and placement refuses container runs on it (`has no Docker (it takes host runtime runs only)`).
+  Any other node with `docker_ok: false` is down, also one that offers both runtimes.
 - **Heartbeat fields** (task 31): `cpu` = busy share of all cores since the previous heartbeat (%), `load` (1/5/15
   min), `ram`/`disk` (MB, disk of `/`), `temperature` (°C: hottest CPU-like thermal zone, else a CPU hwmon sensor,
   else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —
   node user not in the `video` group — only the under-voltage bit from the `rpi_volt` hwmon; null off the Pi),
   `docker_ok` (Engine `/_ping` on the socket; the master adds `docker_down_since`, the receipt time of the first
-  heartbeat with `docker_ok: false`, carried over until Docker is back — the Problems card's "since", task VM-606), `clis` (`claude`, `codex`, `git`, `docker` → first line of
+  heartbeat with `docker_ok: false`, carried over until Docker is back — the Problems card's "since", task VM-606 —
+  and `docker_last_ok_at`, when Docker last answered, task VM-2705), `clis` (`claude`, `codex`, `git`, `docker` → first line of
   `--version`), `accounts` (`<provider>/<account>` for every `<node data>/accounts/<account>/<provider>/` holding the
   provider's credential file — `<account>` = account ULID or name — plus the legacy
   `~/.config/vibemachine/accounts/<provider>/<name>/` (`$VIBEM_NODE_ACCOUNTS_DIR`); the node user's own `~/.claude` /
@@ -7554,7 +7561,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   so the owner approves the exact plan; a step changing remote access, disks or the kernel/bootloader must be a plan of
   its own (one approval per such step). The steps run in order (stop at the first failure), then the self-test re-runs
   (trigger \`fix\`) and is returned to the controller, or posted to its session when the owner applied the plan. CLI:
-  \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`).
+  \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`;
+  ok on a node without Docker that takes host runs, §3.3).
   \`vibem-master doctor --fix\` makes the data dir private again (go-rwx), lists the remaining problems with their hints
   and re-runs the checks.
   *Joined nodes without a probe (task VM-136, owner decision 2026-12-02):* task 511 removes the probe once a machine
