@@ -69,6 +69,7 @@ import {
   publishedImage,
   registryRunImageRef,
   OOM_CHILD_NOTE,
+  maskValues,
 } from '@vibem/shared/node';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 import { dockerArch } from './arch.js';
@@ -3528,7 +3529,7 @@ export class RunExecutor {
     let left = false;
     let clone: CloneStepTracker | undefined;
     const mask = (text: string) =>
-      secretValues.reduce((t, v) => (v.length >= 6 ? t.split(v).join('***') : t), text).slice(-RUN_LOG_OUTPUT_MAX);
+      maskValues(text, secretValues, { mask: '***', minLength: 6 }).slice(-RUN_LOG_OUTPUT_MAX);
     let open: { step: RunLogStep; at: number } | null = null;
     const report = (
       step: RunLogStep,

@@ -13,7 +13,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { Runtime, RuntimeHandle } from '@vibem/shared';
-import { managedLabels } from '@vibem/shared/node';
+import { managedLabels, maskValues } from '@vibem/shared/node';
 
 export interface McpSidecarSpec {
   /** The integration id: one sidecar per key. */
@@ -328,7 +328,5 @@ export function fingerprintOf(spec: McpSidecarSpec): string {
 
 /** Replaces secret values (6+ characters) in text going back to the master. */
 export function scrubSecrets(text: string, secrets: Readonly<Record<string, string>>): string {
-  let out = text;
-  for (const v of Object.values(secrets)) if (v.length >= 6) out = out.split(v).join('***');
-  return out;
+  return maskValues(text, Object.values(secrets), { mask: '***', minLength: 6 });
 }
