@@ -253,7 +253,6 @@ function QuestionField({
                 placeholder="Your own answer…"
                 value={state.other}
                 disabled={disabled}
-                onFocus={() => !state.otherOn && setOther(true)}
                 onChange={(e) => setOther(true, e.target.value)}
               />
             </div>
