@@ -6747,7 +6747,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
   Implemented (task 335): `repo.mirrors[{name, url, credential, auto}]` (owner-only field, http(s)); pushes are
   `mirror_push` master jobs from a master-side fetch cache, never forced. The owner pushes directly (API/CLI);
-  `auto` mirrors follow every merge into `merge_to` through a `push_public` approval item when the gate is on.
+  `auto` mirrors follow every merge into `merge_to` (at a run's end or when a task goes to review, VM-2291) through a
+  `push_public` approval item when the gate is on.
   Refs pipelines write (VM-1389): a pipeline `git` step that moves a branch (`merge`, e.g. `nightly-promote`'s
   develop → `main`) or creates a tag (`tag`, a release `vX.Y.Z`) pushes that branch or tag to the repo's auto mirrors
   by the same rules (scan, `push_public` for public mirrors); the job's `branch` is then `refs/tags/<name>` for a tag,
