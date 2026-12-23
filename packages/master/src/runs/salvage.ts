@@ -12,7 +12,13 @@
  */
 import { createHash } from 'node:crypto';
 import { activeHolders, claimIds, superseded } from '../tasks/claims.js';
-import type { JsonObject, NodeRunSalvagedMessage, NodeRunStartMessage, Run } from '@vibem/shared';
+import {
+  isStrayBranch,
+  type JsonObject,
+  type NodeRunSalvagedMessage,
+  type NodeRunStartMessage,
+  type Run,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { reopenedNote } from '../tasks/release.js';
@@ -194,13 +200,15 @@ export class RunSalvage {
       const handoff = [note, task.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, HANDOFF_MAX);
       this.opts.repos.tasks.update(task.id, { handoff });
     }
-    const merges = this.mergeTasks(run, msg, tasks, reopened);
+    // Commits made outside the run branch (VM-2422) may be a dropped try: saved and named, never merged by themselves.
+    const own = { ...msg, pushed: msg.pushed.filter((p) => !isStrayBranch(p.branch)) };
+    const merges = this.mergeTasks(run, own, tasks, reopened);
     const lines = [
       saved.length
         ? `Run ${run.id} (${run.mode}) ${endedHow(run)}; the node saved its ${msg.kept ? 'committed ' : ''}work and pushed it:`
         : `Run ${run.id} (${run.mode}) ${endedHow(run)}; the node could not save its uncommitted work and had no commits to push.`,
       ...msg.pushed.flatMap((p) => [
-        `- ${p.repo}: branch ${p.branch}`,
+        `- ${p.repo}: branch ${p.branch}${isStrayBranch(p.branch) ? ' (made outside the run branch; not merged automatically)' : ''}`,
         ...p.commits.slice(0, 20).map((c) => `  - ${c.sha.slice(0, 12)} ${c.message.split('\n')[0]!.slice(0, 160)}`),
         ...(p.commits.length > 20 ? [`  - … ${p.commits.length - 20} more`] : []),
       ]),

@@ -103,6 +103,7 @@ import type {
   PreparedWorkspace,
   PrepareInput,
   SshCredentials,
+  StrayCommits,
   WorkspaceRepo,
 } from './workspace.js';
 
@@ -259,6 +260,15 @@ export interface RunExecutorOptions {
       branch: string,
       base: string,
     ): Promise<{ sha: string; message: string }[]>;
+    /** Commits outside the run branch (VM-2422): those that continue it are taken as the run branch, the rest returned. */
+    strayCommits?(
+      slug: string,
+      sessionId: string,
+      repo: WorkspaceRepo,
+      branch: string,
+      base: string,
+      since: number,
+    ): Promise<StrayCommits[]>;
     /** Paths changed by the run, excluding merged upstream changes (VM-2002). */
     changedPaths?(
       slug: string,
@@ -1521,22 +1531,34 @@ export class RunExecutor {
             ...(to ? [{ to }] : []),
           );
         try {
+          const strays = await this.strayCommits(run, repo, own, p.base);
           const found = await list.call(this.opts.workspace, run.project_slug, id, repo, own, p.base);
-          if (found.length === 0) continue;
-          let branch = own;
-          try {
-            await pushTo();
-          } catch (err) {
-            if (!NON_FAST_FORWARD.test((err as Error).message)) throw err;
-            branch = salvageBranch(own);
-            await pushTo(branch);
+          if (found.length > 0) {
+            let branch = own;
+            try {
+              await pushTo();
+            } catch (err) {
+              if (!NON_FAST_FORWARD.test((err as Error).message)) throw err;
+              branch = salvageBranch(own);
+              await pushTo(branch);
+            }
+            pushed.push({
+              repo: repo.name,
+              branch,
+              commits: found.map((c) => ({ sha: c.sha, message: c.message.slice(0, 1000) })),
+            });
+            log(`pushed ${branch} of ${repo.name} (${found.length} commits)${ended ? '' : ' after a node restart'}`);
           }
-          pushed.push({
-            repo: repo.name,
-            branch,
-            commits: found.map((c) => ({ sha: c.sha, message: c.message.slice(0, 1000) })),
-          });
-          log(`pushed ${branch} of ${repo.name} (${found.length} commits)${ended ? '' : ' after a node restart'}`);
+          for (const s of strays) {
+            const access = remoteCreds[repo.name] ?? credentials;
+            await push.call(this.opts.workspace, run.project_slug, id, repo, s.branch, access, ssh, { imported: true });
+            pushed.push({
+              repo: repo.name,
+              branch: s.branch,
+              commits: s.commits.map((c) => ({ sha: c.sha, message: c.message.slice(0, 1000) })),
+            });
+            log(`pushed ${s.branch} of ${repo.name} (${s.commits.length} commits on ${s.from})`);
+          }
         } catch (err) {
           failed.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
         }
@@ -4962,8 +4984,31 @@ export class RunExecutor {
   }
 
   /**
+   * Commits the run made outside its run branch (VM-2422): it starts no earlier than its ULID was made (by the master's
+   * clock, which may be ahead of this node's).
+   */
+  private async strayCommits(
+    run: { id: string; project_slug: string },
+    repo: WorkspaceRepo,
+    branch: string,
+    base: string,
+  ): Promise<StrayCommits[]> {
+    const { workspace } = this.opts;
+    return (
+      (await workspace.strayCommits?.(
+        run.project_slug,
+        run.id,
+        repo,
+        branch,
+        base,
+        ulidTime(run.id) - CLOCK_SKEW_MS,
+      )) ?? []
+    );
+  }
+
+  /**
    * Commits per repo since the session base and a push of the run branch for repos with new commits (not reference or
-   * read-only repos). Failures are reported, never thrown: the run's outcome stays the agent's.
+   * read-only repos). Commits outside the run branch are pushed beside it and named in the errors (VM-2422). Failures are reported, never thrown: the run's outcome stays the agent's.
    */
   private async postRun(
     run: RunStart,
@@ -4984,7 +5029,20 @@ export class RunExecutor {
       const repo = run.repos.find((r) => r.name === prepared.name);
       if (!repo || prepared.readonly || repo.role === 'reference' || !prepared.branch) continue;
       let hasChanges = false;
+      const failed = (err: unknown) => {
+        const text = `${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000);
+        errors.push(text);
+        if (!unpushed.includes(repo.name)) unpushed.push(repo.name);
+        this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
+      };
+      const access = remoteCreds[repo.name] ?? credentials;
+      let strays: StrayCommits[] = [];
+      let unread: unknown;
       try {
+        strays = await this.strayCommits(run, repo, prepared.branch, prepared.base).catch((err: unknown) => {
+          unread = err; // the run branch goes out anyway
+          return [];
+        });
         const found = await list.call(
           this.opts.workspace,
           run.project_slug,
@@ -4994,25 +5052,26 @@ export class RunExecutor {
           prepared.base,
         );
         for (const c of found) commits.push({ repo: repo.name, sha: c.sha, message: c.message.slice(0, 1000) });
-        if (found.length === 0) continue;
-        hasChanges = true;
-        if (push) {
-          await push.call(
-            this.opts.workspace,
-            run.project_slug,
-            run.id,
-            repo,
-            prepared.branch,
-            remoteCreds[repo.name] ?? credentials,
-            ssh,
-          );
+        hasChanges = found.length > 0;
+        if (hasChanges && push) {
+          await push.call(this.opts.workspace, run.project_slug, run.id, repo, prepared.branch, access, ssh);
           branches[repo.name] = prepared.branch;
         }
+        if (unread) failed(unread);
       } catch (err) {
-        const text = `${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000);
-        errors.push(text);
-        unpushed.push(repo.name);
-        this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
+        failed(err);
+      }
+      for (const s of push ? strays : []) {
+        try {
+          await push!.call(this.opts.workspace, run.project_slug, run.id, repo, s.branch, access, ssh, {
+            imported: true,
+          });
+          const text = strayText(repo.name, s);
+          errors.push(text);
+          this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
+        } catch (err) {
+          failed(err);
+        }
       }
       if (hasChanges && changedPaths) {
         try {
@@ -5035,9 +5094,29 @@ export class RunExecutor {
       branches,
       commits,
       ...(Object.keys(changed).length ? { changed_paths: changed } : {}),
-      ...(errors.length ? { git_errors: errors } : {}),
+      ...(errors.length ? { git_errors: errors.slice(0, 50) } : {}),
     };
   }
+}
+
+/** How far the clocks of the master and a node may be apart when commits are told from older ones (VM-2422). */
+const CLOCK_SKEW_MS = 10 * 60_000;
+
+/** The time a ULID was made (ms). */
+function ulidTime(id: string): number {
+  let ms = 0;
+  for (const c of id.slice(0, 10)) ms = ms * 32 + '0123456789ABCDEFGHJKMNPQRSTVWXYZ'.indexOf(c);
+  return ms;
+}
+
+/** The `git_errors` line about commits outside the run branch that are saved beside it (VM-2422). */
+function strayText(repo: string, s: StrayCommits): string {
+  const n = s.commits.length;
+  const named = s.commits.slice(0, 5).map((c) => `${c.sha.slice(0, 12)} ${c.message.slice(0, 100)}`);
+  return (
+    `${repo}: ${n} commit${n === 1 ? '' : 's'} on ${s.from.slice(0, 200)} ${n === 1 ? 'is' : 'are'} not on the run ` +
+    `branch and not merged; saved on ${s.branch} (${named.join(', ')}${n > 5 ? `, … ${n - 5} more` : ''})`
+  );
 }
 
 /** A run's clone step (task VM-952): what {@link RunExecutorOptions.cloneStep} gets. */

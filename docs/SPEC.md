@@ -493,6 +493,13 @@ one project.
   master notes it on the run (`stamps.work_kept`), answers `secrets.request` as for a lost run until the node reports
   `run.salvaged` (also with nothing pushed), and test work on the run's tasks waits meanwhile. A branch the agent
   rewrote after it was pushed goes to `<branch>-salvaged`, never forced; the git proxy lets only the node push that name.
+  **Commits outside the run branch (VM-2422):** before post-run git and a salvage read the run branch, the node looks at
+  the checked-out HEAD (another branch, or none) and the other local branches for commits the run made (committed since
+  the run was created) that neither the run branch nor a branch of the remote has. When HEAD continues the run branch,
+  it is the run branch from then on: pushed and merged under its name. Anything else (a try from an older commit, a
+  second branch) is pushed to `<branch>-salvaged-<first 8 of its commit>`, never merged by itself, and named in
+  `git_errors` with its commits (in a salvage: in `pushed`, without a merge task). Commits the run branch has under
+  another id (cherry-picked, rebased) are left out. A failed push of them keeps the session dir as above.
   Such a branch gets a merge task only where a normal end would merge: not for failed runs, not for research and design
   work. The merge task of any salvaged run that worked on untrusted input is untrusted and waits in the backlog.
   An interactive session that was mid-turn is not lost (**VM-2220**): the master keeps it

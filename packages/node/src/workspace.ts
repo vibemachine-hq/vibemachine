@@ -67,6 +67,7 @@ import {
   PUSH_REFUSED,
   RULES_MAX_BYTES,
   RULES_SOURCE,
+  strayBranch,
 } from '@vibem/shared/node';
 import { gitEnv } from './git-env.js';
 import {
@@ -356,6 +357,16 @@ interface SessionState {
   repos: { name: string; base: string; missing?: boolean }[];
   /** The run cloned the repos itself (VM-952): nothing is fetched for the session on resume. */
   cloned?: boolean;
+}
+
+/** Commits a run made outside its run branch (VM-2422). */
+export interface StrayCommits {
+  /** Where they were: `branch feature/x` or `a detached HEAD`. */
+  from: string;
+  /** The branch of the staging repo that holds them, to push under the same name. */
+  branch: string;
+  /** Newest first. */
+  commits: { sha: string; message: string }[];
 }
 
 /** What the run's clone step reported (task VM-952). */
@@ -1550,8 +1561,7 @@ export class WorkspaceManager {
         this.importBranch(slug, sessionId, repo, branch),
       );
     } catch (err) {
-      if (err instanceof GitError && /couldn't find remote ref|invalid refspec|not a valid ref/i.test(err.message))
-        return [];
+      if (missingRef(err)) return [];
       throw err;
     }
     if (base !== '' && !/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
@@ -1633,11 +1643,160 @@ export class WorkspaceManager {
    * Callers hold the staging repo's lock.
    */
   private async importBranch(slug: string, sessionId: string, repo: WorkspaceRepo, branch: string): Promise<string> {
+    const staging = this.stagingDir(slug, sessionId, repo.name);
+    const own = `refs/heads/${branch}`;
+    let missing: unknown;
+    let gitDir: string;
+    try {
+      gitDir = await this.fetchSession(slug, sessionId, repo, [`+${own}:${own}`]);
+    } catch (err) {
+      if (!missingRef(err)) throw err;
+      missing = err;
+      gitDir = this.sessionGitDir(slug, sessionId, repo);
+    }
+    // Files in Git LFS: the commits hold only pointers (VM-2410).
+    await importLfsObjects(gitDir, staging);
+    // Commits that continue the run branch on another one count as the run branch (VM-2422, strayCommits).
+    const taken = await this.revParse(staging, `${TAKEN_REFS}/${branch}`);
+    if (taken) {
+      const tip = missing ? '' : await this.revParse(staging, own);
+      if (!tip || (await this.isAncestor(staging, tip, taken))) {
+        await this.run(['-C', staging, 'update-ref', own, taken]);
+      }
+    } else if (missing) throw missing;
+    return staging;
+  }
+
+  private isAncestor(repoDir: string, ancestor: string, of: string): Promise<boolean> {
+    return this.run(['-C', repoDir, 'merge-base', '--is-ancestor', ancestor, of]).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  private sessionGitDir(slug: string, sessionId: string, repo: WorkspaceRepo): string {
+    const ws = join(this.sessionDir(slug, sessionId), 'ws');
+    return join(repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path)), '.git');
+  }
+
+  /**
+   * Finds the commits a run made since `since` (ms) outside its run branch (VM-2422): on the checked-out HEAD (another
+   * branch, or none) and on other local branches, as far as neither the run branch nor a branch of the remote has them.
+   * When HEAD continues the run branch it becomes the run branch: {@link commits}, {@link push} and
+   * {@link changedPaths} take it from then on. Everything else is returned, each on a branch of the staging repo to push
+   * with `imported`; commits the run branch has under another id (cherry-picked, rebased) are left out.
+   */
+  async strayCommits(
+    slug: string,
+    sessionId: string,
+    repo: WorkspaceRepo,
+    branch: string,
+    base: string,
+    since: number,
+  ): Promise<StrayCommits[]> {
+    if (repo.role === 'reference') return [];
+    if (base !== '' && !/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
+    const staging = this.stagingDir(slug, sessionId, repo.name);
+    return this.withLock(staging, async () => {
+      await this.importBranch(slug, sessionId, repo, branch).catch((err: unknown) => {
+        if (!missingRef(err)) throw err;
+      });
+      const gitDir = await this.fetchSession(slug, sessionId, repo, [`+refs/heads/*:${SESSION_REFS}/heads/*`]);
+      const headTip = await this.fetchSession(slug, sessionId, repo, [`+HEAD:${SESSION_REFS}/head`]).then(
+        () => this.revParse(staging, `${SESSION_REFS}/head`),
+        (err: unknown) => {
+          if (!missingRef(err)) throw err;
+          return ''; // a branch without a commit
+        },
+      );
+      const headFile = await readRegularFile(gitDir, 'HEAD', 4096).catch(() => null);
+      const headName = /^ref: refs\/heads\/(.+)$/m.exec(headFile ?? '')?.[1] ?? null;
+      const others = (
+        await this.run([
+          '-C',
+          staging,
+          'for-each-ref',
+          '--format=%(objectname) %(refname:lstrip=4)',
+          `${SESSION_REFS}/heads/`,
+        ])
+      )
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => ({ tip: l.slice(0, l.indexOf(' ')), name: l.slice(l.indexOf(' ') + 1) }))
+        .filter((b) => b.name !== branch && b.name !== headName);
+      const found = [
+        ...(headTip && headName !== branch
+          ? [{ tip: headTip, from: headName ? `branch ${headName}` : 'a detached HEAD', head: true }]
+          : []),
+        ...others.map((b) => ({ tip: b.tip, from: `branch ${b.name}`, head: false })),
+      ];
+      let own = (await this.revParse(staging, `refs/heads/${branch}`)) || base;
+      const known = [base].filter(Boolean);
+      const log = async (args: readonly string[]) =>
+        (
+          await this.run([
+            '-C',
+            staging,
+            'log',
+            '--max-count=500',
+            '--format=%H%x09%ct%x09%s',
+            ...args,
+            '--not',
+            ...known,
+            `--glob=${SESSION_REFS}/origin/*`,
+            '--remotes=origin',
+          ])
+        )
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => {
+            const [sha = '', at = '', ...subject] = l.split('\t');
+            return { sha, message: subject.join('\t'), made: (Number(at) + 1) * 1000 > since };
+          });
+      const out: StrayCommits[] = [];
+      let origin = false;
+      for (const f of found) {
+        const args = [f.tip, ...(own ? [`^${own}`] : [])];
+        if ((await log(args)).length === 0) continue;
+        if (!origin) {
+          // What the run fetched (the remote's branches): needed only now, most runs have no such commits.
+          await this.fetchSession(slug, sessionId, repo, [`+refs/remotes/origin/*:${SESSION_REFS}/origin/*`]);
+          origin = true;
+        }
+        const commits = await log(args);
+        // Somebody else's commits it only looked at (a fetched pull request) are not its work.
+        if (!commits.some((c) => c.made)) continue;
+        if (f.head && commits.every((c) => c.made) && (!own || (await this.isAncestor(staging, own, f.tip)))) {
+          await this.run(['-C', staging, 'update-ref', `${TAKEN_REFS}/${branch}`, f.tip]);
+          await this.run(['-C', staging, 'update-ref', `refs/heads/${branch}`, f.tip]);
+          own = f.tip;
+          continue;
+        }
+        const left = own ? await log(['--cherry-pick', '--right-only', `${own}...${f.tip}`]) : commits;
+        if (!left.some((c) => c.made)) continue;
+        const to = strayBranch(branch, f.tip);
+        await this.run(['-C', staging, 'update-ref', `refs/heads/${to}`, f.tip]);
+        known.push(f.tip);
+        out.push({ from: f.from, branch: to, commits: left.map(({ sha, message }) => ({ sha, message })) });
+      }
+      return out;
+    });
+  }
+
+  /**
+   * Fetches refs of the (untrusted) session repo into its staging repo, created when missing; returns the session's
+   * checked `.git`. Callers hold the staging repo's lock.
+   */
+  private async fetchSession(
+    slug: string,
+    sessionId: string,
+    repo: WorkspaceRepo,
+    refspecs: readonly string[],
+  ): Promise<string> {
     assertSafeName(slug, 'project slug');
     assertSafeName(sessionId, 'session id');
     const staging = this.stagingDir(slug, sessionId, repo.name);
-    const ws = join(this.sessionDir(slug, sessionId), 'ws');
-    const gitDir = join(repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path)), '.git');
+    const gitDir = this.sessionGitDir(slug, sessionId, repo);
     // Sessions prepared before VM-955 borrow the old shared mirror's objects: the only alternate allowed.
     await assertPlainGitDir(gitDir, join(this.legacyMirrorDir(slug, repo.name), 'objects'), IMPORT_PARTS);
     await this.ensureBare(repo, staging);
@@ -1651,19 +1810,18 @@ export class WorkspaceManager {
           staging,
           'fetch',
           '--quiet',
+          ...(refspecs.some((r) => r.includes('*')) ? ['--prune'] : []),
           '--no-tags',
           '--no-write-fetch-head',
           view,
-          `+refs/heads/${branch}:refs/heads/${branch}`,
+          ...refspecs,
         ],
         { env: { GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1' } },
       );
     } finally {
       await rm(view, { recursive: true, force: true });
     }
-    // Files in Git LFS: the commits hold only pointers (VM-2410).
-    await importLfsObjects(gitDir, staging);
-    return staging;
+    return gitDir;
   }
 
   /** The session's staging repo for post-run git (task VM-953): inside the session dir, outside every mount. */
@@ -1899,6 +2057,14 @@ async function readRegularFile(root: string, rel: string, max: number): Promise<
   }
   return readFile(path, 'utf8');
 }
+
+/** Refs of a staging repo (VM-2422): what the session repo has, and the tip taken as the run branch. */
+const SESSION_REFS = 'refs/vibem/session';
+const TAKEN_REFS = 'refs/vibem/taken';
+
+/** A fetch of a branch the session repo does not have. */
+const missingRef = (err: unknown): boolean =>
+  err instanceof GitError && /couldn't find remote ref|invalid refspec|not a valid ref/i.test(err.message);
 
 /** Largest session git config the node accepts (a real one is a few hundred bytes). */
 const CONFIG_MAX = 256 * 1024;

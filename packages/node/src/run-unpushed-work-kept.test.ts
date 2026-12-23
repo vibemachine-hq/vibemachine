@@ -263,3 +263,96 @@ describe('the commits of a run the node itself ends with an error, before post-r
     expect(await s.salvaged()).toMatchObject({ pushed: [], errors: [] });
   });
 });
+
+describe('commits a run made outside its run branch (VM-2422)', () => {
+  const as = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+  const tips = (bare: string) =>
+    git(bare, 'for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads').split('\n').sort();
+  const finish = async (s: Awaited<ReturnType<typeof begin>>) => {
+    s.boxes.print('c1', init(), result('done'));
+    s.boxes.finish('c1', 0);
+    return s.ended();
+  };
+
+  it.each([
+    ['a branch of its own', ['checkout', '-q', '-b', 'feature/login']],
+    ['a detached HEAD', ['checkout', '-q', '--detach']],
+    ['the renamed run branch', ['branch', '-m', 'feature/login']],
+  ])('on %s that continues the run branch: they are the run branch', async (_, args) => {
+    const s = await begin();
+    git(s.ws, ...args);
+    const sha = s.commit('feature.txt');
+    const exit = await finish(s);
+    expect(exit).toMatchObject({ outcome: 'succeeded', branches: { workspace: branch }, commits: [{ sha }] });
+    expect(exit.changed_paths).toEqual({ workspace: ['feature.txt'] });
+    expect(exit.git_errors).toBeUndefined();
+    expect(git(s.bare, 'rev-parse', branch)).toBe(sha);
+    expect(existsSync(s.sessionDir)).toBe(false);
+  });
+
+  it('beside the run branch: saved on a branch of their own and named, the run branch as it is', async () => {
+    const s = await begin();
+    const base = git(s.ws, 'rev-parse', 'HEAD');
+    const own = s.commit('own.txt');
+    git(s.ws, 'checkout', '-q', '-b', 'try', base);
+    const other = s.commit('other.txt');
+    git(s.ws, 'checkout', '-q', '--detach', base);
+    const loose = s.commit('loose.txt');
+    const exit = await finish(s);
+    const saved = (sha: string) => `${branch}-salvaged-${sha.slice(0, 8)}`;
+    expect(exit).toMatchObject({ outcome: 'succeeded', branches: { workspace: branch }, commits: [{ sha: own }] });
+    expect(exit.git_errors).toEqual([
+      `workspace: 1 commit on a detached HEAD is not on the run branch and not merged; saved on ${saved(loose)} (${loose.slice(0, 12)} feat: loose.txt)`,
+      `workspace: 1 commit on branch try is not on the run branch and not merged; saved on ${saved(other)} (${other.slice(0, 12)} feat: other.txt)`,
+    ]);
+    expect(exit.work_kept).toBeUndefined();
+    expect(git(s.bare, 'rev-parse', branch)).toBe(own);
+    expect(git(s.bare, 'rev-parse', saved(loose))).toBe(loose);
+    expect(git(s.bare, 'rev-parse', saved(other))).toBe(other);
+    expect(existsSync(s.sessionDir)).toBe(false);
+  });
+
+  it('says nothing about work the run branch or the remote has, or that is not of the run', async () => {
+    const s = await begin();
+    const base = git(s.ws, 'rev-parse', 'HEAD');
+    // A try that was cherry-picked, a branch of the remote, and somebody's older commits that were only looked at.
+    git(s.ws, 'checkout', '-q', '-b', 'try');
+    const picked = s.commit('picked.txt');
+    git(s.ws, 'checkout', '-q', branch);
+    s.commit('own.txt');
+    git(s.ws, ...as, 'cherry-pick', picked);
+    git(s.ws, 'checkout', '-q', '-b', 'theirs', base);
+    const theirs = s.commit('theirs.txt');
+    git(s.ws, 'update-ref', 'refs/remotes/origin/theirs', theirs);
+    const tree = git(s.ws, 'rev-parse', `${theirs}^{tree}`);
+    const old = execFileSync('git', [...as, 'commit-tree', tree, '-p', base, '-m', 'their pull request'], {
+      cwd: s.ws,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_COMMITTER_DATE: '2025-01-01T00:00:00Z' },
+    }).trim();
+    git(s.ws, 'checkout', '-q', old);
+    const before = tips(s.bare);
+    const exit = await finish(s);
+    expect(exit.git_errors).toBeUndefined();
+    expect(exit.commits).toHaveLength(2);
+    expect(tips(s.bare)).toEqual([...before, branch].sort());
+  });
+
+  it('the git server is down at the end: the node saves both once it is back', async () => {
+    const s = await begin();
+    const base = git(s.ws, 'rev-parse', 'HEAD');
+    const own = s.commit('own.txt');
+    git(s.ws, 'checkout', '-q', '-b', 'try', base);
+    const other = s.commit('other.txt');
+    await server.close();
+    const exit = await finish(s);
+    server = await startHttpGit(remotes, port, auth);
+    expect(exit.work_kept).toBe(true);
+    const aside = `${branch}-salvaged-${other.slice(0, 8)}`;
+    expect((await s.salvaged()).pushed).toMatchObject([
+      { branch, commits: [{ sha: own }] },
+      { branch: aside, commits: [{ sha: other }] },
+    ]);
+    expect(git(s.bare, 'rev-parse', aside)).toBe(other);
+  });
+});

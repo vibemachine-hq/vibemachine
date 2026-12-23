@@ -1863,6 +1863,11 @@ export const RUN_SALVAGE_PROTOCOL = 28;
 /** Where a node saves a run branch that the agent rewrote after it was pushed: pushes are never forced (VM-2283). */
 export const salvageBranch = (branch: string) => `${branch}-salvaged`;
 
+/** Where a node saves commits a run made outside its run branch (VM-2422); `sha` = their newest commit. */
+export const strayBranch = (branch: string, sha: string) => `${salvageBranch(branch)}-${sha.slice(0, 8)}`;
+/** Whether a branch is one of {@link strayBranch}. */
+export const isStrayBranch = (name: string) => /-salvaged-[0-9a-f]{8}$/.test(name);
+
 /**
  * Node → master (protocol 28, task VM-155): a restarted node saved the work of a run that died with its previous
  * process — uncommitted changes committed as `WIP from lost run <id>`, the run branch pushed with fresh git credentials

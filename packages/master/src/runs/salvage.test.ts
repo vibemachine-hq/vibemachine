@@ -190,6 +190,21 @@ describe('RunSalvage (VM-155)', () => {
       expect(salvage.adopt(run.id, node.id)).toBeUndefined();
     });
 
+    it('commits made outside the run branch are named, but get no merge task (VM-2422)', () => {
+      const { node, project, mk } = setup();
+      withTasks();
+      const run = kept(mk('succeeded'));
+      const aside = `vibem/run-${run.id}-salvaged-dddddddd`;
+      const own = report(run);
+      const stray = { repo: 'workspace', branch: aside, commits: [{ sha: 'd'.repeat(40), message: 'feat: a try' }] };
+      salvage.onSalvaged(node.id, { ...own, pushed: [...own.pushed, stray] });
+      expect(merges(project.id).map((t) => t.title)).toEqual([
+        expect.stringContaining(`${own.pushed[0]!.branch} into`),
+      ]);
+      const [item] = mdb.repos.inbox.list({ project_id: project.id });
+      expect(item!.context).toContain(`branch ${aside} (made outside the run branch; not merged automatically)`);
+    });
+
     it('nothing left to push: no item and no task, the run is settled', () => {
       const { node, project, mk } = setup();
       withTasks();

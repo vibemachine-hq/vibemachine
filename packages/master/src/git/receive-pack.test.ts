@@ -97,6 +97,13 @@ describe('checkPush (VM-806)', () => {
     );
     expect([...(await checkPush(aside, rules)).values()][0]).toMatch(/platform merge/);
     expect((await checkPush(aside, { ...rules, salvage: 'vibem/run-1-salvaged' })).size).toBe(0);
+    // And commits made outside it (VM-2422).
+    const stray = (name: string) =>
+      parseReceivePack(body([`${ZERO_SHA} ${two} refs/heads/${name}`], 'report-status', packOf(two)));
+    const node = { ...rules, salvage: 'vibem/run-1-salvaged' };
+    expect((await checkPush(stray('vibem/run-1-salvaged-0123abcd'), node)).size).toBe(0);
+    expect((await checkPush(stray('vibem/run-1-salvaged-0123abcd'), rules)).size).toBe(1);
+    expect((await checkPush(stray('vibem/run-1-salvaged-main'), node)).size).toBe(1);
     const reverse = parseReceivePack(body([`${two} ${one} refs/heads/vibem/run-1`], 'report-status', packOf(one)));
     expect([...(await checkPush(reverse, rules)).values()][0]).toMatch(/non-fast-forward/);
     const del = parseReceivePack(body([`${two} ${ZERO_SHA} refs/heads/vibem/run-1`], 'report-status delete-refs'));

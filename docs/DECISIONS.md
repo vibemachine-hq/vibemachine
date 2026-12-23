@@ -6584,3 +6584,12 @@ tasks back. The link now keeps the issue's own last status (`remote_status`) and
 before the update have none: their first pass only notes it, so a move made in the tracker right around the update is
 not taken over. An issue filed directly in a status mapped to ready still makes its trusted task ready, as before; for one
 taken in by a card the owner's answer decides.
+
+### 2026-12-23 — Commits a run made outside its run branch are kept (VM-2422)
+
+An agent that starts a feature branch or ends on a detached HEAD lost its commits: the node reads only the run branch.
+When HEAD continues the run branch the node takes it as the run branch, because that is the run's work under another
+name. Other commits may be a dropped try, so they are not merged: the node pushes them to a branch beside the run branch
+and names them in the run's git errors. Keeping the session dir for them instead would hold the test work of the run's
+tasks for up to 7 days over a forgotten branch. Only commits made since the run was created count, so a pull request an
+agent fetched to look at is neither taken over nor saved. Not covered: a detached HEAD in an extra `git worktree`.
