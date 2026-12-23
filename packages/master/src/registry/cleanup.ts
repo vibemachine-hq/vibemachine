@@ -63,7 +63,7 @@ export interface RegistryCleanupDeps {
   now?: () => number;
   /**
    * The built-in registry's storage (task VM-292): its disk usage goes into `GET /registry/usage`, and after a cleanup
-   * the job collects the blobs no image references any more (that is what frees the disk).
+   * the job collects the images no tag needs any more and their blobs (that is what frees the disk).
    */
   builtinStore?: {
     usage(): Promise<{ bytes: number; blobs: number }>;

@@ -398,7 +398,7 @@ export const ADD_KINDS: Record<
     owner: "Owner (organisation or user; empty = the token's user)",
     token: 'Personal access token',
     tokenPlaceholder: 'Paste the GitHub token',
-    hint: 'Classic: the repo and delete_repo scopes; fine-grained: Administration, Contents, Issues and Pull requests (read and write), plus Checks and Commit statuses (read) for CI failures on main. Runs get no per-run token: their node pushes with this one.',
+    hint: 'Classic: the repo and delete_repo scopes; fine-grained: Administration, Contents, Issues and Pull requests (read and write), plus Commit statuses (read) for CI results. GitHub shows Actions check runs only to classic tokens and GitHub Apps: with a fine-grained token the pipeline step check_ci fails. Runs get no per-run token: their node pushes with this one.',
   },
   gitlab: {
     label: 'GitLab',

@@ -2023,15 +2023,20 @@ export const adminCommands: Command[] = [
     args: [{ name: 'name', required: true }],
     options: {
       file: { type: 'string', value: '<path>', description: 'read the value from a file' },
-      projects: { type: 'string', multiple: true, value: '<slug,…>', description: 'projects allowed to use it' },
+      projects: {
+        type: 'string',
+        multiple: true,
+        value: '<slug,…>',
+        description: "projects allowed to use it (kept when omitted; '' = none, by name only)",
+      },
     },
     async run(ctx) {
       const file = ctx.str('file');
       const raw = file ? await ctx.io.readFile(file) : await ctx.io.readStdin();
       const value = raw.replace(/\r?\n$/, '');
       if (!value) throw new UsageError('empty value: pipe it on stdin or use --file', ctx.command);
-      const projects = ctx
-        .strs('projects')
+      const given = ctx.strs('projects');
+      const projects = given
         .flatMap((p) => p.split(','))
         .map((p) => p.trim())
         .filter(Boolean);
@@ -2039,7 +2044,8 @@ export const adminCommands: Command[] = [
         body: {
           name: ctx.arg('name') as string,
           value,
-          ...(projects.length ? { project_ids: projects } : {}),
+          // Named but empty takes the secret away from every project; left out keeps them (VM-2464).
+          ...(given.length ? { project_ids: projects } : {}),
         },
       });
       ctx.print(s, () => [`stored ${s.name} v${s.version}`]);

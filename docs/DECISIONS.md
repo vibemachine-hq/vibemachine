@@ -6610,3 +6610,37 @@ old id would never be used. `created_for` goes along too, but integrations and a
 mapping them in the file, a pasted value also rotates an auto-created secret whose only user is the field's owner, who
 then counts as the one it was created for. That needs no order between the secrets and the settings import. A secret
 made by hand, or used elsewhere too, is still never overwritten.
+
+### 2026-12-23 — Pipelines of a closed project start nothing (VM-2423)
+
+Triggers and waiting runs looked only at the pipeline's own switch, so an archived or trashed project went on deploying.
+A done project counts too, as for schedules (VM-2819). The status is checked where runs start and on the 30 s tick, not
+by switching the pipelines off when the project closes: so a resumed project has them as the owner left them. A skipped
+trigger is recorded as fired, else the last missed nightly deploy would run the moment the project is resumed. A running
+deploy is not cut off, because half a deploy is worse than a finished one. A start by hand is refused as for agent runs.
+
+### 2026-12-23 — The built-in registry keeps what a tag needs, nothing else (VM-2444)
+
+Its garbage collection counted every manifest as in use, so the images below a deleted index and the former images of a
+moving tag stayed on the master's disk for good. It now starts from the tags. The former image of a moved tag does not
+count as "previous": the policy counts tagged versions, no list shows an untagged one, and a rollback by tag could not
+reach it. An image that a deployment pins by digest therefore needs a tag of its own (one tag per build, as the image
+recipe does). It keeps an hour after losing its tag, so that a pull can end. A repository with an upload in progress is
+skipped until the next collection: a push longer than an hour has sent its other layers long before its manifest, and
+nothing tells which of them belong to it. That may delay the freed space by a day.
+
+### 2026-12-23 — The provisioning guard lists allowed forms, not refused ones (VM-2439)
+
+The inspection allowlist named tools, but for several of them it only refused known changing options and verbs. Tools
+accept shortened and bundled spellings, so every such list has gaps. For the tools whose options or verbs decide
+(requests, `tar`, `sed`, the network tools, wrappers) the guard now lists the reading forms, and the same check decides
+the `network` danger inside approved steps. The cost: an unusual but harmless option (`curl -o /dev/null`,
+`xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
+interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
+
+### 2026-12-23 — `check_ci` fails when GitHub does not show all checks (VM-2463)
+
+A refused list of check runs read as "no checks", which counts as green, so a merge or release could go out on red CI.
+Either list refused (check runs or commit statuses) now fails the step, also with `check: <name>`: a red status of that
+name could be in the refused list. An App without `Commit statuses: Read` that passed so far has to be given it; the
+error names it. The CI poll still takes the one list it can read, because it only files the failures it sees.

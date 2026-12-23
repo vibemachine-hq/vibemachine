@@ -195,8 +195,8 @@ export async function startMaster(
         ...(nodeTls ? { masterCa: nodeTls.ca().pem } : {}),
         spoolDir: processEnv.VIBEM_NODE_SPOOL_DIR || join(env.dataDir, 'spool'),
         reapOrphans: processEnv.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0',
-        // Its container platforms (native + QEMU-emulated, task VM-509) through a read-only host inspection.
-        hostPlatforms: true,
+        // Pending OS updates (VM-37) and container platforms (native + QEMU-emulated, VM-509): read-only host inspection.
+        hostInspection: true,
         ...(processEnv.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: processEnv.VIBEM_NODE_ACCOUNTS_DIR } : {}),
         log: (msg) => logger.info(msg),
         onState: (state) => logger.info({ state }, 'local node state'),
