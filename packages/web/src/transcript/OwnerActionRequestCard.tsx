@@ -15,6 +15,7 @@ import { Pill, type Tone } from '../ui/kit.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { looksLikeDiff, parseUnified, type DiffFile, type DiffLine } from './diff.js';
 import { Markdown } from './markdown.js';
+import { useRequestDraft } from './requestDraft.js';
 import { DiffBlocks } from './Transcript.js';
 
 const RISK_TONE: Record<OwnerActionRisk, Tone> = { low: 'green', medium: 'yellow', high: 'red' };
@@ -66,8 +67,9 @@ export function OwnerActionRequestCard({ request }: { request: ChatRequest }) {
 
 function PendingAction({ request, spec }: { request: ChatRequest; spec: ChatRequestOwnerActionSpec }) {
   const { answer, busy, error } = useRequestActions(request);
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState('');
+  const [{ rejecting, reason }, setDraft] = useRequestDraft(request.id, () => ({ rejecting: false, reason: '' }));
+  // Focus follows the click on Reject…, not a card that scrolls back into view.
+  const [clicked, setClicked] = useState(false);
   const high = spec.risk === 'high';
   return (
     <RequestShell
@@ -122,13 +124,16 @@ function PendingAction({ request, spec }: { request: ChatRequest; spec: ChatRequ
             placeholder="Why not? The session gets this."
             value={reason}
             disabled={busy}
-            autoFocus
-            onChange={(e) => setReason(e.target.value)}
+            autoFocus={clicked}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDraft((s) => ({ ...s, reason: next }));
+            }}
           />
           <Button kind="danger" type="submit" disabled={busy || !reason.trim()}>
             Reject
           </Button>
-          <Button disabled={busy} onClick={() => setRejecting(false)}>
+          <Button disabled={busy} onClick={() => setDraft((s) => ({ ...s, rejecting: false }))}>
             Back
           </Button>
         </form>
@@ -142,7 +147,13 @@ function PendingAction({ request, spec }: { request: ChatRequest; spec: ChatRequ
           >
             Apply
           </Button>
-          <Button disabled={busy} onClick={() => setRejecting(true)}>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              setClicked(true);
+              setDraft((s) => ({ ...s, rejecting: true }));
+            }}
+          >
             Reject…
           </Button>
         </div>

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { isTopModal, useModal } from '../ui/useModal.js';
 import { useTypedText } from '../ui/typedText.js';
 import { rovingTabIndexes } from '../ui/ariaKeys.js';
+import { errorMessage } from '../lib/api.js';
 import { ErrorLine } from '../ui/kit.js';
 
 /** Mono 11 px on s3 — labels; taints in orange text. Optional remove button. */
@@ -319,6 +320,46 @@ export function Dialog({
         />
       ) : null}
     </>
+  );
+}
+
+/**
+ * The question before a delete that nothing brings back (DESIGN §6, VM-2649): `children` name the object and what is
+ * lost, `action` is the red button. A failure shows in the dialog, which stays open.
+ */
+export function ConfirmDialog({
+  title,
+  action,
+  pending,
+  error,
+  onConfirm,
+  onClose,
+  children,
+}: {
+  title: string;
+  action: string;
+  pending: boolean;
+  error: unknown;
+  onConfirm: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog
+      title={title}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="danger" disabled={pending} onClick={onConfirm}>
+            {action}
+          </Button>
+        </>
+      }
+    >
+      <div className="[overflow-wrap:anywhere]">{children}</div>
+      {error ? <ErrorLine className="mt-2 text-[12px]">{errorMessage(error)}</ErrorLine> : null}
+    </Dialog>
   );
 }
 

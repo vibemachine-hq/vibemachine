@@ -2,7 +2,7 @@
  * Composer drafts (task VM-83): what the owner is typing survives switching tabs/pages and a reload. The text lives in
  * `localStorage` (per origin = per master) under `vm-draft:<target>` — targets like `controller:<project id>`,
  * `controller:global`, `chat:<project id>:<run id>`, `steer:<run id>`, `takeover:<run id>`,
- * `task-note:<task id>` — saved debounced (300 ms) and on
+ * `task-note:<task id>`, `request:<chat request id>` (JSON, VM-2653) — saved debounced (300 ms) and on
  * `pagehide`/hidden, removed when the text is empty. Pending attachments go to IndexedDB (`vibem-drafts`), already
  * downscaled. A message the server took is no draft any more, wherever the owner is by then (`draftSent`, VM-2637); a
  * failed send keeps it. Two targets whose conversations change places swap
