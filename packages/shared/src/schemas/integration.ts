@@ -953,7 +953,15 @@ export type ProjectIntegrationRole = z.infer<typeof ProjectIntegrationRole>;
 
 export const ProjectIntegrations = named(
   'ProjectIntegrations',
-  z.object({ project_id: Ulid, roles: z.array(ProjectIntegrationRole) }),
+  z.object({
+    project_id: Ulid,
+    roles: z.array(ProjectIntegrationRole),
+    /**
+     * The issue tracker (Jira, Plane) the repos' synced issues come from instead of their git provider (§17.13
+     * "Trackers"); null = none. Absent from an older master.
+     */
+    issue_tracker: z.object({ id: Ulid, name: z.string(), provider: z.string() }).nullable().optional(),
+  }),
   'Integration roles of a project (SPEC §17.44.5): value, source layer and effective integrations per role',
 );
 export type ProjectIntegrations = z.infer<typeof ProjectIntegrations>;

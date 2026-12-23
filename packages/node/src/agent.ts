@@ -7,6 +7,7 @@
  */
 import { mountSourceProblem } from './node-mounts.js';
 import type { RegistryTestInput } from './registry-test.js';
+import { ReportStore, type StoredReport } from './report-store.js';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
 import { PassThrough, type Readable } from 'node:stream';
@@ -456,8 +457,10 @@ export function secureMasterUrl(master: string): boolean {
 }
 
 const OPEN = 1;
-/** How long a sent but unconfirmed `run.exit` is sent again after a reconnect (VM-1295). */
+/** How long a sent but unconfirmed report is sent again after a reconnect (VM-1295). */
 const UNCONFIRMED_EXIT_MAX_MS = 10 * 60_000;
+/** Reports kept until the master confirms them; steps and statuses are not. */
+const stored = (msg: { type: string }): msg is StoredReport => msg.type === 'run.exit' || msg.type === 'run.salvaged';
 interface LiveScript {
   projectId: string;
   stopping: boolean;
@@ -524,13 +527,15 @@ export class NodeAgent {
     NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage
   )[] = [];
   /**
-   * `run.exit`s sent on the current connection that the master has not confirmed yet (VM-1295). A socket can be dead
+   * `run.exit`s and `run.salvaged`s sent on the current connection that the master has not confirmed yet (VM-1295). A socket can be dead
    * without looking dead (a network drop the liveness check notices only after ≥ 30 s): what goes into it is lost.
    * An exit counts as delivered once the master acknowledges a heartbeat sent after it (one ordered channel, one ack per
    * heartbeat). When the connection ends first, the exit is queued again: its run stays in the next `hello`'s
    * `active_runs` and the exit is sent again after `welcome` (the master ignores reports for runs that already ended).
+   * Until then they are on disk too (VM-2286, {@link ReportStore}): the next node process sends what this one could not.
    */
-  private unconfirmedExits: { msg: NodeRunExitMessage; beats: number; at: number }[] = [];
+  private unconfirmed: { msg: StoredReport; beats: number; at: number }[] = [];
+  private readonly reports: ReportStore | undefined;
   /** Heartbeats sent and `heartbeat.ack`s received on the current connection (VM-1295). */
   private beatsSent = 0;
   private beatsAcked = 0;
@@ -549,7 +554,11 @@ export class NodeAgent {
   private readonly tmCopyAcks = new Map<string, () => void>();
   private readonly tmCopyAborted = new Set<string>();
 
-  constructor(private readonly opts: NodeAgentOptions) {}
+  constructor(private readonly opts: NodeAgentOptions) {
+    // Without a spool dir (tests) reports live in memory only.
+    const dir = opts.spool?.reportDir;
+    if (dir) this.reports = new ReportStore(dir, (msg) => opts.log?.(msg));
+  }
 
   get state(): AgentState {
     return this._state;
@@ -563,6 +572,10 @@ export class NodeAgent {
 
   start(): void {
     if (this._state !== 'idle' && this._state !== 'stopped') return;
+    // Before the first hello, which lists the runs of queued exits.
+    const left = this.reports?.load(this.now()) ?? [];
+    if (left.length) this.opts.log?.(`${left.length} run report(s) of the previous node process go out again`);
+    this.runReports.unshift(...left);
     this.connect();
   }
 
@@ -607,7 +620,7 @@ export class NodeAgent {
     const ended = (code: number, reason: string) => {
       if (this.ws !== ws) return;
       this.ws = undefined;
-      this.requeueUnconfirmedExits();
+      this.requeueUnconfirmed();
       this.clearTimers();
       if (this._state === 'stopped') return;
       if (code === NODE_WS_CLOSE.protocolMismatch) {
@@ -694,7 +707,9 @@ export class NodeAgent {
       if (ws === this.ws) {
         this.acked = true;
         this.beatsAcked++;
-        this.unconfirmedExits = this.unconfirmedExits.filter((e) => e.beats >= this.beatsAcked);
+        const open = this.unconfirmed;
+        this.unconfirmed = open.filter((e) => e.beats >= this.beatsAcked);
+        for (const e of open) if (e.beats < this.beatsAcked) this.reports?.drop(e.msg);
       }
       return;
     }
@@ -805,6 +820,7 @@ export class NodeAgent {
     if (msg.type === 'run.start') {
       const runs = this.opts.runs;
       const run = msg.run;
+      this.forgetReports(run.id);
       void this.command(
         ws,
         msg.request_id,
@@ -1181,7 +1197,10 @@ export class NodeAgent {
     this.welcomedAt = this.now();
     this.connections++;
     this.setState('connected');
-    for (const report of this.runReports.splice(0)) if (this.reportable(report)) this.sendReport(report);
+    for (const report of this.runReports.splice(0)) {
+      if (this.reportable(report)) this.sendReport(report);
+      else if (stored(report)) this.reports?.drop(report);
+    }
     const every = msg.heartbeat_interval_ms > 0 ? msg.heartbeat_interval_ms : NODE_HEARTBEAT_INTERVAL_MS;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     const beat = () => void this.beat(ws);
@@ -1750,29 +1769,45 @@ export class NodeAgent {
    * the next `welcome` (the master ignores reports for runs that already ended).
    */
   reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage): void {
-    if (this.ws?.readyState === OPEN && this._state === 'connected') {
+    const connected = this.ws?.readyState === OPEN && this._state === 'connected';
+    if (stored(msg) && (!connected || this.reportable(msg))) this.reports?.put(msg);
+    if (connected) {
       if (this.reportable(msg)) this.sendReport(msg);
     } else this.runReports.push(msg);
   }
 
-  /** Sends a run report; a `run.exit` is kept until the master confirms it (VM-1295, {@link unconfirmedExits}). */
+  /** Sends a run report; an exit or salvage is kept until the master confirms it (VM-1295, {@link unconfirmed}). */
   private sendReport(
     msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage,
   ): void {
     this.send(msg);
-    if (msg.type === 'run.exit') this.unconfirmedExits.push({ msg, beats: this.beatsSent, at: this.now() });
+    if (stored(msg)) this.unconfirmed.push({ msg, beats: this.beatsSent, at: this.now() });
   }
 
   /**
-   * The connection ended (VM-1295): exits it never confirmed go back to the front of the queue, so the next `hello`
-   * still lists their runs and they are sent again after `welcome`. Exits older than {@link UNCONFIRMED_EXIT_MAX_MS}
+   * The master starts a run again (a message to an idle chat, a setup retry): it knows how the run ended before, and
+   * that report sent again would end the new session.
+   */
+  private forgetReports(runId: string): void {
+    for (const e of this.unconfirmed) if (e.msg.run_id === runId) this.reports?.drop(e.msg);
+    this.unconfirmed = this.unconfirmed.filter((e) => e.msg.run_id !== runId);
+  }
+
+  /**
+   * The connection ended (VM-1295): reports it never confirmed go back to the front of the queue, so the next `hello`
+   * still lists the ended runs and they are sent again after `welcome`. Those older than {@link UNCONFIRMED_EXIT_MAX_MS}
    * are dropped: a master that never acknowledges heartbeats (older ones) would otherwise get them on every reconnect.
    */
-  private requeueUnconfirmedExits(): void {
-    const fresh = this.unconfirmedExits.filter((e) => this.now() - e.at <= UNCONFIRMED_EXIT_MAX_MS).map((e) => e.msg);
-    this.unconfirmedExits = [];
-    const queued = new Set(this.runReports.filter((r) => r.type === 'run.exit').map((r) => r.run_id));
-    this.runReports.unshift(...fresh.filter((m) => !queued.has(m.run_id)));
+  private requeueUnconfirmed(): void {
+    const key = (r: { type: string; run_id: string }) => `${r.type} ${r.run_id}`;
+    const queued = new Set(this.runReports.map(key));
+    const again: StoredReport[] = [];
+    for (const { msg, at } of this.unconfirmed) {
+      if (this.now() - at > UNCONFIRMED_EXIT_MAX_MS) this.reports?.drop(msg);
+      else if (!queued.has(key(msg))) again.push(msg);
+    }
+    this.unconfirmed = [];
+    this.runReports.unshift(...again);
   }
 
   /**

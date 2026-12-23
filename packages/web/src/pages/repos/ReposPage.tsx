@@ -12,6 +12,7 @@ import {
   type GitAccountReissue,
   type GitWebhookInstallResult,
   type Project,
+  type ProjectIntegrations,
   type Repo,
   type Secret,
   type SecretInput,
@@ -32,6 +33,7 @@ import { RepoAccess } from './RepoAccess.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
 import {
   integrationBlock,
+  issueSyncBlock,
   repoBody,
   repoForm,
   repoHosting,
@@ -42,6 +44,7 @@ import {
   type RepoForm,
 } from './model.js';
 import { ReviewsCard } from './Reviews.js';
+import { projectRolesKey } from '../integrations/model.js';
 import { MirrorsSection } from './Mirrors.js';
 import { useMe } from '../../auth/AuthGate.js';
 
@@ -572,6 +575,11 @@ const INTEGRATION_LABELS = { direct: 'direct', pull_request: 'pull request' } as
 function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }) {
   const qc = useQueryClient();
   const block = integrationBlock(r, useProjectGitProvider(project));
+  const tracker = useQuery({
+    queryKey: projectRolesKey(project.id),
+    queryFn: () => api.ops.getProjectIntegrations({ params: { id: project.id } }) as Promise<ProjectIntegrations>,
+  }).data?.issue_tracker;
+  const syncBlock = issueSyncBlock(r, block, !!tracker);
   const save = useMutation({
     mutationFn: (body: { integration?: Repo['integration']; issue_sync?: boolean }) =>
       api.ops.updateRepo({ params: { id: project.id, repo: r.id }, body: body as never }, { ifVersion: r.version }),
@@ -602,12 +610,15 @@ function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }
           type="checkbox"
           className="mt-0.5"
           checked={r.issue_sync}
-          disabled={save.isPending || (block !== null && !r.issue_sync)}
+          disabled={save.isPending || (syncBlock !== null && !r.issue_sync)}
           onChange={(e) => save.mutate({ issue_sync: e.target.checked })}
         />
         <span className="min-w-0">
           Sync issues ⇄ tasks
-          <span className="block text-[11px] text-tx3">New issues become tasks; finished tasks close their issue.</span>
+          <span className="block text-[11px] text-tx3">
+            {tracker ? `Issues come from ${tracker.name}. ` : ''}New issues become tasks; finished tasks close their
+            issue.
+          </span>
         </span>
       </label>
       <p className="text-[12px] text-tx3 sm:pl-[122px]">

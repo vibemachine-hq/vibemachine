@@ -524,6 +524,9 @@ one project.
   until the master acknowledges a heartbeat sent after it (VM-1295: a silently dead socket swallows what is written
   into it until the liveness check notices); unconfirmed exits up to 10 min old are queued again when the connection
   ends (a master that already got one ignores the repeat and stops the run it still sees listed).
+  Exits and `run.salvaged` reports are also on disk until then (**VM-2286**, `<spool>/reports/`, at most 7 days): the next
+  node process sends what one that stopped could not, and lists the runs of the exits in its first hello. A `run.start`
+  of the same run drops its old report; the master takes a repeated `run.salvaged` once.
   **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, file_mb, peak_mb, limit_mb}` — the agent's
   RSS and its cgroup (cgroup v2: `used_mb` = what the kernel cannot reclaim — `memory.stat` anon + shmem + kernel
   memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
@@ -5397,7 +5400,8 @@ with the git provider (issue ⇄ task, labels/status mapping).
 Implemented (task VM-21): repo fields `integration: direct | pull_request` (default `direct`) and `issue_sync` (default
 false); both need a provider with `pull_requests` (Gitea) and a repo on it (not a generic remote with its own
 credential), else 400; turning `issue_sync` on also needs a provider that lists issues (Bitbucket syncs pull requests
-only, so its issue authors are never asked for trust; VM-1230), else 400. **Pull requests**: the post-run merge of a `pull_request` repo opens a pull request of the run
+only, so its issue authors are never asked for trust; VM-1230), else 400. With an issue tracker in the project's
+`issue_sources` role (Trackers, below) `issue_sync` needs none of this: any repo can have it (VM-2319). **Pull requests**: the post-run merge of a `pull_request` repo opens a pull request of the run
 branch into `merge_to` instead of merging (an open one for the same branches is reused when its source is the repo itself): title `<KEY>: <task title>`,
 body with a link to the run (`notifications.ui_url`), the run summary, each task's acceptance and handoff (how it was
 verified, test results) and links to the run's artifacts. Event `run.pr_opened` (run log step `merge`); the link is a

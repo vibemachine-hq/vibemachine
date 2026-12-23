@@ -1324,7 +1324,27 @@ export class IntegrationService {
       const value = multiple ? names : (names[0] ?? null);
       return { role, kind, multiple, value, source, effective, warnings };
     });
-    return { project_id: project.id, roles };
+    const tracker = this.trackerRow(roles)?.row;
+    return {
+      project_id: project.id,
+      roles,
+      issue_tracker: tracker ? { id: tracker.id, name: tracker.name, provider: tracker.provider } : null,
+    };
+  }
+
+  /** The first enabled integration with a tracker facet the `issue_sources` role names. */
+  private trackerRow(roles: readonly ProjectIntegrationRole[]) {
+    for (const e of roles.find((r) => r.role === 'issue_sources')?.effective ?? []) {
+      const row = this.repo.get(e.id);
+      const facet = row?.enabled ? this.adapter(row.provider)?.facets?.tracker : undefined;
+      if (row && facet) return { row, facet };
+    }
+    return undefined;
+  }
+
+  /** Does a tracker replace the repo host as the project's issue source? Asks no credential (task VM-2319). */
+  hasTracker(projectId: string): boolean {
+    return !!this.roles(projectId).issue_tracker;
   }
 
   /**
@@ -1332,15 +1352,10 @@ export class IntegrationService {
    * role names, with its credentials resolved (external refs read first); null = none (issues come from the repo host).
    */
   async trackerFor(projectId: string): Promise<TrackerSource | null> {
-    const role = this.roles(projectId).roles.find((r) => r.role === 'issue_sources');
-    for (const e of role?.effective ?? []) {
-      const row = this.repo.get(e.id);
-      const facet = row?.enabled ? this.adapter(row.provider)?.facets?.tracker : undefined;
-      if (!row || !facet) continue;
-      await this.prepare(row);
-      return facet(this.config(row));
-    }
-    return null;
+    const found = this.trackerRow(this.roles(projectId).roles);
+    if (!found) return null;
+    await this.prepare(found.row);
+    return found.facet(this.config(found.row));
   }
 
   /** Config layers whose roles name this integration (any of its names resolves to it). */

@@ -316,6 +316,14 @@ describe('RunSalvage (VM-155)', () => {
     expect(top).toContain(branch);
     expect(top).toContain('could not be committed');
     expect(top).not.toContain('WIP from lost run');
+    // All of it saved: one more item, also when the node repeats a report it has no confirmation of (VM-2286).
+    const { kept: _kept, ...done } = { ...kept, pushed, errors: [] };
+    salvage.onSalvaged(node.id, done);
+    expect(items()).toHaveLength(3);
+    const noted = mdb.repos.tasks.get(task.id)!.handoff;
+    salvage.onSalvaged(node.id, done);
+    expect(items()).toHaveLength(3);
+    expect(mdb.repos.tasks.get(task.id)!.handoff).toBe(noted);
   });
 
   it('a salvaged branch gets a merge task; the run’s tasks in review wait for it before a test run verifies them (VM-528)', async () => {
