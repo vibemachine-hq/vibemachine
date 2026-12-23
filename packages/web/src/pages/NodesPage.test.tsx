@@ -4,6 +4,7 @@ import type { Node } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../lib/api.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { GLOBAL_EFFECTIVE_KEY, RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import {
@@ -620,5 +621,58 @@ describe('NodesPage (task 71)', () => {
     expect(gpuBlocker({ ...usable, all_projects: false }, true)).toBe('no project allowed');
     expect(gpuBlocker({ ...usable, connected: false }, true)).toBe('not plugged in');
     expect(gpuBlocker({ ...usable, gpu: gpu.gpu }, true)).toBe('unusable here');
+  });
+});
+
+/** The query's last refetch failed: TanStack keeps `data` and sets the error. */
+function failRefresh(c: QueryClient, key: readonly unknown[], error: Error = new Error('master away')) {
+  c.getQueryCache().find({ queryKey: key })!.setState({ status: 'error', error });
+}
+
+describe('a failed background refresh (VM-2568)', () => {
+  it('the list stays, with a line that says it could not refresh', () => {
+    const html = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, [node()]);
+      failRefresh(c, NODES_KEYS.list);
+    });
+    expect(html).toContain('Could not refresh the nodes: ');
+    expect(html).toContain('Cluster summary');
+    expect(html).toContain('Add node');
+  });
+
+  it('the node page stays, with its settings', () => {
+    const html = render('/nodes/01N1/settings', (c) => {
+      c.setQueryData(NODES_KEYS.detail('01N1'), node());
+      failRefresh(c, NODES_KEYS.detail('01N1'));
+    });
+    expect(html).toContain('Could not refresh this node: ');
+    expect(html).toContain('min_free_ram_mb');
+    expect(html).not.toContain('Node not loaded');
+  });
+
+  it('a node opened from the list stays when its own first request fails', () => {
+    const html = render('/nodes/01N1/settings', (c) => {
+      c.setDefaultOptions({ queries: { retryOnMount: false } });
+      c.setQueryData(NODES_KEYS.list, [node()]);
+      c.getQueryCache().build(c, { queryKey: NODES_KEYS.detail('01N1') });
+      failRefresh(c, NODES_KEYS.detail('01N1'));
+    });
+    expect(html).toContain('Could not refresh this node: ');
+    expect(html).toContain('min_free_ram_mb');
+  });
+
+  it('without any data the error is the page; a removed node (404) is not kept', () => {
+    const failed = render('/nodes/01N1', (c) => {
+      c.setDefaultOptions({ queries: { retryOnMount: false } });
+      c.getQueryCache().build(c, { queryKey: NODES_KEYS.detail('01N1') });
+      failRefresh(c, NODES_KEYS.detail('01N1'));
+    });
+    expect(failed).toContain('Node not loaded');
+    const gone = render('/nodes/01N1', (c) => {
+      c.setQueryData(NODES_KEYS.detail('01N1'), node());
+      failRefresh(c, NODES_KEYS.detail('01N1'), new ApiError(404, 'not_found', 'gone'));
+    });
+    expect(gone).toContain('Node not found');
+    expect(gone).not.toContain('Could not refresh');
   });
 });

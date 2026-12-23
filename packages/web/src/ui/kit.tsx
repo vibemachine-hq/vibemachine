@@ -433,6 +433,43 @@ export function LoadError({
   );
 }
 
+/**
+ * A background refresh failed while the last loaded data is still there (VM-2568): the line above that data, which
+ * stays, with its open dialogs and unsaved edits. A query keeps `data` when a refetch fails, so a view returns its
+ * error state only without data and shows this otherwise. Sticky: the edits are often far down the page. Nothing while `error` is null.
+ */
+export function RefreshError({
+  what,
+  error,
+  onRetry,
+  retrying = false,
+}: {
+  what: string;
+  error: unknown;
+  onRetry: () => void;
+  retrying?: boolean;
+}) {
+  if (!error) return null;
+  return (
+    <p
+      className="sticky top-0 z-[15] rounded-md border border-bd bg-s1 shadow-sm px-4 py-2.5 text-[13px] [overflow-wrap:anywhere] text-tx2"
+      role="status"
+      data-testid="refresh-error"
+    >
+      <span className="text-red">{`Could not refresh ${what}: ${errorMessage(error)}`}</span>{' '}
+      {'This is the last loaded state.'}{' '}
+      <button
+        type="button"
+        className="font-semibold text-ac hover:underline disabled:opacity-50"
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {retrying ? 'Retrying…' : 'Retry'}
+      </button>
+    </p>
+  );
+}
+
 /** Centered empty state of a whole page. */
 export function EmptyState({
   title,
