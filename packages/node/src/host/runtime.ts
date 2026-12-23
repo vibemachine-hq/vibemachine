@@ -299,15 +299,18 @@ function unitExit(
   return { exitCode: written };
 }
 
-/** systemd-quoted env file line (`NAME="value"` with `\`, `"`, `$` and newlines escaped). */
 /** Unit states that are only reached after the main process started (the EnvironmentFile was read). */
 /** Output the macOS host runtime's line buffer holds before a reader's backpressure pauses its pipes (VM-1972). */
 export const HOST_OUTPUT_HIGH_WATER = 1024 * 1024;
 
 const STARTED_STATES = new Set(['active', 'reloading', 'deactivating', 'failed']);
 
+/**
+ * systemd-quoted env file line (`NAME="value"` with `\`, `"` and `$` escaped). Line breaks stay as they are: inside
+ * double quotes systemd reads a real one as part of the value, but keeps `\n` as two characters (VM-2416).
+ */
 export function envFileLine(name: string, value: string): string {
-  const v = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/\n/g, '\\n');
+  const v = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$');
   return `${name}="${v}"`;
 }
 
