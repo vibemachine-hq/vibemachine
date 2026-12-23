@@ -6634,8 +6634,9 @@ nothing tells which of them belong to it. That may delay the freed space by a da
 The inspection allowlist named tools, but for several of them it only refused known changing options and verbs. Tools
 accept shortened and bundled spellings, so every such list has gaps. For the tools whose options or verbs decide
 (requests, `tar`, `sed`, the network tools, wrappers) the guard now lists the reading forms, and the same check decides
-the `network` danger inside approved steps. The cost: an unusual but harmless option (`curl -o /dev/null`,
-`xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
+the `network` danger inside approved steps. Tools whose first operand is the verb take only listed options before it:
+the value of an unknown one could be read as the verb. The cost: an unusual but harmless option (`systemctl --prop=Id
+show x`, `xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
 interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
 
 ### 2026-12-23 — A kept session goes on with the repos it has (VM-2474)
@@ -6712,3 +6713,11 @@ confirms it. The confirmation is an optional field of `terminal.list`, so the pr
 ignores it, and an older master gets each report once as before. A terminal nobody reports keeps its git tokens for 15
 minutes instead of none: revoking them early is what broke pushes, and a late report is merged from the audit trail
 anyway. With an older node, a close that times out is still not reported.
+
+### 2026-12-23 — The master's own questions are never repeats (VM-2487)
+
+The stale rules (VM-934) look at titles and linked tasks. A runbook that asks first asks the same question every week, and
+a pause point's question names tasks that are done by design, so both were closed after an hour with nobody told. The
+repeat rule now skips what the master files itself (`system`, `schedule:`, `runbook:`) and controller requests. The rule
+on closed tasks stays for the master's other items: one about a task is unneeded once the task is closed. Only the pause
+question is exempt from it; answering it or resuming the project ends it.
