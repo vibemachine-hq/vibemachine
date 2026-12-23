@@ -34,6 +34,7 @@ import type { Repositories } from '../db/index.js';
 import { fetchTelegramApi, telegramChannel, type TelegramApi } from '../integrations/notify-telegram.js';
 import { answerable as canAnswer, notificationSettings } from './answer-links.js';
 import { channelSettings } from './channel-rows.js';
+import { ChannelSecrets, type ChannelVault, type SecretReader } from './channel-secrets.js';
 
 // The Bot API client lives with the telegram integration adapter (task VM-838).
 export { fetchTelegramApi, type TelegramApi } from '../integrations/notify-telegram.js';
@@ -41,7 +42,7 @@ export { fetchTelegramApi, type TelegramApi } from '../integrations/notify-teleg
 export interface TelegramDeps {
   repos: Pick<Repositories, 'config' | 'telegramMessages' | 'inbox' | 'integrations'> &
     Partial<Pick<Repositories, 'controllerPending'>>;
-  vault?: { get(name: string): unknown; reveal(name: string): string };
+  vault?: ChannelVault;
   api?: TelegramApi;
   /** InboxService.answer as the owner. */
   answer: (item: InboxItem, input: InboxAnswerRequest) => InboxItem;
@@ -84,6 +85,7 @@ export const callbackData = (itemId: string, index: number) => `a:${itemId}:${in
 
 export class TelegramChannel {
   private readonly api: TelegramApi;
+  private readonly secrets: ChannelSecrets;
   private offset = 0;
   /**
    * Turns a Telegram message started, by run id: the text so far and when the wait ends. `muted`: the reply was stopped,
@@ -98,6 +100,7 @@ export class TelegramChannel {
   private unsubscribe: (() => void) | null = null;
 
   constructor(private readonly deps: TelegramDeps) {
+    this.secrets = new ChannelSecrets(deps.vault);
     this.api = deps.api ?? fetchTelegramApi;
     this.unsubscribe = deps.events?.subscribe((e) => this.onEvent(e)) ?? null;
   }
@@ -208,7 +211,8 @@ export class TelegramChannel {
 
   /** Sends the controller's reply to the chat, cut to Telegram's limit. */
   private async reply(text: string): Promise<void> {
-    const c = this.configured();
+    const loaded = this.secrets.load(this.build);
+    const c = loaded instanceof Promise ? await loaded : loaded;
     if (!c) return;
     const body = text.trim() || '(The Controller finished without a reply.)';
     await this.api.call(c.token, 'sendMessage', {
@@ -233,16 +237,26 @@ export class TelegramChannel {
 
   /** Token and chat when the channel is set up, else null (also when the secret is missing or unreadable). */
   configured(): { token: string; chatId: string; uiUrl: string | null } | null {
+    return this.build(this.secrets.value);
+  }
+
+  /** Whether the channel is set up; an external secret ref (VM-852) counts without being read (VM-2879). */
+  setUp(): boolean {
+    return this.build(this.secrets.present) !== null;
+  }
+
+  /** Reads the channel's external secret refs, so {@link configured} has them; rejects when one cannot be read. */
+  async prepare(): Promise<void> {
+    await this.secrets.load(this.build);
+  }
+
+  private readonly build = (read: SecretReader): { token: string; chatId: string; uiUrl: string | null } | null => {
     const n = this.settings();
     const t = channelSettings(this.deps.repos, 'telegram');
-    if (!t.bot_token_secret || !t.chat_id || !this.deps.vault) return null;
-    if (!this.deps.vault.get(t.bot_token_secret)) return null;
-    try {
-      return { token: this.deps.vault.reveal(t.bot_token_secret), chatId: t.chat_id, uiUrl: n.ui_url };
-    } catch {
-      return null;
-    }
-  }
+    if (!t.chat_id) return null;
+    const token = read(t.bot_token_secret);
+    return token === null ? null : { token, chatId: t.chat_id, uiUrl: n.ui_url };
+  };
 
   private link(uiUrl: string | null, path: string): string | null {
     return uiUrl ? `${uiUrl.replace(/\/+$/, '')}${path}` : null;
@@ -250,7 +264,8 @@ export class TelegramChannel {
 
   /** Sends a notification; an inbox item gets its option buttons (approvals: task 488). Throws on API errors. */
   async send(n: { title: string; body: string; url: string }, item?: InboxItem): Promise<void> {
-    const c = this.configured();
+    const loaded = this.secrets.load(this.build);
+    const c = loaded instanceof Promise ? await loaded : loaded;
     if (!c) return;
     const link = this.link(c.uiUrl, n.url);
     const answerable = canAnswer(this.deps.repos, item, 'telegram') && !this.controllerApproval(item);
@@ -285,7 +300,7 @@ export class TelegramChannel {
 
   /** `POST /notifications/telegram/test`. */
   async test(): Promise<{ ok: boolean; error: string | null }> {
-    if (!this.configured()) {
+    if (!this.setUp()) {
       return {
         ok: false,
         error: 'Telegram is not set up: add the bot token secret and the chat id, and enable the channel',
@@ -305,7 +320,8 @@ export class TelegramChannel {
 
   /** One long poll: handles button presses and replies from the configured chat. Returns the updates handled. */
   async poll(signal?: AbortSignal, timeoutS = 25): Promise<number> {
-    const c = this.configured();
+    const loaded = this.secrets.load(this.build);
+    const c = loaded instanceof Promise ? await loaded : loaded;
     if (!c) return 0;
     const updates = (await this.api.call(
       c.token,
@@ -425,7 +441,7 @@ export class TelegramChannel {
       });
     void (async () => {
       while (!signal.aborted) {
-        if (!this.configured()) {
+        if (!this.setUp()) {
           await wait(30_000);
           continue;
         }

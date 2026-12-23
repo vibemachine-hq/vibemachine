@@ -9,6 +9,7 @@ import type { IntegrationConfig } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import type { NotifySettingChannel } from '../integrations/notify-channels-migration.js';
+import type { SecretReader } from './channel-secrets.js';
 
 /** What each channel's sender reads (the former `notifications.<channel>` objects). */
 export interface ChannelViews {
@@ -101,35 +102,22 @@ export function channelSettings<C extends keyof ChannelViews>(
   return channelView(channel, channelRow(repos.integrations.list(), channel));
 }
 
-/** What reading a row's secret needs of the vault. */
-export interface ChannelVault {
-  get(name: string): unknown;
-  reveal(name: string): string;
-}
-
 /**
  * The adapter config of a built-in channel from its whole row ({@link channelRow}): url, all settings, the login
- * method and user name as Test uses them (VM-2398), the secret read from the vault. Null without an enabled row or
+ * method and user name as Test uses them (VM-2398), the secret read by `read`. Null without an enabled row or
  * while the secret it names cannot be read.
  */
 export function channelConfig(
   repos: Pick<Repositories, 'integrations'>,
-  vault: ChannelVault | undefined,
+  read: SecretReader,
   channel: Exclude<NotifySettingChannel, keyof ChannelViews>,
 ): IntegrationConfig | null {
   const row = channelRow(repos.integrations.list(), channel);
   if (!row) return null;
   const { method, username } = row.auth;
   const name = method === 'none' ? null : str(row.auth.secret);
-  let secret: string | null = null;
-  if (name) {
-    if (!vault?.get(name)) return null;
-    try {
-      secret = vault.reveal(name);
-    } catch {
-      return null;
-    }
-  }
+  const secret = read(name);
+  if (name && secret === null) return null;
   return {
     id: row.id,
     name: row.name,

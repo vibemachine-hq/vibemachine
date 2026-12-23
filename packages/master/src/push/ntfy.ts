@@ -12,6 +12,7 @@ import type { Repositories } from '../db/index.js';
 import { NtfyIntegrationAdapter, ntfyAuth } from '../integrations/notify-ntfy.js';
 import { AnswerLinks, answerable, notificationSettings } from './answer-links.js';
 import { channelConfig } from './channel-rows.js';
+import { ChannelSecrets, type ChannelVault, type SecretReader } from './channel-secrets.js';
 import type { PushUrgency } from './webpush.js';
 
 export { ANSWER_KEY_SECRET, ANSWER_TTL_MS } from './answer-links.js';
@@ -31,11 +32,7 @@ export interface NtfyTransport {
 
 export interface NtfyDeps {
   repos: Pick<Repositories, 'config' | 'inbox' | 'integrations'>;
-  vault?: {
-    get(name: string): unknown;
-    reveal(name: string): string;
-    put(input: { name: string; value: string }): unknown;
-  };
+  vault?: ChannelVault & { put(input: { name: string; value: string }): unknown };
   transport?: NtfyTransport;
   answer: (item: InboxItem, input: InboxAnswerRequest) => InboxItem;
   /** Shared signed links (the app passes one for ntfy and web push); default: its own over `answer`. */
@@ -56,11 +53,21 @@ const URGENCY: Record<PushUrgency, 'low' | 'normal' | 'high'> = {
   'very-low': 'low',
 };
 
+interface NtfyConfigured {
+  cfg: IntegrationConfig;
+  server: string;
+  topic: string;
+  authorization: string | null;
+  uiUrl: string | null;
+}
+
 export class NtfyChannel {
   private readonly adapter: IntegrationAdapter;
+  private readonly secrets: ChannelSecrets;
   readonly links: AnswerLinks;
 
   constructor(private readonly deps: NtfyDeps) {
+    this.secrets = new ChannelSecrets(deps.vault);
     const legacy = deps.transport;
     this.adapter = legacy
       ? new NtfyIntegrationAdapter({
@@ -86,14 +93,22 @@ export class NtfyChannel {
    * login), when the channel is set up (its integration enabled, a topic set), else null; the notification table
    * decides which events it gets (VM-1734).
    */
-  configured(): {
-    cfg: IntegrationConfig;
-    server: string;
-    topic: string;
-    authorization: string | null;
-    uiUrl: string | null;
-  } | null {
-    const row = channelConfig(this.deps.repos, this.deps.vault, 'ntfy');
+  configured(): NtfyConfigured | null {
+    return this.build(this.secrets.value);
+  }
+
+  /** Whether the channel is set up; an external secret ref (VM-852) counts without being read (VM-2879). */
+  setUp(): boolean {
+    return this.build(this.secrets.present) !== null;
+  }
+
+  /** Reads the channel's external secret refs, so {@link configured} has them; rejects when one cannot be read. */
+  async prepare(): Promise<void> {
+    await this.secrets.load(this.build);
+  }
+
+  private readonly build = (read: SecretReader): NtfyConfigured | null => {
+    const row = channelConfig(this.deps.repos, read, 'ntfy');
     const topic = row?.settings.topic;
     if (!row || typeof topic !== 'string' || !topic.trim()) return null;
     const server = row.url ?? DEFAULT_SERVER;
@@ -104,7 +119,7 @@ export class NtfyChannel {
       authorization: ntfyAuth(row),
       uiUrl: notificationSettings(this.deps.repos).ui_url?.replace(/\/+$/, '') ?? null,
     };
-  }
+  };
 
   /** A signed answer token for an ntfy button. */
   answerToken(itemId: string, index: number): string {
@@ -121,7 +136,8 @@ export class NtfyChannel {
     n: { title: string; body: string; url: string; urgency: PushUrgency; tag?: string },
     item?: InboxItem,
   ): Promise<void> {
-    const c = this.configured();
+    const loaded = this.secrets.load(this.build);
+    const c = loaded instanceof Promise ? await loaded : loaded;
     if (!c) return;
     const actions =
       c.uiUrl !== null && answerable(this.deps.repos, item, 'ntfy')
@@ -146,7 +162,7 @@ export class NtfyChannel {
   }
 
   async test(): Promise<{ ok: boolean; error: string | null }> {
-    if (!this.configured()) {
+    if (!this.setUp()) {
       return {
         ok: false,
         error: 'ntfy is not set up: pick a topic (and a token secret for a protected server) and enable the channel',

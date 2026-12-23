@@ -352,13 +352,13 @@ export class PushService {
   } {
     return {
       push: this.routed(kind, 'webpush') && this.repos.pushSubscriptions.list().length > 0,
-      telegram: this.routed(kind, 'telegram') && this.telegram?.configured() != null,
-      ntfy: this.routed(kind, 'ntfy') && this.ntfy?.configured() != null,
-      discord: this.routed(kind, 'discord') && this.discord?.configured() != null,
-      slack: this.routed(kind, 'slack') && this.slack?.configured() != null,
-      matrix: this.routed(kind, 'matrix') && this.matrix?.configured() != null,
-      smtp: this.routed(kind, 'smtp') && this.smtp?.configured() != null,
-      webhook: this.routed(kind, 'webhook') && this.webhook?.configured() != null,
+      telegram: this.routed(kind, 'telegram') && this.telegram?.setUp() === true,
+      ntfy: this.routed(kind, 'ntfy') && this.ntfy?.setUp() === true,
+      discord: this.routed(kind, 'discord') && this.discord?.setUp() === true,
+      slack: this.routed(kind, 'slack') && this.slack?.setUp() === true,
+      matrix: this.routed(kind, 'matrix') && this.matrix?.setUp() === true,
+      smtp: this.routed(kind, 'smtp') && this.smtp?.setUp() === true,
+      webhook: this.routed(kind, 'webhook') && this.webhook?.setUp() === true,
     };
   }
 
@@ -602,13 +602,13 @@ export class PushService {
             urgency: 'low',
           };
       const to = (ch: string) => this.routed('digest', ch) || held.some((h) => this.routed(h.kind as NotifyEvent, ch));
-      if (to('telegram') && this.telegram?.configured() != null) this.telegramSend(payload);
-      if (to('ntfy') && this.ntfy?.configured() != null) this.ntfySend(payload);
-      if (to('discord') && this.discord?.configured() != null) this.discordSend(payload);
-      if (to('slack') && this.slack?.configured() != null) this.slackSend(payload);
-      if (to('matrix') && this.matrix?.configured() != null) this.matrixSend(payload);
-      if (to('smtp') && this.smtp?.configured() != null) this.deliverSend('smtp', payload);
-      if (to('webhook') && this.webhook?.configured() != null) this.deliverSend('webhook', payload);
+      if (to('telegram') && this.telegram?.setUp() === true) this.telegramSend(payload);
+      if (to('ntfy') && this.ntfy?.setUp() === true) this.ntfySend(payload);
+      if (to('discord') && this.discord?.setUp() === true) this.discordSend(payload);
+      if (to('slack') && this.slack?.setUp() === true) this.slackSend(payload);
+      if (to('matrix') && this.matrix?.setUp() === true) this.matrixSend(payload);
+      if (to('smtp') && this.smtp?.setUp() === true) this.deliverSend('smtp', payload);
+      if (to('webhook') && this.webhook?.setUp() === true) this.deliverSend('webhook', payload);
       this.integrationSend(this.integrationTargets(to), payload);
       if (!to('webpush')) return null;
       return await this.send(this.repos.pushSubscriptions.list(), payload);
@@ -633,13 +633,13 @@ export class PushService {
         urgency: 'low',
       };
       const to = (ch: string) => this.routed('digest', ch);
-      if (to('telegram') && this.telegram?.configured() != null) this.telegramSend(payload);
-      if (to('ntfy') && this.ntfy?.configured() != null) this.ntfySend(payload);
-      if (to('discord') && this.discord?.configured() != null) this.discordSend(payload);
-      if (to('slack') && this.slack?.configured() != null) this.slackSend(payload);
-      if (to('matrix') && this.matrix?.configured() != null) this.matrixSend(payload);
-      if (to('smtp') && this.smtp?.configured() != null) this.deliverSend('smtp', payload);
-      if (to('webhook') && this.webhook?.configured() != null) this.deliverSend('webhook', payload);
+      if (to('telegram') && this.telegram?.setUp() === true) this.telegramSend(payload);
+      if (to('ntfy') && this.ntfy?.setUp() === true) this.ntfySend(payload);
+      if (to('discord') && this.discord?.setUp() === true) this.discordSend(payload);
+      if (to('slack') && this.slack?.setUp() === true) this.slackSend(payload);
+      if (to('matrix') && this.matrix?.setUp() === true) this.matrixSend(payload);
+      if (to('smtp') && this.smtp?.setUp() === true) this.deliverSend('smtp', payload);
+      if (to('webhook') && this.webhook?.setUp() === true) this.deliverSend('webhook', payload);
       this.integrationSend(this.integrationTargets(to), payload);
       if (!to('webpush')) return null;
       return await this.send(this.repos.pushSubscriptions.list(), payload);

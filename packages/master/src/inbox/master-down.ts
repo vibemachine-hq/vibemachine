@@ -48,6 +48,35 @@ export interface WatchdogConfigSources {
   allowInsecure: boolean;
 }
 
+/**
+ * A built-in channel as a source of {@link watchdogConfig} (VM-2879): what it is configured with now. While its external
+ * secret ref (VM-852) has not been read, the nodes get the settings without it, and `refresh` sends them again once
+ * the read succeeded.
+ */
+export function watchdogChannel<T>(
+  channel: { configured(): T | null; setUp(): boolean; prepare(): Promise<void> },
+  refresh: () => void,
+): () => T | null {
+  let reading = false;
+  return () => {
+    const now = channel.configured();
+    if (!now && !reading && channel.setUp()) {
+      reading = true;
+      void channel
+        .prepare()
+        .then(
+          () => channel.configured() !== null,
+          () => false, // its failure is on the secrets integration; the next periodic refresh tries again
+        )
+        .then((ready) => {
+          reading = false;
+          if (ready) refresh();
+        });
+    }
+    return now;
+  };
+}
+
 /** The `watchdog.config` for one node channel. */
 export function watchdogConfig(
   src: WatchdogConfigSources,
