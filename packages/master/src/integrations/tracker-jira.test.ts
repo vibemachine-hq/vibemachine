@@ -342,6 +342,68 @@ describe('Jira issues in the provider sync: intake and status both ways (VM-846)
     });
   });
 
+  describe('a workflow without a step from the issue’s status to Done (VM-2425)', () => {
+    /** Jira's classic workflow: every step only leads to its neighbours. */
+    const NEXT: Record<string, string[]> = { 'To Do': ['In Progress'], 'In Progress': ['To Do', 'Done'] };
+    const add = async (settings: object = {}, next = NEXT) => {
+      const fetch: typeof jira.fetch = async (url, init) => {
+        const res = await jira.fetch(url, init);
+        if ((init.method ?? 'GET') !== 'GET' || !url.endsWith('/transitions')) return res;
+        const { transitions } = (await res.json()) as { transitions: { name: string }[] };
+        const steps = next[jira.issues.get('SHOP-1')!.status] ?? [];
+        return Response.json({ transitions: transitions.filter((t) => steps.includes(t.name)) });
+      };
+      tracker = new JiraIntegrationAdapter({ fetch }).facets.tracker({
+        ...config(),
+        settings: { project: 'SHOP', ...settings },
+      });
+      jira.add(1, { summary: 'Own idea', reporter: JIRA_ME });
+      await pass();
+    };
+    const later = async () => {
+      const seen: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        await pass();
+        seen.push(taskOf(1).status);
+      }
+      return seen;
+    };
+    const told = () => jira.issues.get('SHOP-1')!.comments.filter((c) => c.text.includes('in VibeMachine')).length;
+
+    it.each(['done', 'cancelled'] as const)('a %s task stays so, is reported once and says why', async (status) => {
+      await add();
+      tasks.update(taskOf(1), { status: 'ready', reason: 'approved by the owner' }, OWNER);
+      await pass();
+      const before = told();
+      tasks.act(taskOf(1), status === 'done' ? 'done' : 'cancel', OWNER);
+      const r = await pass();
+      expect(r.issues_closed).toBe(0);
+      expect(await later()).toEqual([status, status, status, status]);
+      expect(told()).toBe(before + 1);
+      expect(jira.issues.get('SHOP-1')!.status).toBe('To Do');
+      expect(link(1)).toMatchObject({ state: 'open', reported: status, remote_status: 'backlog' });
+      const notes = JSON.stringify(tasks.notes(taskOf(1)).items);
+      expect(notes.split('stays open in jira').length - 1).toBe(1);
+      // Somebody closes it by hand: that is all there is to do.
+      jira.move('SHOP-1', 'In Progress');
+      await pass();
+      jira.move('SHOP-1', 'Done');
+      expect(await later()).toEqual([status, status, status, status]);
+      expect(link(1).state).toBe('closed');
+      // Reopened there: a cancelled task comes back, as for any issue.
+      jira.move('SHOP-1', 'To Do');
+      await pass();
+      expect(taskOf(1).status).toBe(status === 'cancelled' ? 'ready' : 'done');
+    });
+
+    it('an open status mapped to done does not count as closed', async () => {
+      await add({ status_map: { 'In Review': 'done' } }, { 'To Do': ['In Review'] });
+      tasks.act(taskOf(1), 'done', OWNER);
+      expect(await later()).toEqual(['done', 'done', 'done', 'done']);
+      expect(jira.issues.get('SHOP-1')!.status).toBe('In Review');
+    });
+  });
+
   it('a tracker that cannot be used holds the issues back instead of reading the repo host', async () => {
     sync = new ProviderSync({
       repos: mdb.repos,

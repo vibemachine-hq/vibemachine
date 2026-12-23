@@ -611,15 +611,32 @@ export class ProviderSync {
           `${VIBEM_MARK}${task.key} is ${task.status} in VibeMachine${task.handoff?.trim() ? `:\n\n${task.handoff.trim().slice(0, 4000)}` : '.'}`,
           { close, status: task.status },
         );
+        // A tracker's workflow may have no step that closes it from where it is (VM-2425): the link stays open, or the
+        // next pass took the issue for reopened. Unread = open too, a closed one is noted as closed on the next pass.
+        const after =
+          close && git.setTaskStatus ? await git.getIssue!(remote, issue.number).catch(() => undefined) : undefined;
+        const closed = close && (!git.setTaskStatus || after?.state === 'closed');
         const updated =
-          gitLinks.update(link.id, { reported: task.status, ...(close ? { state: 'closed' as const } : {}) }) ?? link;
-        if (close) report.issues_closed++;
+          gitLinks.update(link.id, {
+            reported: task.status,
+            ...(closed ? { state: 'closed' as const } : {}),
+            // What the issue has now: only a move from there moves the task again.
+            ...(close && git.setTaskStatus ? { remote_status: after?.taskStatus ?? null } : {}),
+          }) ?? link;
+        if (closed) report.issues_closed++;
+        else if (after) {
+          this.note(
+            task,
+            `Issue ${issue.url} stays open in ${git.name}: no step there leads from its status to a closed one. ` +
+              `${task.key} stays ${task.status}; close the issue in ${git.name}.`,
+          );
+        }
         this.publishLink(
           'git.issue_synced',
           updated,
           repo,
-          `issue #${issue.number} (${repo.name}) ${close ? 'closed' : 'told'}: ${task.key} is ${task.status}`,
-          { action: close ? 'task_closed' : 'task_reported', task_id: task.id },
+          `issue #${issue.number} (${repo.name}) ${closed ? 'closed' : 'told'}: ${task.key} is ${task.status}`,
+          { action: closed ? 'task_closed' : 'task_reported', task_id: task.id },
         );
         if (close) continue;
       }

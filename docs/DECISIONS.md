@@ -6677,3 +6677,10 @@ the master and wake the session again after 5 min, doubling to an hour. Trying a
 loop for as long as the cause lasts. The retries have no limit of their own: the session's 14 days and a kept run's 36 h
 end them, so neither starts again on a failed wake-up. The waiting messages are in the master's memory like all held
 ones: after a master restart the next message wakes the session.
+
+### 2026-12-23 — A tracker issue counts as closed only when it is (VM-2425)
+
+After reporting a finished task the sync recorded its issue as closed without looking. Where a Jira workflow has no step
+to Done, the next pass took the open issue for reopened and brought the task back. The sync now reads the issue after the
+report (one request per finished task) and keeps the link open when the issue is. It does not walk the workflow through
+the steps between: each may notify people or need fields, so the task asks the owner to close the issue by hand.

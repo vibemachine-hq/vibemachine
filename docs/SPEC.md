@@ -5606,7 +5606,9 @@ Descriptions and comments (Atlassian Document Format) are read as plain text; co
 comment property `vibemachine` instead of the HTML mark. Author trust (by account id, never by display
 name): the integration's own account = owner, an account with `EDIT_ISSUES` on the project = collaborator, everyone
 else (service desk customers, apps) = anyone.
-Statuses move by the issue's workflow transitions (none leading there = no move). Test/health: `serverInfo`, `myself`
+Statuses move by the issue's workflow transitions (none leading there = no move). A finished or cancelled task whose
+issue could not be closed that way keeps its status (VM-2425): the issue is read after the report, the link stays `open`
+with the status it has, a task note asks to close it by hand, and only a move of the issue moves the task again. Test/health: `serverInfo`, `myself`
 (401/403 = revoked), `mypermissions` on the project (browse, comment, transition). Ops `issue.list|get|comments|comment`
 (target `none`; they act on the tracker project of the caller's own repo, §17.44.6) back `vibem issue` through the `issue_sources` role. Polled with the
 provider sync (`git.poll_minutes`); no webhooks yet. Contract: `packages/master/test/tracker-contract.ts`, Jira on
