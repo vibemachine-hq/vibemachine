@@ -143,7 +143,7 @@ function SideRunbook({
       </div>
       {simple ? null : (
         <div className="text-[12px] text-tx3">
-          last run <RunbookLastRun project={project} runbook={rb} />
+          last run {rb.last_run_id ? <RunbookLastRun project={project} runbook={rb} /> : 'never'}
         </div>
       )}
     </li>

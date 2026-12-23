@@ -86,6 +86,28 @@ describe('Automation tab (VM-1445)', () => {
     expect(html).not.toMatch(/bg-ac[^"]*"[^>]*>(<svg[^>]*>.*?<\/svg>)?<span>(Pipeline|Runbook)<\/span>/);
   });
 
+  it('names are cut with their title, words before raw forms, "never run" (VM-2761)', () => {
+    const nightly = {
+      id: '01JSCHD0000000000000000001',
+      project_id: P,
+      name: 'Nightly full test',
+      cron: '0 3 * * *',
+      action: { kind: 'start_run', mode: 'test' },
+      enabled: true,
+      version: 1,
+    } as unknown as Schedule;
+    const html = render('/projects/shop/automation', [nightly, { ...nightly, id: 'S2', cron: '*/7 1-5 * * *' }]);
+    const link = /<a[^>]*data-row-link[^>]*>release<\/a>/.exec(html)?.[0] ?? '';
+    expect(link).toContain('title="release"');
+    expect(link).toContain('md:truncate');
+    expect(link).not.toMatch(/font-mono|text-blue/);
+    expect(html).toContain('<span title="0 3 * * *">every day at 03:00</span>');
+    expect(html).toContain('<span class="font-mono">*/7 1-5 * * *</span>');
+    expect(html).toContain('title="run.ended (at most 10 per hour)">after a run ended</span>');
+    expect(html).toContain('never run');
+    expect(html).not.toMatch(/>never</);
+  });
+
   it('a chosen section hides the others at 1280 only', () => {
     const html = render('/projects/shop/automation?section=rules');
     expect(html).toMatch(/id="automation-pipelines" class="[^"]*md:hidden/);

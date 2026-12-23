@@ -58,6 +58,65 @@ export function formatConditions(cond: Conditions | undefined): string {
     .join('\n');
 }
 
+const orList = (v: Scalar | Scalar[]) =>
+  (Array.isArray(v) ? v : [v]).map((x) => (x === null ? 'none' : show(x))).join(' or ');
+
+/** How a run ended, after "a dev run …". */
+const RUN_END: Record<string, string> = { lost: 'was lost', stopped: 'was stopped' };
+/** Events in words; the others show their type's words ("on repo pushed"). */
+const EVENT_WORDS: Record<string, string> = {
+  run: 'on any run event',
+  task: 'on any task event',
+  'task.created': 'when a task is created',
+  'task.updated': 'when a task changes',
+  'inbox.created': 'when an inbox item arrives',
+  'inbox.answered': 'when an inbox item is answered',
+};
+const RUN_EVENTS: Record<string, string> = {
+  'run.ended': 'ended',
+  'run.started': 'started',
+  'run.queued': 'was queued',
+};
+
+/**
+ * When a rule fires, in words (VM-2761): "after a dev run succeeded", "when a task becomes done · if task type is bug".
+ * Conditions the sentence does not cover follow as "if …", so nothing of the rule is left out.
+ */
+export function whenInWords(when: AutomationWhen): string {
+  const cond = { ...when.if };
+  const take = (path: string) => {
+    const v = cond[path];
+    // A missing value (null) does not fit the sentence: it stays a condition.
+    if (v === undefined || v === null || (Array.isArray(v) && v.includes(null))) return null;
+    delete cond[path];
+    return v;
+  };
+  const only = when.events.length === 1 ? when.events[0]! : null;
+  let text: string;
+  if (only && RUN_EVENTS[only]) {
+    const mode = take('data.run.mode');
+    const status = only === 'run.ended' ? take('data.run.status') : null;
+    const how =
+      status === null
+        ? RUN_EVENTS[only]
+        : (Array.isArray(status) ? status : [status]).map((s) => RUN_END[String(s)] ?? String(s)).join(' or ');
+    text = `after a ${mode === null ? '' : `${orList(mode)} `}run ${how}`;
+  } else if (only === 'task.updated' && cond['data.task.status'] !== undefined) {
+    const status = take('data.task.status');
+    text = status === null ? EVENT_WORDS[only]! : `when a task becomes ${orList(status).replace(/_/g, ' ')}`;
+  } else {
+    text = when.events
+      .map((e) =>
+        RUN_EVENTS[e] ? `after a run ${RUN_EVENTS[e]}` : (EVENT_WORDS[e] ?? `on ${e.replace(/[._]/g, ' ')}`),
+      )
+      .join(' or ');
+  }
+  const rest = Object.entries(cond).map(
+    ([k, v]) => `${k.replace(/^data\./, '').replace(/[._]/g, ' ')} is ${orList(v)}`,
+  );
+  return rest.length ? `${text} · if ${rest.join(' and ')}` : text;
+}
+
 /** "start a test run", "create task “Fix {{data.run.id}}”", "webhook https://…". */
 export function actionSummary(a: AutomationAction): string {
   switch (a.kind) {

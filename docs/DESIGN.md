@@ -472,12 +472,15 @@ palette still jumps to Activity, Jobs and History by name.
   tabs): four `AutomationSection`s — Pipelines, Rules ("2 · this project", From template, + Rule), Schedules ("2 ·
   times in UTC", + Schedule), Runbooks — each a header (title, count, its add buttons, all secondary) over a card of
   `AutomationRow`s: icon, name + summary (description / action / first prompt line), trigger (pipeline triggers · n
-  steps · approval; rule events · conditions in mono; cron + its words; runbook schedules, device trigger or "on demand
-  only"), last (last run / execution / next fire), then a switch (rules, schedules) or Run (pipelines: Run… opens the
+  steps · approval; a rule's and a schedule's in words, "after a dev run succeeded", "every day at 03:00", the raw form
+  in the tooltip and the editor (VM-2761); runbook schedules, device trigger or "on demand only"), last (last run / execution / next fire), then a switch (rules, schedules) or Run (pipelines: Run… opens the
   run dialog; schedules and runbooks: Run now) and ⋮ (pipelines: Edit / Test… / Runs / Delete…; rules and schedules:
   Edit… / Delete…; runbooks: Edit… / Schedule… / Delete…). A failure or a runbook's inputs, needs, expectation and its
   ask first | auto switch sit on a small line under the row. A pipeline row opens the pipeline on a click (task 534
-  pattern). Empty sections are one line with their example (Schedules: with + Schedule). At 1280 a section switch All ·
+  pattern). All names look the same (no blue, no mono) and are cut with dots, the full name in the tooltip; the last
+  and the action column have fixed widths (176, 132 px), so the columns of all sections line up. Below 1024 px (1280 px
+  beside the settings menu) trigger and last stand on a second line; phones stack them, Run is a 44 px icon button
+  (VM-2761). Empty sections are one line with their example (Schedules: with + Schedule). At 1280 a section switch All ·
   Pipelines n · Rules n · Schedules n · Runbooks n (`?section=`) shows one; phones list all and drop it. The page ends
   with "Execution log: N today · all in Activity →"; the old tabs' URLs land on the section anchors (`#rules`,
   `#runbooks`, `automation/pipelines/…`). Settings › Automations and `/pipelines` use the same rows (with the full

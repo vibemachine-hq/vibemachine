@@ -170,7 +170,13 @@ function RunbookRow({
       icon={<BookOpen size={14} aria-hidden="true" />}
       name={<span title={rb.name}>{rb.name}</span>}
       summary={<span title={rb.prompt}>{rb.prompt.split('\n')[0]}</span>}
-      trigger={trigger.length ? trigger.join(' · ') : 'on demand only'}
+      trigger={
+        trigger.length ? (
+          <span title={schedules.map((s) => s.cron).join(' · ') || undefined}>{trigger.join(' · ')}</span>
+        ) : (
+          'on demand only'
+        )
+      }
       last={<RunbookLastRun project={project} runbook={rb} />}
       actions={<RunbookRunNow project={project} runbook={rb} row onError={setRunError} />}
       menuLabel={`${rb.name}: edit, schedule, delete`}
@@ -230,11 +236,11 @@ function RunbookRow({
   );
 }
 
-/** "ended 3 days ago" (a link to its chat), "running now" or "never". */
+/** "ended 3 days ago" (a link to its chat), "running now" or "never run". */
 export function RunbookLastRun({ project, runbook: rb }: { project: Project; runbook: Runbook }) {
-  if (!rb.last_run_id) return <>never</>;
+  if (!rb.last_run_id) return <>never run</>;
   return (
-    <Link to={chatHref(project, rb.last_run_id)} className="text-blue hover:underline">
+    <Link to={chatHref(project, rb.last_run_id)} className="whitespace-nowrap text-blue hover:underline">
       {rb.last_run_at ? <span title={fullTime(rb.last_run_at)}>{`ended ${ago(rb.last_run_at)}`}</span> : 'running now'}
     </Link>
   );

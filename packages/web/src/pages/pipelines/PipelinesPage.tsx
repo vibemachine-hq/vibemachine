@@ -163,35 +163,45 @@ function PipelineRow({
       off={!p.enabled}
       icon={<Workflow size={14} aria-hidden="true" />}
       name={
-        <span className="flex min-w-0 flex-wrap items-center gap-2">
+        // One line from 768 px: the name is cut with dots, the pills keep their width (VM-2761). A phone wraps it all;
+        // there the link's 44 px reach into the space around it instead of making the row taller.
+        <span className="flex min-w-0 items-center gap-2 max-md:flex-wrap">
           {href ? (
             <RowLink
               to={href}
-              className="font-mono break-all text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+              title={p.name}
+              className="min-w-0 hover:underline max-md:-my-2 max-md:inline-flex max-md:py-2 max-md:min-h-11 max-md:items-center max-md:[overflow-wrap:anywhere] md:truncate"
             >
               {p.name}
             </RowLink>
           ) : (
-            <span className="font-mono">{p.name}</span>
+            <span className="min-w-0 max-md:[overflow-wrap:anywhere] md:truncate" title={p.name}>
+              {p.name}
+            </span>
           )}
           {owner === undefined ? null : p.project_id ? (
             // Its project's page (VM-2162); 44 px tall on a phone like the row's other links (VM-1253).
             <EntityLink
               quiet
               to={owner ? { kind: 'project', slug: owner.slug } : null}
-              className="inline-flex items-center max-md:min-h-11"
+              className="inline-flex max-w-full items-center max-md:-my-2 max-md:min-h-11 md:max-w-[45%] md:shrink-0"
             >
-              <Pill tone="tx2">{owner?.name ?? 'project'}</Pill>
+              <Pill tone="tx2" wrap title={owner?.name}>
+                <span className="truncate">{owner?.name ?? 'project'}</span>
+              </Pill>
             </EntityLink>
           ) : (
             <Pill tone="ac">global</Pill>
           )}
           {p.enabled ? null : <Pill tone="gray">disabled</Pill>}
-          <NeedsSecrets names={p.missing_secrets} />
         </span>
       }
       summary={p.description ? <span title={p.description}>{p.description}</span> : undefined}
-      trigger={trigger}
+      trigger={
+        <span title={p.triggers.flatMap((t) => (t.type === 'schedule' ? [t.cron] : [])).join(' · ') || undefined}>
+          {trigger}
+        </span>
+      }
       last={<LastRun pipeline={p} href={href} />}
       actions={
         href ? (
@@ -208,6 +218,8 @@ function PipelineRow({
           </button>
         ) : null
       }
+      // Below the row: beside the name it would leave no room for it.
+      extra={p.missing_secrets?.length ? <NeedsSecrets names={p.missing_secrets} /> : null}
       menuLabel={`${p.name}: edit, test, runs, delete`}
       menu={
         href
@@ -237,7 +249,7 @@ function LastRun({ pipeline, href }: { pipeline: Pipeline; href: string | null }
   const run = q.data;
   if (!run) return <span className="text-[12px] text-tx3">{q.isPending ? '' : 'never run'}</span>;
   const body = (
-    <span className="flex items-center gap-2 text-[12px] text-tx3">
+    <span className="flex items-center gap-2 text-[12px] whitespace-nowrap text-tx3">
       <RunStatus status={run.status} />
       {ago(run.created_at)}
     </span>
@@ -246,7 +258,7 @@ function LastRun({ pipeline, href }: { pipeline: Pipeline; href: string | null }
     <Link
       to={`${href}/runs/${run.id}`}
       aria-label={`Last run of ${pipeline.name}: ${run.status}`}
-      className="inline-flex items-center max-md:min-h-11"
+      className="inline-flex items-center max-md:-my-2 max-md:min-h-11"
     >
       {body}
     </Link>
@@ -537,7 +549,9 @@ function NeedsSecrets({ names }: { names: readonly string[] | undefined }) {
   if (!names?.length) return null;
   return (
     <span className="min-w-0 break-all" title="Not in the vault: its runs fail until they are set">
-      <Pill tone="red">{needsText(names)}</Pill>
+      <Pill tone="red" wrap>
+        {needsText(names)}
+      </Pill>
     </span>
   );
 }

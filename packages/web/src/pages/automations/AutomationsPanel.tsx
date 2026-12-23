@@ -33,6 +33,7 @@ import {
   formatConditions,
   parseConditions,
   TEMPLATES,
+  whenInWords,
   type ActionKind,
   type RuleTemplate,
 } from './model.js';
@@ -199,19 +200,18 @@ function RuleRow({
     <AutomationRow
       label={`Rule ${rule.name}`}
       off={!rule.enabled}
+      narrow={rule.project_id === null}
       icon={<Zap size={14} aria-hidden="true" />}
       name={<span title={rule.name}>{rule.name}</span>}
       summary={actionSummary(rule.then)}
-      trigger={
-        <span className="font-mono" title={`at most ${rule.max_per_hour} per hour`}>
-          {trigger}
-        </span>
-      }
+      trigger={<span title={`${trigger} (at most ${rule.max_per_hour} per hour)`}>{whenInWords(rule.when)}</span>}
       last={
         last ? (
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <StatusPill status={last.status} />
-            <span title={fullTime(last.started_at)}>{ago(last.started_at)}</span>
+            <span className="whitespace-nowrap" title={fullTime(last.started_at)}>
+              {ago(last.started_at)}
+            </span>
           </span>
         ) : (
           'not triggered'
