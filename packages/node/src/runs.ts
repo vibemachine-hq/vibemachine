@@ -4622,13 +4622,12 @@ export class RunExecutor {
             .release(run.project_slug, run.id, run.repos)
             .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
         }
-        this.active.delete(run.id);
         await this.untrack(entry, false);
+        await channel.closeRun(run.id).catch(() => undefined);
         if (unsaved) {
           // On a full disk the state written at the start stays: a later node process salvages the run from it.
           await this.writeRunState(unsaved).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
         } else await this.dropRunState(run.id);
-        await channel.closeRun(run.id).catch(() => undefined);
         // What it used (task VM-441): the peak the run stats saw (at least the limit for an OOM kill) and the limit.
         const limitMb = run.resources.mem_limit_mb ?? null;
         const peak = exitPeak(this.opts.runPeaks?.take(run.id) ?? null, limitMb, exit.oom);
@@ -4638,6 +4637,8 @@ export class RunExecutor {
           endedPids?.peak !== null && endedPids?.peak !== undefined
             ? Math.max(endedPids.peak, sampledPids ?? 0)
             : sampledPids;
+        // Active until its exit is queued (VM-2286): a hello in between must still list it.
+        this.active.delete(run.id);
         channel.reportRun({
           type: 'run.exit',
           run_id: run.id,

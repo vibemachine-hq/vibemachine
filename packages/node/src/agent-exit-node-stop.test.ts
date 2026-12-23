@@ -1,14 +1,24 @@
-// VM-2222 (core bug hunt 2026-12-22): on a node stop main.ts closes the channel (`agent.stop()`) before it drains the
-// runs (`runs.drain()`). A run that finishes in between has its state file dropped and its `run.exit` put into the
-// agent's in-memory queue, which dies with the process: after the restart the master ends it `lost` ("the node
-// restarted"), never merges the branch the node pushed and does its tasks again. Expected (VM-630, VM-1295; drain():
-// "every run execution in progress has finished its bookkeeping — exit report"): the exit reaches the master.
+// VM-2286 (from the core bug hunt VM-2222): a node that stops closes its channel before it drains the runs, so the
+// `run.exit` of a run that ends in between finds no connection. It is kept on disk until the master confirms it: the
+// next node process lists the run in its hello and sends the exit (VM-630, VM-1295).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeAgent, type WebSocketLike } from '../../../../packages/node/src/agent.js';
-import { TranscriptSpool } from '../../../../packages/node/src/spool.js';
-import type { RunExecutor } from '../../../../packages/node/src/runs.js';
+import { NodeAgent, type WebSocketLike } from './agent.js';
+import { TranscriptSpool } from './spool.js';
+import type { RunExecutor } from './runs.js';
 import { join } from 'node:path';
-import { Containers, RUN, branch, freshCreds, init, repo, result, run, until, world, type World } from './node-harness.js';
+import {
+  Containers,
+  RUN,
+  branch,
+  freshCreds,
+  init,
+  repo,
+  result,
+  run,
+  until,
+  world,
+  type World,
+} from '../test/run-harness.js';
 
 let w: World;
 beforeEach(async () => {
@@ -87,7 +97,7 @@ async function finishing(boxes: Containers, push?: () => Promise<void>) {
   return p;
 }
 
-describe('VM-2222 a run that finishes while its node stops', () => {
+describe('a run that finishes while its node stops', () => {
   it('control: without a stop its exit names the pushed branch', async () => {
     const boxes = new Containers();
     const p = await finishing(boxes);

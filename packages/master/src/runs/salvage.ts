@@ -138,8 +138,8 @@ export class RunSalvage {
 
   /**
    * `run.salvaged` from the run's node: revokes the salvage tokens, notes the branch on the run's open tasks and raises
-   * the inbox item. Reports for other nodes' runs or runs without unsaved work are ignored, and so is a `kept` report that
-   * repeats an earlier one (the node sends it on every start until the work is saved, VM-2256).
+   * the inbox item. Reports for other nodes' runs or runs without unsaved work are ignored, and so is a report that repeats
+   * an earlier one (a `kept` one on every start until the work is saved, VM-2256; an unconfirmed one, VM-2286).
    */
   onSalvaged(nodeId: string, msg: NodeRunSalvagedMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
@@ -160,9 +160,8 @@ export class RunSalvage {
     if (!run || run.node_id !== nodeId || !hasUnsavedWork(run)) return;
     if (!msg.kept && run.stamps?.work_kept) this.opts.repos.runs.update(run.id, { unstamp: ['work_kept'] });
     if (msg.pushed.length === 0 && !msg.kept) return;
-    const keptKey = msg.kept ? keptReportKey(msg) : null;
-    if (keptKey && this.opts.repos.inbox.list({ project_id: run.project_id }).some((i) => i.dedup_key === keptKey))
-      return;
+    const key = reportKey(msg);
+    if (this.opts.repos.inbox.list({ project_id: run.project_id }).some((i) => i.dedup_key === key)) return;
     const project = this.opts.repos.projects.get(run.project_id);
     const saved = msg.pushed.map(
       (p) => `${p.repo} → ${p.branch} (${p.commits.length} commit${p.commits.length === 1 ? '' : 's'})`,
@@ -229,7 +228,7 @@ export class RunSalvage {
       context: lines.join('\n').slice(0, 20_000),
       urgency: 'normal',
       created_by: 'system',
-      ...(keptKey ? { dedup_key: keptKey } : {}),
+      dedup_key: key,
     } as never);
     this.opts.events?.publish({
       type: 'inbox.created',
@@ -436,11 +435,14 @@ const endedHow = (run: Run) =>
     ? 'was lost when its node restarted or was cut off'
     : `ended (${run.status}) before all its work was pushed`;
 
-/** `dedup_key` of the inbox item of a `kept` report (VM-2256): the same run and pushed commits. Not the errors: their text may name a container. */
-function keptReportKey(msg: NodeRunSalvagedMessage): string {
+/**
+ * `dedup_key` of a report's inbox item: the same run and pushed commits. A `kept` report repeats on every try (VM-2256),
+ * any report until the node knows that it arrived (VM-2286). Not the errors: their text may name a container.
+ */
+function reportKey(msg: NodeRunSalvagedMessage): string {
   const heads = msg.pushed.map((p) => [p.repo, p.branch, p.commits[0]?.sha ?? '']);
   const hash = createHash('sha256').update(JSON.stringify(heads)).digest('hex');
-  return `salvage-kept:${msg.run_id}:${hash.slice(0, 16)}`;
+  return `salvage${msg.kept ? '-kept' : ''}:${msg.run_id}:${hash.slice(0, 16)}`;
 }
 
 /**
