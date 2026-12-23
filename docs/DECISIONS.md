@@ -6811,3 +6811,10 @@ working should see the newest refusal first. The on/off switch sends no `If-Matc
 that approves without it gets 400 `revision_required` instead of a silent default. Filling in the current revision on
 the server or in the CLI would approve a plan nobody named. A counter, not a hash: step progress changes the stored
 plan but not what was approved. A run approving its own throwaway test machine proposes the plan itself and may leave it out.
+
+## Tools on a Linux machine without Docker (2026-12-23, VM-2711)
+
+A Linux node with the host runtime whose Docker daemon is not there installs its tools natively into the common `tools/`,
+with npm from the native bundle. No tool set of its own as on macOS: the builds and the session paths are the same, so
+Docker can come later without a reinstall. System libraries of browsers are not installed by VibeMachine; the error names
+the command. `install.sh --allow-root-runs` creates the run user `vibem`.

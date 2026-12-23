@@ -383,6 +383,15 @@ if [ "$uninstall" = 1 ]; then
         rmdir "$HOME/Library/VibeMachine-native" 2>/dev/null || true
       fi
     fi
+    # The host-run user (VM-2711), with the home useradd made for it.
+    if [ "$mac" = 0 ] && [ -n "$created_run_user" ] && [ "$created_run_user" != root ] &&
+      id "$created_run_user" >/dev/null 2>&1; then
+      if userdel -r "$created_run_user" 2>/dev/null || ! id "$created_run_user" >/dev/null 2>&1; then
+        echo "removed system user $created_run_user"
+      else
+        echo "warning: could not remove the system user $created_run_user (userdel -r $created_run_user)" >&2
+      fi
+    fi
     if [ -n "$created_user" ] && [ "$created_user" != root ] && id "$created_user" >/dev/null 2>&1; then
       if { command -v userdel >/dev/null 2>&1 && userdel "$created_user"; } ||
         { command -v deluser >/dev/null 2>&1 && deluser "$created_user" 2>/dev/null; }; then
@@ -601,6 +610,18 @@ if [ "$mac" = 1 ] && [ "$user" = root ] && [ "$allow_root_runs" = 1 ] && ! id vi
   mac_create_user vibem /var/empty
   echo "created system user vibem (host runs of root services)"
   run_user_created=vibem
+fi
+# Linux root services with host runs (VM-2711): the node starts no host run without its run user vibem. One that the
+# settings name instead (VIBEM_HOST_RUN_USER) is the owner's.
+if [ "$mac" = 0 ] && [ "$user" = root ] && [ "$allow_root_runs" = 1 ] && ! id vibem >/dev/null 2>&1 &&
+  ! grep -qs '^VIBEM_HOST_RUN_USER=.' "$etc/vibemachine.env" "$etc/vibemachine-node.env"; then
+  if command -v useradd >/dev/null 2>&1; then
+    useradd --system --create-home vibem
+    echo "created system user vibem (host runs of root services)"
+    run_user_created=vibem
+  else
+    echo "note: no useradd here: create the system user vibem, host runs need it"
+  fi
 fi
 # A Mac's Docker (Docker Desktop, OrbStack, Colima) is reached through the docker context's socket when that is not
 # the default /var/run/docker.sock (Colima); the services get it as DOCKER_HOST.
@@ -1013,6 +1034,9 @@ elif ! command -v docker >/dev/null 2>&1; then
   elif [ "$allow_root_runs" = 0 ] && grep -qx 'VIBEM_HOST_RUNTIME=off' "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null; then
     echo "note: no Docker here and host-runtime runs are off for root services: install Docker Engine, or re-run" \
       "install.sh with --allow-root-runs."
+  elif [ "$role" != master ]; then
+    echo "note: no Docker here: only runs with runtime host start (project setting runtime.dev, runtime.test," \
+      "runtime.merge); their tools are installed on this machine itself, see docs/INSTALL-NATIVE.md."
   fi
 fi
 if [ "$master_role" = 1 ] && [ -z "$previous" ]; then

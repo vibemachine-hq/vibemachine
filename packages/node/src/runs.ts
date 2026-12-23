@@ -4038,6 +4038,7 @@ export class RunExecutor {
           projectId: run.project_id,
           ...(Object.keys(pins).length ? { pins } : {}),
           ...(toolSet.platform && toolSet.platform !== 'linux' ? { toolPlatform: toolSet.platform } : {}),
+          ...(entry.host ? { host: true } : {}),
         });
         entry.tools = session.tools;
         if (toolSet.platform && toolSet.platform !== 'linux') entry.toolPlatform = toolSet.platform;

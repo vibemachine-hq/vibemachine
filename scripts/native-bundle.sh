@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Native release bundle (SPEC §3.4, task VM-582): `vibemachine-<version>-linux-<arch>.tar.gz` (+ `.sha256`) from a
 # built vibemachine image of that architecture — its /app (master with production node_modules, CLI, web UI, probes),
-# its Node.js 22 binary and its gitleaks (app/bin, VM-906) — plus images/native/install.sh. The image is built
+# its Node.js 22 binary (with npm of the same version, VM-2711) and its gitleaks (app/bin, VM-906) — plus images/native/install.sh. The image is built
 # natively per arch (CLAUDE.md rule 4), so the native modules in the bundle match; the bundle needs glibc ≥ the
 # image's (Debian bookworm).
 #
@@ -66,6 +66,22 @@ if [ "$release" = 1 ]; then
   [ "$stamped" -gt 0 ] || { echo "image $image has no dist/build-info.json to stamp as $version" >&2; exit 2; }
 fi
 docker cp -L "$cid:/usr/local/bin/node" - | tar -C "$root/node/bin" -xf -
+# npm of the image's Node.js version (VM-2711; the image has none): a node without Docker installs the tools of its host
+# runs with it. Its JavaScript is the same for every arch; from nodejs.org, checked against its SHASUMS256.txt.
+node_version="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$image" | sed -n 's/^NODE_VERSION=//p')"
+[ -n "$node_version" ] || { echo "image $image does not say its NODE_VERSION" >&2; exit 2; }
+nbase="https://nodejs.org/dist/v$node_version"
+nname="node-v$node_version-linux-x64"
+curl -fsSL --retry 2 -o "$work/SHASUMS256.txt" "$nbase/SHASUMS256.txt"
+curl -fsSL --retry 2 -o "$work/$nname.tar.gz" "$nbase/$nname.tar.gz"
+want="$(awk -v f="$nname.tar.gz" '$2 == f { print $1 }' "$work/SHASUMS256.txt")"
+[ -n "$want" ] || { echo "native-bundle: no checksum for $nname.tar.gz" >&2; exit 1; }
+(cd "$work" && echo "$want  $nname.tar.gz" | sha256sum -c - >/dev/null) ||
+  { echo "native-bundle: $nname.tar.gz does not match its checksum" >&2; exit 1; }
+mkdir -p "$root/node/lib/node_modules"
+tar -xzf "$work/$nname.tar.gz" -C "$root/node/lib/node_modules" --strip-components=3 "$nname/lib/node_modules/npm"
+ln -s ../lib/node_modules/npm/bin/npm-cli.js "$root/node/bin/npm"
+rm -f "$work/$nname.tar.gz" "$work/SHASUMS256.txt"
 # gitleaks for the master's mirror pre-push scan (VM-869/VM-906): the image's pinned, checksum-checked binary
 # (images/vibemachine/Dockerfile, MIT, THIRD_PARTY.md); install.sh points the master unit's VIBEM_GITLEAKS at it.
 mkdir -p "$root/app/bin"
