@@ -174,7 +174,7 @@ export function TaskFormDialog({
     fields.has(k) || (k === 'max_attempts' && invalid?.field === 'max_attempts');
   const root = useRef<HTMLDivElement>(null);
   // Tab stays inside, the board behind is inert, focus returns to '+ Task' (or the card) on close (VM-2052).
-  useModal(root);
+  useModal(root, { onBack: () => requestClose() });
   // After useModal: it notes the opener first, while that still has the focus.
   useEffect(() => title.current?.focus(), []);
   const { requestClose, question } = useDiscardGuard({

@@ -225,7 +225,7 @@ export function Button({
 }
 
 /**
- * Centered card on the scrim; Escape, the scrim or ✕ closes it, after a question when that would lose typed text
+ * Centered card on the scrim; Escape, Back, the scrim or ✕ closes it, after a question when that would lose typed text
  * (VM-2585). A button of `actions` (Cancel) closes without one.
  */
 export function Dialog({
@@ -251,7 +251,7 @@ export function Dialog({
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back to the opener on close (VM-2052).
-  useModal(root);
+  useModal(root, { onBack: () => requestClose() });
   const typed = useTypedText(root);
   const [asking, setAsking] = useState(false);
   const latest = useRef(onClose);

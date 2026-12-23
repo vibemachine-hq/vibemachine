@@ -24,6 +24,7 @@ import { GlossaryPage } from './ui/Glossary.js';
 import { Shell } from './shell/Shell.js';
 import { ModelCatalogProvider } from './ui/ModelCatalogProvider.js';
 import { ErrorBoundary } from './ui/ErrorBoundary.js';
+import { useBackTracking } from './ui/backClose.js';
 
 /**
  * A 401 on any read or write means the session may have ended (signed out elsewhere, a password change; VM-2089): ask
@@ -54,6 +55,7 @@ export function makeQueryClient(): QueryClient {
 }
 
 export function AppRoutes() {
+  useBackTracking();
   return (
     <Shell>
       <Routes>

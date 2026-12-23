@@ -357,7 +357,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   useEffect(() => input.current?.focus(), []);
   const modalRoot = useRef<HTMLDivElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
+  useModal(modalRoot, { onBack: onClose });
 
   const projects = useProjects();
   const slugOf = (id: string) => projects.data?.find((p) => p.id === id)?.slug;

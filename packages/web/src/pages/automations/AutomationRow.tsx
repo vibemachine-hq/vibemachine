@@ -7,6 +7,7 @@ import { MoreVertical } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Card } from '../../ui/kit.js';
 import { ROW, rowProps } from '../../ui/rowlink.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export interface RowMenuItem {
   label: string;
@@ -144,6 +145,7 @@ export function AutomationRow({
 export function RowMenu({ items, label }: { items: readonly RowMenuItem[]; label: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);

@@ -66,6 +66,7 @@ import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { rovingTabIndex } from '../ui/ariaKeys.js';
+import { useBackCloses } from '../ui/backClose.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -1230,6 +1231,7 @@ function PauseButton({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useBackCloses(open, () => setOpen(false));
   const item = (label: string, hint: string, act: () => void, off = false) => (
     <button
       type="button"
@@ -1301,6 +1303,7 @@ function RunNowButton({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useBackCloses(open, () => setOpen(false));
   if (simple) {
     return (
       <button

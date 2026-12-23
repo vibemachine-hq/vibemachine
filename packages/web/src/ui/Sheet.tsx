@@ -1,7 +1,7 @@
 /**
  * Phone bottom sheet (design VM-1598 `01-frame`, task VM-1625): a scrim and a panel that rises from the bottom edge
- * over the tab bar, 16 px top radius, a grab handle, a title row and 48 px rows. Escape, the scrim and a navigation
- * close it. Rendered into `document.body`, so no scroll container or sticky block of the page clips it.
+ * over the tab bar, 16 px top radius, a grab handle, a title row and 48 px rows. Escape, Back, the scrim and a
+ * navigation close it. Rendered into `document.body`, so no scroll container or sticky block of the page clips it.
  */
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -39,7 +39,7 @@ export function Sheet({
   const close = useRef(onClose);
   close.current = onClose;
   // Focus moves into the sheet, Tab stays inside, the page behind is inert, focus comes back on close (VM-2052).
-  useModal(root);
+  useModal(root, { onBack: onClose });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && close.current();
     window.addEventListener('keydown', onKey);

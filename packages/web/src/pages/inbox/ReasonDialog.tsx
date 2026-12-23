@@ -44,7 +44,7 @@ export function ReasonDialog({
   const area = useRef<HTMLTextAreaElement>(null);
   const modalRoot = useRef<HTMLDivElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
+  useModal(modalRoot, { onBack: () => requestClose() });
   const att = useComposerAttachments(null, null);
   // Whether the run that asked still waits (it then gets the reason as a steer note).
   const run = useQuery({

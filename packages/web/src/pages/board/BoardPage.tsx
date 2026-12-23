@@ -156,6 +156,7 @@ import {
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 
@@ -603,6 +604,7 @@ export function BoardPage({
 
 /** Closes a popover on Escape and on a pointer down outside `root` (dialogs opened from it are not "outside"). */
 function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
+  useBackCloses(open, close);
   useEffect(() => {
     if (!open) return;
     const onEvent = (e: Event) => {

@@ -9,6 +9,7 @@ import { deriveKeyPrefix, KEY_PREFIX_PATTERN, slugify, uniqueKeyPrefix, uniqueSl
 import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
+import { useDiscardGuard } from './DiscardGuard.js';
 import { Link, useNavigate } from 'react-router';
 import { api, ApiError, errorField, errorMessage } from '../lib/api.js';
 import { ago, plural, tokens } from '../ui/format.js';
@@ -34,6 +35,7 @@ import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { FirstProjectFields, firstProjectBody, remoteTestBody, type FirstProjectForm } from './FirstProjectFields.js';
 import { useRemoteCheck } from './repos/RemoteCheck.js';
+import { useBackCloses } from '../ui/backClose.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -317,6 +319,7 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useBackCloses(open, () => setOpen(false));
   const item = (kind: NewKind, title: string, hint: string) => (
     <button
       type="button"
@@ -499,6 +502,7 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useBackCloses(open, () => setOpen(false));
   const qc = useQueryClient();
   const reactivate = project.kind === 'workshop' ? null : reactivateLabel(project.status);
   const resume = useMutation({
@@ -721,12 +725,18 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const projectBody = firstProjectBody(form);
   const root = useRef<HTMLDivElement>(null);
   // Tab stays inside, the page behind is inert, focus returns to 'New' on close (VM-2052).
-  useModal(root);
+  useModal(root, { onBack: () => requestClose() });
+  // Typed text asks before it goes (VM-2715), as in the other forms.
+  const { requestClose, question } = useDiscardGuard({
+    dirty: [form.name, form.description, form.url, prefix].some((v) => !!v?.trim()),
+    what: 'the new project',
+    onClose,
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && requestClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [requestClose]);
   const create = useMutation({
     mutationFn: () =>
       api.ops.createProject({
@@ -756,7 +766,12 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
       ref={root}
       className="fixed inset-0 z-40 flex items-start justify-center p-4 pt-[12vh]"
       style={{ background: 'var(--scrim)' }}
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        // The press must not take the focus away from the question it opens.
+        e.preventDefault();
+        requestClose();
+      }}
     >
       <form
         role="dialog"
@@ -772,7 +787,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             aria-label="Close"
-            onClick={onClose}
+            onClick={requestClose}
             className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2"
           >
             <X size={16} />
@@ -844,7 +859,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="h-9 rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2"
           >
             Cancel
@@ -864,6 +879,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       </form>
+      {question}
     </div>
   );
 }

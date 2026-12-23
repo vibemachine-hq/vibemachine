@@ -1,5 +1,6 @@
 import { MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export interface SessionMenuItem {
   label: string;
@@ -28,6 +29,7 @@ export function SessionMenu({
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: PointerEvent) => {

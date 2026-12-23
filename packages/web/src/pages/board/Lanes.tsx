@@ -36,6 +36,7 @@ import { menuPlacement } from '../../ui/menuPlacement.js';
 import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { LaneOrder } from './LaneOrder.js';
 import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 /**
  * Lane colours from the status-neutral set (DESIGN §5): blue and teal; gray stays the main stream's (VM-424). A third
@@ -1282,6 +1283,7 @@ function LaneMenu({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useBackCloses(open, () => setOpen(false));
   const item = 'flex min-h-9 w-full items-center px-3 text-start text-[13px] hover:bg-s2 max-md:min-h-11';
   return (
     <div ref={box} className="relative shrink-0">

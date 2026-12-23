@@ -53,6 +53,7 @@ import {
   type PruneItem,
   type PruneResult,
 } from './model.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export const containersKey = (scope: Scope) =>
   scope.project ? ['containers', 'project', scope.project.id] : ['containers', 'node', scope.nodeId];
@@ -785,6 +786,7 @@ interface MoreItem {
 function MoreMenu({ label, items, disabled }: { label: string; items: MoreItem[]; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {

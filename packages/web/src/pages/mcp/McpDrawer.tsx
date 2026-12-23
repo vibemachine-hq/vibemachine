@@ -89,7 +89,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
   const [afterSave, setAfterSave] = useState<{ name: string; result: ConnectionResult } | null>(null);
   const modalRoot = useRef<HTMLElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
+  useModal(modalRoot, { onBack: () => requestClose() });
   const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY });
   const patch = server ? patchBody(form, server) : {};
   // Saved, or saved with a failed check (`afterSave`): nothing is lost by closing (VM-2585).

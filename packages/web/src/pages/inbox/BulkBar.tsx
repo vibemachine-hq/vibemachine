@@ -33,6 +33,7 @@ import {
   type SelectItem,
 } from './bulk.js';
 import { bulkItemLabel, sendInChunks, type BulkItemLabel, type HeldBulkActions } from './bulk-pending.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 /** A selection checkbox (20 px; the label names what it selects). `mixed` for a head with some cards selected. */
 export function SelectBox({
@@ -182,6 +183,7 @@ export function BulkBar({
   const counts = actionCounts(items);
   const choices = selectChoices(visible, typeLabel).filter((c) => c.ids.length > 0);
   const menuRef = useRef<HTMLDivElement>(null);
+  useBackCloses(menu, () => setMenu(false));
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => {
@@ -377,7 +379,7 @@ export function BulkConfirmDialog({
   const [reason, setReason] = useState('');
   const modalRoot = useRef<HTMLDivElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
+  useModal(modalRoot, { onBack: () => requestClose() });
   const { requestClose, question } = useDiscardGuard({ dirty: !!reason.trim(), what: 'the reason', onClose: onCancel });
   const summary = bulkSummary(items, action, action === 'resolve' ? reason : null);
   const protectedCount = action === 'resolve' ? items.filter((i) => isProtected(i)).length : 0;

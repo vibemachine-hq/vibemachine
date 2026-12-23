@@ -1,5 +1,5 @@
 /**
- * Closing a form with unsaved input asks first (VM-2529): Escape, a click beside the dialog, ✕ and Cancel all go
+ * Closing a form with unsaved input asks first (VM-2529): Escape, Back, a click beside the dialog, ✕ and Cancel all go
  * through `requestClose`; with nothing changed it closes at once. The shared `Dialog` asks by itself (VM-2585).
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';

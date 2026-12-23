@@ -31,6 +31,7 @@ import {
   packagesKey,
   shortRev,
 } from './packages-model.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export function useCatalog() {
   return useQuery({ queryKey: TOOL_CATALOG_KEY, queryFn: () => api.ops.getToolCatalog() as Promise<ToolCatalog> });
@@ -498,6 +499,7 @@ function AddMenu({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as globalThis.Node) && setOpen(false);

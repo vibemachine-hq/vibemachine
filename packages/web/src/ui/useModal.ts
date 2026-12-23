@@ -6,9 +6,11 @@
  *
  * `root` is the modal's outermost element (scrim included: the scrim must stay clickable, so it is not made inert);
  * the focus target is its `[role="dialog"]` element, else the root itself (give it `tabIndex={-1}`).
+ * Back closes it through `onBack` (VM-2715); a modal with an address of its own gives none, the router closes it.
  * `modal: false` (a side panel such as the desktop task drawer) only moves focus in and returns it.
  */
 import { useEffect, type RefObject } from 'react';
+import { useBackCloses } from './backClose.js';
 
 const FOCUSABLE =
   'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
@@ -79,7 +81,11 @@ function openerOf(root: HTMLElement): () => HTMLElement | null {
   return () => [opener, recent, menu].find((el) => !!el && el.isConnected && !el.closest('[inert]')) ?? null;
 }
 
-export function useModal(root: RefObject<HTMLElement | null>, { modal = true }: { modal?: boolean } = {}): void {
+export function useModal(
+  root: RefObject<HTMLElement | null>,
+  { modal = true, onBack }: { modal?: boolean; onBack?: () => void } = {},
+): void {
+  useBackCloses(modal, onBack ?? null);
   useEffect(() => {
     const el = root.current;
     if (!el) return;

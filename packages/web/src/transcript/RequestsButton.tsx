@@ -14,6 +14,7 @@ import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
 import { revealRow } from './VirtualList.js';
+import { useBackCloses } from '../ui/backClose.js';
 
 /** How far back the panel's "recent" section reaches. */
 export const RECENT_DAYS = 7;
@@ -117,6 +118,7 @@ export function RequestsButton({ runId }: { runId: string }) {
   const requests = useChatRequests(runId);
   const now = useNow(30_000);
   const [open, setOpen] = useState(false);
+  useBackCloses(open, () => setOpen(false));
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;

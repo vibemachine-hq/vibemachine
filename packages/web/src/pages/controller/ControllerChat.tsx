@@ -71,6 +71,7 @@ import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
 import { RequestsButton } from '../../transcript/RequestsButton.js';
 import { REVEAL_ROW } from '../../transcript/VirtualList.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export interface ControllerChatProps {
   /**
@@ -1463,6 +1464,7 @@ function CompactButton({
 }) {
   const [instructions, setInstructions] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  useBackCloses(open && enabled, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => {

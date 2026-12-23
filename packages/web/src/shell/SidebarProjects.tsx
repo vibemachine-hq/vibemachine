@@ -33,6 +33,7 @@ import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
 import { LATEST_RUNS_KEY, latestRunPerProject, useProjects } from '../ui/projects.js';
 import { useKitMode } from '../ui/simple.js';
 import { badgeText } from './nav.js';
+import { useBackCloses } from '../ui/backClose.js';
 
 /** Sidebar projects (DESIGN §3 Shell, task 378): at most this many unpinned ones, by recency and priority. */
 export const SIDEBAR_PROJECTS = 6;
@@ -698,6 +699,7 @@ function ProjectMenu({
 }) {
   const navigate = useNavigate();
   const box = useRef<HTMLUListElement>(null);
+  useBackCloses(true, onClose);
   useEffect(() => box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(), []);
   useEffect(() => {
     const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && onClose();

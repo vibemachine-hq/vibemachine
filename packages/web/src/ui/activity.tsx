@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { clock } from './format.js';
 import { Pill, type Tone } from './kit.js';
+import { useBackCloses } from './backClose.js';
 
 export const runActivityKey = (runId: string) => ['runs', runId, 'activity'] as const;
 
@@ -177,6 +178,7 @@ export function BackgroundList({ tasks, now }: { tasks: readonly RunBackgroundTa
  */
 export function ActivityButton({ activity }: { activity: RunActivityView | undefined }) {
   const [open, setOpen] = useState(false);
+  useBackCloses(open, () => setOpen(false));
   const root = useRef<HTMLDivElement>(null);
   const now = useNow();
   useEffect(() => {
