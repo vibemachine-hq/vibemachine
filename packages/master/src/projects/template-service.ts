@@ -12,6 +12,8 @@ import {
   LEGACY_DEFAULT_TEMPLATE,
   ProjectTemplateBundle,
   TEMPLATE_WORKSPACE_FILES,
+  migrateConfigLayer,
+  storedAsPatch,
   type JsonObject,
   type Project,
   type ProjectTemplate,
@@ -332,7 +334,8 @@ export class TemplateService {
     const split = splitRuleExtras(b.config);
     // A template saved before VM-2026 may carry a danger preset: never applied, the rest of its config is (SPEC §17.14).
     const stripped = withoutDangerKeys((split.layer ?? b.config) as JsonObject);
-    const config = stripped.doc as Record<string, unknown>;
+    // The bundle is a stored layer: read as its current form, its nulls ("off", "no limit") kept (VM-2246).
+    const config = storedAsPatch(migrateConfigLayer(stripped.doc).doc) as Record<string, unknown>;
     const dangerNote = dangerDroppedNote(stripped.dropped, 'applied from a template');
     if (dangerNote) notes.push(dangerNote);
     const prompts = [

@@ -165,6 +165,39 @@ describe('config as code', () => {
     expect((await config()).prompt_builder.dev).toEqual({ verification: 'targeted' });
   });
 
+  it('an explicit null written into the file is applied and stays in it (VM-2246)', async () => {
+    expect((await call('PATCH', '/config', { budget: { daily_usd: 5 } })).status).toBe(200);
+    const own = { budget: { daily_usd: 3 }, workflow: { max_dev_runs: 4 } };
+    expect((await call('PATCH', '/projects/shop/config', own)).status).toBe(200);
+    await enable();
+    push((doc) => {
+      // `tools.agent_policy: null` is a retired form: dropped, it does not refuse the file.
+      Object.assign(doc.config, {
+        budget: { daily_usd: null },
+        workflow: { max_dev_runs: 6 },
+        tools: { agent_policy: null },
+      });
+    });
+    const waiting = (await sync()).body;
+    expect(waiting).toMatchObject({ status: 'approval', action: 'waiting' });
+    expect((await call('POST', `/inbox/${waiting.item_id}/answer`, { option: 'git' })).status).toBe(200);
+    const res = await sync();
+    expect(res.body.status, JSON.stringify(res.body)).toBe('ok');
+    const cfg = await config();
+    expect(cfg.workflow.max_dev_runs).toBe(6);
+    expect(cfg.budget).toEqual({ daily_usd: null });
+    expect(cfg.tools).toBeUndefined();
+    expect(fileDoc().config.budget).toEqual({ daily_usd: null });
+    // The line removed from the file: the global budget applies again.
+    push((doc) => {
+      delete doc.config.budget;
+    });
+    const removed = (await sync()).body;
+    if (removed.item_id) await call('POST', `/inbox/${removed.item_id}/answer`, { option: 'git' });
+    expect((await sync()).body.status).toBe('ok');
+    expect((await config()).budget).toBeUndefined();
+  });
+
   it('commits a change made in VibeMachine to the repo', async () => {
     await enable();
     expect((await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { subagents: 4 } } })).status).toBe(
@@ -427,6 +460,12 @@ describe('document helpers', () => {
       e: [1],
     });
     expect(mergePatchBetween({ a: { b: 1 } }, { a: { b: 1 } })).toEqual({});
+    // A null of the target is stored; only a missing key is removed (VM-2246).
+    expect(mergePatchBetween({ a: 1, b: 2, c: null }, { a: null, c: null, d: { e: null } })).toEqual({
+      a: { $null: true },
+      b: null,
+      d: { e: { $null: true } },
+    });
   });
 
   it('canonical ignores key order and undefined', () => {

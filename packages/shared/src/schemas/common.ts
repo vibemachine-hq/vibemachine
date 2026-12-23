@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { KEY_PREFIX_PATTERN } from '../format/key-prefix.js';
+import { KEY_PREFIX_PATTERN } from '../key-prefix.js';
 import { named } from './registry.js';
 
 /** Crockford base32 ULID (26 chars, case-insensitive on input, canonical upper case). */

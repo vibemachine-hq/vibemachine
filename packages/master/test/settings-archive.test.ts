@@ -190,4 +190,20 @@ describe('master settings export / import (VM-1543)', () => {
     });
     expect(res.statusCode).toBe(403);
   });
+
+  it('keeps settings that are switched off, as the dry run says (VM-2246)', async () => {
+    const OFF = { $null: true };
+    const off = { backups: { interval_hours: OFF, keep: 3 }, transcripts: { keep_per_mode: OFF } };
+    expect((await src.call('PATCH', '/config', off)).status).toBe(200);
+    const archive = (await src.call<SettingsArchive>('GET', '/settings/export')).body;
+    const dry = (await dst.call<SettingsImportResult>('POST', '/settings/import', { archive, dry_run: true })).body;
+    expect(dry.config.join('\n')).toMatch(/backups\.interval_hours: .* → null/);
+    const res = await dst.call<SettingsImportResult>('POST', '/settings/import', { archive });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.config).toEqual(dry.config);
+    expect(dst.db.repos.config.get()!.data).toMatchObject({
+      backups: { interval_hours: null, keep: 3 },
+      transcripts: { keep_per_mode: null },
+    });
+  });
 });
