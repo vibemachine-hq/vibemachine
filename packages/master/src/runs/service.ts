@@ -79,6 +79,7 @@ import { revokeRunTokenRows } from '../auth/tokens.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
+import { isVariant, isVariantRun, runVariant, variantName } from '../tasks/design-variants.js';
 import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInput } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
@@ -916,6 +917,13 @@ export class RunService {
         throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
       }
     }
+    // A run that draws a design variant says so (VM-2302), also one started by hand for the variant's task.
+    const drawn = interactive || mode !== 'dev' ? null : (opts.variant ?? null);
+    const designVariant = drawn
+      ? { name: drawn.name, accounts: [...drawn.accounts] }
+      : !interactive && mode === 'dev' && task && isVariant(task)
+        ? { name: variantName(task)!, accounts: [] }
+        : null;
     // The task's or its lane's run profile (VM-1911): dev runs only, not design variants (they name their own).
     const runProfile = interactive || opts.variant || mode !== 'dev' ? null : this.profileInput(task, lane);
     const profile =
@@ -1087,6 +1095,7 @@ export class RunService {
           ...(profile.rule ? { model_rule: profile.rule } : {}),
           ...(profile.profile ? { model_profile: profile.profile } : {}),
           ...(profile.account !== undefined ? { account_pin: profile.account } : {}),
+          ...(designVariant ? { design_variant: designVariant } : {}),
           ...(runProfileKey(runProfile?.profile) ? { run_profile: runProfileKey(runProfile?.profile)! } : {}),
           ...(accountReason ? { account_reason: accountReason.reason } : {}),
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
@@ -1832,7 +1841,8 @@ export class RunService {
         run.full_access,
         requiredDevices(task),
         run.resources?.gpu ?? null,
-        undefined,
+        // A design variant's run keeps to the variant's accounts (VM-2302).
+        this.variantOf(run, config)?.accounts,
         failed,
         run.stamps?.account_pin,
       );
@@ -3603,7 +3613,7 @@ export class RunService {
    * slot — `cluster.max_parallel_runs` or its node's `capacity.max_runs` reached by active work runs (VM-2035; a kept
    * run holds no slot while it waits, so the scheduler may have filled its own).
    */
-  resumeHold(run: Pick<Run, 'project_id' | 'node_id'>): string | null {
+  resumeHold(run: Pick<Run, 'project_id' | 'node_id'> & { stamps?: Run['stamps'] }): string | null {
     return this.budgetHoldOf(run) ?? this.resumeRoom(run);
   }
 
@@ -3612,14 +3622,21 @@ export class RunService {
     return project ? (this.opts.budgetHold?.(project) ?? null) : null;
   }
 
-  private resumeRoom(run: Pick<Run, 'project_id' | 'node_id'>): string | null {
+  /** The design variant `run` draws, or null (VM-2302). */
+  variantOf(run: Run, config = this.config(this.projectOf(run))): { name: string; accounts: string[] } | null {
+    return runVariant(run, config, (id) => this.opts.repos.tasks.get(id));
+  }
+
+  private resumeRoom(run: Pick<Run, 'project_id' | 'node_id'> & { stamps?: Run['stamps'] }): string | null {
     const { repos } = this.opts;
     const active = (['queued', 'starting', 'running'] as const)
       .flatMap((status) => repos.runs.list({ status }) as Run[])
       .filter((r) => WORK_RUN_MODES.has(r.mode));
     const max = resolveConfig({ global: (repos.config.get()?.data ?? {}) as ConfigOverrides }).config.cluster
       .max_parallel_runs;
-    if (active.length >= max) return `the cluster runs ${active.length} work runs (cluster.max_parallel_runs ${max})`;
+    // Design variant runs take no cluster slot, resumed or beside it (VM-2302); their node counts them.
+    const work = isVariantRun(run) ? 0 : active.filter((r) => !isVariantRun(r)).length;
+    if (work >= max) return `the cluster runs ${work} work runs (cluster.max_parallel_runs ${max})`;
     const node = run.node_id ? repos.nodes.get(run.node_id) : undefined;
     if (node) {
       const busy = active.filter((r) => r.node_id === node.id).length;
@@ -4023,6 +4040,8 @@ export class RunService {
             t.status !== 'cancelled' &&
             !Object.values(t.merged ?? {}).some((m) => m?.run_id === run.id),
         );
+      // A design variant (the task its run was started for) is drawn again with the killed run's profile (VM-2302).
+      const variant = this.variantOf(run);
       const retry = await this.start(
         project,
         {
@@ -4032,7 +4051,12 @@ export class RunService {
           ...(open ? { task: open.id } : {}),
         },
         'system',
-        { oomRetry: { of: run.id, memoryMb: plan.newLimitMb } },
+        {
+          oomRetry: { of: run.id, memoryMb: plan.newLimitMb },
+          ...(variant && open && open.id === run.task_ids[0]
+            ? { variant: { ...variant, provider: run.provider, model: run.model, effort: run.effort as Effort } }
+            : {}),
+        },
       );
       this.opts.events?.publish({
         type: 'run.oom_retry',

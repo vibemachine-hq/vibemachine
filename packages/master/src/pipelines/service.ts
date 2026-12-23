@@ -42,6 +42,7 @@ import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
 import type { PipelineTargets } from './targets.js';
 import { dockerEndpoint, dockerHostOf } from './targets/docker.js';
+import { placeholderTexts } from './targets/git.js';
 
 /** Who calls: the actor for events, the project a token is confined to, and its kind. */
 export interface PipelineCaller {
@@ -587,9 +588,8 @@ export class PipelineService {
       if (g.repo && p.project_id && !projectRepos.includes(g.repo)) {
         out.push(`${w}.repo: the project has no repo ${g.repo} (it has ${projectRepos.join(', ') || 'none'})`);
       }
-      for (const k of ['from', 'into', 'name', 'ref', 'message'] as const) {
-        const v = g[k];
-        if (v !== undefined) out.push(...this.placeholderProblems(v, `${w}.${k}`, p, visible));
+      for (const [field, text] of placeholderTexts(g)) {
+        out.push(...this.placeholderProblems(text, `${w}.${field}`, p, visible));
       }
     }
     if (t.agent) {
