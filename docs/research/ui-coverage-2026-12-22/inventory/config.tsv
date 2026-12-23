@@ -1,372 +1,372 @@
 key	label	group	control	basic	global_page	project_page	checked	note	task
-modes.dev.max_run_minutes	Run length (dev runs)	cadence	duration	no	row	row			
-modes.dev.finish_timeout_minutes	Finish and stop limit (dev runs)	cadence	duration	no	default row	default row			
-modes.test.max_run_minutes	Run length (test runs)	cadence	duration	no	row	row			
-modes.test.finish_timeout_minutes	Finish and stop limit (test runs)	cadence	duration	no	default row	default row			
-modes.merge.max_run_minutes	Run length (merge runs)	cadence	duration	no	row	row			
-modes.merge.finish_timeout_minutes	Finish and stop limit (merge runs)	cadence	duration	no	default row	default row			
-models.dev.claude.model	Model (dev, Claude)	agents	model	yes	row	row			
-models.dev.claude.effort	Effort (dev, Claude)	agents	effort	yes	row	row			
-models.dev.codex.model	Model (dev, Codex)	agents	model	yes	row	row			
-models.dev.codex.effort	Effort (dev, Codex)	agents	effort	yes	row	row			
-models.test.claude.model	Model (test, Claude)	agents	model	no	row	row			
-models.test.claude.effort	Effort (test, Claude)	agents	effort	no	row	row			
-models.test.codex.model	Model (test, Codex)	agents	model	no	row	row			
-models.test.codex.effort	Effort (test, Codex)	agents	effort	no	row	row			
-models.merge.claude.model	Model (merge, Claude)	agents	model	no	row	row			
-models.merge.claude.effort	Effort (merge, Claude)	agents	effort	no	row	row			
-models.merge.codex.model	Model (merge, Codex)	agents	model	no	row	row			
-models.merge.codex.effort	Effort (merge, Codex)	agents	effort	no	row	row			
-models.controller.claude.model	Model (controller, Claude)	agents	model	yes	row	row			
-models.controller.claude.effort	Effort (controller, Claude)	agents	effort	yes	row	row			
-models.controller.codex.model	Model (controller, Codex)	agents	model	yes	row	row			
-models.controller.codex.effort	Effort (controller, Codex)	agents	effort	yes	row	row			
-models.chat.claude.model	Model (chat, Claude)	agents	model	no	row	row			
-models.chat.claude.effort	Effort (chat, Claude)	agents	effort	no	row	row			
-models.chat.codex.model	Model (chat, Codex)	agents	model	no	row	row			
-models.chat.codex.effort	Effort (chat, Codex)	agents	effort	no	row	row			
-models.research.claude.model	Model (research tasks, Claude)	agents	model	no	row	row			
-models.research.claude.effort	Effort (research tasks, Claude)	agents	effort	no	row	row			
-models.research.codex.model	Model (research tasks, Codex)	agents	model	no	row	row			
-models.research.codex.effort	Effort (research tasks, Codex)	agents	effort	no	row	row			
-models.design.claude.model	Model (design tasks, Claude)	agents	model	no	row	row			
-models.design.claude.effort	Effort (design tasks, Claude)	agents	effort	no	row	row			
-models.design.codex.model	Model (design tasks, Codex)	agents	model	no	row	row			
-models.design.codex.effort	Effort (design tasks, Codex)	agents	effort	no	row	row			
-task_types.research.write_paths	Paths a run may change for research tasks	agents	chips	no	row	row			
-task_types.research.max_tasks	Tasks per run (research)	agents	number	no	row	row			
-task_types.research.guards.api_calls	API calls per run (research tasks)	safety	number	no	row	row			
-task_types.research.guards.tasks_created	Tasks created per run (research tasks)	safety	number	no	row	row			
-task_types.research.guards.inbox_items	Inbox items per run (research tasks)	safety	number	no	row	row			
-task_types.research.guards.prompt_edits	Prompt edits per run (research tasks)	safety	number	no	row	row			
-task_types.research.guards.memory_entries	Memory entries per run (research tasks)	safety	number	no	row	row			
-task_types.research.guards.self_raise_max	Own task-limit raise (research tasks)	safety	number	no	row	row			
-task_types.design.write_paths	Paths a run may change for design tasks	agents	chips	no	row	row			
-task_types.design.max_tasks	Tasks per run (design)	agents	number	no	row	row			
-task_types.design.guards.api_calls	API calls per run (design tasks)	safety	number	no	row	row			
-task_types.design.guards.tasks_created	Tasks created per run (design tasks)	safety	number	no	row	row			
-task_types.design.guards.inbox_items	Inbox items per run (design tasks)	safety	number	no	row	row			
-task_types.design.guards.prompt_edits	Prompt edits per run (design tasks)	safety	number	no	row	row			
-task_types.design.guards.memory_entries	Memory entries per run (design tasks)	safety	number	no	row	row			
-task_types.design.guards.self_raise_max	Own task-limit raise (design tasks)	safety	number	no	row	row			
-task_types.design.approval	Design approval	agents	select	no	row	row			
-task_types.design.concurrency	Parallel design variant runs	cadence	number	no	row	row			
-task_types.design.variants	Design variants	agents	json	no	row	row			
-context_limits.dev.warn	Context warning (dev)	agents	context	no	row	row			
-context_limits.dev.critical	Context critical (dev)	agents	context	no	row	row			
-context_limits.test.warn	Context warning (test)	agents	context	no	row	row			
-context_limits.test.critical	Context critical (test)	agents	context	no	row	row			
-context_limits.merge.warn	Context warning (merge)	agents	context	no	row	row			
-context_limits.merge.critical	Context critical (merge)	agents	context	no	row	row			
-context_limits.controller.warn	Context warning (controller)	agents	context	no	row	row			
-context_limits.controller.critical	Context critical (controller)	agents	context	no	row	row			
-context_limits.chat.warn	Context warning (chat)	agents	context	no	row	row			
-context_limits.chat.critical	Context critical (chat)	agents	context	no	row	row			
-context_limits.global_controller.warn	Context warning (global_controller)	agents	context	no	row	row			
-context_limits.global_controller.critical	Context critical (global_controller)	agents	context	no	row	row			
-cycle.max_hours	Longest dev phase	cadence	duration	no	row	row			
-verification.level	Verification level	cadence	select	yes	row	row			
-verification.paths	Checks by touched path	cadence	json	no	row	row			
-require_test_verification	Tasks need a test run to be done	cadence	switch	no	row	row			
-merge.pre_gate.shared_paths	Shared areas	cadence	chips	no	row	row			
-merge.pre_gate.max_packages	Gate a branch that changes more than	cadence	number	no	row	row			
-merge.pre_gate.max_tasks	Gate a merge that carries more than	cadence	number	no	row	row			
-merge.pre_gate.commands	Pre-merge gate commands	cadence	chips	no	row	row			
-retrospective.every_tasks	Retrospective every N done tasks	cadence	number	no	row	row			
-review.stale_after_hours	Tell me when a task is stuck in review	cadence	duration	no	row	row			
-review.complete_parent_on	Complete a parent task when its subtasks are	cadence	select	no	row	row			
-duplicates.enabled	Catch duplicate tasks	cadence	switch	no	row	row			
-duplicates.threshold	Similarity that counts as a duplicate	cadence	slider	no	row	row			
-stall.limit	Stall after runs without progress	cadence	slider	no	row	row			
-stall.cooldown_minutes	Stall cooldown	cadence	duration	no	row	row			
-failures.auto_diagnose	Diagnose failures	cadence	select	no	row	row			
-limits.on_limit	When a usage limit is hit	limits	select	yes	row	row			
-limits.wait.max_hours	Longest wait for a reset	limits	duration	no	row	row			
-limits.wait.then	After the longest wait	limits	select	no	row	row			
-limits.pacing	Pace runs near a limit	limits	switch	no	row	row			
-budget.daily_usd	Daily budget	limits	number	yes	row	row			
-budget.per_run_usd	Budget per run	limits	number	no	row	row			
-budget.task_cost_outlier	Costly task alert	limits	number	no	row	row			
-model_policy.rules	Model policy rules	agents	policy_rules	no	row	row			
-placement.dev.require	Required node labels (dev runs)	resources	json	no	default row	default row			
-placement.dev.prefer	Preferred node labels (dev runs)	resources	json	no	default row	default row			
-placement.test.require	Required node labels (test runs)	resources	json	no	default row	default row			
-placement.test.prefer	Preferred node labels (test runs)	resources	json	no	default row	default row			
-placement.merge.require	Required node labels (merge runs)	resources	json	no	default row	default row			
-placement.merge.prefer	Preferred node labels (merge runs)	resources	json	no	default row	default row			
-placement.memory_mode	Memory counting for placement	advanced	select	no	row	no row seen			
-placement.memory_headroom_pct	Headroom on used memory	advanced	number	no	row	no row seen			
-placement.memory_floor_mb	Least memory counted per run	advanced	number	no	row	no row seen			
-placement.memory_window_min	Peak window	advanced	number	no	row	no row seen			
-placement.memory_oom_fallback_min	Reserved after an OOM kill	advanced	number	no	row	no row seen			
-placement.memory_swap_max_pct	Swap pressure limit	advanced	number	no	row	no row seen			
-placement.memory_psi_max	Memory PSI limit	advanced	number	no	row	no row seen			
-resources.limits.cpus	CPU limit per run	resources	slider	no	row	row			
-resources.limits.memory_mb	Memory limit per run	resources	slider	no	row	row			
-resources.limits.pids	Process limit per run	resources	number	no	row	row			
-resources.limits.disk_gb	Disk limit per run	resources	number	no	row	row			
-resources.limits.gpu	GPUs per run	resources	json	no	row	row			
-resources.requests.cpus	CPU reserved per run	resources	slider	no	row	row			
-resources.requests.memory_mb	Memory reserved per run	resources	slider	no	row	row			
-resources.requests.pids	Processes reserved per run	resources	number	no	row	row			
-resources.requests.disk_gb	Disk reserved per run	resources	number	no	row	row			
-resources.oom_retry	Retry runs killed for memory	resources	select	no	row	row			
-gpu.enforce_vram	Runs above their VRAM limit	resources	select	no	row	row			
-run_as.dev	Container user (dev runs)	safety	select	no	row	default row			
-run_as.test	Container user (test runs)	safety	select	no	default row	default row			
-run_as.merge	Container user (merge runs)	safety	select	no	default row	default row			
-runtime.dev	Runtime (dev runs)	safety	select	yes	default row	default row			
-runtime.test	Runtime (test runs)	safety	select	yes	default row	default row			
-runtime.merge	Runtime (merge runs)	safety	select	yes	default row	default row			
-host_setup	Host setup script	safety	text	no	row	row			
-host_root_setup	Host root setup script	safety	text	no	row	row			
-full_access	Full machine access	safety	switch	yes	row	row			
-test_machines.enabled	Test machines	safety	switch	yes	row	row			
-docker_in_run.enabled	Docker inside runs	safety	switch	yes	row	row			
-docker_in_run.mem_limit_mb	Memory limit of run-started containers	safety	slider	no	row	row			
-network.dev.policy	Network (dev runs)	safety	select	no	default row	default row			
-network.dev.allow	Allowed hosts (dev runs)	safety	chips	no	default row	default row			
-network.test.policy	Network (test runs)	safety	select	no	default row	default row			
-network.test.allow	Allowed hosts (test runs)	safety	chips	no	default row	default row			
-network.merge.policy	Network (merge runs)	safety	select	no	default row	default row			
-network.merge.allow	Allowed hosts (merge runs)	safety	chips	no	default row	default row			
-tools.policy	Tool update policy	tools	json	no	no row seen	no row seen			
-tools.check_interval_hours	Check for tool updates every	tools	duration	no	row	row			
-tools.pins	Pinned tools and packages	tools	json	no	no row seen	no row seen			
-tools.require	Required tools	tools	chips	no	row	row			
-tools.preinstall	Preinstalled tools	tools	chips	no	row	row			
-tools.project	Project tools	tools	chips	no	row	row			
-tools.agent_policy	Agents adding tools	tools	select	no	row	row			
-tools.conformance	Format check after updates	tools	select	no	row	row			
-tools.custom	Custom catalog tools	tools	json	no	no row seen	no row seen			
-tools.skip	Skipped tool versions	tools	json	no	no row seen	no row seen			
-tools.exclude	Per-node tool exclusions	tools	json	no	no row seen	no row seen			
-packages.nixpkgs	nixpkgs revision	tools	text	no	row	row			
-packages.channel	nixpkgs channel	tools	text	no	row	row			
-packages.shared	Packages on every node	tools	chips	no	row	row			
-packages.project	Project packages	tools	chips	no	row	row			
-packages.catalog	Package catalog	tools	chips	no	row	row			
-mcp.dev	MCP servers (dev)	tools	chips	no	no row seen	no row seen			
-mcp.test	MCP servers (test)	tools	chips	no	no row seen	no row seen			
-mcp.merge	MCP servers (merge)	tools	chips	no	no row seen	no row seen			
-mcp.controller	MCP servers (controller)	tools	chips	no	no row seen	no row seen			
-mcp.chat	MCP servers (chat)	tools	chips	no	no row seen	no row seen			
-skills.dev	Skills (dev)	tools	chips	no	no row seen	no row seen			
-skills.test	Skills (test)	tools	chips	no	no row seen	no row seen			
-skills.merge	Skills (merge)	tools	chips	no	no row seen	no row seen			
-skills.controller	Skills (controller)	tools	chips	no	no row seen	no row seen			
-skills.chat	Skills (chat)	tools	chips	no	no row seen	no row seen			
-vibem_mcp.tools.dev	VibeMachine tools (dev)	advanced	chips	no	row	no row seen			
-vibem_mcp.tools.test	VibeMachine tools (test)	advanced	chips	no	row	no row seen			
-vibem_mcp.tools.merge	VibeMachine tools (merge)	advanced	chips	no	row	no row seen			
-vibem_mcp.tools.controller	VibeMachine tools (controller)	advanced	chips	no	row	no row seen			
-vibem_mcp.tools.chat	VibeMachine tools (chat)	advanced	chips	no	row	no row seen			
-vibem_mcp.tools.global_controller	VibeMachine tools (global_controller)	advanced	chips	no	row	no row seen			
-preview.ports	Preview ports	advanced	chips	no	row	no row seen			
-preview.host	Preview host	advanced	text	no	row	no row seen			
-gates	Gated actions	safety	chips	no	row	row			
-gate_hooks	Gate webhooks	safety	json	no	no row seen	no row seen			
-context.dynamic_budget_tokens	Dynamic context budget	advanced	slider	no	row	no row seen			
-context.repo_map_tokens	Repo map budget	advanced	slider	no	row	no row seen			
-context.code_search_tokens	Code search budget	advanced	slider	no	row	no row seen			
-prompt_builder.dev.verification	Dev verification	cadence	select	no	row	row			
-prompt_builder.dev.ui_checks	Browser checks in dev runs	cadence	select	no	row	row			
-prompt_builder.dev.subagents	Subagents in dev runs	cadence	slider	no	row	row			
-prompt_builder.dev.forbid	Forbidden actions (dev runs)	agents	chips	no	no row seen	no row seen			
-prompt_builder.test.verification	Test verification	cadence	select	no	row	row			
-prompt_builder.test.may_write_tests	Test runs may write tests	cadence	switch	no	row	row			
-prompt_builder.test.focus	Exploratory testing focus	cadence	chips	no	row	row			
-prompt_builder.test.forbid	Forbidden actions (test runs)	agents	chips	no	no row seen	no row seen			
-prompt_builder.merge.max_tasks	Merge tasks per merge run	cadence	slider	no	row	row			
-prompt_builder.merge.ask_owner	Ask you about merge conflicts	cadence	select	no	row	row			
-prompt_builder.merge.forbid	Forbidden actions (merge runs)	agents	chips	no	no row seen	no row seen			
-ui.send_with	Send messages with	interface	select	no	row	row			
-attachments.max_files	Attachments per message	interface	slider	no	row	row			
-attachments.image_types	Image types sent as images	interface	chips	no	row	row			
-attachments.image_max_px	Image size limit (longest side)	interface	slider	no	row	row			
-attachments.image_max_mb	Largest image	interface	number	no	row	row			
-attachments.file_max_mb	Largest file	interface	number	no	row	row			
-attachments.total_max_mb	All attachments of a message	interface	number	no	row	row			
-attachments.file_types	Accepted file types	interface	chips	no	row	row			
-schedule.timezone	Your timezone	schedule	timezone	yes	row	row			
-schedule.work_windows	Work windows	schedule	time_range	no	row	row			
-schedule.quiet_hours	Quiet hours	schedule	time_range	yes	row	row			
-inbox.auto_resolve_minutes.question.low	Auto-resolve question (low)	schedule	duration	no	default row	default row			
-inbox.auto_resolve_minutes.question.normal	Auto-resolve question (normal)	schedule	duration	no	default row	default row			
-inbox.auto_resolve_minutes.question.urgent	Auto-resolve question (urgent)	schedule	duration	no	default row	default row			
-inbox.auto_resolve_minutes.decision.low	Auto-resolve decision (low)	schedule	duration	no	default row	default row			
-inbox.auto_resolve_minutes.decision.normal	Auto-resolve decision (normal)	schedule	duration	no	default row	default row			
-inbox.auto_resolve_minutes.decision.urgent	Auto-resolve decision (urgent)	schedule	duration	no	default row	default row			
-inbox.auto_resolve_minutes.proposal.low	Auto-resolve proposal (low)	schedule	duration	no	row	row			
-inbox.auto_resolve_minutes.proposal.normal	Auto-resolve proposal (normal)	schedule	duration	no	row	row			
-inbox.auto_resolve_minutes.proposal.urgent	Auto-resolve proposal (urgent)	schedule	duration	no	default row	default row			
-inbox.auto_resolve_minutes.blocked.low	Auto-resolve blocked (low)	schedule	duration	no	row	row			
-inbox.auto_resolve_minutes.blocked.normal	Auto-resolve blocked (normal)	schedule	duration	no	row	row			
-inbox.auto_resolve_minutes.blocked.urgent	Auto-resolve blocked (urgent)	schedule	duration	no	default row	default row			
-inbox.auto_resolve_minutes.assumption	Auto-confirm agent decisions	schedule	duration	no	row	row			
-inbox.assumption_cards	Agent decisions as inbox cards	schedule	select	no	row	row			
-inbox.owner_checks	Owner checks	schedule	select	no	row	row			
-inbox.pause_in_quiet_hours	Pause auto-resolve during quiet hours	schedule	switch	no	row	row			
-inbox.stale	Stale items	schedule	select	no	row	row			
-inbox.stale_resolve_minutes	Resolve stale items after	schedule	duration	no	row	row			
-notifications.urgent_bypass_quiet	Urgent items bypass quiet hours	schedule	switch	no	row	row			
-notifications.approvals.webpush	Approve from webpush	notifications	switch	no	row	row			
-notifications.approvals.ntfy	Approve from ntfy	notifications	switch	no	no row seen	no row seen			
-notifications.approvals.telegram	Approve from telegram	notifications	switch	no	no row seen	no row seen			
-notifications.approvals.slack	Approve from slack	notifications	switch	no	no row seen	no row seen			
-notifications.digest	Morning digest	schedule	time	no	row	row			
-notifications.digest_inbox	Morning digest in the inbox	notifications	switch	no	row	row			
-notifications.weekly_report.enabled	Weekly report	notifications	switch	no	row	row			
-notifications.weekly_report.day	Weekly report day	schedule	select	no	row	row			
-notifications.weekly_report.time	Weekly report time	schedule	time	no	row	row			
-notifications.weekly_report.summary	Weekly report summary	notifications	select	no	row	row			
-notifications.ui_url	VibeMachine address	notifications	text	no	row	row			
-notifications.watchdog.enabled	Alert from nodes when the master is down	notifications	switch	no	row	row			
-notifications.watchdog.after_minutes	Master down alert after	notifications	number	no	row	row			
-notifications.routes.inbox_blocking	Channels for inbox_blocking	notifications	chips	yes	row	row			
-notifications.routes.inbox_approval	Channels for inbox_approval	notifications	chips	yes	row	row			
-notifications.routes.inbox_question	Channels for inbox_question	notifications	chips	yes	row	row			
-notifications.routes.inbox_assumption	Channels for inbox_assumption	notifications	chips	yes	row	row			
-notifications.routes.run_failed	Channels for run_failed	notifications	chips	yes	row	row			
-notifications.routes.milestone_done	Channels for milestone_done	notifications	chips	yes	row	row			
-notifications.routes.account_limit	Channels for account_limit	notifications	chips	yes	row	row			
-notifications.routes.node_offline	Channels for node_offline	notifications	chips	yes	row	row			
-notifications.routes.health	Channels for health	notifications	chips	yes	row	row			
-notifications.routes.digest	Channels for digest	notifications	chips	yes	row	row			
-controllers.danger_mode	Danger mode	safety	switch	no	row	row			
-controllers.danger_mode_until	Danger mode until	safety	datetime	no	row	row			
-controllers.danger_mode_node	Danger mode host node	safety	text	no	row	row			
-controllers.danger_repos	Danger mode repos	safety	project	no	row	row			
-controllers.danger_companion_remote	Danger mode companion repo	safety	text	no	row	row			
-controllers.danger_companion_credential	Companion repo credential	safety	secret	no	row	row			
-controllers.danger_companion_branch	Companion repo branch	safety	text	no	row	row			
-controllers.danger_host_rules	Danger mode host rules	safety	text	no	row	row			
-controllers.danger_changelog_path	Danger mode change log	safety	text	no	row	row			
-git.poll_minutes	Poll remotes every	advanced	duration	no	row	no row seen			
-git.push_max_blob_mb	Agent push blob limit	advanced	number	no	row	no row seen			
-git.push_max_mb	Agent push size limit	advanced	number	no	row	no row seen			
-git.proxy_max_active	Git proxy: operations at once	advanced	number	no	row	no row seen			
-git.proxy_max_queued	Git proxy: operations waiting	advanced	number	no	row	no row seen			
-git.proxy_queue_wait_s	Git proxy: longest wait	advanced	number	no	row	no row seen			
-git.proxy_op_timeout_min	Git proxy: longest operation	advanced	number	no	row	no row seen			
-git.identity.name	Commit author name	advanced	text	no	row	row			
-git.identity.email	Commit author e-mail	advanced	text	no	row	row			
-integrations.health_minutes	Check integrations every	advanced	duration	no	row	no row seen			
-integrations.poll_seconds	Poll git integrations every	advanced	number	no	row	no row seen			
-integrations.secret_cache_seconds	Cache external secrets for	advanced	number	no	row	no row seen			
-integrations.roles.repo_host	Repo host	advanced	text	no	no row seen	no row seen			
-integrations.roles.registry	Container registry	advanced	text	no	row	row			
-integrations.roles.issue_sources	Issue sources	advanced	chips	no	no row seen	no row seen			
-integrations.roles.notify	Notification channels (integrations)	advanced	chips	no	no row seen	no row seen			
-integrations.roles.deploy	Deploy target	advanced	text	no	no row seen	no row seen			
-integrations.issue_intake.rules	Issue intake rules	advanced	json	no	row	row			
-integrations.issue_intake.rate_limit_per_day	Issues per author a day	advanced	number	no	row	row			
-integrations.issue_intake.comment_task_key	Comment the task key on issues	advanced	switch	no	row	row			
-integrations.issue_intake.close_on_done	Close issues when their task is done	advanced	switch	no	row	row			
-mirrors.max_blob_mb	Mirror push blob limit	advanced	number	no	row	no row seen			
-mirrors.denied_paths	Paths never pushed to mirrors	advanced	chips	no	row	no row seen			
-mirrors.scan_allow	Accepted mirror scan findings	advanced	chips	no	row	no row seen			
-security.secret_scan	Secret scan before merges	safety	select	no	row	row			
-security.secret_scan_allow	Accepted secret scan findings	safety	chips	no	row	row			
-security.vuln_scan	Dependency vulnerability scan	safety	select	no	row	row			
-security.vuln_severity	Vulnerability scan: lowest severity reported	safety	select	no	row	row			
-security.vuln_report	Vulnerability report	safety	select	no	row	row			
-config_sync.enabled	Config as code	advanced	switch	no	row	no row seen			
-config_sync.milestones	Sync milestones too	advanced	switch	no	row	no row seen			
-workshop.sleep_after_days	Workshop sleeps after	retention	duration	no	row	row			
-workshop.archive_after_days	Archive dormant workshops after	retention	duration	no	row	row			
-sessions.auto_sleep_minutes.controller	Controller sleeps after	resources	duration	no	row	row			
-sessions.auto_sleep_minutes.chat	Chat sleeps after	resources	duration	no	row	row			
-activity.retention_days	Keep activity log	retention	duration	no	row	row			
-memory.fact_review_days	Review facts after	retention	duration	no	row	row			
-memory.controller_summaries	Controller summaries kept	retention	number	no	row	row			
-memory.retired_delete_days	Delete retired memory after	retention	duration	no	row	row			
-trash.retention_days	Keep deleted projects	retention	duration	no	row	row			
-transcripts.keep_per_mode	Keep transcripts per mode	retention	number	no	row	row			
-backups.interval_hours	Back up every	retention	duration	no	row	row			
-backups.keep	Backups kept	retention	number	no	row	row			
-backups.path	Backup directory	retention	text	no	row	row			
-backups.transcripts	Back up transcripts	retention	switch	no	row	row			
-backups.registry	Back up registry images	retention	switch	no	row	row			
-backups.parts	Parts of scheduled backups	retention	chips	no	row	row			
-whats_new.smoke_check	Smoke check after an update	retention	switch	no	row	row			
-updates.check	Check for VibeMachine updates	retention	switch	no	row	row			
-updates.channel	Update channel	retention	select	no	row	row			
-updates.interval_hours	Check every	retention	duration	no	row	row			
-updates.command	Update command	retention	text	no	row	row			
-updates.skipped_version	Skipped version	retention	text	no	row	row			
-db_health.growth_mb_per_day	Database growth alert (MiB per day)	advanced	number	no	row	no row seen			
-db_health.wal_mb	Database WAL alert (MiB)	advanced	number	no	row	no row seen			
-db_health.write_p95_ms	Slow database writes alert (ms)	advanced	number	no	row	no row seen			
-db_health.lock_failures	Database lock failures alert (per minute)	advanced	number	no	row	no row seen			
-db_health.samples	Database alerts after samples in a row	advanced	number	no	row	no row seen			
-doctor.interval_hours	Self-test every	advanced	duration	no	row	no row seen			
-doctor.watch.tick_minutes	Health watch every	advanced	number	no	row	no row seen			
-doctor.watch.fail_after	Health item after bad checks in a row	advanced	number	no	row	no row seen			
-doctor.watch.recover_after	Resolve after good checks in a row	advanced	number	no	row	no row seen			
-terminal.merge	Terminal branch on close	advanced	select	no	row	no row seen			
-terminal.network	Network of your terminals	safety	select	no	row	row			
-permissions.dev	Permissions of dev	safety	json	no	no row seen	no row seen			
-permissions.test	Permissions of test	safety	json	no	no row seen	no row seen			
-permissions.parallel_test	Permissions of parallel_test	safety	json	no	no row seen	no row seen			
-permissions.merge	Permissions of merge	safety	json	no	no row seen	no row seen			
-permissions.chat	Permissions of chat	safety	json	no	no row seen	no row seen			
-permissions.workshop_chat	Permissions of workshop_chat	safety	json	no	no row seen	no row seen			
-permissions.project_controller	Permissions of project_controller	safety	json	no	no row seen	no row seen			
-permissions.global_controller	Permissions of global_controller	safety	json	no	no row seen	no row seen			
-permissions_until.dev	Permission expiry of dev	advanced	json	no	no row seen	no row seen			
-permissions_until.test	Permission expiry of test	advanced	json	no	no row seen	no row seen			
-permissions_until.parallel_test	Permission expiry of parallel_test	advanced	json	no	no row seen	no row seen			
-permissions_until.merge	Permission expiry of merge	advanced	json	no	no row seen	no row seen			
-permissions_until.chat	Permission expiry of chat	advanced	json	no	no row seen	no row seen			
-permissions_until.workshop_chat	Permission expiry of workshop_chat	advanced	json	no	no row seen	no row seen			
-permissions_until.project_controller	Permission expiry of project_controller	advanced	json	no	no row seen	no row seen			
-permissions_until.global_controller	Permission expiry of global_controller	advanced	json	no	no row seen	no row seen			
-permissions_presets.allow_approvals	Preset: controllers may approve gated actions	safety	datetime	no	row	row			
-permissions_presets.allow_security_changes	Preset: controllers may change security settings	safety	datetime	no	row	row			
-permissions_presets.allow_all	Preset: controllers may do everything	safety	datetime	no	row	row			
-workflow.mode	Work cycle	cadence	select	yes	row	row			
-workflow.max_dev_runs	Max dev runs	cadence	slider	no	row	row			
-workflow.max_merge_test_runs	Max merge and test runs	cadence	slider	no	row	row			
-workflow.max_review_tasks	Review queue limit	cadence	number	no	row	row			
-cluster.max_parallel_runs	Parallel runs	resources	slider	no	row	row			
-cluster.slice_hours	Fair share slice	cadence	duration	no	row	row			
-cluster.scheduler	Start runs automatically	resources	select	no	row	row			
-cluster.placement_wait_minutes	Stuck placement alert	resources	duration	no	row	row			
-pipelines.max_parallel	Parallel pipeline runs	resources	slider	no	row	row			
-pipelines.agent.max_token_cap	Agent step token cap limit	resources	number	no	row	row			
-guards.level	Guard level	safety	select	yes	row	row			
-guards.run.dev.api_calls	API calls per dev run	safety	number	no	row	no row seen			
-guards.run.dev.tasks_created	Tasks created per dev run	safety	number	no	no row seen	no row seen			
-guards.run.dev.inbox_items	Inbox items per dev run	safety	number	no	no row seen	no row seen			
-guards.run.dev.prompt_edits	Prompt edits per dev run	safety	number	no	no row seen	no row seen			
-guards.run.dev.memory_entries	Memory entries per dev run	safety	number	no	no row seen	no row seen			
-guards.run.dev.self_raise_max	Own task-limit raise (dev runs)	safety	number	no	no row seen	no row seen			
-guards.run.test.api_calls	API calls per test run	safety	number	no	no row seen	no row seen			
-guards.run.test.tasks_created	Tasks created per test run	safety	number	no	no row seen	no row seen			
-guards.run.test.inbox_items	Inbox items per test run	safety	number	no	no row seen	no row seen			
-guards.run.test.prompt_edits	Prompt edits per test run	safety	number	no	no row seen	no row seen			
-guards.run.test.memory_entries	Memory entries per test run	safety	number	no	no row seen	no row seen			
-guards.run.test.self_raise_max	Own task-limit raise (test runs)	safety	number	no	no row seen	no row seen			
-guards.run.merge.api_calls	API calls per merge run	safety	number	no	no row seen	no row seen			
-guards.run.merge.tasks_created	Tasks created per merge run	safety	number	no	no row seen	no row seen			
-guards.run.merge.inbox_items	Inbox items per merge run	safety	number	no	no row seen	no row seen			
-guards.run.merge.prompt_edits	Prompt edits per merge run	safety	number	no	no row seen	no row seen			
-guards.run.merge.memory_entries	Memory entries per merge run	safety	number	no	no row seen	no row seen			
-guards.run.merge.self_raise_max	Own task-limit raise (merge runs)	safety	number	no	no row seen	no row seen			
-guards.controller.api_calls	API calls per controller session	safety	number	no	no row seen	no row seen			
-guards.controller.tasks_created	Tasks created per controller session	safety	number	no	no row seen	no row seen			
-guards.controller.inbox_items	Inbox items per controller session	safety	number	no	no row seen	no row seen			
-guards.controller.prompt_edits	Prompt edits per controller session	safety	number	no	no row seen	no row seen			
-guards.controller.memory_entries	Memory entries per controller session	safety	number	no	no row seen	no row seen			
-guards.rate.run.per_minute	Request rate (run)	safety	number	no	row	row			
-guards.rate.run.burst	Request burst (run)	safety	number	no	row	row			
-guards.rate.controller.per_minute	Request rate (controller)	safety	number	no	row	row			
-guards.rate.controller.burst	Request burst (controller)	safety	number	no	row	row			
-guards.rate.owner.per_minute	Request rate (owner)	safety	number	no	row	row			
-guards.rate.owner.burst	Request burst (owner)	safety	number	no	row	row			
-guards.stop_after_refusals	Stop a run after refused calls	safety	number	no	row	row			
-history.retention_days.task	Keep task history	retention	duration	no	row	row			
-history.retention_days.project	Keep project history	retention	duration	no	row	row			
-history.retention_days.milestone	Keep milestone history	retention	duration	no	row	row			
-history.retention_days.config	Keep config history	retention	duration	no	row	row			
+modes.dev.max_run_minutes	Run length (dev runs)	cadence	duration	no	row	row	yes		
+modes.dev.finish_timeout_minutes	Finish and stop limit (dev runs)	cadence	duration	no	default row	default row	yes		
+modes.test.max_run_minutes	Run length (test runs)	cadence	duration	no	row	row	yes		
+modes.test.finish_timeout_minutes	Finish and stop limit (test runs)	cadence	duration	no	default row	default row	yes		
+modes.merge.max_run_minutes	Run length (merge runs)	cadence	duration	no	row	row	yes		
+modes.merge.finish_timeout_minutes	Finish and stop limit (merge runs)	cadence	duration	no	default row	default row	yes		
+models.dev.claude.model	Model (dev, Claude)	agents	model	yes	row	row	yes		
+models.dev.claude.effort	Effort (dev, Claude)	agents	effort	yes	row	row	yes		
+models.dev.codex.model	Model (dev, Codex)	agents	model	yes	row	row	yes		
+models.dev.codex.effort	Effort (dev, Codex)	agents	effort	yes	row	row	yes		
+models.test.claude.model	Model (test, Claude)	agents	model	no	row	row	yes		
+models.test.claude.effort	Effort (test, Claude)	agents	effort	no	row	row	yes		
+models.test.codex.model	Model (test, Codex)	agents	model	no	row	row	yes		
+models.test.codex.effort	Effort (test, Codex)	agents	effort	no	row	row	yes		
+models.merge.claude.model	Model (merge, Claude)	agents	model	no	row	row	yes		
+models.merge.claude.effort	Effort (merge, Claude)	agents	effort	no	row	row	yes		
+models.merge.codex.model	Model (merge, Codex)	agents	model	no	row	row	yes		
+models.merge.codex.effort	Effort (merge, Codex)	agents	effort	no	row	row	yes		
+models.controller.claude.model	Model (controller, Claude)	agents	model	yes	row	row	yes		
+models.controller.claude.effort	Effort (controller, Claude)	agents	effort	yes	row	row	yes		
+models.controller.codex.model	Model (controller, Codex)	agents	model	yes	row	row	yes		
+models.controller.codex.effort	Effort (controller, Codex)	agents	effort	yes	row	row	yes		
+models.chat.claude.model	Model (chat, Claude)	agents	model	no	row	row	yes		
+models.chat.claude.effort	Effort (chat, Claude)	agents	effort	no	row	row	yes		
+models.chat.codex.model	Model (chat, Codex)	agents	model	no	row	row	yes		
+models.chat.codex.effort	Effort (chat, Codex)	agents	effort	no	row	row	yes		
+models.research.claude.model	Model (research tasks, Claude)	agents	model	no	row	row	yes		
+models.research.claude.effort	Effort (research tasks, Claude)	agents	effort	no	row	row	yes		
+models.research.codex.model	Model (research tasks, Codex)	agents	model	no	row	row	yes		
+models.research.codex.effort	Effort (research tasks, Codex)	agents	effort	no	row	row	yes		
+models.design.claude.model	Model (design tasks, Claude)	agents	model	no	row	row	yes		
+models.design.claude.effort	Effort (design tasks, Claude)	agents	effort	no	row	row	yes		
+models.design.codex.model	Model (design tasks, Codex)	agents	model	no	row	row	yes		
+models.design.codex.effort	Effort (design tasks, Codex)	agents	effort	no	row	row	yes		
+task_types.research.write_paths	Paths a run may change for research tasks	agents	chips	no	row	row	yes		
+task_types.research.max_tasks	Tasks per run (research)	agents	number	no	row	row	yes		
+task_types.research.guards.api_calls	API calls per run (research tasks)	safety	number	no	row	row	yes		
+task_types.research.guards.tasks_created	Tasks created per run (research tasks)	safety	number	no	row	row	yes		
+task_types.research.guards.inbox_items	Inbox items per run (research tasks)	safety	number	no	row	row	yes		
+task_types.research.guards.prompt_edits	Prompt edits per run (research tasks)	safety	number	no	row	row	yes		
+task_types.research.guards.memory_entries	Memory entries per run (research tasks)	safety	number	no	row	row	yes		
+task_types.research.guards.self_raise_max	Own task-limit raise (research tasks)	safety	number	no	row	row	yes		
+task_types.design.write_paths	Paths a run may change for design tasks	agents	chips	no	row	row	yes		
+task_types.design.max_tasks	Tasks per run (design)	agents	number	no	row	row	yes		
+task_types.design.guards.api_calls	API calls per run (design tasks)	safety	number	no	row	row	yes		
+task_types.design.guards.tasks_created	Tasks created per run (design tasks)	safety	number	no	row	row	yes		
+task_types.design.guards.inbox_items	Inbox items per run (design tasks)	safety	number	no	row	row	yes		
+task_types.design.guards.prompt_edits	Prompt edits per run (design tasks)	safety	number	no	row	row	yes		
+task_types.design.guards.memory_entries	Memory entries per run (design tasks)	safety	number	no	row	row	yes		
+task_types.design.guards.self_raise_max	Own task-limit raise (design tasks)	safety	number	no	row	row	yes		
+task_types.design.approval	Design approval	agents	select	no	row	row	yes		
+task_types.design.concurrency	Parallel design variant runs	cadence	number	no	row	row	yes		
+task_types.design.variants	Design variants	agents	json	no	row	row	yes		
+context_limits.dev.warn	Context warning (dev)	agents	context	no	row	row	yes		
+context_limits.dev.critical	Context critical (dev)	agents	context	no	row	row	yes		
+context_limits.test.warn	Context warning (test)	agents	context	no	row	row	yes		
+context_limits.test.critical	Context critical (test)	agents	context	no	row	row	yes		
+context_limits.merge.warn	Context warning (merge)	agents	context	no	row	row	yes		
+context_limits.merge.critical	Context critical (merge)	agents	context	no	row	row	yes		
+context_limits.controller.warn	Context warning (controller)	agents	context	no	row	row	yes		
+context_limits.controller.critical	Context critical (controller)	agents	context	no	row	row	yes		
+context_limits.chat.warn	Context warning (chat)	agents	context	no	row	row	yes		
+context_limits.chat.critical	Context critical (chat)	agents	context	no	row	row	yes		
+context_limits.global_controller.warn	Context warning (global_controller)	agents	context	no	row	row	yes		
+context_limits.global_controller.critical	Context critical (global_controller)	agents	context	no	row	row	yes		
+cycle.max_hours	Longest dev phase	cadence	duration	no	row	row	yes		
+verification.level	Verification level	cadence	select	yes	row	row	yes		
+verification.paths	Checks by touched path	cadence	json	no	row	row	yes		
+require_test_verification	Tasks need a test run to be done	cadence	switch	no	row	row	yes		
+merge.pre_gate.shared_paths	Shared areas	cadence	chips	no	row	row	yes		
+merge.pre_gate.max_packages	Gate a branch that changes more than	cadence	number	no	row	row	yes		
+merge.pre_gate.max_tasks	Gate a merge that carries more than	cadence	number	no	row	row	yes		
+merge.pre_gate.commands	Pre-merge gate commands	cadence	chips	no	row	row	yes		
+retrospective.every_tasks	Retrospective every N done tasks	cadence	number	no	row	row	yes		
+review.stale_after_hours	Tell me when a task is stuck in review	cadence	duration	no	row	row	yes		
+review.complete_parent_on	Complete a parent task when its subtasks are	cadence	select	no	row	row	yes		
+duplicates.enabled	Catch duplicate tasks	cadence	switch	no	row	row	yes		
+duplicates.threshold	Similarity that counts as a duplicate	cadence	slider	no	row	row	yes		
+stall.limit	Stall after runs without progress	cadence	slider	no	row	row	yes		
+stall.cooldown_minutes	Stall cooldown	cadence	duration	no	row	row	yes		
+failures.auto_diagnose	Diagnose failures	cadence	select	no	row	row	yes		
+limits.on_limit	When a usage limit is hit	limits	select	yes	row	row	yes		
+limits.wait.max_hours	Longest wait for a reset	limits	duration	no	row	row	yes		
+limits.wait.then	After the longest wait	limits	select	no	row	row	yes		
+limits.pacing	Pace runs near a limit	limits	switch	no	row	row	yes		
+budget.daily_usd	Daily budget	limits	number	yes	row	row	yes		
+budget.per_run_usd	Budget per run	limits	number	no	row	row	yes		
+budget.task_cost_outlier	Costly task alert	limits	number	no	row	row	yes		
+model_policy.rules	Model policy rules	agents	policy_rules	no	row	row	yes		
+placement.dev.require	Required node labels (dev runs)	resources	json	no	default row	default row	yes		
+placement.dev.prefer	Preferred node labels (dev runs)	resources	json	no	default row	default row	yes		
+placement.test.require	Required node labels (test runs)	resources	json	no	default row	default row	yes		
+placement.test.prefer	Preferred node labels (test runs)	resources	json	no	default row	default row	yes		
+placement.merge.require	Required node labels (merge runs)	resources	json	no	default row	default row	yes		
+placement.merge.prefer	Preferred node labels (merge runs)	resources	json	no	default row	default row	yes		
+placement.memory_mode	Memory counting for placement	advanced	select	no	row	no row seen	yes	whole master only: no row in a project	
+placement.memory_headroom_pct	Headroom on used memory	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+placement.memory_floor_mb	Least memory counted per run	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+placement.memory_window_min	Peak window	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+placement.memory_oom_fallback_min	Reserved after an OOM kill	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+placement.memory_swap_max_pct	Swap pressure limit	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+placement.memory_psi_max	Memory PSI limit	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+resources.limits.cpus	CPU limit per run	resources	slider	no	row	row	yes		
+resources.limits.memory_mb	Memory limit per run	resources	slider	no	row	row	yes		
+resources.limits.pids	Process limit per run	resources	number	no	row	row	yes		
+resources.limits.disk_gb	Disk limit per run	resources	number	no	row	row	yes		
+resources.limits.gpu	GPUs per run	resources	json	no	row	row	yes		
+resources.requests.cpus	CPU reserved per run	resources	slider	no	row	row	yes		
+resources.requests.memory_mb	Memory reserved per run	resources	slider	no	row	row	yes		
+resources.requests.pids	Processes reserved per run	resources	number	no	row	row	yes		
+resources.requests.disk_gb	Disk reserved per run	resources	number	no	row	row	yes		
+resources.oom_retry	Retry runs killed for memory	resources	select	no	row	row	yes		
+gpu.enforce_vram	Runs above their VRAM limit	resources	select	no	row	row	yes		
+run_as.dev	Container user (dev runs)	safety	select	no	row	default row	yes		
+run_as.test	Container user (test runs)	safety	select	no	default row	default row	yes		
+run_as.merge	Container user (merge runs)	safety	select	no	default row	default row	yes		
+runtime.dev	Runtime (dev runs)	safety	select	yes	default row	default row	yes		
+runtime.test	Runtime (test runs)	safety	select	yes	default row	default row	yes		
+runtime.merge	Runtime (merge runs)	safety	select	yes	default row	default row	yes		
+host_setup	Host setup script	safety	text	no	row	row	yes		
+host_root_setup	Host root setup script	safety	text	no	row	row	yes		
+full_access	Full machine access	safety	switch	yes	row	row	yes		
+test_machines.enabled	Test machines	safety	switch	yes	row	row	yes		
+docker_in_run.enabled	Docker inside runs	safety	switch	yes	row	row	yes		
+docker_in_run.mem_limit_mb	Memory limit of run-started containers	safety	slider	no	row	row	yes		
+network.dev.policy	Network (dev runs)	safety	select	no	default row	default row	yes		
+network.dev.allow	Allowed hosts (dev runs)	safety	chips	no	default row	default row	yes		
+network.test.policy	Network (test runs)	safety	select	no	default row	default row	yes		
+network.test.allow	Allowed hosts (test runs)	safety	chips	no	default row	default row	yes		
+network.merge.policy	Network (merge runs)	safety	select	no	default row	default row	yes		
+network.merge.allow	Allowed hosts (merge runs)	safety	chips	no	default row	default row	yes		
+tools.policy	Tool update policy	tools	json	no	no row seen	no row seen	yes	Settings › Tools and Project settings › Tools	
+tools.check_interval_hours	Check for tool updates every	tools	duration	no	row	row	yes	Settings › Tools and Project settings › Tools	
+tools.pins	Pinned tools and packages	tools	json	no	no row seen	no row seen	yes	Settings › Tools and Project settings › Tools	
+tools.require	Required tools	tools	chips	no	row	row	yes	Settings › Tools and Project settings › Tools	
+tools.preinstall	Preinstalled tools	tools	chips	no	row	row	yes	Settings › Tools and Project settings › Tools	
+tools.project	Project tools	tools	chips	no	row	row	yes	Settings › Tools and Project settings › Tools	
+tools.agent_policy	Agents adding tools	tools	select	no	row	row	yes	Settings › Tools and Project settings › Tools	
+tools.conformance	Format check after updates	tools	select	no	row	row	yes	Settings › Tools and Project settings › Tools	
+tools.custom	Custom catalog tools	tools	json	no	no row seen	no row seen	partly	shown, cannot be added	VM-2844
+tools.skip	Skipped tool versions	tools	json	no	no row seen	no row seen	yes	Settings › Tools and Project settings › Tools	
+tools.exclude	Per-node tool exclusions	tools	json	no	no row seen	no row seen	yes	Settings › Tools and Project settings › Tools	
+packages.nixpkgs	nixpkgs revision	tools	text	no	row	row	yes		
+packages.channel	nixpkgs channel	tools	text	no	row	row	yes		
+packages.shared	Packages on every node	tools	chips	no	row	row	yes		
+packages.project	Project packages	tools	chips	no	row	row	yes		
+packages.catalog	Package catalog	tools	chips	no	row	row	yes		
+mcp.dev	MCP servers (dev)	tools	chips	no	no row seen	no row seen	yes	Integrations › MCP, switches per kind of session	
+mcp.test	MCP servers (test)	tools	chips	no	no row seen	no row seen	yes	Integrations › MCP, switches per kind of session	
+mcp.merge	MCP servers (merge)	tools	chips	no	no row seen	no row seen	yes	Integrations › MCP, switches per kind of session	
+mcp.controller	MCP servers (controller)	tools	chips	no	no row seen	no row seen	yes	Integrations › MCP, switches per kind of session	
+mcp.chat	MCP servers (chat)	tools	chips	no	no row seen	no row seen	yes	Integrations › MCP, switches per kind of session	
+skills.dev	Skills (dev)	tools	chips	no	no row seen	no row seen	yes	Settings › Skills, switches per kind of session	
+skills.test	Skills (test)	tools	chips	no	no row seen	no row seen	yes	Settings › Skills, switches per kind of session	
+skills.merge	Skills (merge)	tools	chips	no	no row seen	no row seen	yes	Settings › Skills, switches per kind of session	
+skills.controller	Skills (controller)	tools	chips	no	no row seen	no row seen	yes	Settings › Skills, switches per kind of session	
+skills.chat	Skills (chat)	tools	chips	no	no row seen	no row seen	yes	Settings › Skills, switches per kind of session	
+vibem_mcp.tools.dev	VibeMachine tools (dev)	advanced	chips	no	row	no row seen	yes	whole master only: no row in a project	
+vibem_mcp.tools.test	VibeMachine tools (test)	advanced	chips	no	row	no row seen	yes	whole master only: no row in a project	
+vibem_mcp.tools.merge	VibeMachine tools (merge)	advanced	chips	no	row	no row seen	yes	whole master only: no row in a project	
+vibem_mcp.tools.controller	VibeMachine tools (controller)	advanced	chips	no	row	no row seen	yes	whole master only: no row in a project	
+vibem_mcp.tools.chat	VibeMachine tools (chat)	advanced	chips	no	row	no row seen	yes	whole master only: no row in a project	
+vibem_mcp.tools.global_controller	VibeMachine tools (global_controller)	advanced	chips	no	row	no row seen	yes	whole master only: no row in a project	
+preview.ports	Preview ports	advanced	chips	no	row	no row seen	partly	works per project, no row in the project	VM-2840
+preview.host	Preview host	advanced	text	no	row	no row seen	yes	whole master only: no row in a project	
+gates	Gated actions	safety	chips	no	row	row	yes		
+gate_hooks	Gate webhooks	safety	json	no	no row seen	no row seen	no	no row while it is empty	VM-2824
+context.dynamic_budget_tokens	Dynamic context budget	advanced	slider	no	row	no row seen	partly	works per project, no row in the project	VM-2840
+context.repo_map_tokens	Repo map budget	advanced	slider	no	row	no row seen	partly	works per project, no row in the project	VM-2840
+context.code_search_tokens	Code search budget	advanced	slider	no	row	no row seen	partly	works per project, no row in the project	VM-2840
+prompt_builder.dev.verification	Dev verification	cadence	select	no	row	row	yes		
+prompt_builder.dev.ui_checks	Browser checks in dev runs	cadence	select	no	row	row	yes		
+prompt_builder.dev.subagents	Subagents in dev runs	cadence	slider	no	row	row	yes		
+prompt_builder.dev.forbid	Forbidden actions (dev runs)	agents	chips	no	no row seen	no row seen	yes	"Settings › Prompt builder, ""Not allowed"""	
+prompt_builder.test.verification	Test verification	cadence	select	no	row	row	yes		
+prompt_builder.test.may_write_tests	Test runs may write tests	cadence	switch	no	row	row	yes		
+prompt_builder.test.focus	Exploratory testing focus	cadence	chips	no	row	row	yes		
+prompt_builder.test.forbid	Forbidden actions (test runs)	agents	chips	no	no row seen	no row seen	yes	"Settings › Prompt builder, ""Not allowed"""	
+prompt_builder.merge.max_tasks	Merge tasks per merge run	cadence	slider	no	row	row	yes		
+prompt_builder.merge.ask_owner	Ask you about merge conflicts	cadence	select	no	row	row	yes		
+prompt_builder.merge.forbid	Forbidden actions (merge runs)	agents	chips	no	no row seen	no row seen	yes	"Settings › Prompt builder, ""Not allowed"""	
+ui.send_with	Send messages with	interface	select	no	row	row	yes		
+attachments.max_files	Attachments per message	interface	slider	no	row	row	yes		
+attachments.image_types	Image types sent as images	interface	chips	no	row	row	yes		
+attachments.image_max_px	Image size limit (longest side)	interface	slider	no	row	row	yes		
+attachments.image_max_mb	Largest image	interface	number	no	row	row	yes		
+attachments.file_max_mb	Largest file	interface	number	no	row	row	yes		
+attachments.total_max_mb	All attachments of a message	interface	number	no	row	row	yes		
+attachments.file_types	Accepted file types	interface	chips	no	row	row	yes		
+schedule.timezone	Your timezone	schedule	timezone	yes	row	row	yes		
+schedule.work_windows	Work windows	schedule	time_range	no	row	row	yes		
+schedule.quiet_hours	Quiet hours	schedule	time_range	yes	row	row	yes		
+inbox.auto_resolve_minutes.question.low	Auto-resolve question (low)	schedule	duration	no	default row	default row	yes		
+inbox.auto_resolve_minutes.question.normal	Auto-resolve question (normal)	schedule	duration	no	default row	default row	yes		
+inbox.auto_resolve_minutes.question.urgent	Auto-resolve question (urgent)	schedule	duration	no	default row	default row	yes		
+inbox.auto_resolve_minutes.decision.low	Auto-resolve decision (low)	schedule	duration	no	default row	default row	yes		
+inbox.auto_resolve_minutes.decision.normal	Auto-resolve decision (normal)	schedule	duration	no	default row	default row	yes		
+inbox.auto_resolve_minutes.decision.urgent	Auto-resolve decision (urgent)	schedule	duration	no	default row	default row	yes		
+inbox.auto_resolve_minutes.proposal.low	Auto-resolve proposal (low)	schedule	duration	no	row	row	yes		
+inbox.auto_resolve_minutes.proposal.normal	Auto-resolve proposal (normal)	schedule	duration	no	row	row	yes		
+inbox.auto_resolve_minutes.proposal.urgent	Auto-resolve proposal (urgent)	schedule	duration	no	default row	default row	yes		
+inbox.auto_resolve_minutes.blocked.low	Auto-resolve blocked (low)	schedule	duration	no	row	row	yes		
+inbox.auto_resolve_minutes.blocked.normal	Auto-resolve blocked (normal)	schedule	duration	no	row	row	yes		
+inbox.auto_resolve_minutes.blocked.urgent	Auto-resolve blocked (urgent)	schedule	duration	no	default row	default row	yes		
+inbox.auto_resolve_minutes.assumption	Auto-confirm agent decisions	schedule	duration	no	row	row	yes		
+inbox.assumption_cards	Agent decisions as inbox cards	schedule	select	no	row	row	yes		
+inbox.owner_checks	Owner checks	schedule	select	no	row	row	yes		
+inbox.pause_in_quiet_hours	Pause auto-resolve during quiet hours	schedule	switch	no	row	row	yes		
+inbox.stale	Stale items	schedule	select	no	row	row	yes		
+inbox.stale_resolve_minutes	Resolve stale items after	schedule	duration	no	row	row	yes		
+notifications.urgent_bypass_quiet	Urgent items bypass quiet hours	schedule	switch	no	row	row	yes		
+notifications.approvals.webpush	Approve from webpush	notifications	switch	no	row	row	yes	Integrations › Notifications, per channel once one is connected	
+notifications.approvals.ntfy	Approve from ntfy	notifications	switch	no	no row seen	no row seen	yes	Integrations › Notifications, per channel once one is connected	
+notifications.approvals.telegram	Approve from telegram	notifications	switch	no	no row seen	no row seen	yes	Integrations › Notifications, per channel once one is connected	
+notifications.approvals.slack	Approve from slack	notifications	switch	no	no row seen	no row seen	yes	Integrations › Notifications, per channel once one is connected	
+notifications.digest	Morning digest	schedule	time	no	row	row	yes		
+notifications.digest_inbox	Morning digest in the inbox	notifications	switch	no	row	row	yes		
+notifications.weekly_report.enabled	Weekly report	notifications	switch	no	row	row	yes		
+notifications.weekly_report.day	Weekly report day	schedule	select	no	row	row	yes		
+notifications.weekly_report.time	Weekly report time	schedule	time	no	row	row	yes		
+notifications.weekly_report.summary	Weekly report summary	notifications	select	no	row	row	yes		
+notifications.ui_url	VibeMachine address	notifications	text	no	row	row	yes		
+notifications.watchdog.enabled	Alert from nodes when the master is down	notifications	switch	no	row	row	yes		
+notifications.watchdog.after_minutes	Master down alert after	notifications	number	no	row	row	yes		
+notifications.routes.inbox_blocking	Channels for inbox_blocking	notifications	chips	yes	row	row	yes		
+notifications.routes.inbox_approval	Channels for inbox_approval	notifications	chips	yes	row	row	yes		
+notifications.routes.inbox_question	Channels for inbox_question	notifications	chips	yes	row	row	yes		
+notifications.routes.inbox_assumption	Channels for inbox_assumption	notifications	chips	yes	row	row	yes		
+notifications.routes.run_failed	Channels for run_failed	notifications	chips	yes	row	row	yes		
+notifications.routes.milestone_done	Channels for milestone_done	notifications	chips	yes	row	row	yes		
+notifications.routes.account_limit	Channels for account_limit	notifications	chips	yes	row	row	yes		
+notifications.routes.node_offline	Channels for node_offline	notifications	chips	yes	row	row	yes		
+notifications.routes.health	Channels for health	notifications	chips	yes	row	row	yes		
+notifications.routes.digest	Channels for digest	notifications	chips	yes	row	row	yes		
+controllers.danger_mode	Danger mode	safety	switch	no	row	row	yes		
+controllers.danger_mode_until	Danger mode until	safety	datetime	no	row	row	yes		
+controllers.danger_mode_node	Danger mode host node	safety	text	no	row	row	yes		
+controllers.danger_repos	Danger mode repos	safety	project	no	row	row	yes		
+controllers.danger_companion_remote	Danger mode companion repo	safety	text	no	row	row	yes		
+controllers.danger_companion_credential	Companion repo credential	safety	secret	no	row	row	yes		
+controllers.danger_companion_branch	Companion repo branch	safety	text	no	row	row	yes		
+controllers.danger_host_rules	Danger mode host rules	safety	text	no	row	row	yes		
+controllers.danger_changelog_path	Danger mode change log	safety	text	no	row	row	yes		
+git.poll_minutes	Poll remotes every	advanced	duration	no	row	no row seen	yes	whole master only: no row in a project	
+git.push_max_blob_mb	Agent push blob limit	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+git.push_max_mb	Agent push size limit	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+git.proxy_max_active	Git proxy: operations at once	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+git.proxy_max_queued	Git proxy: operations waiting	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+git.proxy_queue_wait_s	Git proxy: longest wait	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+git.proxy_op_timeout_min	Git proxy: longest operation	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+git.identity.name	Commit author name	advanced	text	no	row	row	yes		
+git.identity.email	Commit author e-mail	advanced	text	no	row	row	yes		
+integrations.health_minutes	Check integrations every	advanced	duration	no	row	no row seen	yes	whole master only: no row in a project	
+integrations.poll_seconds	Poll git integrations every	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+integrations.secret_cache_seconds	Cache external secrets for	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+integrations.roles.repo_host	Repo host	advanced	text	no	no row seen	no row seen	yes	Project settings › Integrations	
+integrations.roles.registry	Container registry	advanced	text	no	row	row	yes	Project settings › Integrations	
+integrations.roles.issue_sources	Issue sources	advanced	chips	no	no row seen	no row seen	yes	Project settings › Integrations	
+integrations.roles.notify	Notification channels (integrations)	advanced	chips	no	no row seen	no row seen	yes	Project settings › Integrations	
+integrations.roles.deploy	Deploy target	advanced	text	no	no row seen	no row seen	yes	Project settings › Integrations	
+integrations.issue_intake.rules	Issue intake rules	advanced	json	no	row	row	yes		
+integrations.issue_intake.rate_limit_per_day	Issues per author a day	advanced	number	no	row	row	yes		
+integrations.issue_intake.comment_task_key	Comment the task key on issues	advanced	switch	no	row	row	yes		
+integrations.issue_intake.close_on_done	Close issues when their task is done	advanced	switch	no	row	row	yes		
+mirrors.max_blob_mb	Mirror push blob limit	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+mirrors.denied_paths	Paths never pushed to mirrors	advanced	chips	no	row	no row seen	yes	whole master only: no row in a project	
+mirrors.scan_allow	Accepted mirror scan findings	advanced	chips	no	row	no row seen	yes	whole master only: no row in a project	
+security.secret_scan	Secret scan before merges	safety	select	no	row	row	yes		
+security.secret_scan_allow	Accepted secret scan findings	safety	chips	no	row	row	yes		
+security.vuln_scan	Dependency vulnerability scan	safety	select	no	row	row	yes		
+security.vuln_severity	Vulnerability scan: lowest severity reported	safety	select	no	row	row	yes		
+security.vuln_report	Vulnerability report	safety	select	no	row	row	yes		
+config_sync.enabled	Config as code	advanced	switch	no	row	no row seen	yes	whole master only: no row in a project	
+config_sync.milestones	Sync milestones too	advanced	switch	no	row	no row seen	yes	whole master only: no row in a project	
+workshop.sleep_after_days	Workshop sleeps after	retention	duration	no	row	row	yes		
+workshop.archive_after_days	Archive dormant workshops after	retention	duration	no	row	row	yes		
+sessions.auto_sleep_minutes.controller	Controller sleeps after	resources	duration	no	row	row	yes		
+sessions.auto_sleep_minutes.chat	Chat sleeps after	resources	duration	no	row	row	yes		
+activity.retention_days	Keep activity log	retention	duration	no	row	row	yes		
+memory.fact_review_days	Review facts after	retention	duration	no	row	row	yes		
+memory.controller_summaries	Controller summaries kept	retention	number	no	row	row	yes		
+memory.retired_delete_days	Delete retired memory after	retention	duration	no	row	row	yes		
+trash.retention_days	Keep deleted projects	retention	duration	no	row	row	yes		
+transcripts.keep_per_mode	Keep transcripts per mode	retention	number	no	row	row	yes		
+backups.interval_hours	Back up every	retention	duration	no	row	row	yes		
+backups.keep	Backups kept	retention	number	no	row	row	yes		
+backups.path	Backup directory	retention	text	no	row	row	yes		
+backups.transcripts	Back up transcripts	retention	switch	no	row	row	yes		
+backups.registry	Back up registry images	retention	switch	no	row	row	yes		
+backups.parts	Parts of scheduled backups	retention	chips	no	row	row	yes		
+whats_new.smoke_check	Smoke check after an update	retention	switch	no	row	row	yes		
+updates.check	Check for VibeMachine updates	retention	switch	no	row	row	yes		
+updates.channel	Update channel	retention	select	no	row	row	yes		
+updates.interval_hours	Check every	retention	duration	no	row	row	yes		
+updates.command	Update command	retention	text	no	row	row	yes		
+updates.skipped_version	Skipped version	retention	text	no	row	row	yes		
+db_health.growth_mb_per_day	Database growth alert (MiB per day)	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+db_health.wal_mb	Database WAL alert (MiB)	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+db_health.write_p95_ms	Slow database writes alert (ms)	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+db_health.lock_failures	Database lock failures alert (per minute)	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+db_health.samples	Database alerts after samples in a row	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+doctor.interval_hours	Self-test every	advanced	duration	no	row	no row seen	yes	whole master only: no row in a project	
+doctor.watch.tick_minutes	Health watch every	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+doctor.watch.fail_after	Health item after bad checks in a row	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+doctor.watch.recover_after	Resolve after good checks in a row	advanced	number	no	row	no row seen	yes	whole master only: no row in a project	
+terminal.merge	Terminal branch on close	advanced	select	no	row	no row seen	yes	whole master only: no row in a project	
+terminal.network	Network of your terminals	safety	select	no	row	row	yes		
+permissions.dev	Permissions of dev	safety	json	no	no row seen	no row seen	yes	Settings › Permissions	
+permissions.test	Permissions of test	safety	json	no	no row seen	no row seen	yes	Settings › Permissions	
+permissions.parallel_test	Permissions of parallel_test	safety	json	no	no row seen	no row seen	yes	Settings › Permissions	
+permissions.merge	Permissions of merge	safety	json	no	no row seen	no row seen	yes	Settings › Permissions	
+permissions.chat	Permissions of chat	safety	json	no	no row seen	no row seen	yes	Settings › Permissions	
+permissions.workshop_chat	Permissions of workshop_chat	safety	json	no	no row seen	no row seen	yes	Settings › Permissions	
+permissions.project_controller	Permissions of project_controller	safety	json	no	no row seen	no row seen	yes	Settings › Permissions	
+permissions.global_controller	Permissions of global_controller	safety	json	no	no row seen	no row seen	yes	Settings › Permissions	
+permissions_until.dev	Permission expiry of dev	advanced	json	no	no row seen	no row seen	yes	Settings › Permissions, end of a preset	
+permissions_until.test	Permission expiry of test	advanced	json	no	no row seen	no row seen	yes	Settings › Permissions, end of a preset	
+permissions_until.parallel_test	Permission expiry of parallel_test	advanced	json	no	no row seen	no row seen	yes	Settings › Permissions, end of a preset	
+permissions_until.merge	Permission expiry of merge	advanced	json	no	no row seen	no row seen	yes	Settings › Permissions, end of a preset	
+permissions_until.chat	Permission expiry of chat	advanced	json	no	no row seen	no row seen	yes	Settings › Permissions, end of a preset	
+permissions_until.workshop_chat	Permission expiry of workshop_chat	advanced	json	no	no row seen	no row seen	yes	Settings › Permissions, end of a preset	
+permissions_until.project_controller	Permission expiry of project_controller	advanced	json	no	no row seen	no row seen	yes	Settings › Permissions, end of a preset	
+permissions_until.global_controller	Permission expiry of global_controller	advanced	json	no	no row seen	no row seen	yes	Settings › Permissions, end of a preset	
+permissions_presets.allow_approvals	Preset: controllers may approve gated actions	safety	datetime	no	row	row	yes		
+permissions_presets.allow_security_changes	Preset: controllers may change security settings	safety	datetime	no	row	row	yes		
+permissions_presets.allow_all	Preset: controllers may do everything	safety	datetime	no	row	row	yes		
+workflow.mode	Work cycle	cadence	select	yes	row	row	yes		
+workflow.max_dev_runs	Max dev runs	cadence	slider	no	row	row	yes		
+workflow.max_merge_test_runs	Max merge and test runs	cadence	slider	no	row	row	yes		
+workflow.max_review_tasks	Review queue limit	cadence	number	no	row	row	yes		
+cluster.max_parallel_runs	Parallel runs	resources	slider	no	row	row	yes		
+cluster.slice_hours	Fair share slice	cadence	duration	no	row	row	yes		
+cluster.scheduler	Start runs automatically	resources	select	no	row	row	yes		
+cluster.placement_wait_minutes	Stuck placement alert	resources	duration	no	row	row	yes		
+pipelines.max_parallel	Parallel pipeline runs	resources	slider	no	row	row	yes		
+pipelines.agent.max_token_cap	Agent step token cap limit	resources	number	no	row	row	yes		
+guards.level	Guard level	safety	select	yes	row	row	yes		
+guards.run.dev.api_calls	API calls per dev run	safety	number	no	row	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.dev.tasks_created	Tasks created per dev run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.dev.inbox_items	Inbox items per dev run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.dev.prompt_edits	Prompt edits per dev run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.dev.memory_entries	Memory entries per dev run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.dev.self_raise_max	Own task-limit raise (dev runs)	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.test.api_calls	API calls per test run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.test.tasks_created	Tasks created per test run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.test.inbox_items	Inbox items per test run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.test.prompt_edits	Prompt edits per test run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.test.memory_entries	Memory entries per test run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.test.self_raise_max	Own task-limit raise (test runs)	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.merge.api_calls	API calls per merge run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.merge.tasks_created	Tasks created per merge run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.merge.inbox_items	Inbox items per merge run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.merge.prompt_edits	Prompt edits per merge run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.merge.memory_entries	Memory entries per merge run	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.run.merge.self_raise_max	Own task-limit raise (merge runs)	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.controller.api_calls	API calls per controller session	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.controller.tasks_created	Tasks created per controller session	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.controller.inbox_items	Inbox items per controller session	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.controller.prompt_edits	Prompt edits per controller session	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.controller.memory_entries	Memory entries per controller session	safety	number	no	no row seen	no row seen	partly	a row only after a layer has set it or through a link to the key	VM-2824
+guards.rate.run.per_minute	Request rate (run)	safety	number	no	row	row	yes		
+guards.rate.run.burst	Request burst (run)	safety	number	no	row	row	yes		
+guards.rate.controller.per_minute	Request rate (controller)	safety	number	no	row	row	yes		
+guards.rate.controller.burst	Request burst (controller)	safety	number	no	row	row	yes		
+guards.rate.owner.per_minute	Request rate (owner)	safety	number	no	row	row	yes		
+guards.rate.owner.burst	Request burst (owner)	safety	number	no	row	row	yes		
+guards.stop_after_refusals	Stop a run after refused calls	safety	number	no	row	row	yes		
+history.retention_days.task	Keep task history	retention	duration	no	row	row	yes		
+history.retention_days.project	Keep project history	retention	duration	no	row	row	yes		
+history.retention_days.milestone	Keep milestone history	retention	duration	no	row	row	yes		
+history.retention_days.config	Keep config history	retention	duration	no	row	row	yes		

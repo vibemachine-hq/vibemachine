@@ -613,5 +613,23 @@
   "paths": "packages/web/src/**",
   "deps": [],
   "size": "S"
+ },
+ {
+  "id": "U32",
+  "title": "Small fields: details of a container, and which task a research task answers to",
+  "priority": 3,
+  "size": "S",
+  "deps": [],
+  "need": "The owner wants to see how a container was started (image, command, limits, mounts, networks) and wants the findings of a research task to go to the task that asked.",
+  "today": "`vibem container inspect <container>` prints Docker's data; the Containers panel has logs and actions but no details. `vibem task add|set --for <KEY>`: the task drawer shows the asking task, the forms cannot set it.",
+  "place": "Project > Workbench > Containers and the node page: a container opens a sheet with image, command, state, limits, mounts, networks and labels, with the raw data in a fold. New and Edit task, for research and design tasks: \"Findings go to\" with task search.",
+  "api": "Exists: GET /nodes/:id/containers/:container, POST and PATCH tasks with for_task_id.",
+  "mode": "expert mode only",
+  "acc": [
+   "Values of environment variables that look like secrets are hidden",
+   "The asking task links to the research task and waits for it as the API has it",
+   "Component tests cover both"
+  ],
+  "paths": "packages/web/src/pages/containers/**,packages/web/src/pages/board/**"
  }
 ]
