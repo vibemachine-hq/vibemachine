@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RuntimeSpec } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOST_SETUP_PATH, HostSetups, readRepoSetup, REPO_SETUP_PATH, ROOT_SETUP_PATH } from './setup.js';
 
 let dir: string;
@@ -74,6 +74,121 @@ describe('HostSetups', () => {
     const [a, b] = await Promise.all([s.ensure('01P', A, rt, base), s.ensure('01P', A, rt, base)]);
     expect(a).toEqual(b);
     expect(rt.started).toHaveLength(1);
+  });
+});
+
+describe('HostSetups: stop and time limit (VM-2417)', () => {
+  afterEach(() => vi.useRealTimers());
+  const second: RuntimeSpec = { ...base, runId: '02RUN' };
+  const setup = () => {
+    const rt = new FakeRuntime();
+    const s = new HostSetups(join(dir, 'setup'));
+    const running = async () => (await rt.list()).filter((i) => i.state === 'running').map((i) => i.runId);
+    const started = (n: number) => vi.waitFor(() => expect(rt.started).toHaveLength(n));
+    /** Until `n` runs wait for the script that runs now. */
+    const waiting = (n: number) =>
+      vi.waitFor(() => {
+        const { running: now } = s as unknown as { running: Map<string, { waiters: number }> };
+        expect([...now.values()].map((x) => x.waiters)).toEqual([n]);
+      });
+    return { rt, s, running, started, waiting };
+  };
+
+  it('a stopped run gets its answer once the script is gone; the script is not remembered', async () => {
+    const { rt, s, running, started } = setup();
+    rt.script({ output: ['Continue? [y/n]'], hang: true });
+    const stop = new AbortController();
+    const a = s.ensure('01P', A, rt, base, 'config', { signal: stop.signal });
+    await started(1);
+    stop.abort();
+    expect(await a).toMatchObject({ ran: true, ok: false, stopped: true, tail: 'Continue? [y/n]' });
+    expect(await running()).toEqual([]);
+    expect(await s.done('01P')).toBeNull();
+    // Stopped before it began: nothing starts.
+    expect(await s.ensure('01P', A, rt, base, 'config', { signal: stop.signal })).toMatchObject({ stopped: true });
+    expect(rt.started).toHaveLength(1);
+  });
+
+  it('a script that ends with 0 on the interrupt does not count as done', async () => {
+    const { rt, s, started } = setup();
+    rt.script({ hang: true });
+    const start = rt.start.bind(rt);
+    rt.start = async (spec) => {
+      const handle = await start(spec);
+      return { ...handle, stop: () => (rt.exit(0), handle.wait()) };
+    };
+    const stop = new AbortController();
+    const a = s.ensure('01P', A, rt, base, 'config', { signal: stop.signal });
+    await started(1);
+    stop.abort();
+    expect(await a).toMatchObject({ ok: false, stopped: true });
+    expect(await s.done('01P')).toBeNull();
+  });
+
+  it('a run that only waits leaves at once; the script goes on for the other one', async () => {
+    const { rt, s, running, started, waiting } = setup();
+    rt.script({ hang: true });
+    const a = s.ensure('01P', A, rt, base);
+    await started(1);
+    const stop = new AbortController();
+    const b = s.ensure('01P', A, rt, second, 'config', { signal: stop.signal });
+    await waiting(2);
+    stop.abort();
+    expect(await b).toEqual({ ran: false, ok: false, stopped: true });
+    expect(await running()).toEqual(['01RUN-setup']);
+    rt.exit(0);
+    expect(await a).toMatchObject({ ran: true, ok: true });
+  });
+
+  it("the starter's stop ends its script, the waiting run starts it again; a root setup just goes on", async () => {
+    for (const kind of ['config', 'root'] as const) {
+      const { rt, s, started, waiting } = setup();
+      rt.script({ hang: true });
+      const stop = new AbortController();
+      const a = s.ensure('01P', A, rt, base, kind, { signal: stop.signal });
+      await started(1);
+      const b = s.ensure('01P', A, rt, second, kind);
+      await waiting(2);
+      stop.abort();
+      expect(await a).toMatchObject({ ran: kind === 'config', stopped: true });
+      if (kind === 'root') rt.exit(0);
+      expect(await b).toMatchObject({ ran: true, ok: true });
+      expect(rt.started.map((x) => x.runId)).toEqual(
+        kind === 'root' ? ['01RUN-root-setup'] : ['01RUN-setup', '02RUN-setup'],
+      );
+    }
+  });
+
+  it('runs stopped in the same moment leave no script behind', async () => {
+    const { rt, s, running, started, waiting } = setup();
+    rt.script({ hang: true });
+    const stop = new AbortController();
+    const a = s.ensure('01P', A, rt, base, 'root', { signal: stop.signal });
+    await started(1);
+    const b = s.ensure('01P', A, rt, second, 'root', { signal: stop.signal });
+    await waiting(2);
+    stop.abort();
+    expect(await a).toMatchObject({ stopped: true });
+    expect(await b).toMatchObject({ stopped: true });
+    expect(await running()).toEqual([]);
+    expect(rt.started).toHaveLength(1);
+  });
+
+  it('after its time limit the script is stopped and counts as failed for every run that waits', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { rt, s, running, started, waiting } = setup();
+    rt.script({ output: ['downloading'], hang: true });
+    const a = s.ensure('01P', A, rt, base, 'config', { limitMs: 90 * 60_000 });
+    await started(1);
+    const b = s.ensure('01P', A, rt, second);
+    await waiting(2);
+    vi.advanceTimersByTime(90 * 60_000);
+    const failed = { ran: true, ok: false, tail: 'downloading\nstopped: not finished after 90 min' };
+    expect(await a).toMatchObject(failed);
+    expect(await b).toMatchObject(failed);
+    expect(await running()).toEqual([]);
+    expect(rt.started).toHaveLength(1);
+    expect(await s.done('01P')).toBeNull();
   });
 });
 

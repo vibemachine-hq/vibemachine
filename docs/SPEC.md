@@ -351,6 +351,11 @@ one project.
   Each execution is reported with the run's `tools` step (`run.step.root_setup {sha256, ok, exit_code}`) and audited
   by the master as event `run.root_setup`. Order before the session: root setup, `host_setup`, the repo script; the
   first failure fails the run (`host root setup script failed (exit N): …`, `.vibemachine/setup.sh failed (exit N): …`).
+  Stop and limit of the three scripts (VM-2417): a stopped run stops waiting at once. The script is stopped too
+  (SIGINT, SIGKILL after the grace period) when no other run waits for it; `host_setup` and the repo script also when
+  the run whose unit they use is stopped, as its workspace and account go away — a run still waiting then starts the
+  script again. A script that has not finished after the time limit of the run that started it (`max_run_minutes`, at
+  least 60 min; 60 min without one) is stopped and counts as failed. A stopped script is never remembered as done.
 - **Full machine access** (decision 67, task VM-36): owner-only project config `full_access` (default false; never
   writable by controllers or runs, not even under the `allow_all` preset) and node setting `runtime.allow_full_access`
   (default false, owner-only: a controller's `PATCH /nodes/:id` touching it → 403). A full-access project's runs are
@@ -3250,6 +3255,14 @@ dev|test|merge] [--global]`.
   `git_errors` / reason and the push-on-demand result; the master raises one `health` item per run
   (`push-refused:<run>`, linked to the run's tasks) and appends the same lines to each of the run's task handoffs.
   The gate's `files` step (VM-678) catches the same earlier; this guard covers runs that commit without the gate.
+  **Git LFS (task VM-2410):** a commit holds only a pointer to a file kept in Git LFS, and the node never runs the hook
+  that uploads the contents. The import of the run branch therefore also takes the plain files of the session's
+  `.git/lfs/objects` into the staging repo, and before the branch is pushed the node uploads what the new commits point
+  to (`git lfs push`, to the repo's own server with the node's credentials). When it cannot, the push of that repo is
+  refused like above (`push refused: the contents of <files> (Git LFS) are not on the remote: <why>`): git-lfs is not
+  installed on the node (the image has it), the server takes no LFS files or lacks contents the session does not have
+  either, `.lfsconfig` names another server, or the repo is pushed through the master's git proxy (SSH remotes, GitHub
+  Apps), which serves no LFS. A pointer the remote's history already has is no reason to refuse.
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
   approval, the owner approves, then a privileged master job performs it. Task 53: `vibem approve-request <gate>` (gate from
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
@@ -3316,7 +3329,9 @@ interactive chat (or a terminal in the container). `Release` → project loop re
 Implemented (task 81; the terminal is task 169): `POST /runs/:id/takeover` — the node interrupts the agent but keeps
 the session (protocol 19 `run.stop.keep`: exit outcome `idle`, session dir and worktree kept); the run is `idle` with
 `takeover`, the scheduler starts nothing in the project meanwhile, and the owner's messages (`POST /runs/:id/input`,
-the run page's message box, `vibem run say`) resume the same provider session interactively on the same branch.
+the run page's message box, `vibem run say`) resume the same provider session interactively on the same branch. While
+its node or account is unavailable a message is refused with 409 `resume_blocked` and the run stays taken over: unlike a
+sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424).
 `POST /runs/:id/release` ends it like a stopped run: what it committed merges into `merge_to`, the loop resumes.
 
 ## 7. Scheduler

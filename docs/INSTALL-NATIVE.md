@@ -13,7 +13,8 @@ nightly's own tag; VM-1848), which install.sh pulls before it starts them when D
 install time or in the settings file names another one.
 It needs `git` (the built-in git provider and the runs' clones): install.sh installs it with the system's package
 manager when it is missing (`apt-get`, `dnf`, `yum`, `zypper`, `apk`, `pacman`) or stops and names the command to run
-(VM-1849); nothing else is installed.
+(VM-1849); nothing else is installed. Projects that keep files in Git LFS also need `git-lfs` on their nodes: without it
+the node refuses to push a run's branch that adds such files (VM-2410).
 
 ## One line (recommended)
 

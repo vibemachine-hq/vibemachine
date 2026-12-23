@@ -116,12 +116,15 @@ ENV NODE_ENV=production \
     VIBEM_CLI_BUNDLE=/app/cli/dist/bundle
 # git: the in-process node of master+node prepares workspaces with host git (task 205; no image size budget,
 # decision 35). openssh-client: SSH remotes with the project's deploy key and ssh-keyscan host key pinning (task 323).
+# git-lfs: the node uploads the LFS files of a run before it pushes the branch (task VM-2410);
+# only that: without the system-wide filters the package sets up, which would download LFS files in every checkout.
 # npm, yarn and corepack are not needed at runtime.
 # /etc/passwd and /etc/group are writable for any uid (task VM-1325, like the run image's VM-752): the entrypoint adds
 # an entry for a container uid the image does not know (compose's VIBEM_UID), which ssh needs. No setuid/setgid bits
 # stay in the image (su, passwd, ssh-keysign, …), so a forged entry gains nothing.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends tini ca-certificates git openssh-client \
+ && apt-get install -y --no-install-recommends tini ca-certificates git git-lfs openssh-client \
+ && git lfs uninstall --system --skip-repo \
  && rm -rf /var/lib/apt/lists/* \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \

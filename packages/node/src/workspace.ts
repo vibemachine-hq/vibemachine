@@ -69,6 +69,14 @@ import {
   RULES_SOURCE,
 } from '@vibem/shared/node';
 import { gitEnv } from './git-env.js';
+import {
+  hasLfsObject,
+  importLfsObjects,
+  LFS_POINTER_MAX_BYTES,
+  parseCatFileBatch,
+  parseLfsPointer,
+  type LfsPointer,
+} from './lfs.js';
 import { CLONE_PLAN_FILE, writeClonePlan, type ClonedRepo, type ClonePlan, type ClonePlanRepo } from './clone-plan.js';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
@@ -76,7 +84,15 @@ export interface GitRunner {
   run(
     args: readonly string[],
     /** `timeoutMs`: a shorter limit than the runner's default (push on demand, task VM-154). */
-    opts?: { cwd?: string; env?: Readonly<Record<string, string>>; timeoutMs?: number },
+    opts?: {
+      cwd?: string;
+      env?: Readonly<Record<string, string>>;
+      timeoutMs?: number;
+      /** Written to git's stdin. */
+      input?: string;
+      /** How stdout is read (default utf8; latin1 = one character per byte). */
+      encoding?: 'utf8' | 'latin1';
+    },
   ): Promise<string>;
 }
 
@@ -111,11 +127,12 @@ export function gitFailure(args: readonly string[], stderr: string): string {
 export const hostGit = (timeoutMs = 10 * 60_000): GitRunner => ({
   run: (args, opts = {}) =>
     new Promise((resolve, reject) => {
-      execFile(
+      const child = execFile(
         'git',
         [...args],
         {
           cwd: opts.cwd,
+          encoding: opts.encoding ?? 'utf8',
           // Never an inherited GIT_DIR/GIT_WORK_TREE: git works on the repo in `cwd` (VM-1103).
           env: gitEnv({ GIT_TERMINAL_PROMPT: '0', ...opts.env }),
           timeout: opts.timeoutMs ?? timeoutMs,
@@ -126,6 +143,11 @@ export const hostGit = (timeoutMs = 10 * 60_000): GitRunner => ({
           else resolve(stdout);
         },
       );
+      if (opts.input !== undefined) {
+        // git may exit before it has read everything; its exit code tells.
+        child.stdin?.on('error', () => undefined);
+        child.stdin?.end(opts.input);
+      }
     }),
 });
 
@@ -1265,6 +1287,7 @@ export class WorkspaceManager {
         { env },
       );
       await this.checkPushedFiles(staging, repo, branch);
+      await this.pushLfsObjects(staging, repo, branch, credentials, env, opts.timeoutMs);
       await this.run(
         [
           '-C',
@@ -1349,6 +1372,164 @@ export class WorkspaceManager {
         `never pushed. The branch ${branch} of ${repo.name} stays on the node: remove the file from the run's commits ` +
         `(git rm --cached + rewrite them) and push again.`,
     );
+  }
+
+  /**
+   * Uploads the contents of the files the new commits keep in Git LFS (task VM-2410), before the branch: the commits
+   * hold only pointers, and the hook of git-lfs that uploads the rest never runs on the node. Throws a GitError
+   * starting with {@link PUSH_REFUSED} when the remote would get a pointer without its contents.
+   */
+  private async pushLfsObjects(
+    staging: string,
+    repo: WorkspaceRepo,
+    branch: string,
+    credentials: GitCredentials | undefined,
+    env: Record<string, string>,
+    timeoutMs?: number,
+  ): Promise<void> {
+    const pointers = await this.newLfsPointers(staging, branch);
+    if (pointers.length === 0) return;
+    const missing: typeof pointers = [];
+    for (const p of pointers) if (!(await hasLfsObject(staging, p))) missing.push(p);
+    const refuse = (files: typeof pointers, why: string) =>
+      new GitError(
+        `${PUSH_REFUSED} the contents of ${files
+          .slice(0, 5)
+          .map((p) => p.path)
+          .join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''} (Git LFS) are not on the remote: ` +
+          `${why}. Without them the branch would hold only pointers. The branch ${branch} of ${repo.name} stays on ` +
+          `the node: fix this and push again, or commit the files without Git LFS (git lfs untrack + rewrite the commits).`,
+      );
+    // A pointer the remote's history already has (a restored file) brings nothing new.
+    const unknown = async (list: typeof pointers) => {
+      const added: typeof pointers = [];
+      for (const p of list) {
+        const known = await this.run([
+          '-C',
+          staging,
+          'log',
+          '--max-count=1',
+          '--format=%H',
+          `--find-object=${p.blob}`,
+          '--remotes=origin',
+        ]);
+        if (!known.trim()) added.push(p);
+      }
+      return added;
+    };
+    const blocked = await this.lfsBlocked(staging, repo, branch, env);
+    if (blocked) {
+      const added = await unknown(pointers);
+      if (added.length > 0) throw refuse(added, blocked);
+      return;
+    }
+    await this.run(['-C', staging, 'remote', 'set-url', 'origin', repo.remote]);
+    try {
+      await this.run(
+        [
+          '-C',
+          staging,
+          ...this.remoteArgs(repo, env),
+          ...credentialArgs(credentials),
+          // Never the address a commit names (.lfsconfig).
+          ...(lfsEndpoint(repo.remote) ? ['-c', `lfs.url=${lfsEndpoint(repo.remote)}`] : []),
+          // A file whose contents the session lacks is fine only when the server has them.
+          '-c',
+          'lfs.allowincompletepush=false',
+          'lfs',
+          'push',
+          'origin',
+          `refs/heads/${branch}`,
+        ],
+        { env, ...(timeoutMs ? { timeoutMs } : {}) },
+      );
+    } catch (err) {
+      const added = await unknown(missing.length > 0 ? missing : pointers);
+      if (added.length === 0 && missing.length === pointers.length) return;
+      const why = (err as Error).message.replace(/\s+/g, ' ').slice(0, 500);
+      throw refuse(added.length > 0 ? added : pointers, `the upload failed (${why})`);
+    }
+  }
+
+  /** Why the node cannot upload LFS contents for this repo, or undefined. */
+  private async lfsBlocked(
+    staging: string,
+    repo: WorkspaceRepo,
+    branch: string,
+    env: Readonly<Record<string, string>>,
+  ): Promise<string | undefined> {
+    const proxied =
+      remoteProtocol(repo.remote) === 'ssh' || (env[PROXY_REPOS_ENV] ?? '').split(',').includes(repo.name);
+    if (env[SSH_PROXY_ENV] && proxied)
+      return "this repo is pushed through the master's git proxy, which takes no LFS files";
+    const urls = await this.run([
+      '-C',
+      staging,
+      'config',
+      `--blob=refs/heads/${branch}:.lfsconfig`,
+      '--get-regexp',
+      '^(lfs\\.(push)?url|remote\\..*\\.lfs(push)?url)$',
+    ]).catch(() => '');
+    const own = lfsEndpoint(repo.remote);
+    const plain = (url: string) => url.trim().replace(/\/+$/, '');
+    const other = urls
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => plain(l.slice(l.indexOf(' ') + 1)))
+      .find((url) => url !== own);
+    if (other !== undefined)
+      return "the repo's .lfsconfig names another LFS server, and the node uploads only to the repo's own";
+    const installed = await this.run(['lfs', 'version']).then(
+      () => true,
+      () => false,
+    );
+    return installed ? undefined : 'git-lfs is not installed on the node';
+  }
+
+  /** The Git LFS pointers among the files the commits not yet on the remote bring (one entry per pointer). */
+  private async newLfsPointers(
+    staging: string,
+    branch: string,
+  ): Promise<(LfsPointer & { blob: string; path: string })[]> {
+    const objects = await this.run([
+      '-c',
+      'core.quotePath=false',
+      '-C',
+      staging,
+      'rev-list',
+      '--objects',
+      `--filter=blob:limit=${LFS_POINTER_MAX_BYTES}`,
+      `refs/heads/${branch}`,
+      '--not',
+      '--remotes=origin',
+    ]);
+    // `<id> <path>`; commits have no path. Trees are dropped below (only blobs are read).
+    const paths = new Map<string, string>();
+    for (const line of objects.split('\n')) {
+      const space = line.indexOf(' ');
+      if (space > 0 && line.length > space + 1) paths.set(line.slice(0, space), line.slice(space + 1));
+    }
+    const found: (LfsPointer & { blob: string; path: string })[] = [];
+    const ids = [...paths.keys()];
+    for (let i = 0; i < ids.length; i += 5000) {
+      const input = `${ids.slice(i, i + 5000).join('\n')}\n`;
+      const types = await this.run(['-C', staging, 'cat-file', '--batch-check'], { input });
+      const blobs = types
+        .split('\n')
+        .map((l) => l.split(' '))
+        .filter(([, type]) => type === 'blob')
+        .map(([id]) => id!);
+      if (blobs.length === 0) continue;
+      const out = await this.run(['-C', staging, 'cat-file', '--batch'], {
+        input: `${blobs.join('\n')}\n`,
+        encoding: 'latin1',
+      });
+      for (const [blob, text] of parseCatFileBatch(out)) {
+        const pointer = parseLfsPointer(text);
+        if (pointer) found.push({ ...pointer, blob, path: paths.get(blob)! });
+      }
+    }
+    return found;
   }
 
   /**
@@ -1480,6 +1661,8 @@ export class WorkspaceManager {
     } finally {
       await rm(view, { recursive: true, force: true });
     }
+    // Files in Git LFS: the commits hold only pointers (VM-2410).
+    await importLfsObjects(gitDir, staging);
     return staging;
   }
 
@@ -1855,6 +2038,13 @@ function credentialArgsFromEnv(origin: string): string[] {
 /** Git args + env that hand `c` to git for URLs of `c.origin` only (exported for tests). */
 export function nodeCredentials(c: GitCredentials): { args: string[]; env: Record<string, string> } {
   return { args: credentialArgs(c), env: credentialEnv(c) };
+}
+/** The LFS address git-lfs derives from an http(s) remote; undefined for others (git-lfs copies local remotes itself). */
+function lfsEndpoint(remote: string): string | undefined {
+  const protocol = remoteProtocol(remote);
+  if (protocol !== 'http' && protocol !== 'https') return undefined;
+  const url = remote.trim().replace(/\/+$/, '');
+  return `${url.endsWith('.git') ? url : `${url}.git`}/info/lfs`;
 }
 function credentialArgs(c: GitCredentials | undefined): string[] {
   return c ? credentialArgsFromEnv(gitOrigin(c.origin)) : [];
