@@ -49,6 +49,8 @@ const ROOT: Record<string, string> = {
   milestone: 'milestones',
   project: 'projects',
   node: 'nodes',
+  // A node's devices are part of the node (VM-2633).
+  device: 'nodes',
   account: 'accounts',
   terminal: 'terminals',
   // Provisioning sessions and the probes they run on (task 512).

@@ -55,6 +55,7 @@ import { nodesRunSummary, runKpi, runSlots, useGlobalEffectiveConfig, useRunsOve
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
+import { deviceForm, type DeviceForm, devicePatch, rebaseDeviceForm } from './deviceForm.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
@@ -2129,6 +2130,7 @@ function DiskCard({ node: n }: { node: Node }) {
 function DevicesCard({ node }: { node: Node }) {
   const devices = node.devices;
   const [editing, setEditing] = useState<Device | null>(null);
+  const current = devices.find((d) => d.id === editing?.id);
   return (
     <Card>
       <CardHeader title="Devices" right={devices.length ? <span className="font-mono">{devices.length}</span> : null} />
@@ -2190,7 +2192,7 @@ function DevicesCard({ node }: { node: Node }) {
           ))}
         </ul>
       )}
-      {editing ? <DeviceDialog node={node} device={editing} onClose={() => setEditing(null)} /> : null}
+      {editing ? <DeviceDialog node={node} device={current ?? editing} onClose={() => setEditing(null)} /> : null}
     </Card>
   );
 }
@@ -2255,41 +2257,49 @@ const PROTECT_HELP: Record<Device['protect'], string> = {
 /** Device settings (task 518): label, expose, exclusive, protect, the projects that may use it (task 521) — owner only. */
 function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device; onClose: () => void }) {
   const qc = useQueryClient();
-  const [label, setLabel] = useState(d.label);
-  const [expose, setExpose] = useState(d.expose);
-  const [exclusive, setExclusive] = useState(d.exclusive);
   // GPUs (task VM-273): how runs get it — one at a time, or up to `max_shared_runs` at once.
   const isGpu = d.kind === 'gpu';
-  const [share, setShare] = useState<Device['share']>(d.share);
-  const [maxShared, setMaxShared] = useState(d.max_shared_runs === null ? '' : String(d.max_shared_runs));
+  // The device follows live updates; a change made elsewhere fills every field the owner is not editing (VM-2633).
+  const [state, setState] = useState(() => ({ base: d, form: deviceForm(d), newer: {} as Partial<DeviceForm> }));
+  const rebase = (now: Device) => {
+    const next = rebaseDeviceForm(state.form, state.base, now);
+    setState({ base: now, form: next.form, newer: { ...state.newer, ...next.newer } });
+    return next;
+  };
+  if (state.base.version < d.version) rebase(d);
+  const { form, newer } = state;
+  const { label, expose, exclusive, share, protect, max_shared_runs: maxShared } = form;
+  const { all_projects: allProjects, allowed_projects: allowed } = form;
+  const set = (patch: Partial<DeviceForm>) => setState((s) => ({ ...s, form: { ...s.form, ...patch } }));
+  const newerNote = (k: 'label' | 'protect' | 'share' | 'max_shared_runs') =>
+    newer[k] !== undefined && newer[k] !== form[k] ? (
+      <span role="status" className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+        {`Changed elsewhere to: ${newer[k] || '(empty)'}`}
+      </span>
+    ) : null;
   const maxSharedNum = maxShared.trim() === '' ? null : Number(maxShared);
   const maxSharedBad =
     isGpu &&
     share === 'shared' &&
     maxSharedNum !== null &&
     (!Number.isInteger(maxSharedNum) || maxSharedNum < 1 || maxSharedNum > MAX_SHARED_RUNS_LIMIT);
-  const [protect, setProtect] = useState<Device['protect']>(d.protect);
-  const [allProjects, setAllProjects] = useState(d.all_projects);
-  const [allowed, setAllowed] = useState<string[]>(d.allowed_projects);
   const projects = useProjects();
   const save = useMutation({
-    mutationFn: () =>
-      api.ops.patchNodeDevice({
-        params: { id: node.id, dev: d.id },
-        body: {
-          label: label.trim(),
-          expose,
-          protect,
-          all_projects: allProjects,
-          allowed_projects: allowed,
-          // A GPU's `exclusive` mirrors its share on the master; send only the share for GPUs.
-          ...(isGpu ? { share, ...(share === 'shared' ? { max_shared_runs: maxSharedNum } : {}) } : { exclusive }),
-        },
-      }),
-    onSuccess: () => {
+    // Compared with the device as it is now, not as this page last heard of it; false = check the form again.
+    mutationFn: async () => {
+      const { items } = await api.ops.getNodeDevices({ params: { id: node.id } });
+      const now = (items as Device[]).find((x) => x.id === d.id);
+      if (!now) throw new Error('The device is not on this node any more.');
+      const next = rebase(now);
+      if (Object.keys(next.newer).length) return false;
+      const body = devicePatch(now, next.form);
+      if (body) await api.ops.patchNodeDevice({ params: { id: node.id, dev: d.id }, body });
+      return true;
+    },
+    onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
       void qc.invalidateQueries({ queryKey: NODES_KEYS.list });
-      onClose();
+      if (saved) onClose();
     },
   });
   const box = 'h-4 w-4 accent-[var(--ac)]';
@@ -2315,18 +2325,19 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
           <span className="text-[12px] text-tx2">Label — the name projects request it by</span>
           <input
             value={label}
-            onChange={(e) => setLabel(e.target.value)}
+            onChange={(e) => set({ label: e.target.value })}
             maxLength={100}
             placeholder={d.gpu?.model || d.name}
             className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
           />
+          {newerNote('label')}
         </label>
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
             className={`${box} mt-0.5`}
             checked={expose}
-            onChange={(e) => setExpose(e.target.checked)}
+            onChange={(e) => set({ expose: e.target.checked })}
           />
           <span>
             Expose — runs may use it
@@ -2341,9 +2352,10 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
                 label="GPU share"
                 value={share}
                 options={['exclusive', 'shared'] as const}
-                onChange={setShare}
+                onChange={(v) => set({ share: v })}
               />
             </div>
+            {newerNote('share')}
             <span className="text-[12px] text-tx3">
               {share === 'exclusive'
                 ? 'One run at a time: the run holding it locks it until it ends.'
@@ -2358,11 +2370,12 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
                   min={1}
                   max={MAX_SHARED_RUNS_LIMIT}
                   value={maxShared}
-                  onChange={(e) => setMaxShared(e.target.value)}
+                  onChange={(e) => set({ max_shared_runs: e.target.value })}
                   placeholder="1"
                   aria-invalid={maxSharedBad || undefined}
                   className="h-8 w-28 rounded-md border border-bd bg-s1 px-2 font-mono text-[13px] placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
                 />
+                {newerNote('max_shared_runs')}
                 {maxSharedBad ? (
                   <span className="text-[12px] text-red">{`A whole number from 1 to ${MAX_SHARED_RUNS_LIMIT}.`}</span>
                 ) : null}
@@ -2375,7 +2388,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
               type="checkbox"
               className={`${box} mt-0.5`}
               checked={exclusive}
-              onChange={(e) => setExclusive(e.target.checked)}
+              onChange={(e) => set({ exclusive: e.target.checked })}
             />
             <span>
               Exclusive — one run at a time
@@ -2390,7 +2403,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
               type="checkbox"
               className={`${box} mt-0.5`}
               checked={allProjects}
-              onChange={(e) => setAllProjects(e.target.checked)}
+              onChange={(e) => set({ all_projects: e.target.checked })}
             />
             <span>All projects</span>
           </label>
@@ -2403,7 +2416,9 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
                     className={`${box} shrink-0`}
                     checked={allowed.includes(p.id)}
                     onChange={(e) =>
-                      setAllowed((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((id) => id !== p.id)))
+                      set({
+                        allowed_projects: e.target.checked ? [...allowed, p.id] : allowed.filter((id) => id !== p.id),
+                      })
                     }
                   />
                   <span className="min-w-0 truncate">{p.name}</span>
@@ -2423,16 +2438,22 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
           <span className="text-[12px] text-tx2">Protect</span>
           <select
             value={protect}
-            onChange={(e) => setProtect(e.target.value as Device['protect'])}
+            onChange={(e) => set({ protect: e.target.value as Device['protect'] })}
             className="h-8 rounded-md border border-bd bg-s1 px-2 text-[13px] max-md:h-11"
           >
             {(['none', 'readonly', 'no-format'] as const).map((p) => (
               <option key={p} value={p}>{`${p} — ${PROTECT_HELP[p]}`}</option>
             ))}
           </select>
+          {newerNote('protect')}
         </label>
       </div>
       {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}
+      {save.data === false ? (
+        <p role="alert" className="mt-3 text-[13px] text-red">
+          Not saved: the device was changed elsewhere. Check the values and save again.
+        </p>
+      ) : null}
     </Dialog>
   );
 }
