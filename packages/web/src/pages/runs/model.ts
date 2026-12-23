@@ -21,7 +21,7 @@ export function isFailedLike(status: string): boolean {
 export const STATUS_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
   // An idle controller/chat session (task 360) is still open: the next message resumes it.
-  { key: 'active', label: 'Active', statuses: ['queued', 'starting', 'running', 'idle'] },
+  { key: 'active', label: 'Live', statuses: ['queued', 'starting', 'running', 'idle'] },
   { key: 'succeeded', label: 'Succeeded', statuses: ['succeeded'] },
   { key: 'failed', label: 'Failed', statuses: FAILED },
   { key: 'stopped', label: 'Stopped', statuses: ['stopped', 'yielded', 'limited'] },

@@ -70,7 +70,7 @@ import {
 } from './nav.js';
 import { UiModeProvider } from '../ui/simple.js';
 import { useSetUiMode, useUiMode } from '../ui/uiMode.js';
-import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
+import { PHONE_BAR_ROW, PhoneBarSlot, TitleSlot } from './phoneBar.js';
 import { useBackCloses } from '../ui/backClose.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
@@ -202,6 +202,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const frame = usePhoneFrame();
   const projectBar = frame && projectSlugOf(pathname) !== null;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
   const keyboard = useKeyboardUp();
   const [statusRegistry, pageStatus] = useStatusRegistry();
   const [chromeRef, chromeHeight] = useHeight<HTMLDivElement>();
@@ -230,6 +231,7 @@ export function Shell({ children }: { children: ReactNode }) {
       frame={frame}
       q={searchText}
       setQ={setSearchText}
+      titleSlot={setTitleSlot}
       back={
         inboxOf
           ? {
@@ -293,14 +295,16 @@ export function Shell({ children }: { children: ReactNode }) {
             className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] outline-none px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))] max-md:scroll-pb-[calc(64px+env(safe-area-inset-bottom))]"
           >
             <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
-              <StatusRegistry.Provider value={frame ? statusRegistry : null}>
-                <PageTitleContext.Provider value={setPageTitle}>
-                  {/* A render error stays in the page body; the shell keeps working (VM-2095). */}
-                  <ErrorBoundary scope="page" resetKey={pathname}>
-                    {children}
-                  </ErrorBoundary>
-                </PageTitleContext.Provider>
-              </StatusRegistry.Provider>
+              <TitleSlot.Provider value={titleSlot}>
+                <StatusRegistry.Provider value={frame ? statusRegistry : null}>
+                  <PageTitleContext.Provider value={setPageTitle}>
+                    {/* A render error stays in the page body; the shell keeps working (VM-2095). */}
+                    <ErrorBoundary scope="page" resetKey={pathname}>
+                      {children}
+                    </ErrorBoundary>
+                  </PageTitleContext.Provider>
+                </StatusRegistry.Provider>
+              </TitleSlot.Provider>
             </PhoneBarSlot.Provider>
           </main>
         </div>
@@ -671,6 +675,7 @@ function TopBar({
   frame,
   q,
   setQ,
+  titleSlot,
   back = null,
   detail = '',
 }: {
@@ -682,6 +687,8 @@ function TopBar({
   /** The desktop search field's text; Ctrl+K opens the palette with it (the palette lives in the Shell). */
   q: string;
   setQ: (q: string) => void;
+  /** Desktop: takes the element beside the title (a project's pencil and pin, VM-2756). */
+  titleSlot: (el: HTMLElement | null) => void;
   /** Phones: a project page's sub-view on a global page (its inbox, VM-1631) — back to the project, its name above. */
   back?: { to: string; label: string; name: string } | null;
 }) {
@@ -733,38 +740,55 @@ function TopBar({
     <header className="shrink-0 border-b border-bd bg-bg">
       {/* Title and controls sit in the page column, so their edges match the page's on wide screens (VM-1264). */}
       <div className={COLUMN_GUTTER}>
-        <div className={`${COLUMN} flex h-[58px] items-center gap-4 max-md:h-[52px]`}>
-          <span className="md:hidden">
-            <Logo compact />
-          </span>
-          <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">
-            {title}
-            {detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
-          </h1>
-          <form role="search" onSubmit={submit} className="relative max-md:hidden">
-            <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
-            <input
-              id="global-search"
-              type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search…"
+        <div className={`${COLUMN} @container/bar`}>
+          <div className="flex min-h-[58px] items-center gap-4 max-md:min-h-[52px]">
+            <span className="md:hidden">
+              <Logo compact />
+            </span>
+            {/* The title keeps 232 px (a project's name 160 px beside its pencil and pin): the search field gives way,
+              then becomes an icon (VM-2756). While the slot holds the rename form it stands in for the name. */}
+            <div className="group/title flex min-w-[232px] flex-1 has-[form]:min-w-[340px] items-center gap-1.5">
+              <h1
+                title={title}
+                className="min-w-0 truncate text-[16px] font-[650] group-has-[form]/title:sr-only md:text-[18px]"
+              >
+                {title}
+                {detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
+              </h1>
+              <span
+                ref={titleSlot}
+                className="flex shrink-0 items-center gap-0.5 empty:hidden has-[form]:min-w-0 has-[form]:flex-1"
+              />
+            </div>
+            <form
+              role="search"
+              onSubmit={submit}
+              className="relative min-w-0 shrink basis-[280px] max-md:hidden @max-[620px]/bar:hidden"
+            >
+              <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
+              <input
+                id="global-search"
+                type="search"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search…"
+                aria-label="Search"
+                className="h-8 w-full rounded-md border border-bd bg-s1 pr-14 pl-8 text-tx placeholder:text-tx3"
+              />
+              <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-bd px-1 font-mono text-[10px] text-tx3">
+                Ctrl K
+              </kbd>
+            </form>
+            <Link
+              to="/search"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-tx2 @min-[620px]/bar:md:hidden"
               aria-label="Search"
-              className="h-8 w-[280px] rounded-md border border-bd bg-s1 pr-14 pl-8 text-tx placeholder:text-tx3"
-            />
-            <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-bd px-1 font-mono text-[10px] text-tx3">
-              Ctrl K
-            </kbd>
-          </form>
-          <Link
-            to="/search"
-            className="flex h-11 w-11 items-center justify-center rounded-md text-tx2 md:hidden"
-            aria-label="Search"
-          >
-            <Search size={18} strokeWidth={1.8} />
-          </Link>
-          <HealthBadge />
-          <LivePill state={live} />
+            >
+              <Search size={18} strokeWidth={1.8} />
+            </Link>
+            <HealthBadge />
+            <LivePill state={live} />
+          </div>
         </div>
       </div>
     </header>

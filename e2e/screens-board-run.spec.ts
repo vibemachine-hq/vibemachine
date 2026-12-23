@@ -9,6 +9,7 @@ import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-met
 import {
   accountAction,
   watch,
+  openProjectStatus,
   settle,
   check,
   api,
@@ -1058,7 +1059,7 @@ test(
         await page.setViewportSize({ width: 1280, height: 800 });
         await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${kvRun.id}`);
         await settle(page);
-        const name = page.getByTestId('project-head').getByRole('heading', { level: 2 });
+        const name = page.getByRole('banner').getByRole('heading', { level: 1 });
         const lines = await name.evaluate((el) =>
           Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
         );
@@ -1596,7 +1597,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     await page.goto(`${base()}/projects/shop/board`);
     const todo = page.locator('section[data-column="todo"]');
     await expect(todo.getByText('VM-100', { exact: true })).toBeVisible();
-    await expect(page.getByTestId('project-node-down')).toBeVisible();
+    await expect(page.getByTestId('project-headline')).toHaveAttribute('data-kind', 'node');
     await quiet(page);
     const overlaps = () =>
       todo.evaluate((col) => {
@@ -1838,6 +1839,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
         // line (side lines show only recorded research/design runs and design variants).
         await page.goto(`${base()}/projects/shop/board?type=research`);
         await settle(page);
+        await openProjectStatus(page);
         await expect(page.locator('[data-testid="project-side-line"]')).toHaveCount(0);
         // Board: only research tasks.
         // The type filter shows as a removable chip (VM-1441: the select lives in the Filters popover).
@@ -1893,10 +1895,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     });
     await page.goto(`${base()}/projects/sync-music/board`);
     await settle(page);
-    // Folded into the summary by default (VM-737): expand it.
-    const toggle = page.getByTestId('project-scheduler-toggle').filter({ visible: true });
-    await expect(toggle).toHaveText('2 streams waiting, 1 idle');
-    await toggle.click();
+    // Behind the header's one status line (VM-2756).
+    await openProjectStatus(page);
     const lines = page.getByTestId('project-stream-line');
     await expect(lines).toHaveCount(3);
     await expect(lines.nth(0)).toContainText('Lane B · waiting: paused: merge conflict: SM-12');
@@ -2930,7 +2930,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const mark = card.getByTestId('live-run');
       await expect(mark).toContainText(`node offline · ${live.mode} run ${short}`);
       await expect(mark).toHaveCSS('color', await color('var(--red)'));
-      const header = page.getByTestId('project-node-down');
+      const header = page.getByTestId('project-headline');
       await expect(header).toBeVisible();
       await expect(header).toContainText('node pi5-master unreachable · last seen 7 min ago');
       await expect(header).toHaveCSS('color', await color('var(--red)'));

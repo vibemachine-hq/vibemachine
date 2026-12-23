@@ -52,16 +52,25 @@ export function useProjectBlocker(openTasks: number | null, enabled: boolean): P
 const ACTION_CLASS = 'inline-flex items-center gap-1 font-semibold text-blue hover:underline';
 
 /** "Waiting: no node has joined yet — runs need one. + Add node" under the project header. */
-export function ProjectBlockerLine({ project, blocker }: { project: Pick<Project, 'slug'>; blocker: ProjectBlocker }) {
+export function ProjectBlockerLine({
+  project,
+  blocker,
+  oneLine = false,
+}: {
+  project: Pick<Project, 'slug'>;
+  blocker: ProjectBlocker;
+  /** The desktop header's status line (VM-2756): cut to one line, the whole reason in its title. */
+  oneLine?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <p
-      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-tx3"
+      className={`flex min-w-0 items-center gap-x-1.5 gap-y-0.5 text-tx3 ${oneLine ? 'text-[13px] whitespace-nowrap' : 'flex-wrap text-[12px]'}`}
       data-testid="project-blocker-line"
       data-kind={blocker.kind}
     >
       <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
-      <span className="min-w-0 break-words">
+      <span className={`min-w-0 ${oneLine ? 'truncate' : 'break-words'}`} title={oneLine ? blocker.reason : undefined}>
         <span className="font-semibold text-tx2">Waiting:</span> {blocker.reason}
       </span>
       {blocker.kind === 'no_task' ? (
