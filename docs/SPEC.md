@@ -6157,7 +6157,8 @@ The owner can see **everything a run has started right now** and control it by h
   owner event adds "(queued: … delivered as its next input when it resumes)"). When the CLI exits with steers queued,
   no stop pending and a succeeded outcome, the node resumes the session instead of going to post-run: a new process
   in the same workspace and container spec with the provider's resume (Claude `--resume <session id>`) and the queued
-  messages as its stdin, live input open again (run-log `session` step "resuming the session for N steer message(s)…";
+  messages as its stdin, live input open again (with a stdin relay: a fresh io dir; a first message the relay does not
+  take fails the start, VM-2251) (run-log `session` step "resuming the session for N steer message(s)…";
   at most 10 per run). Steer is refused only once post-run started: 409 `post_run` "the session ended and post-run
   started (commit, push, merge)…". Steers still queued when the run ends otherwise (stopped, failed, limited) are
   reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. **VM-1774:** a work
