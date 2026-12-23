@@ -6857,3 +6857,10 @@ Owner: the drawer and the task page use the order of the phone drawer (VM-1598 �
 (facts, description, acceptance, handoff, notes) stands above the fields, which fold together with runs, commits and
 attachments. One action row stands under the title; the rarer moves are behind ⋯. Fields leave out default values. This
 replaces the earlier desktop order (all status buttons, then the fields grid, then the description).
+
+### 2026-12-23 — The project name stands only in the top bar (VM-2756)
+
+Owner: the name with pencil and pin leaves the project header, which repeated it 50 px below the top bar. This replaces
+the part of VM-2056 that kept it there as an h2; the top bar's h1 stays. The header is one row with one status line:
+blocked, node unreachable, account limited, else what runs; the other lines open on a click and close with the section,
+so every page starts with its full height. Slug, priority and repos are read in Settings › General.

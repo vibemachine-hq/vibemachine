@@ -4,23 +4,26 @@
  * component the header used to show (the scheduler line with its lane lines, the draining line with Cancel…).
  */
 import type { Project } from '@vibem/shared';
-import { limitsStatusItem, ProjectPaceLine, useProjectSubscriptions } from '../ui/limitPace.js';
+import { limitedText, limitsStatusItem, ProjectPaceLine, useProjectSubscriptions } from '../ui/limitPace.js';
 import { usePageStatus } from '../ui/StatusStrip.js';
 import { runsOnDownNodes, useNodesQuery } from '../ui/nodeDown.js';
 import { ProjectSchedulerLine, useSchedulerStatus } from '../ui/scheduler.js';
 import { phaseText, reviewQueueText, reviewSkippedText, useNextMode } from '../ui/phase.js';
 import { useKitMode } from '../ui/simple.js';
 import { useRunsOverview } from '../ui/slots.js';
-import { projectStatusItems, schedulerIsOff } from '../ui/status.js';
+import { projectStatusItems, schedulerIsOff, type StatusItem } from '../ui/status.js';
 import { ProjectBlockerLine, type ProjectBlocker } from './ProjectBlocker.js';
 import { heldLine, SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
 import { DrainingLine, PendingPausePoints, isDraining, isPending, usePausePoints } from './pause-points/PausePoints.js';
 
-/** Registers the project's items while the phone frame shows the strip; true then (the page leaves its lines out). */
+/**
+ * Registers the project's items while the phone frame shows the strip (`inStrip`: the page leaves its lines out), and
+ * hands them to the desktop header's one status line (VM-2756).
+ */
 export function useProjectStatusStrip(
   project: Project,
   opts: { blocker: ProjectBlocker | null; liveRuns: number | null; draining: boolean },
-): boolean {
+): { inStrip: boolean; items: StatusItem[]; limited: string | null } {
   const workshop = project.kind === 'workshop';
   const scheduler = useSchedulerStatus();
   const runs = useRunsOverview();
@@ -51,7 +54,7 @@ export function useProjectStatusStrip(
     reviewSkipped: workshop ? null : (reviewSkippedText(nextMode)?.text ?? null),
   });
   if (limits) items.push(limits);
-  return usePageStatus(`project:${project.id}`, items, {
+  const inStrip = usePageStatus(`project:${project.id}`, items, {
     scheduler: <ProjectSchedulerLine projectId={project.id} />,
     draining: <DrainingLine projectId={project.id} />,
     blocker: opts.blocker ? <ProjectBlockerLine project={project} blocker={opts.blocker} /> : null,
@@ -59,4 +62,5 @@ export function useProjectStatusStrip(
     'pause-points': <PendingPausePoints projectId={project.id} />,
     limits: <ProjectPaceLine projectId={project.id} />,
   });
+  return { inStrip, items, limited: workshop ? null : limitedText(subscriptions) };
 }

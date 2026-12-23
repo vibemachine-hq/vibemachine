@@ -2034,10 +2034,10 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         await page.goto(`${base()}/projects/shop/board`);
         await settle(page);
         await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music']);
-        // Header pin icon.
-        await page.locator('#main').getByRole('button', { name: 'Pin project' }).click();
+        // The pin beside the name in the top bar (VM-2756).
+        await page.getByRole('banner').getByRole('button', { name: 'Pin project' }).click();
         await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music', 'Shop']);
-        await expect(page.locator('#main').getByRole('button', { name: 'Unpin project' })).toHaveAttribute(
+        await expect(page.getByRole('banner').getByRole('button', { name: 'Unpin project' })).toHaveAttribute(
           'aria-pressed',
           'true',
         );

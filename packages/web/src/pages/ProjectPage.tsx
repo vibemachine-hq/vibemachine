@@ -4,10 +4,10 @@
  * task (Board: task 63, Milestones: task 64); until then the tab says what will be there.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
+import type { ControllerPendingList, Project, Run } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, MoreHorizontal, Pause, Pencil, Pin, Play } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
@@ -33,7 +33,6 @@ import { RunPage } from './runs/RunPage.js';
 import { shortRun } from './runs/model.js';
 import { ChatsPage, ControllerChats } from './chats/ChatsPage.js';
 import { MemoryPage } from './memory/MemoryPage.js';
-import { reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
@@ -50,6 +49,8 @@ import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } 
 import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
+import { ProjectHeadline } from './ProjectHeadline.js';
+import { BesideTitle } from '../shell/phoneBar.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectPhaseLine, ReviewQueueLine, ReviewSkippedLine } from '../ui/phase.js';
 import { ProjectPaceLine } from '../ui/limitPace.js';
@@ -196,17 +197,12 @@ export { projectKey, projectRefQuery };
 const CLOSED_TASK = new Set(['done', 'cancelled']);
 
 /**
- * Header meta and tab counts (task 383): open tasks (Board), live runs (Runs), repos and the current milestone (the
+ * Header meta and tab counts (task 383): open tasks (Board), live runs (Runs) and the current milestone (the
  * first open one by order). Queries share the keys of the pages that show the same data.
  */
 export function useProjectStats(project: Project) {
   const tasks = useBoardTasks(project.id);
   const milestones = useMilestones(project.id);
-  const repos = useQuery({
-    queryKey: reposKey(project.id),
-    queryFn: async () =>
-      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
-  });
   const live = useQuery({
     queryKey: ['runs', 'live', project.id],
     queryFn: async () =>
@@ -224,7 +220,6 @@ export function useProjectStats(project: Project) {
     openInbox: inbox.data ? (inbox.data[project.id] ?? 0) : null,
     openTasks: tasks.data ? tasks.data.filter((t) => !CLOSED_TASK.has(t.status)).length : null,
     liveRuns: live.data ? live.data.length : null,
-    repos: repos.data ? repos.data.length : null,
     milestone: current ? `${current.key} ${current.title}` : null,
   };
 }
@@ -304,8 +299,6 @@ function ProjectView({
           current={current}
           rest={rest}
           sectionExtra={sectionExtra}
-          // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
-          compact={tab.path === 'runs' && !!runId}
           nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
           notice={<MovedToast />}
         />
@@ -556,9 +549,8 @@ function ProjectTabsNav({
       <nav
         ref={navRef}
         aria-label="Project sections"
-        // The divider spans the main area while the content fills it; once the 1240 px column is centred (wide
-        // screens) it ends at the content edges instead of 24 px past them (VM-433).
-        className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}
+        // The divider is as wide as the content column at every width (VM-433, VM-2756).
+        className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}
       >
         {primary.map((t) => (
           <Link
@@ -596,7 +588,7 @@ function ProjectTabsNav({
           ref={moreRef}
           id="project-more-tabs"
           aria-label="More project sections"
-          className={`-mx-6 flex gap-1.5 overflow-x-auto px-6 pt-2 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}
+          className={`flex gap-1.5 overflow-x-auto pt-2 ${SCROLL_FADE}`}
         >
           {more.map((t) => (
             <Link
@@ -621,7 +613,9 @@ function ProjectTabsNav({
 /**
  * Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of `#main` — still the page's only
  * scroll container, so the chat's pinned composer, stick-to-bottom and the Board's fill height work as before — with
- * the tab content scrolling beneath it. The phone frame (VM-1625, design VM-1598) has no header block and no tab row:
+ * the tab content scrolling beneath it. The name stands only in the shell's top bar with pencil and pin beside it; the
+ * block is one row — the state when it is not "active", one status line that opens the rest, Needs you, Pause, Run
+ * now — and the tabs (VM-2756). The phone frame (VM-1625, design VM-1598) has no header block and no tab row:
  * the shell's 48 px top bar shows back · name with the section ▾ (the Section sheet) · Needs you · ⋮ (Run now, Pause,
  * rename, pin…); the status line, errors and pills follow in the page and scroll away.
  */
@@ -632,7 +626,6 @@ function ProjectHeader({
   rest,
   nav,
   notice,
-  compact = false,
   sectionExtra = null,
 }: {
   project: Project;
@@ -646,12 +639,6 @@ function ProjectHeader({
    */
   notice?: ReactNode;
   sectionExtra?: SectionExtra | null;
-  /**
-   * A full-height tool below (the run page, VM-1235): on desktop the name stays on one line (cut, full name in its
-   * title) and the plain scheduler line ("Running: …") is left out — the run page says what runs. Blockers, draining
-   * and pause points still show.
-   */
-  compact?: boolean;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -660,6 +647,11 @@ function ProjectHeader({
   const phone = usePhoneFrame();
   const head = useStickyHead<HTMLDivElement>(phone);
   const [editing, setEditing] = useState(false);
+  // The status details stay open only on the page they were opened on: another section starts with its full height.
+  const place = `${current.key}|${rest}`;
+  const [openAt, setOpenAt] = useState<string | null>(null);
+  const open = openAt === place;
+  const detailsId = useId();
   const workshop = project.kind === 'workshop';
   const refresh = (p: Project) => {
     client.setQueryData(projectKey(p.slug), p);
@@ -694,32 +686,14 @@ function ProjectHeader({
   // Pause after cycle (VM-945): drain the work in flight, then pause; the header says "draining" meanwhile.
   const draining = useDraining(project.id) !== null;
   // The phone frame's status strip (VM-1626) takes the scheduler line, draining, pause points and missing secrets.
-  const inStrip = useProjectStatusStrip(project, { blocker, liveRuns: stats.liveRuns, draining });
+  const { inStrip, items, limited } = useProjectStatusStrip(project, { blocker, liveRuns: stats.liveRuns, draining });
   const afterCycle = usePauseAfterCycle(project.id, () => {
     void client.invalidateQueries({ queryKey: projectKey(project.slug) });
   });
   const error = pause.error ?? run.error ?? afterCycle.error;
   // A run refused only for taken resources (task VM-177): Start anyway.
   const forceRun = forceableOf(run.error);
-  const title = editing ? (
-    <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
-  ) : (
-    // The name is inline text and the icons follow its last line (VM-423): a wrapped block heading took the whole
-    // row's width and left the icons far right of a two-line name.
-    // nowrap on the wrapper, normal inside the name: no line break between the last word and the icons.
-    <div className={`min-w-0 text-[20px] leading-7 whitespace-nowrap ${compact ? 'flex items-center' : ''}`}>
-      {/* h2: the top bar holds the page's h1 ('Shop · Board', VM-2056). */}
-      <h2
-        title={project.name}
-        className={compact ? 'min-w-0 truncate font-[650]' : 'inline font-[650] whitespace-normal break-words'}
-      >
-        {project.name}
-      </h2>
-      <span className="ml-1.5 inline-flex gap-1.5 align-middle">
-        <RenameAndPin project={project} onRename={() => setEditing(true)} />
-      </span>
-    </div>
-  );
+  const renameForm = <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />;
   // One state pill (VM-423): a dormant workshop is "dormant", not "active" next to "dormant".
   const state =
     project.dormant_since && project.status === 'active' ? (
@@ -728,32 +702,10 @@ function ProjectHeader({
       <span title="Pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested">
         <Pill tone="yellow">{simple ? 'stopping after current work' : 'draining'}</Pill>
       </span>
-    ) : simple && project.status === 'active' ? null : (
-      // Simple mode (VM-2198): "active" is the usual state and says nothing; the pill shows only when it is not.
+    ) : project.status === 'active' ? null : (
+      // "active" is the usual state and says nothing: the pill shows only when it is not (VM-2198, VM-2756).
       <StatusPill status={project.status} />
     );
-  const pills = (
-    <>
-      <KindPill kind={project.kind} />
-      {/* Simple mode (VM-2198): no work cycle pill and no meta line (slug, priority, milestone, repos: setup facts). */}
-      {workshop || simple ? null : <CyclePill projectId={project.id} />}
-      <ProjectFullAccess projectId={project.id} />
-      {/* Simple mode (VM-2204): "wakes on your next message" is the asleep pill's tooltip. */}
-      {simple ? null : (
-        <span data-testid="project-meta" className="min-w-0 truncate font-mono text-[12px] text-tx3">
-          {[
-            project.slug,
-            workshop ? null : `prio ${project.priority}`,
-            workshop ? null : stats.milestone,
-            stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
-            workshop && project.dormant_since ? 'wakes on your next message' : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-      )}
-    </>
-  );
   const actions = (
     <div className="flex shrink-0 items-center gap-2">
       <NeedsYouButton project={project} count={stats.openInbox} />
@@ -808,17 +760,19 @@ function ProjectHeader({
       )}
     </div>
   );
-  const scheduler = workshop ? null : (
+  const status = (unfolded: boolean) => (
     <>
       {blocker ? (
-        <ProjectBlockerLine project={project} blocker={blocker} />
-      ) : compact && !phone ? null : (
-        <ProjectSchedulerLine projectId={project.id} />
+        phone ? (
+          <ProjectBlockerLine project={project} blocker={blocker} />
+        ) : null
+      ) : (
+        <ProjectSchedulerLine projectId={project.id} unfolded={unfolded} />
       )}
-      {/* The work cycle phase in direct mode (VM-1787); left out of the compact run page header like the line above. */}
-      {/* Simple mode (VM-2198): the phase and its time box are direct-mode internals; the Running line says what happens. */}
-      {(compact && !phone) || simple ? null : <ProjectPhaseLine projectId={project.id} />}
-      {/* Dev paused by the review-queue limit (VM-2126): every mode, also in the run page header. */}
+      {/* The work cycle phase in direct mode (VM-1787). Simple mode (VM-2198): the phase and its time box are
+          direct-mode internals; the Running line says what happens. */}
+      {simple ? null : <ProjectPhaseLine projectId={project.id} />}
+      {/* Dev paused by the review-queue limit (VM-2126): every mode. */}
       <ReviewQueueLine projectId={project.id} />
       {/* Review tasks no test run takes now, with why (VM-2175). */}
       <ReviewSkippedLine projectId={project.id} />
@@ -895,13 +849,13 @@ function ProjectHeader({
         />
         {/* Below the bar, scrolling away: rename in place, the status line, errors and the pills. */}
         <div className="hidden min-w-0 flex-col gap-2 has-[>:not(:empty)]:flex">
-          {editing ? title : null}
-          {scheduler && !editing && !inStrip ? (
+          {editing ? renameForm : null}
+          {!workshop && !editing && !inStrip ? (
             <div
               data-testid="project-status-line"
               className={`-mx-3 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
             >
-              {scheduler}
+              {status(false)}
             </div>
           ) : null}
           {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
@@ -945,20 +899,44 @@ function ProjectHeader({
       data-testid="project-head"
       className="sticky -top-5 z-20 -mx-6 -mt-5 flex flex-col gap-3 bg-bg px-6 pt-5 max-md:-mx-3 max-md:-top-3 max-md:-mt-3 max-md:gap-2 max-md:px-3 max-md:pt-3"
     >
+      <BesideTitle>
+        {editing ? renameForm : <RenameAndPin project={project} onRename={() => setEditing(true)} />}
+      </BesideTitle>
       <header className="flex flex-col gap-2">
-        <div className="flex items-start gap-x-4 gap-y-2">
-          <div className={`flex min-h-9 min-w-0 flex-1 items-center gap-x-3 gap-y-1 ${compact ? '' : 'flex-wrap'}`}>
-            {title}
+        {/* One row; when it is too narrow for the line's 160 px beside the buttons, the buttons go below it. */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-h-9 min-w-40 flex-1 items-center gap-x-3">
             {state}
-            {pills}
+            <KindPill kind={project.kind} />
+            <ProjectFullAccess projectId={project.id} />
+            {workshop ? null : (
+              <ProjectHeadline
+                project={project}
+                blocker={blocker}
+                items={items}
+                limited={limited}
+                open={open}
+                onToggle={() => setOpenAt(open ? null : place)}
+                controls={detailsId}
+              />
+            )}
           </div>
           {actions}
         </div>
-        {scheduler}
-        {/* How long the subscription accounts last at this pace (VM-1810); not in the run page's compact header, like the
-            scheduler line: the transcript needs the height at 1280×800 (VM-1235, VM-1870). */}
-        {/* Simple mode (VM-2198): only accounts that are limited or near their limit. */}
-        {workshop || compact ? null : <ProjectPaceLine projectId={project.id} warnOnly={simple} />}
+        {!workshop && open ? (
+          <div id={detailsId} data-testid="project-status-details" className="flex min-w-0 flex-col gap-2">
+            {status(true)}
+            {/* How long the subscription accounts last at this pace (VM-1810); simple mode (VM-2198): only accounts that
+                are limited or near their limit. */}
+            <ProjectPaceLine projectId={project.id} warnOnly={simple} />
+            {simple ? null : (
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-tx3 empty:hidden">
+                {stats.milestone ? <span className="min-w-0 break-words">Milestone {stats.milestone}</span> : null}
+                <CyclePill projectId={project.id} />
+              </div>
+            )}
+          </div>
+        ) : null}
       </header>
       {error ? (
         <p role="alert" className="text-[13px] text-red">
