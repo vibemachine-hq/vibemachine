@@ -70,12 +70,20 @@ export function hostCommands(opts: { sudo?: boolean } = {}): HostCommands {
     run(argv) {
       const full = wrap(argv);
       return new Promise((resolve) => {
-        const child = spawn(full[0]!, full.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
-        child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
-        child.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
+        let child: ChildProcess;
+        try {
+          child = spawn(full[0]!, full.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+        } catch (err) {
+          // No memory for a process: thrown, not an `error` event (VM-2418).
+          resolve({ code: 127, stdout, stderr: (err as Error).message });
+          return;
+        }
         child.on('error', (err) => resolve({ code: 127, stdout, stderr: stderr + err.message }));
+        // Without free file descriptors the process has no pipes.
+        child.stdout?.on('data', (d: Buffer) => (stdout += d.toString()));
+        child.stderr?.on('data', (d: Buffer) => (stderr += d.toString()));
         child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
       });
     },
@@ -272,6 +280,10 @@ export function hostUnitArgs(
   return p;
 }
 
+/** Why a command failed, for the log. */
+const failure = (r: HostCommandResult) =>
+  `exit code ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().slice(0, 200)}` : ''}`;
+
 /** `systemctl show` output (`Key=value` lines) as a map. */
 function parseShow(out: string): Record<string, string> {
   const r: Record<string, string> = {};
@@ -290,7 +302,7 @@ function unitExit(
   show: Readonly<Record<string, string>>,
   written: number | null,
 ): { exitCode: number | null; signal?: string } {
-  if (show.LoadState !== 'loaded' || !show.ExecMainCode) return { exitCode: written };
+  if (show.LoadState === 'not-found' || !show.ExecMainCode) return { exitCode: written };
   const status = Number(show.ExecMainStatus);
   if (show.ExecMainCode === '1') return { exitCode: status };
   if (show.ExecMainCode === '2' || show.ExecMainCode === '3') {
@@ -327,6 +339,22 @@ interface UnitState {
 }
 
 const RUNNING_STATES = new Set(['active', 'activating', 'deactivating', 'reloading']);
+
+/**
+ * Whether a unit runs by systemd's answer; no answer (null) says nothing about it, so it counts as running. Not by its
+ * LoadState: after a `daemon-reload` a unit that runs on can be `error` (systemd 252 cannot read a transient unit's
+ * command line of several lines back, VM-2418). A unit that is gone is `inactive`.
+ */
+const isRunning = (show: Readonly<Record<string, string>> | null) =>
+  !show || RUNNING_STATES.has(show.ActiveState ?? '');
+
+/** What {@link unitExit} reads. */
+const EXIT_PROPS = ['Result', 'ExecMainCode', 'ExecMainStatus'];
+
+/** How often a call is made again, `pollMs` apart, before it counts as unanswered (10 s; systemd re-executing takes 1–2 s). */
+const ANSWER_TRIES = 20;
+
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Where a unit sees its io dir (the stdin relay's pipe, VM-1673). */
 export const HOST_IO_DIR = '/vibem/io';
@@ -497,6 +525,42 @@ export class HostRuntime implements Runtime {
     return this.cmd.run(['systemctl', ...args]);
   }
 
+  private get pollMs(): number {
+    return this.opts.pollMs ?? 500;
+  }
+
+  /** Units whose last status call got no answer (logged once until systemd answers again). */
+  private readonly unanswered = new Set<string>();
+
+  /**
+   * A unit's properties and its LoadState, or null when systemd gave no answer (VM-2418): the call failed (systemd
+   * re-executes itself in a package update, answers too late, no process could be started). That says nothing about the
+   * unit; one that is really gone is answered with `LoadState=not-found`.
+   */
+  private async show(unit: string, props: readonly string[]): Promise<Record<string, string> | null> {
+    const args = ['LoadState', ...props].flatMap((p) => ['-p', p]);
+    const r = await this.systemctl('show', `${unit}.service`, ...args);
+    const show = parseShow(r.stdout);
+    if (r.code === 0 && show.LoadState) {
+      this.unanswered.delete(unit);
+      return show;
+    }
+    if (!this.unanswered.has(unit)) {
+      this.unanswered.add(unit);
+      this.opts.log?.(`host runtime: no status of ${unit} from systemd (${failure(r)}); asking again`);
+    }
+    return null;
+  }
+
+  /** {@link show}, asked again for a while; null = still no answer. */
+  private async showRetried(unit: string, props: readonly string[]): Promise<Record<string, string> | null> {
+    for (let i = 1; ; i++) {
+      const show = await this.show(unit, props);
+      if (show || i >= ANSWER_TRIES) return show;
+      await delay(this.pollMs);
+    }
+  }
+
   private sudoersFile(unit: string): string {
     return join(this.opts.sudoersDir ?? '/etc/sudoers.d', `${SUDOERS_PREFIX}${unit}`);
   }
@@ -540,10 +604,18 @@ export class HostRuntime implements Runtime {
     return stale.map((f) => f.slice(SUDOERS_PREFIX.length));
   }
 
-  /** Stops and forgets a leftover unit of the same name (crashed node). */
-  private async clearUnit(unit: string): Promise<void> {
-    await this.systemctl('stop', `${unit}.service`);
+  /** Stops and forgets a leftover unit of the same name (crashed node); false = it may still run (no answer). */
+  private async clearUnit(unit: string): Promise<boolean> {
+    let stopped = false;
+    for (let i = 1; !stopped && i <= ANSWER_TRIES; i++) {
+      if (i > 1) await delay(this.pollMs);
+      // A stop also fails for a unit systemd does not know: then its status says so.
+      stopped =
+        (await this.systemctl('stop', `${unit}.service`)).code === 0 ||
+        !isRunning(await this.show(unit, ['ActiveState']));
+    }
     await this.systemctl('reset-failed', `${unit}.service`);
+    return stopped;
   }
 
   async start(spec: RuntimeSpec): Promise<RuntimeHandle> {
@@ -629,9 +701,11 @@ export class HostRuntime implements Runtime {
     if (started.code !== 0) {
       await dropSecrets();
       if (spec.fullAccess) await this.revokeSudo(unit);
-      await this.clearUnit(unit);
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-      await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
+      // A unit that may run after all keeps its state file: the next node process reaps it.
+      if (await this.clearUnit(unit)) {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
+      }
       throw new Error(`systemd-run failed for ${unit}: ${(started.stderr || started.stdout).trim().slice(0, 500)}`);
     }
     // Like a container start: return once the unit runs (its limits are in place and the env file was read, so the
@@ -642,15 +716,13 @@ export class HostRuntime implements Runtime {
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? 10_000);
     let up = false;
     while (Date.now() < deadline) {
-      const s = parseShow(
-        (await this.systemctl('show', `${unit}.service`, '-p', 'ActiveState', '-p', 'LoadState')).stdout,
-      );
+      const s = await this.show(unit, ['ActiveState']);
       // Gone again: it ran and ended (exit 0 unloads it).
-      if (s.LoadState !== 'loaded' || STARTED_STATES.has(s.ActiveState ?? '')) {
+      if (s && (s.LoadState === 'not-found' || STARTED_STATES.has(s.ActiveState ?? ''))) {
         up = true;
         break;
       }
-      await new Promise((r) => setTimeout(r, 50));
+      await delay(50);
     }
     if (up) await dropSecrets();
     // Not up in time: the secrets file goes when the unit ends at the latest.
@@ -683,8 +755,7 @@ export class HostRuntime implements Runtime {
     if (!state || state.labels[VIBEM_LABELS.kind] !== 'run' || hostUnitName(state.runId) !== id) {
       throw new Error(`unit ${id} is not a VibeMachine run unit of this node`);
     }
-    const s = parseShow((await this.systemctl('show', `${id}.service`, '-p', 'ActiveState')).stdout);
-    const running = RUNNING_STATES.has(s.ActiveState ?? '');
+    const running = isRunning(await this.showRetried(id, ['ActiveState']));
     const handle = await this.attach(id, state, parseCursor(opts.cursor, opts.skipLines), []);
     return { ...handle, running };
   }
@@ -707,19 +778,20 @@ export class HostRuntime implements Runtime {
     // A re-adopted unit of an older format had no cursor: skip its first lines instead.
     let skip = from.lines ?? 0;
     const input = existsSync(io.fifo) ? new FifoInput(io.dir, { log: this.opts.log }) : undefined;
-    const pollMs = this.opts.pollMs ?? 500;
+    const pollMs = this.pollMs;
     let finished = false;
     let wake: (() => void) | undefined;
+    // Its end and how it ended are one answer of systemd; a call without an answer is made again (VM-2418).
     const ended = (async () => {
       for (;;) {
-        const s = parseShow(
-          (await this.systemctl('show', `${unit}.service`, '-p', 'ActiveState', '-p', 'LoadState')).stdout,
-        );
-        if (s.LoadState !== 'loaded' || !RUNNING_STATES.has(s.ActiveState ?? '')) break;
-        await new Promise((r) => setTimeout(r, pollMs));
+        const show = await this.show(unit, ['ActiveState', ...EXIT_PROPS]);
+        if (show && !isRunning(show)) {
+          finished = true;
+          wake?.();
+          return show;
+        }
+        await delay(pollMs);
       }
-      finished = true;
-      wake?.();
     })();
     let readers = 0;
     let closed = false;
@@ -732,24 +804,8 @@ export class HostRuntime implements Runtime {
     let killedByUs = false;
     let signal: string | undefined;
     const done = (async (): Promise<RuntimeExit> => {
-      await ended;
+      const show = await ended;
       input?.detach();
-      const show = parseShow(
-        (
-          await this.systemctl(
-            'show',
-            `${unit}.service`,
-            '-p',
-            'Result',
-            '-p',
-            'ExecMainCode',
-            '-p',
-            'ExecMainStatus',
-            '-p',
-            'LoadState',
-          )
-        ).stdout,
-      );
       const stderrTail = await readTail(io.err, 4096);
       const written = await writtenExit(io.exit);
       await this.systemctl('reset-failed', `${unit}.service`);
@@ -774,7 +830,18 @@ export class HostRuntime implements Runtime {
       };
     })();
 
-    const systemctl = (...args: string[]) => this.systemctl(...args);
+    /** Signals the unit's whole cgroup; a call that failed is made again until `over` or the unit ended (VM-2418). */
+    const kill = async (sig: 'SIGINT' | 'SIGKILL', over: () => boolean = () => false) => {
+      for (let logged = false; ;) {
+        // Without `--kill-whom=all`: the default of every version, and before systemd 252 the option had another name.
+        const r = await this.systemctl('kill', `--signal=${sig}`, `${unit}.service`);
+        if (r.code === 0 || finished || over()) return;
+        if (!logged) this.opts.log?.(`host runtime: ${sig} to ${unit} failed (${failure(r)}); trying again`);
+        logged = true;
+        await delay(pollMs);
+        if (finished || over()) return;
+      }
+    };
     const spec = { runId: state.runId, cwd: state.cwd, ...(state.user ? { user: state.user } : {}), env: state.env };
     const exec = (argv: readonly string[]) => this.exec(unit, spec as RuntimeSpec, argv);
     const handle: RuntimeHandle & { input?: FifoInput; cursor(): string } = {
@@ -815,15 +882,17 @@ export class HostRuntime implements Runtime {
       wait: () => done,
       async stop(graceMs: number) {
         signal = 'SIGINT';
-        await systemctl('kill', '--kill-whom=all', '--signal=SIGINT', `${unit}.service`);
+        let graceOver = false;
+        void kill('SIGINT', () => graceOver);
         const graceful = await Promise.race([
           done.then(() => true),
           new Promise<false>((r) => setTimeout(() => r(false), graceMs).unref()),
         ]);
         if (!graceful) {
+          graceOver = true;
           killedByUs = true;
           signal = 'SIGKILL';
-          await systemctl('kill', '--kill-whom=all', '--signal=SIGKILL', `${unit}.service`);
+          await kill('SIGKILL');
         }
         return done;
       },
@@ -840,7 +909,8 @@ export class HostRuntime implements Runtime {
   }
 
   private async exec(unit: string, spec: RuntimeSpec, argv: readonly string[]): Promise<string> {
-    const show = parseShow((await this.systemctl('show', `${unit}.service`, '-p', 'MainPID')).stdout);
+    const show = await this.showRetried(unit, ['MainPID']);
+    if (!show) throw new Error(`systemd gives no status of ${unit}`);
     const pid = Number(show.MainPID);
     if (!pid) throw new Error(`${unit} is not running`);
     const user = userOf(spec.user);
@@ -895,8 +965,8 @@ export class HostRuntime implements Runtime {
         .then((t) => JSON.parse(t) as UnitState)
         .catch(() => null);
       if (!state) continue;
-      const s = parseShow((await this.systemctl('show', `${unit}.service`, '-p', 'ActiveState')).stdout);
-      const running = s.ActiveState === 'active' || s.ActiveState === 'activating' || s.ActiveState === 'deactivating';
+      // No answer: running, so its run is taken over and watched, never finished or cleaned up on a guess.
+      const running = isRunning(await this.showRetried(unit, ['ActiveState']));
       out.push({ id: unit, runId: state.runId, state: running ? 'running' : 'exited', labels: state.labels });
     }
     return out;
@@ -904,8 +974,8 @@ export class HostRuntime implements Runtime {
 
   /** How an ended unit ended (VM-2285), without touching it; exit code null = cut off, e.g. by a reboot. */
   async exitOf(id: string): Promise<Pick<RuntimeExit, 'exitCode' | 'oom'>> {
-    const props = ['Result', 'ExecMainCode', 'ExecMainStatus', 'LoadState'].flatMap((p) => ['-p', p]);
-    const show = parseShow((await this.systemctl('show', `${id}.service`, ...props)).stdout);
+    const show = await this.showRetried(id, EXIT_PROPS);
+    if (!show) throw new Error(`systemd gives no status of ${id}`);
     const { exitCode } = unitExit(show, await writtenExit(ioPaths(this.runDir(id)).exit));
     return { exitCode, ...(show.Result === 'oom-kill' ? { oom: true } : {}) };
   }
@@ -922,17 +992,22 @@ export class HostRuntime implements Runtime {
       if (kind === 'run') return mine(u.labels) && (!u.runId || !activeRunIds.has(u.runId));
       return nodeId !== undefined && u.labels[VIBEM_LABELS.node] === nodeId;
     });
+    const removed: RuntimeInstance[] = [];
     for (const u of orphans) {
-      await this.clearUnit(u.id);
+      if (!(await this.clearUnit(u.id))) {
+        this.opts.log?.(`host runtime: orphan unit ${u.id} could not be stopped; kept for the next start of the node`);
+        continue;
+      }
+      removed.push(u);
       await this.revokeSudo(u.id);
       await rm(this.runDir(u.id), { recursive: true, force: true }).catch(() => undefined);
       await rm(join(this.unitsDir(), `${u.id}.json`), { force: true }).catch(() => undefined);
       this.opts.log?.(`host runtime: removed orphan unit ${u.id}`);
     }
     // Drop-ins whose unit is gone without a state file (task VM-36).
-    const gone = new Set(orphans.map((u) => u.id));
+    const gone = new Set(removed.map((u) => u.id));
     const live = new Set((await this.list()).filter((u) => !gone.has(u.id)).map((u) => u.id));
     await this.sweepSudoers(live);
-    return orphans;
+    return removed;
   }
 }

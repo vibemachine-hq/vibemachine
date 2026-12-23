@@ -56,7 +56,7 @@ export interface NodeUpdatePlansOptions {
     getByName(name: string): Node | undefined;
     setState(id: string, patch: { status?: NodeStatus; cordon_reason?: NodeCordonReason | null }): Node | undefined;
   };
-  /** Runs holding the node (queued, starting, running, idle). */
+  /** Runs at work on the node (queued, starting, running); `idle` ones have no container there (VM-2358). */
   activeRuns: (nodeId: string) => Run[];
   publish?: (event: { type: string; actor: string; node_id: string; summary: string; data: JsonObject }) => void;
   now?: () => number;
