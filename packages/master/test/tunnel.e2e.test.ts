@@ -86,7 +86,10 @@ async function targetServer() {
     });
   });
   const wss = new WebSocketServer({ server });
-  wss.on('connection', (ws) => ws.on('message', (data, isBinary) => ws.send(data, { binary: isBinary })));
+  wss.on('connection', (ws, req) => {
+    if (req.url === '/speaks-first') for (const n of [1, 2, 3]) ws.send(`hello ${n}`);
+    ws.on('message', (data, isBinary) => ws.send(data, { binary: isBinary }));
+  });
   const port = await listen(server, 3112);
   cleanups.push(
     () =>
@@ -290,6 +293,19 @@ describe('tunnel previews (task 158)', () => {
     const closed = new Promise<number>((resolve) => ws.once('close', (code) => resolve(code)));
     ws.close(1000);
     expect(await closed).toBe(1000);
+  });
+
+  it('the browser gets what the app sends on connect (VM-2356)', async () => {
+    const t = await setup();
+    for (let n = 0; n < 10; n++) {
+      const ws = await openWs(`${t.preview.replace('http', 'ws')}/3000/speaks-first`, {
+        authorization: `Bearer ${t.owner}`,
+      });
+      ws.socket.send('x');
+      await until(() => ws.messages.includes('x'));
+      expect(ws.messages).toEqual(['hello 1', 'hello 2', 'hello 3', 'x']);
+      ws.socket.close();
+    }
   });
 
   it('a relayed WebSocket ends with the login that opened it (VM-2229)', async () => {
