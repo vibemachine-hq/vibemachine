@@ -1649,7 +1649,10 @@ export const pipelineFires = sqliteTable(
       .notNull()
       .references(() => pipelines.id, { onDelete: 'cascade' }),
     key: text('key').notNull(),
-    /** `run` (a run was created), `conditions` (they did not hold), `throttled` (max_per_hour). */
+    /**
+     * `run` (a run was created), `conditions` (they did not hold), `throttled` (max_per_hour),
+     * `project_closed` (the project was archived, done or in the trash).
+     */
     outcome: text('outcome').notNull(),
     run_id: text('run_id'),
     at: text('at').notNull(),

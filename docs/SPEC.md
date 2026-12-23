@@ -9001,7 +9001,7 @@ Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 
 *Implemented (VM-989):* `packages/master/src/pipelines/triggers.ts` and `rules.ts`. A pipeline fires once per event
 (not per matching trigger: two triggers matching one event start one run), recorded in `pipeline_fires` with the
-outcome (`run`, `conditions`, `throttled`); the loop guard counts fires that started a run. A `run.merged` event
+outcome (`run`, `conditions`, `throttled`, `project_closed`); the loop guard counts fires that started a run. A `run.merged` event
 counts only for a real merge (`result.status` merged or fast-forward, not the branch cleanup). A schedule's first
 due slot is the first one after the pipeline's last change. Webhook deliveries without `X-VibeMachine-Delivery` are
 not deduped. Git webhook redeliveries (VM-1273): the receiver remembers each authentic delivery id
@@ -9034,6 +9034,10 @@ matcher; waiting runs are moved on by the same 30 s tick. The approval card is a
   (targets, commands or requests, the resolved commits and trigger); only the owner answers; approved → it runs,
   anything else → `rejected`, also a card closed without an answer (Resolve, Dismiss, bulk; VM-2017). Turning approval off on a pipeline that has it on is owner-only.
 - **Loop guard** `max_per_hour` (default 10): more triggers in a rolling hour are skipped and reported once.
+- **Closed project** (VM-2423): the pipelines of a project that is archived, done or in the trash start nothing (§4.1).
+  Every trigger is skipped and not made up for when the project comes back; runs that did not start (queued, waiting for
+  a window or approval) are cancelled within 30 s; a manual run and a rerun answer 409. A run that already runs goes on
+  to its end, also after a master restart (§17.45.5). Paused projects and global pipelines are not affected.
 
 #### 17.45.5 Runs
 `pipeline_run {id, pipeline_id, pipeline_version, trigger {type, event_seq?, data}, vars, status queued |

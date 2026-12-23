@@ -4,6 +4,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { inWorkWindows, nextCronTime, type PipelineRules } from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
 
 type Window = NonNullable<PipelineRules['windows']>[number];
 
@@ -58,4 +59,18 @@ export function verifyWebhookSignature(body: Buffer | string, key: string, heade
   if (!/^[0-9a-f]{64}$/i.test(hex)) return false;
   const got = Buffer.from(hex, 'hex');
   return got.length === want.length && timingSafeEqual(got, want);
+}
+
+/**
+ * Why a pipeline's project starts nothing (SPEC §4.1: archived, done or in the trash; paused is no reason), or null.
+ * A global pipeline has no project to close.
+ */
+export function closedProject(repos: Pick<Repositories, 'projects'>, projectId: string | null): string | null {
+  if (projectId === null) return null;
+  const project = repos.projects.get(projectId);
+  if (!project) return 'the project is gone';
+  if (project.status === 'active' || project.status === 'paused') return null;
+  return project.status === 'deleted'
+    ? `project ${project.slug} is in the trash`
+    : `project ${project.slug} is ${project.status}`;
 }

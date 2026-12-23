@@ -4606,7 +4606,7 @@
   "priority": "2",
   "where": "packages/master/src/pipelines/triggers.ts:203 tick(), :133 onEvent(), :258 webhook() (all through fire(), :155) and packages/master/src/pipelines/executor.ts:551 tickWindows(): they check only the pipeline's own `enabled`, never the status of its project; execute() (:843) does not check it either. Archiving or trashing a project does not touch its pipelines (nothing in projects/ or on the project.archived/project.deleted events does)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/step-archived-project-pipeline-fires.test.ts"
+   "packages/master/src/pipelines/closed-project.test.ts"
   ],
   "fail": "a cron trigger starts no run in a project that is archived: AssertionError: expected [ 'queued' ] to deeply equal []\nthe same for a project that is deleted (in the trash)\na run waiting for its window does not start once the project is archived: expected [ 'queued' ] to not deeply equal [ 'queued' ]\nThe control passes: an active project's trigger fires.",
   "reach": "1. A project has a pipeline with a schedule (a nightly deploy or backup), a webhook, or a trigger on pushes or CI runs of its repo. 2. The owner archives the project, or deletes it (7 days in the trash by default). Neither step touches the pipelines. 3. Every 30 s the master looks at the enabled pipelines of all projects and starts what is due, without looking at the project's status. A webhook, a push event and a waiting run whose window opens take the same path. 4. The run's steps are carried out on a node, over SSH, Docker or Kubernetes. Only a step that starts an agent is refused, because starting a run checks the project.",
