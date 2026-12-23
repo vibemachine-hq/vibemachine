@@ -1,24 +1,21 @@
-// VM-2222: the owner opens VibeMachine through the documented HTTPS proxy (docker-compose.proxy.yml) and adds a node:
-// the join line names the proxy (`https://vibem.example.com`) together with the fingerprint of the master's internal CA.
-// The proxy answers with its own certificate, so `vibem-node join` refuses it as `ca_mismatch`, every time, and the
-// answer has no warning. Expected (docs/INSTALL.md, section 7): nodes use VIBEM_PORT, where "nodes speak the master's
-// internal TLS"; the master knows that address (VIBEM_RUN_MASTER_URL).
+// The join line of an owner who opened VibeMachine through the documented HTTPS proxy (VM-2465, docs/INSTALL.md section
+// 7): it names the master's own address, because the proxy's certificate is not from the CA the node pins.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { NodeTls } from '../../../../packages/master/src/tls/node-tls.js';
-import { certFingerprint, createCa, issueCert } from '../../../../packages/master/src/tls/x509.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { freeTestPort } from '../../../../packages/master/test/ports.js';
-import { pinMasterCa } from '../../../../packages/node/src/join.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { NodeTls } from '../src/tls/node-tls.js';
+import { certFingerprint, createCa, issueCert } from '../src/tls/x509.js';
+import { memoryDb } from './db.js';
+import { freeTestPort } from './ports.js';
+import { pinMasterCa } from '@vibem/node';
 
 const LAN = 'http://192.0.2.10:3100';
 beforeEach(() => vi.stubEnv('VIBEM_RUN_MASTER_URL', LAN));
@@ -63,9 +60,10 @@ it('control: opened on the master’s own port, the line names that address', as
   expect(line.master_url).toMatch(/^https?:\/\/192\.0\.2\.10:3100$/);
 });
 
-it('opened through the HTTPS proxy, the line names an address with the internal TLS, or warns', async () => {
+it('opened through the HTTPS proxy, the line names the master’s own address and says why', async () => {
   const line = await joinLine({ host: 'vibem.example.com', 'x-forwarded-proto': 'https' });
-  expect(line.master_url_warning ?? line.master_url).not.toMatch(/^https?:\/\/vibem\.example\.com$/);
+  expect(line.master_url).toBe('https://192.0.2.10:3100');
+  expect(line.master_url_warning).toMatch(/through the proxy vibem\.example\.com.*VIBEM_RUN_MASTER_URL/);
 });
 
 it.each([

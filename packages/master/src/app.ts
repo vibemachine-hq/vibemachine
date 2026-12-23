@@ -449,6 +449,7 @@ import { provisionAgentState, ProvisionSessionService } from './nodes/provision-
 import { SessionWakeups, WAKEUP_TICK_MS } from './runs/wakeups.js';
 import { keptMoveAllowed, LimitedSessions, LIMIT_RESUME_TICK_MS } from './runs/limit-resume.js';
 import { claimIds } from './tasks/claims.js';
+import type { RequestAddress } from './nodes/bootstrap-url.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -5974,8 +5975,8 @@ export async function buildApp({
           // Run-driven provisioning of its own test machine (task VM-535).
           ...(provision
             ? {
-                bootstrap: (tm: { run_id: string; id: string }, actor: string, host: string | undefined) =>
-                  provision.create({ name: `test machine ${tm.id}` }, actor, host, tm),
+                bootstrap: (tm: { run_id: string; id: string }, actor: string, from: RequestAddress) =>
+                  provision.create({ name: `test machine ${tm.id}` }, actor, from, tm),
               }
             : {}),
           // The newest probe registered from the machine's bootstrap line (task VM-554; list() is newest first).

@@ -8,6 +8,7 @@ import type { Principal } from '../auth/routes.js';
 import { HttpError } from '../errors.js';
 import type { TestMachines } from '../runs/test-machines.js';
 import { actorOf } from './actor.js';
+import { requestAddress } from '../nodes/bootstrap-url.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** 403 for a run token of another run (project confinement alone would let it reach its siblings' machines). */
@@ -51,7 +52,7 @@ export function registerTestMachineRoutes(api: FastifyInstance, deps: RegisterDe
   });
   registerRoute(api, routes.bootstrapTestMachine, deps, ({ params, principal, request }) => {
     ownRun(principal, params.id);
-    return tms.bootstrap(tms.run(params.id), params.tm, actorOf(principal), request.headers.host);
+    return tms.bootstrap(tms.run(params.id), params.tm, actorOf(principal), requestAddress(request));
   });
   registerRoute(api, routes.removeTestMachine, deps, ({ params, principal }) => {
     ownRun(principal, params.id);

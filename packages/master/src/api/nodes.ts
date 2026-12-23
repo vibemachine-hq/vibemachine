@@ -41,7 +41,7 @@ import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
 import { nodeProblems } from '../nodes/problems.js';
 import { NodeExecs } from '../nodes/exec.js';
-import { bootstrapUrl, type BootstrapUrlInput } from '../nodes/bootstrap-url.js';
+import { bootstrapUrl, requestAddress, type BootstrapUrlInput, type RequestAddress } from '../nodes/bootstrap-url.js';
 import { NODE_LOG_DEFAULT_TAIL, type NodeLogService } from '../nodes/node-log.js';
 import type { NodeResourceHistory } from '../nodes/resource-history.js';
 import type { LiveLogins } from '../auth/live-logins.js';
@@ -66,7 +66,7 @@ export function registerNodeRoutes(
   /** Commands on nodes (task VM-347); absent = no exec route. */
   execs?: NodeExecs,
   /** How new machines reach the master (task VM-408): the join command's address, picked like the bootstrap line. */
-  address?: Omit<BootstrapUrlInput, 'requestHost' | 'certHosts'> & { certHosts?: () => string[] },
+  address?: Omit<BootstrapUrlInput, keyof RequestAddress | 'certHosts'> & { certHosts?: () => string[] },
   /** The node agents' own logs (task VM-470); absent = empty logs. */
   logs?: NodeLogService,
   /** The owner's inbox: join tokens of the global controller go there (task VM-437); absent = 503 for it. */
@@ -446,7 +446,7 @@ export function registerNodeRoutes(
     const toInbox = viaOwnerInbox(principal, ownerInbox);
     const fingerprint = ca ? ca().fingerprint : null;
     const where = bootstrapUrl({
-      requestHost: request.headers.host,
+      ...requestAddress(request),
       runMasterUrl: address?.runMasterUrl,
       publicHosts: address?.publicHosts ?? [],
       certHosts: address?.certHosts?.() ?? [],

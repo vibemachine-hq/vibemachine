@@ -69,6 +69,20 @@ describe('bootstrapUrl', () => {
     expect(bootstrapUrl({ listenPort: 3105 }).origin).toBe('http://127.0.0.1:3105');
   });
 
+  it('through a proxy: any address of the master before the proxy’s name, that one on the master’s port (VM-2465)', () => {
+    const via = { requestHost: 'vibem.example.com', viaProxy: true, listenPort: 3100 };
+    const known = bootstrapUrl({ ...via, publicHosts: ['vibem.example.com', '192.0.2.7'] });
+    expect(known.origin).toBe('http://192.0.2.7:3100');
+    expect(known.warning).toMatch(/through the proxy vibem\.example\.com/);
+    // VIBEM_RUN_MASTER_URL that is the proxy itself is no way around it.
+    const same = bootstrapUrl({ ...via, runMasterUrl: 'https://vibem.example.com' });
+    expect(same.origin).toBe('http://vibem.example.com:3100');
+    expect(same.warning).toMatch(/uses vibem\.example\.com on port 3100/);
+    expect(bootstrapUrl({ ...via, requestHost: 'vibem.example.com:8443' }).origin).toBe(
+      'http://vibem.example.com:3100',
+    );
+  });
+
   it('isLoopbackHost', () => {
     for (const h of [
       'localhost',
