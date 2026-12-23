@@ -41,9 +41,11 @@ describe('integration roles (VM-818)', () => {
       extensions: registry,
     });
     await app.ready();
+    // What a registry row needs to take the registry role (VM-2393).
+    const asRegistry = { url: 'https://hub.example.com', settings: { namespace: 'team' }, auth: { method: 'none', username: 'bot' } };
     for (const body of [
-      { name: 'hub', provider: 'fakehub' },
-      { name: 'hub-other', provider: 'fakehub', allowed_projects: ['other'] },
+      { name: 'hub', provider: 'fakehub', ...asRegistry },
+      { name: 'hub-other', provider: 'fakehub', allowed_projects: ['other'], ...asRegistry },
       { name: 'ntfy', provider: 'ntfy', url: 'https://ntfy.sh' },
     ]) {
       const res = await api('POST', '/integrations', body);
