@@ -44,6 +44,7 @@ import { NodeExecs } from '../nodes/exec.js';
 import { bootstrapUrl, type BootstrapUrlInput } from '../nodes/bootstrap-url.js';
 import { NODE_LOG_DEFAULT_TAIL, type NodeLogService } from '../nodes/node-log.js';
 import type { NodeResourceHistory } from '../nodes/resource-history.js';
+import type { LiveLogins } from '../auth/live-logins.js';
 import { explicitPermission } from '../auth/permissions.js';
 import { permissionOpens } from './owner-only.js';
 
@@ -74,6 +75,8 @@ export function registerNodeRoutes(
   memoryAccount?: (node: Node, active: readonly Run[]) => NonNullable<Node['runs_resources']>['memory'],
   /** "Finish and stop" of one run (VM-1713): a drain with `finish=1` asks it of each running task run on the node. */
   finishRun?: (run: Run, actor: string) => Promise<Run>,
+  /** Ends the node channel with its token. */
+  logins?: LiveLogins,
 ): void {
   const docker = new DockerActionService(nodes, events, api.permissions, deps.repos.runs);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -490,7 +493,12 @@ export function registerNodeRoutes(
       // TLS to us or to a trusted proxy (`request.protocol` honours X-Forwarded-Proto only from VIBEM_TRUSTED_PROXIES),
       // or a loopback peer (the in-process node): only then may session secrets use this channel (task 214).
       const secure = request.protocol === 'https' || isLoopback(request.ip);
-      nodes.attach(nodeIds.get(request) as string, socket, { secure });
+      const nodeId = nodeIds.get(request) as string;
+      const login = request.principal;
+      const check = logins?.watch(socket, login, () => nodes.detach(nodeId, socket));
+      // A socket closed for another reason (replaced, node removed) still delivers what its node had sent.
+      const allowed = logins && (() => logins.alive(login) || check!());
+      nodes.attach(nodeId, socket, { secure }, allowed);
     },
   );
 }

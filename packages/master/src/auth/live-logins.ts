@@ -17,7 +17,7 @@ export interface LiveLoginsOptions {
 /**
  * Open WebSockets end with the login that opened them (VM-2011, VM-2089, VM-2229): the request's auth check runs once,
  * at the upgrade. A watched socket is checked before each frame (its route calls the check), at every session sign-out
- * and every {@link LOGIN_CHECK_MS}.
+ * and token deletion ({@link recheck}) and every {@link LOGIN_CHECK_MS}.
  */
 export class LiveLogins {
   private readonly checks = new Set<() => boolean>();
@@ -25,12 +25,14 @@ export class LiveLogins {
   private readonly timer: ReturnType<typeof setInterval>;
 
   constructor(private readonly opts: LiveLoginsOptions) {
-    const checkAll = () => {
-      for (const check of [...this.checks]) check();
-    };
-    this.unlisten = opts.auth.onSessionsEnded(checkAll);
-    this.timer = setInterval(checkAll, opts.checkIntervalMs ?? LOGIN_CHECK_MS);
+    this.unlisten = opts.auth.onSessionsEnded(() => this.recheck());
+    this.timer = setInterval(() => this.recheck(), opts.checkIntervalMs ?? LOGIN_CHECK_MS);
     this.timer.unref();
+  }
+
+  /** Checks every watched socket now: a credential was just deleted. */
+  recheck(): void {
+    for (const check of [...this.checks]) check();
   }
 
   /** The original credential only: a revoked login does not fall back to trusted-network access. */
@@ -42,9 +44,10 @@ export class LiveLogins {
 
   /**
    * Watches a socket until it closes. The returned check says whether a frame may pass, in either direction: false once
-   * the socket is closing, and it closes the socket itself when the login ended.
+   * the socket is closing, and it closes the socket itself when the login ended. `onEnded` runs at that moment, not
+   * when the peer has answered the close.
    */
-  watch(socket: WebSocket, login: Principal | null): () => boolean {
+  watch(socket: WebSocket, login: Principal | null, onEnded?: () => void): () => boolean {
     const check = (): boolean => {
       if (socket.readyState !== socket.OPEN) return false;
       try {
@@ -54,6 +57,7 @@ export class LiveLogins {
         return false;
       }
       socket.close(WS_UNAUTHORIZED, 'authentication expired or revoked');
+      onEnded?.();
       return false;
     };
     this.checks.add(check);

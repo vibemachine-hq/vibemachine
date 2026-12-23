@@ -4397,7 +4397,7 @@ export async function buildApp({
           : undefined;
         await registerAuth(api, authService, tokenService, browser, setupTools);
       }
-      if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
+      if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus, logins);
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService)
         registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets, secretNeeds);
@@ -5937,6 +5937,7 @@ export async function buildApp({
           runService
             ? (run, actor) => runService.requestFinish(run, actor, `requested by ${stopActorText(actor)} (node drain)`)
             : undefined,
+          logins,
         );
         // Test machines for runs (task VM-534): node-managed privileged machines, removed at run end, TTL and by
         // orphan reaping when a node connects and every few minutes.
