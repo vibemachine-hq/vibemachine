@@ -5003,7 +5003,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `get_master_history` print them. The master's own log: the logger writes every line to stdout and to an in-memory
   ring of the last 1000 lines (lost on restart), redacted again when read; `GET /system/logs` (owner and global
   controller; `?tail&level&follow=true` like node logs; MCP `get_system_logs` never follows) and `vibem system logs
-  [-n] [--level] [-f]`. Open follows end when the master shuts down.
+  [-n] [--level] [-f]`. Open follows end when the master shuts down. Settings › Diagnostics shows it as the
+  "Master log" card (task VM-2821; the panel of a node's Logs tab): the last 200 lines, polled every 5 s, level filter,
+  Live, download of the shown lines; when the master stops answering the lines stay with a note of when the log
+  stopped, and it goes on by itself. A failing check of the master links to it.
 - **About** (tasks 371, VM-26): Settings › About shows `GET /version`, the data dir with its size and free space from
   the owner-only `GET /system/storage` (a capped walk — 500 000 entries or 20 s, then `truncated` and a lower bound —
   cached 10 minutes; symlinks not followed; the path is never on the public `/version`), and per node its version,

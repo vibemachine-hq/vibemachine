@@ -165,7 +165,8 @@ restored backup.
 
 Start with the self-test: `docker exec vibem-master-1 vibem doctor` (Settings › Diagnostics in the UI). Each failing
 check says what to fix, and "Diagnose with controller" lets the global controller look into logs and propose a fix
-plan. When the master does not start at all, `docker compose -p vibem --profile master run --rm --no-deps master
+plan. The master's own log is on the same page (Master log: level filter, live, download) and in `vibem system logs`; it
+starts anew with the master, older lines are in `docker logs vibem-master-1`. When the master does not start at all, `docker compose -p vibem --profile master run --rm --no-deps master
 vibem-master doctor` checks the data volume (disk, permissions, database, TLS) without a running master;
 `--fix` repairs the data directory's permissions.
 
