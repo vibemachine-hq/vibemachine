@@ -470,7 +470,7 @@ export class MergeService {
       this.opts.runLog?.record(run.id, {
         step: 'merge',
         state: 'ok',
-        detail: `${repo}: the owner allowed the secret scan's findings; merged with the next review or at the run end`,
+        detail: `${repo}: the owner allowed the merge the secret scan stopped; merged with the next review or at the run end`,
       });
       return Promise.resolve([]);
     }

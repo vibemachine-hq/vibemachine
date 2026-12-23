@@ -1,25 +1,18 @@
-// Bug hunt VM-2222 (hook): `security.secret_scan: block` and a scan that cannot run (an SSH remote, a failed fetch): the
-// blocked item has no fingerprints, so the owner's "Allow this once" scans again, fails again and asks again. The last
-// two tests run the real MergeService with the scan wired as in app.ts (the merge itself, nodeMerge, is a stand-in).
-// Expected (SPEC §6.5): "**Allow this once** merges that repo of the run again with exactly these findings accepted".
+// "Allow this once" when the merge secret scan could not run (VM-2314): it merges the run's repo and opens no second
+// item. The last tests run the real MergeService with the scan wired as in app.ts (nodeMerge is a stand-in).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { InboxItem, Repo, Run } from '../../../../packages/shared/src/index.js';
-import {
-  MERGE_SCAN_ALLOW_ONCE,
-  MERGE_SCAN_GATE,
-  MergeSecretScan,
-  type MergeScanVerdict,
-} from '../../../../packages/master/src/git/merge-scan.js';
-import type { GitExec } from '../../../../packages/master/src/git/mirrors.js';
-import type { GitleaksRunner } from '../../../../packages/master/src/git/mirror-scan.js';
-import { EventBus } from '../../../../packages/master/src/events/index.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/fake.js';
-import { MergeService, type RepoMerge } from '../../../../packages/master/src/runs/merge.js';
-import { TaskService } from '../../../../packages/master/src/tasks/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { InboxItem, Repo, Run } from '@vibem/shared';
+import { MERGE_SCAN_ALLOW_ONCE, MERGE_SCAN_GATE, MergeSecretScan, type MergeScanVerdict } from './merge-scan.js';
+import type { GitExec } from './mirrors.js';
+import type { GitleaksRunner } from './mirror-scan.js';
+import { EventBus } from '../events/index.js';
+import { FakeGitProvider } from './fake.js';
+import { MergeService, type RepoMerge } from '../runs/merge.js';
+import { TaskService } from '../tasks/service.js';
+import { memoryDb } from '../../test/db.js';
 
 const SHA = 'a'.repeat(40);
 const BRANCH = 'vibem/run-work';
@@ -29,7 +22,7 @@ let run: Run;
 beforeEach(() => {
   mdb = memoryDb();
   mdb.repos.config.put({ security: { secret_scan: 'block' } });
-  tmp = mkdtempSync(join(tmpdir(), 'vibem-hunt-merge-scan-'));
+  tmp = mkdtempSync(join(tmpdir(), 'vibem-merge-scan-once-'));
   const project = mdb.repos.projects.create({ slug: 'p', name: 'P' });
   run = mdb.repos.runs.create({
     project_id: project.id,
@@ -144,7 +137,7 @@ function service(mode: 'block' | 'warn') {
     } as unknown as Partial<InboxItem>);
     await again.at(-1);
   };
-  return { merges, ended, cards, merged, allowOnce };
+  return { scan, merges, ended, cards, merged, allowOnce };
 }
 
 it('through the merge service: the run of an SSH repo is merged after "Allow this once"', async () => {
@@ -159,4 +152,19 @@ it('control, through the merge service: with `warn` the same run is merged', asy
   const s = service('warn');
   await s.merges.afterRun(s.ended);
   expect({ merged: s.merged, items: s.cards.length }).toEqual({ merged: ['code'], items: 0 });
+});
+
+it('an allowance given while the run is active holds for its later merges (VM-1635), for this repo only', async () => {
+  const s = service('block');
+  mdb.repos.runs.update(run.id, { status: 'running' } as never);
+  const repo = mdb.repos.repos.list(run.project_id)[0]!;
+  expect(await s.scan.check(run, repo, BRANCH)).toMatchObject({ merge: false });
+  await s.allowOnce();
+  expect(s.merged).toEqual([]);
+  expect(await s.scan.check(run, repo, BRANCH)).toMatchObject({
+    merge: true,
+    note: expect.stringContaining('merged without a scan, as the owner allowed'),
+  });
+  expect(s.cards).toHaveLength(1);
+  expect(await s.scan.check(run, { ...repo, name: 'docs' }, BRANCH)).toMatchObject({ merge: false });
 });

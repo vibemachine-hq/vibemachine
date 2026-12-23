@@ -2,7 +2,7 @@
  * Packages UI (task 299, SPEC §17.32): pure helpers — node state tones, the per-node status of one package, and the
  * package approvals among inbox items.
  */
-import type { InboxItem, PackagesOverview } from '@vibem/shared';
+import { packageRequestAttrs, packageRequestText, type InboxItem, type PackagesOverview } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
 export const PACKAGE_GATE = 'package_install';
@@ -42,10 +42,10 @@ export function packageStatus(attr: string, nodes: PackagesOverview['nodes']): P
   return out;
 }
 
-/** The attributes a package approval asks for (from its `<!-- vibem:packages a b -->` marker, else the title). */
+/** The attributes a package approval asks for (from the marker that ends its context, else the title). */
 export function approvalAttrs(item: Pick<InboxItem, 'context' | 'title'>): string[] {
-  const m = /<!-- vibem:packages ([^>]*?) -->/.exec(item.context ?? '');
-  if (m) return m[1]!.trim().split(/\s+/).filter(Boolean);
+  const attrs = packageRequestAttrs(item.context ?? '');
+  if (attrs.length) return attrs;
   const t = /^Install (.+) for \S+$/.exec(item.title);
   return t ? t[1]!.split(', ') : [];
 }
@@ -63,7 +63,7 @@ export function packageApprovals(items: readonly InboxItem[], projectId: string 
 
 /** The approval's request text without the machine marker. */
 export function approvalText(context: string | null | undefined): string {
-  return (context ?? '').replace(/<!-- vibem:packages [^>]*-->/, '').trim();
+  return packageRequestText(context ?? '');
 }
 
 export const shortRev = (rev: string) => (/^[0-9a-f]{40}$/.test(rev) ? rev.slice(0, 10) : rev);

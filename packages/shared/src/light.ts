@@ -34,7 +34,7 @@ export { formatTaskNext, formatTaskNote } from './format/next.js';
 export { codeChangeHint, taskRoute, taskRouteText, type TaskTypeRouting, type TaskRoute } from './format/task-route.js';
 export { quoteUntrusted, untrustedTaskBlock, untrustedTitle, UNTRUSTED_RULE } from './format/untrusted.js';
 export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
-export { hideMarkers } from './format/markers.js';
+export { hideMarkers, packageRequestAttrs, packageRequestMarker, packageRequestText } from './format/markers.js';
 export { formatDuration, runLogEntryLines, runLogText } from './format/run-log.js';
 export * from './format/transcript-scan.js';
 export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';
