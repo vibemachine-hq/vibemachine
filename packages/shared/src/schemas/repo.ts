@@ -181,6 +181,11 @@ export const Repo = named(
      */
     remote_trusted: z.boolean().optional(),
     /**
+     * Read-only (VM-2272). The owner set the repo's name; only then does the name pick an entry of an issue tracker's
+     * `projects` setting. False for a name a controller chose, until the owner sets it. Absent from an older master.
+     */
+    name_trusted: z.boolean().optional(),
+    /**
      * Only in the answer of an add or change (task VM-69): what the remote lacks — `remote_empty` (no branches yet:
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
      * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to

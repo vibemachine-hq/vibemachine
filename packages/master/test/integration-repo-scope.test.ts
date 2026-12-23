@@ -132,6 +132,24 @@ describe('an integration that is not the git provider of the project (VM-2270)',
     expect(await read('added')).toBe(200);
   });
 
+  it('marks a repo name the owner set, not one a controller chose, until the owner sets it (VM-2272)', async () => {
+    const name = async (repo: string) =>
+      (await api('GET', `/projects/lab/repos/${repo}`)).body.name_trusted as boolean | undefined;
+    expect((await api('POST', '/projects/lab/repos', { name: 'mine', role: 'code', remote })).status).toBe(201);
+    expect(await name('mine')).toBe(true);
+    const renamed = await api('PATCH', '/projects/lab/repos/mine', { name: 'theirs' }, labController);
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(await name('theirs')).toBe(false);
+    // The remote is still the owner's; any other change of a controller leaves the mark alone.
+    expect(renamed.body.remote_trusted).toBe(true);
+    expect((await api('PATCH', '/projects/lab/repos/theirs', { name: 'theirs' }, labController)).status).toBe(200);
+    expect(await name('theirs')).toBe(false);
+    expect((await api('PATCH', '/projects/lab/repos/theirs', { name: 'theirs' })).status).toBe(200);
+    expect(await name('theirs')).toBe(true);
+    await api('PATCH', '/projects/lab/repos/theirs', { path: 'elsewhere' }, labController);
+    expect(await name('theirs')).toBe(true);
+  });
+
   it("does not take the owner's reference to another account's repo for its own repo of that name", async () => {
     const body = { name: 'lib', role: 'reference', remote: 'https://github.com/upstream/shop-app.git' };
     expect((await api('POST', '/projects/lab/repos', body)).status).toBe(201);

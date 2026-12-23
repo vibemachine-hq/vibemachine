@@ -7,7 +7,8 @@
  * - **Scope**: a project-confined caller (run, project controller) reaches only integrations its project may use —
  *   enabled, allowed for the project, and named by one of its roles (or its current git provider until the roles are
  *   read by the git code). Repo ops take the project's repo name, never a provider path: the master resolves it to the
- *   repo's name at the provider and refuses a repo hosted elsewhere.
+ *   repo's name at the provider and refuses a repo hosted elsewhere. Tracker ops likewise get the scope of the
+ *   project's repo (VM-2272).
  * - **Rights**: `integrations.ops_read` / `integrations.ops_write` of the caller's role (`permissions.<role>`, VM-803).
  * - **Audit**: every call, refused ones included, publishes `integration.called {integration, op, target, status, ms}`
  *   (never args or bodies); runs are rate-limited per minute.
@@ -42,6 +43,7 @@ import { ciResultTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { normalizeRemote, providerRepoName } from '../git/protect.js';
 import { remoteName } from '../git/provider-sync.js';
 import type { IntegrationService } from './service.js';
+import { trackerRepo, unconfirmedName } from './tracker-scope.js';
 
 /** Default calls per run and minute (ops and MCP tool calls together). */
 export const OPS_PER_MINUTE = 60;
@@ -718,6 +720,69 @@ export class IntegrationOpsService {
     return !owner || parent === owner ? name : null;
   }
 
+  /** The project's repo an arg names (by name or id); undefined without one, 400 when the project has no such repo. */
+  private projectRepo(projectId: string, arg: unknown): Repo | undefined {
+    if (arg === undefined) return undefined;
+    const ref = String(arg);
+    const repo = this.deps.repos.repos.list(projectId).find((r) => r.name === ref || r.id === ref);
+    if (!repo) {
+      throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
+    }
+    return repo;
+  }
+
+  /**
+   * Where a tracker op acts (VM-2272): the scope of the project's repo. Without `repo` the project's synced repos
+   * decide, else all but its reference repos, where one the integration maps goes before its default scope; several
+   * scopes → 400 naming the repos. Only a caller outside any project (the owner) names an entry of the map itself.
+   */
+  private trackerTarget(
+    row: IntegrationRow,
+    cfg: IntegrationConfig,
+    op: IntegrationOpDef,
+    args: Record<string, unknown>,
+    projectId: string | null,
+  ): { target: IntegrationOpTarget; label: string | null } {
+    const tracker = this.deps.integrations.adapter(row.provider)?.facets?.tracker?.(cfg);
+    if (!tracker) return { target: {}, label: null };
+    const answer = (scope: string | null, label: string | null) => ({ target: scope ? { scope } : {}, label });
+    if (!projectId) {
+      const name = typeof args.repo === 'string' ? args.repo : '';
+      return answer(tracker.scope({ name, remote: '', project: '', name_trusted: true }).scope, name || null);
+    }
+    const project = this.deps.repos.projects.get(projectId);
+    const lookup = (repo: Repo) => ({ repo, ...tracker.scope(trackerRepo(project, repo)) });
+    const refuse = (repo: Repo): never => {
+      const { message, hint } = unconfirmedName(trackerRepo(project, repo), row.name);
+      throw HttpError.badRequest(message, { reason: 'not_project_resource', hint });
+    };
+    const named = this.projectRepo(projectId, args.repo);
+    if (named) {
+      const at = lookup(named);
+      return at.unconfirmed ? refuse(named) : answer(at.scope, named.name);
+    }
+    const own = this.deps.repos.repos.list(projectId).filter((r) => r.role !== 'reference');
+    const synced = own.filter((r) => r.issue_sync);
+    const all = (synced.length ? synced : own).map(lookup);
+    const usable = all.filter((r) => r.scope !== null);
+    const mapped = usable.filter((r) => r.mapped);
+    const found = synced.length || !mapped.length ? usable : mapped;
+    if (new Set(found.map((r) => r.scope)).size > 1) {
+      throw HttpError.badRequest(`${op.name} needs arg repo: one of ${found.map((r) => r.repo.name).join(', ')}`, {
+        field: 'args.repo',
+      });
+    }
+    // An unconfirmed entry must not fall back to the default scope: the same numbers are other issues there.
+    const open = all.find((r) => r.unconfirmed);
+    if (open && !found.some((r) => r.mapped)) return refuse(open.repo);
+    if (found[0]) return answer(found[0].scope, found[0].repo.name);
+    // No repo to ask for: the integration's default scope.
+    return answer(
+      all.length ? null : tracker.scope({ name: '', remote: '', project: '', name_trusted: false }).scope,
+      null,
+    );
+  }
+
   /** `target: repo`: the project's repo (by name or id) hosted on this integration → its name at the provider. */
   private async target(
     row: IntegrationRow,
@@ -748,11 +813,7 @@ export class IntegrationOpsService {
       }
       return { target: { repo: found.name }, label: found.repo.name, record: found.repo };
     }
-    const ref = String(args.repo);
-    const repo = repos.find((r) => r.name === ref || r.id === ref);
-    if (!repo) {
-      throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
-    }
+    const repo = this.projectRepo(projectId, args.repo)!;
     const name = await this.hostedName(row, projectId, repo);
     if (!name) {
       const confirm = !repo.remote_trusted && remoteName(repo);
@@ -840,8 +901,11 @@ export class IntegrationOpsService {
       entry.untrusted = op.untrusted ?? true;
       this.allowed(caller, op.write, projectId, { throws: true });
       const args = this.args(op, body.args ?? {});
-      const { target, label, record } = await this.target(row, op, args, projectId);
-      entry.target = label;
+      const found = await this.target(row, op, args, projectId);
+      const { record } = found;
+      let target: IntegrationOpTarget = found.target;
+      entry.target = found.label;
+      if (op.kind === 'tracker' && projectId) this.projectRepo(projectId, args.repo);
       try {
         await this.deps.integrations.prepare(row); // external secret refs (VM-852)
         cfg = this.deps.integrations.adapterConfig(row);
@@ -849,6 +913,11 @@ export class IntegrationOpsService {
         throw new HttpError(502, 'unavailable', this.deps.integrations.scrubFor(String(err), undefined), {
           reason: 'integration_failed',
         });
+      }
+      if (op.kind === 'tracker') {
+        const scoped = this.trackerTarget(row, cfg, op, args, projectId);
+        target = scoped.target;
+        entry.target = scoped.label;
       }
       let raw: unknown;
       try {

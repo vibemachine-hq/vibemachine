@@ -1,23 +1,20 @@
 /**
- * VM-2222: issue sync cannot be switched on for a repo whose project takes its issues from a tracker (Jira, Plane) when
- * the project's git provider has no pull requests (the built-in git server, `none`) or the repo is a generic remote with
- * its own credential: `checkIntegration` (projects/repos.ts) asks the git provider and never looks at the tracker.
- * Expected: SPEC §17.13 "Trackers": a tracker named in `issue_sources` "replaces the repo host as the issue source of its
- * `issue_sync` repos — any repo, not only provider repos".
+ * Issue sync of a project whose issues come from a tracker (SPEC §17.13 "Trackers", VM-2319): it can be switched on for
+ * any repo, whatever its git provider or remote.
  */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import { applyDataMigrations, DATA_MIGRATIONS } from '../../../../packages/master/src/db/data-migrations.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { pino } from 'pino';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { applyDataMigrations, DATA_MIGRATIONS } from '../src/db/data-migrations.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
 
 let tmp: string;
 let db: MasterDatabase;
@@ -64,9 +61,12 @@ beforeEach(async () => {
     role: 'code',
     remote: 'https://git.example.com/acme/app.git',
   });
-  const role = await api('PATCH', '/projects/shop/config', { integrations: { roles: { issue_sources: ['jira'] } } });
-  expect(role.status, JSON.stringify(role.body)).toBe(200);
+  await trackers(['jira']);
 });
+const trackers = async (issue_sources: string[]) => {
+  const role = await api('PATCH', '/projects/shop/config', { integrations: { roles: { issue_sources } } });
+  expect(role.status, JSON.stringify(role.body)).toBe(200);
+};
 afterEach(async () => {
   await app.close();
   db.close();
@@ -76,4 +76,26 @@ afterEach(async () => {
 it('issue sync can be switched on for a repo of a project with a tracker, whatever its git provider', async () => {
   const res = await api('PATCH', '/projects/shop/repos/app', { issue_sync: true });
   expect({ status: res.status, message: res.body.error?.message }).toEqual({ status: 200, message: undefined });
+});
+
+it('also for a repo with its own credential or ssh remote, and when the repo is added', async () => {
+  const body = { name: 'lib', role: 'code', remote: 'ssh://git@git.example.com/acme/lib.git', issue_sync: true };
+  const res = await api('POST', '/projects/shop/repos', body);
+  expect({ status: res.status, sync: res.body.issue_sync }).toEqual({ status: 201, sync: true });
+});
+
+it('the pull request mode still needs the git provider', async () => {
+  const res = await api('PATCH', '/projects/shop/repos/app', { integration: 'pull_request', issue_sync: true });
+  expect(res.status).toBe(400);
+  expect(res.body.error.message).toMatch(/integration pull_request needs a git provider with pull requests/);
+});
+
+it('without a usable tracker the git provider decides as before', async () => {
+  expect((await api('GET', '/projects/shop/integrations')).body.issue_tracker).toMatchObject({ name: 'jira' });
+  expect((await api('PATCH', '/integrations/jira', { enabled: false })).status).toBe(200);
+  expect((await api('GET', '/projects/shop/integrations')).body.issue_tracker).toBeNull();
+  const refused = await api('PATCH', '/projects/shop/repos/app', { issue_sync: true });
+  expect(refused.body.error.message).toMatch(/issue_sync needs a git provider with pull requests/);
+  await trackers([]);
+  expect((await api('PATCH', '/projects/shop/repos/app', { issue_sync: true })).status).toBe(400);
 });

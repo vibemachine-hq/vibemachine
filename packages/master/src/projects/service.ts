@@ -266,6 +266,7 @@ export class ProjectService {
           project_id: p.id,
           provider_access: hosted.has(r.name),
           remote_trusted: trusted,
+          name_trusted: trusted,
         });
       }
       return p;

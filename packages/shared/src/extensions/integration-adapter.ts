@@ -143,6 +143,25 @@ export interface SecretBackend {
   read(ref: { mount: string; path: string; key: string }): Promise<string>;
 }
 
+/** The repo a tracker is asked about. */
+export interface TrackerRepo {
+  name: string;
+  remote: string;
+  /** Slug of the repo's project: an integration may serve several projects. */
+  project: string;
+  /** The owner named the repo (`Repo.name_trusted`): only then may its bare name pick a scope. */
+  name_trusted: boolean;
+}
+
+export interface TrackerScope {
+  /** The scope of the repo's issues; null = this tracker holds none for it. */
+  scope: string | null;
+  /** The integration's settings name this repo (else the scope is the integration's default). */
+  mapped: boolean;
+  /** An entry has the repo's name, but the owner did not set that name: no scope until they confirm it. */
+  unconfirmed: boolean;
+}
+
 /**
  * The `tracker` facet (SPEC §17.13, task VM-846): an issue tracker as the issue source of a project's synced repos
  * (role `issue_sources`). The issue methods are the git provider's (the provider sync reads both alike), keyed by a
@@ -155,8 +174,8 @@ export interface TrackerSource
     Pick<GitProvider, 'issueAuthor'> {
   /** Shown in task sources (`external:<name>`). */
   readonly name: string;
-  /** The scope of a synced repo's issues; null = this tracker holds none for it. */
-  scope(repo: { name: string; remote: string }): string | null;
+  /** Where the tracker keeps a repo's issues. */
+  scope(repo: TrackerRepo): TrackerScope;
   /**
    * Moves the issue to the tracker status mapped from a task status; false when no mapping or no transition leads
    * there (nothing changed). True when it moved or already was there.
@@ -178,6 +197,8 @@ export interface IntegrationFacets {
 export interface IntegrationOpTarget {
   /** `target: repo`: the repo's name at the provider (from the project's repo record). */
   repo?: string;
+  /** Tracker ops: the scope of the project's repo (`TrackerSource.scope`), never taken from the args. */
+  scope?: string;
 }
 
 /**

@@ -40,7 +40,9 @@ export function describeTrackerContract(label: string, opts: TrackerContractOpti
         return;
       }
       const t = s.tracker;
-      expect(t.scope({ name: s.repo, remote: 'https://git.example.com/acme/shop.git' })).toBe(s.scope);
+      expect(
+        t.scope({ name: s.repo, remote: 'https://git.example.com/acme/shop.git', project: 'shop', name_trusted: true }),
+      ).toMatchObject({ scope: s.scope });
 
       // Listing: open and done issues, numbers within the scope, mapped statuses, type and priority as labels.
       const issues = await t.listIssues(s.scope);

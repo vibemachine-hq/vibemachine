@@ -47,6 +47,7 @@ import {
   issueAuthorLookup,
   type IssueIntakeDecision,
 } from '../integrations/issue-intake.js';
+import { trackerRepo, unconfirmedName } from '../integrations/tracker-scope.js';
 import { VIBEM_MARK } from '../runs/merge.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 import { findDuplicates } from '../tasks/duplicates.js';
@@ -256,7 +257,7 @@ export class ProviderSync {
     const { tracker, error } = await this.trackerOf(repo.project_id);
     if (error) throw new Error(`the issue tracker: ${error}`);
     if (tracker) {
-      const scope = tracker.scope({ name: repo.name, remote: repo.remote });
+      const { scope } = tracker.scope(trackerRepo(this.opts.repos.projects.get(repo.project_id), repo));
       return scope ? { src: tracker, scope } : null;
     }
     const remote = remoteName(repo);
@@ -294,7 +295,12 @@ export class ProviderSync {
       if (!repo.issue_sync || error) continue;
       if (tracker) {
         // A tracker replaces the repo host's issues (VM-846); a repo it holds no project for has none.
-        const scope = tracker.scope({ name: repo.name, remote: repo.remote });
+        const asked = trackerRepo(this.opts.repos.projects.get(projectId), repo);
+        const { scope, unconfirmed } = tracker.scope(asked);
+        if (unconfirmed) {
+          const { message, hint } = unconfirmedName(asked, tracker.name);
+          report.errors.push(`${repo.name}: issues: ${message}; ${hint}`);
+        }
         if (scope)
           await this.guard(report, repo, 'issues', () => this.syncIssues(tracker, repo, scope, report, author));
       } else if (pulls && remote && git.listIssues) {

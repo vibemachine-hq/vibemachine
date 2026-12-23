@@ -209,6 +209,55 @@ describe('openDatabase', () => {
     }
   });
 
+  it('migration 0157 trusts existing repo names by the last add or rename on record (VM-2272)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0157_repo_name_trusted');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = openDatabase({ path, migrationsDir: migrations });
+    const mine = rawProject(old.sqlite, '01PROJECT0000000000000000A', 'alpha');
+    const theirs = rawProject(old.sqlite, '01PROJECT0000000000000000B', 'beta');
+    old.sqlite.prepare('UPDATE projects SET created_by = ? WHERE id = ?').run('{"kind":"owner","id":null}', mine.id);
+    old.sqlite
+      .prepare('UPDATE projects SET created_by = ? WHERE id = ?')
+      .run('{"kind":"controller","id":"global"}', theirs.id);
+    const insert = old.sqlite.prepare(
+      `INSERT INTO repos (id, project_id, name, role, remote, path, default_branch, push_allow, push_deny,
+         agent_branch_pattern, merge_to, remote_trusted)
+       VALUES (?, ?, ?, 'code', 'http://git/x.git', ?, 'main', '[]', '[]', 'vibem/run-{run}', 'main', ?)`,
+    );
+    const repo = (id: string, project = mine.id, trusted = 1) => insert.run(id, project, id, id, trusted);
+    for (const id of ['by-owner', 'provisioned', 'renamed-away', 'confirmed', 'silent']) repo(id);
+    repo('silent-remote', mine.id, 0);
+    repo('silent-theirs', theirs.id);
+    const event = old.sqlite.prepare(
+      "INSERT INTO events (id, ts, type, project_id, actor, data) VALUES (?, '2026-11-27T00:00:00Z', ?, ?, ?, ?)",
+    );
+    const ctl = `controller:${mine.id}`;
+    const add = (n: number, type: string, actor: string, data: object) =>
+      event.run(`E${n}`, type, mine.id, actor, JSON.stringify(data));
+    add(1, 'repo.created', 'owner', { repo: { id: 'by-owner' } });
+    add(2, 'repo.updated', ctl, { repo: { id: 'by-owner' }, fields: ['merge_to'] });
+    add(3, 'repo.created', ctl, { repo: { id: 'provisioned' } });
+    add(4, 'repo.created', 'owner', { repo: { id: 'renamed-away' } });
+    add(5, 'repo.updated', ctl, { repo: { id: 'renamed-away' }, fields: ['name'] });
+    add(6, 'repo.created', ctl, { repo: { id: 'confirmed' } });
+    add(7, 'repo.updated', 'owner', { repo: { id: 'confirmed' }, fields: ['name'] });
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      const trusted = fresh.repos.repos.listAll().filter((r) => r.name_trusted);
+      expect(trusted.map((r) => r.id).sort()).toEqual(['by-owner', 'confirmed', 'silent']);
+    } finally {
+      fresh.close();
+    }
+  });
+
   it('migration 0126 records who created existing projects from the activity log, else the owner (task VM-1423)', () => {
     const migrations = join(dir, 'migrations');
     cpSync(MIGRATIONS_DIR, migrations, { recursive: true });

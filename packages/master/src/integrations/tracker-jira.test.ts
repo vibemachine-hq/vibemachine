@@ -99,8 +99,9 @@ describe('jira adapter (VM-846)', () => {
         return jira.fetch(url, init);
       },
     }).facets.tracker(config({ projects: { app: 'APP' }, jql: 'issuetype != Epic' }));
-    expect(t.scope({ name: 'app', remote: '' })).toBe('APP');
-    expect(t.scope({ name: 'shop', remote: '' })).toBe('SHOP');
+    const own = { remote: '', project: 'shop', name_trusted: true };
+    expect(t.scope({ name: 'app', ...own }).scope).toBe('APP');
+    expect(t.scope({ name: 'shop', ...own }).scope).toBe('SHOP');
     const [issue] = await t.listIssues('SHOP', { since: '2026-12-08T06:00:00Z' });
     expect(issue!.labels).toEqual(['type:research', 'priority:low']);
     expect(seen[0]).toContain('project = "SHOP" AND (issuetype != Epic) AND updated >= "2026/12/07 06:00"');
