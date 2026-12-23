@@ -3575,7 +3575,7 @@ export async function buildApp({
         },
         sweep: (live) => {
           const health = new HealthItems({ repos: db.repos, events: bus, now });
-          for (const item of health.openWith(PLACEMENT_WAIT_PREFIX)) {
+          for (const item of health.episodesWith(PLACEMENT_WAIT_PREFIX)) {
             if (!live.has(item.dedup_key!)) health.resolve(item.dedup_key!, 'the work no longer waits for a node');
           }
         },
@@ -5111,6 +5111,8 @@ export async function buildApp({
               else inbox.resolve(item, { kind: 'owner', actor }); // items from before VM-166
               n++;
             }
+            // Without an open item it ends the quiet time after "Got it" (VM-2372).
+            health.resolve(`failure:${actor}`);
             return n;
           },
           startRun: async (projectId, input, actor) => {
@@ -6479,8 +6481,9 @@ export async function buildApp({
             new NodeUpdatePlans({
               probes,
               nodes: db.repos.nodes,
+              // As NodeService.activeRuns: a sleeping session or a run kept on a limit has no container there (VM-2358).
               activeRuns: (nodeId) =>
-                (['queued', 'starting', 'running', 'idle'] as const).flatMap((status) =>
+                (['queued', 'starting', 'running'] as const).flatMap((status) =>
                   db.repos.runs.list({ node_id: nodeId, status }),
                 ),
               ...(bus ? { publish: (event) => bus.publish(event) } : {}),

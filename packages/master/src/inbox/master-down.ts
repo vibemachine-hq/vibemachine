@@ -6,7 +6,8 @@
  * `VIBEM_NODE_SECRETS_INSECURE`), like session secrets. When the master is back, the outages the nodes queued
  * (`watchdog.events`) become one health item, key `master-down`: one item per open episode, later reports (other
  * nodes, the next outage while it is still open) are appended to it. The outage is over when the item appears, so it
- * does not resolve itself; it is low urgency (no second push) when every report says a real channel already
+ * does not resolve itself; after "Got it" an outage the acknowledged item does not name yet raises a new one (VM-2372).
+ * It is low urgency (no second push) when every report says a real channel already
  * alerted the owner, normal otherwise (then the master's routing pushes it).
  */
 import {
@@ -196,7 +197,7 @@ export class MasterDownItems {
   record(nodeId: string, events: readonly WatchdogEvent[]): InboxItem | null {
     if (events.length === 0) return null;
     const nodeName = this.opts.repos.nodes.get(nodeId)?.name ?? nodeId;
-    const lines = events.map((e) => outageLine(nodeName, e));
+    let lines = events.map((e) => outageLine(nodeName, e));
     const open = this.health.open(MASTER_DOWN_KEY);
     if (open) {
       const fresh = lines.filter((l) => !open.context.includes(l));
@@ -206,6 +207,13 @@ export class MasterDownItems {
           context: `${open.context}\n${fresh.join('\n')}`.slice(0, 65_536),
         }) ?? open;
       return updated;
+    }
+    const seen = this.health.acknowledged(MASTER_DOWN_KEY);
+    if (seen) {
+      events = events.filter((_, i) => !seen.context.includes(lines[i]!));
+      if (events.length === 0) return seen;
+      lines = events.map((e) => outageLine(nodeName, e));
+      this.health.resolve(MASTER_DOWN_KEY);
     }
     const longest = Math.max(...events.map((e) => Date.parse(e.ended_at ?? e.detected_at) - Date.parse(e.started_at)));
     const announced = events.every((e) => e.pushed.some((c) => c !== 'local'));

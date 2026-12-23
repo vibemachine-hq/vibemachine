@@ -1,21 +1,19 @@
 /**
- * VM-2222: "Got it" keeps a health check quiet until its condition clears (at most 24 h). The quiet time ends with
- * `HealthItems.resolve(key)`, but these callers look for an OPEN item first and the acknowledged one is not open: the
- * health watch (disks, nodes, backups, accounts, …), the wait for usage limits, a failing automation (second file).
- * The outage of the master is over when its item appears and nobody resolves it at all. So after "Got it" the next
- * failure within 24 h makes no item, although the check recovered in between.
- * Expected: SPEC §17.37 "Got it" (VM-447): "the next failure is a new episode and raises again" once the condition cleared;
- * master-down: "one item per open episode, later reports … are appended to it".
+ * "Got it" keeps a health check quiet until its condition clears, at most 24 h (SPEC §17.37, VM-447); the next failure is
+ * a new episode. Callers that looked for an open item first never ended the quiet time, as the acknowledged one is not
+ * open (VM-2372, found by bug hunt VM-2222): the health watch, the usage-limit wait, automations (test/automation-got-it)
+ * and the outage of the master, which is over when its item appears.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { InboxItem, WatchdogEvent } from '@vibem/shared';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { HealthWatch } from '../../../../packages/master/src/doctor/watch.js';
-import { HealthEvents } from '../../../../packages/master/src/inbox/health-events.js';
-import { MasterDownItems } from '../../../../packages/master/src/inbox/master-down.js';
-import { InboxService } from '../../../../packages/master/src/inbox/service.js';
-import { TaskService } from '../../../../packages/master/src/tasks/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { HealthWatch } from '../doctor/watch.js';
+import { HealthEvents } from './health-events.js';
+import { HealthItems } from './health.js';
+import { MasterDownItems } from './master-down.js';
+import { InboxService } from './service.js';
+import { TaskService } from '../tasks/service.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let inbox: InboxService;
@@ -90,6 +88,45 @@ describe('a check of the health watch', () => {
   });
 });
 
+describe('HealthItems: the episode after "Got it"', () => {
+  const health = () => new HealthItems({ repos: mdb.repos, now });
+  const raise = () => health().raise({ key: 'k:1', title: 'Broken', context: 'why' });
+  beforeEach(() => at('2026-12-22T02:00:00.000Z'));
+
+  it('lists open and acknowledged items; a recovery ends the quiet time', () => {
+    const { item } = raise();
+    expect(
+      health()
+        .episodesWith('k:')
+        .map((i) => i.id),
+    ).toEqual([item.id]);
+    inbox.acknowledge(item, 'owner');
+    expect(health().open('k:1')).toBeUndefined();
+    expect(health().episode('k:1')?.id).toBe(item.id);
+    expect(
+      health()
+        .episodesWith('k:')
+        .map((i) => i.id),
+    ).toEqual([item.id]);
+    expect(raise().muted).toBe(true);
+    // Facts read before the failure say nothing about it (VM-352).
+    health().resolve('k:1', undefined, { openedBefore: Date.parse(item.created_at) });
+    expect(raise().muted).toBe(true);
+    health().resolve('k:1');
+    expect(health().episodesWith('k:')).toEqual([]);
+    expect(raise().created).toBe(true);
+  });
+
+  it('a mute the owner sets after "Got it" outlasts the recovery', () => {
+    const { item } = raise();
+    const done = inbox.acknowledge(item, 'owner');
+    inbox.mute(done, 7 * 24 * 60, 'owner');
+    expect(health().episode('k:1')).toBeUndefined();
+    health().resolve('k:1');
+    expect(raise().muted).toBe(true);
+  });
+});
+
 describe('the outage of the master', () => {
   /** An outage of half an hour from `from`, reported when the master is back; no channel reached the owner. */
   const outage = (from: string): void => {
@@ -122,13 +159,20 @@ describe('the outage of the master', () => {
     outage('2026-12-22T14:00:00.000Z');
     expect(openItems().map((i) => i.title)).toEqual(['The master was unreachable for 30 min']);
   });
+
+  it('the acknowledged outage reported again (a lost ack) stays quiet', () => {
+    outage('2026-12-22T02:00:00.000Z');
+    inbox.acknowledge(openItems()[0]!, 'owner');
+    outage('2026-12-22T02:00:00.000Z');
+    expect(openItems()).toEqual([]);
+  });
 });
 
 describe('a wait for usage limits', () => {
-  const ended = (status: 'limited' | 'succeeded') =>
+  const ended = (status: 'limited' | 'succeeded', project_id = project) =>
     new HealthEvents({ repos: mdb.repos, now }).onEvent({
       type: 'run.ended',
-      data: { run: { id: `R-${clock.now}`, project_id: project, mode: 'dev', provider: 'claude', status } },
+      data: { run: { id: `R-${clock.now}`, project_id, mode: 'dev', provider: 'claude', status } },
     });
 
   it('control: a second wait is reported when the first one ended by itself', () => {
@@ -149,6 +193,20 @@ describe('a wait for usage limits', () => {
     ended('succeeded');
     at('2026-12-22T14:00:00.000Z');
     ended('limited');
+    expect(openItems()).toHaveLength(1);
+  });
+
+  it('after "Got it" the quiet time lasts until every waiting project got through', () => {
+    const other = mdb.repos.projects.create({ slug: 'blog', name: 'Blog' }).id;
+    at('2026-12-22T02:00:00.000Z');
+    ended('limited');
+    inbox.acknowledge(openItems()[0]!, 'owner');
+    ended('limited', other); // joins the acknowledged wait
+    ended('succeeded');
+    ended('limited', other);
+    expect(openItems()).toEqual([]);
+    ended('succeeded', other);
+    ended('limited', other);
     expect(openItems()).toHaveLength(1);
   });
 });

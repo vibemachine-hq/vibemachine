@@ -633,9 +633,11 @@ export class ProviderSync {
 
   /**
    * Status both ways between a task and its tracker issue (task VM-846). `link.reported` is the status both sides last
-   * agreed on: a task that moved since is pushed to the tracker (VibeMachine wins when both moved); an issue that moved
-   * to a status mapped to backlog, ready, done or cancelled moves the task (the trust gate and the task's transitions
-   * still apply: refused moves leave a note). Statuses runs own (in progress, review) are not taken from the tracker.
+   * agreed on: a task that moved since is pushed to the tracker (VibeMachine wins when both moved). The issue's own
+   * status may be another one (Jira's To Do stands for backlog and ready, nothing stands for blocked), so
+   * `link.remote_status` keeps what it was at the last comparison (VM-2426): only an issue that moved since, to a status
+   * mapped to backlog, ready, done or cancelled, moves the task (the trust gate and the task's transitions still apply:
+   * refused moves leave a note). Statuses runs own (in progress, review) are not taken from the tracker.
    */
   private async syncStatus(
     src: IssueSource,
@@ -646,17 +648,21 @@ export class ProviderSync {
     report: ProviderSyncReport,
   ): Promise<GitLink> {
     const { gitLinks } = this.opts.repos;
-    const agreed = link.reported;
-    if (task.status !== agreed) {
+    const remote = issue.taskStatus ?? null;
+    if (task.status !== link.reported) {
       // Done and cancelled are reported (and closed) above.
       if (!OPEN_TASK.has(task.status)) return link;
-      if (issue.taskStatus !== task.status && (await src.setTaskStatus!(scope, issue.number, task.status))) {
+      let now = remote;
+      if (remote !== task.status && (await src.setTaskStatus!(scope, issue.number, task.status))) {
         report.statuses_synced++;
+        // Where it landed may map to another status than the task's; unread = noted on the next pass.
+        now = (await src.getIssue?.(scope, issue.number).catch(() => null))?.taskStatus ?? null;
       }
-      return gitLinks.update(link.id, { reported: task.status }) ?? link;
+      return gitLinks.update(link.id, { reported: task.status, remote_status: now }) ?? link;
     }
-    const remote = issue.taskStatus;
-    if (!remote || remote === agreed || remote === task.status || !FROM_TRACKER.has(remote)) return link;
+    if (!remote || remote === link.remote_status) return link;
+    if (link.remote_status === null || remote === task.status || !FROM_TRACKER.has(remote))
+      return gitLinks.update(link.id, { remote_status: remote }) ?? link;
     const why = `Issue ${issue.url} moved to ${remote.replace('_', ' ')} in ${src.name}.`;
     let moved: boolean;
     if (remote === 'cancelled') moved = this.act(task, 'cancel', why);
@@ -677,7 +683,7 @@ export class ProviderSync {
         `${why} The task stays ${task.status.replace('_', ' ')} (that move is not possible from there); the issue is moved back.`,
       );
     }
-    return gitLinks.update(link.id, { reported: remote }) ?? link;
+    return gitLinks.update(link.id, { reported: remote, remote_status: remote }) ?? link;
   }
 
   /** A status change from the tracker (ready; the untrusted gate applies, VM-844); false when refused. */
@@ -746,12 +752,14 @@ export class ProviderSync {
             'or a controller moves it to ready (which approves it).',
         );
       }
-      // A tracker's issue and its task agree on the task's status from here (VM-846: status sync both ways).
+      // A tracker's issue and its task agree on the task's status from here (VM-846: status sync both ways). An issue
+      // filed in a status mapped to ready counts as moved there: its backlog task follows on the next pass.
+      const filed = issue.taskStatus === 'ready' ? task.status : issue.taskStatus;
       const link = this.opts.repos.gitLinks.create({
         ...base,
         task_ids: [task.id],
         intake: 'task',
-        ...(git.setTaskStatus ? { reported: task.status } : {}),
+        ...(git.setTaskStatus ? { reported: task.status, remote_status: filed ?? null } : {}),
       });
       report.tasks_created++;
       this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) became ${task.key}`, {
