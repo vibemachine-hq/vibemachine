@@ -1,22 +1,19 @@
-// VM-2222: the commits the first `node` step of a pipeline run checked out are kept in the memory of NodeTarget only,
-// under the run's id. A rerun from a later step (a new id) and a run resumed after a master restart (an empty map) do
-// not have them: their later steps check out the head of the branch as it is now, not what the earlier steps built (after
-// a restart: on every node that does not have the run's checkout yet).
-// Expected: SPEC §17.45 "Rerun from a step starts a new run of the same pipeline version with the same trigger, commits
-// and vars", and "The first node step of a run records the commits it checked out and later node steps check out the
-// same ones".
+/**
+ * VM-2476 (SPEC §17.45.2, §17.45.5): the commits the first node step of a pipeline run checked out stay on the run. A
+ * rerun and a run resumed after a master restart deploy what was built, not the head the branch has by then.
+ */
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { PipelineRun } from '../../../../packages/shared/src/index.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { NodeTarget } from '../../../../packages/master/src/pipelines/targets/node.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { PipelineRun } from '@vibem/shared';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { NodeTarget } from '../src/pipelines/targets/node.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -145,4 +142,41 @@ it('a run resumed after a master restart deploys the commit it built', async () 
   app = await boot();
   await status(id, 'succeeded');
   expect([checks, ...ran]).toEqual([2, 'build aaaa', 'deploy aaaa']);
+});
+
+it('a rerun from the first step uses the commits of the old run too', async () => {
+  const id = await start('/pipelines/release/run?project=shop');
+  await status(id, 'succeeded');
+  head = B;
+  const again = await call('POST', `/pipeline-runs/${id}/rerun`, { from_step: 'build' });
+  expect(again.body).toMatchObject({ rerun_of: id, commits: { app: A } });
+  await status(again.body.id as string, 'succeeded');
+  expect(ran.slice(2)).toEqual(['build aaaa', 'deploy aaaa']);
+  // A new run is what takes the new head.
+  await status(await start('/pipelines/release/run?project=shop'), 'succeeded');
+  expect(ran.slice(4)).toEqual(['build bbbb', 'deploy bbbb']);
+});
+
+it('a rerun leaves out the commit of a repo the project no longer has: a node refuses it', async () => {
+  failing.add('deploy');
+  const id = await start('/pipelines/release/run?project=shop');
+  await status(id, 'failed');
+  db.repos.pipelineRuns.update(id, { commits: { app: A, gone: B } });
+  const again = await call('POST', `/pipeline-runs/${id}/rerun`, {});
+  expect(again.body.commits).toEqual({ app: A });
+  await status(again.body.id as string, 'failed');
+});
+
+it('the rerun of a run from before the commits were recorded says that it takes the branch as it is now', async () => {
+  failing.add('deploy');
+  const id = await start('/pipelines/release/run?project=shop');
+  await status(id, 'failed');
+  db.repos.pipelineRuns.update(id, { commits: null });
+  head = B;
+  failing.clear();
+  const rerun = await start(`/pipeline-runs/${id}/rerun`);
+  await status(rerun, 'succeeded');
+  expect(ran.at(-1)).toBe('deploy bbbb');
+  expect(db.repos.pipelineRuns.logs(rerun).deploy).toContain('the commits of the earlier steps are not known');
+  expect(db.repos.pipelineRuns.get(rerun)!.commits).toEqual({ app: B });
 });

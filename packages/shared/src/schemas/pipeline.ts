@@ -736,6 +736,11 @@ export const PipelineRun = named(
     trigger: PipelineRunTrigger,
     /** Variables given for this run (`--var`), on top of the pipeline's. */
     vars: z.record(z.string(), z.string()),
+    /**
+     * Commits by repo name that the run's node steps check out: what the first one got, or a rerun's from the old run
+     * (VM-2476). Null: the run is older than this record.
+     */
+    commits: z.record(z.string(), z.string()).nullable(),
     status: z.enum(PIPELINE_RUN_STATUSES),
     steps: z.array(PipelineRunStep),
     /** The run this one reruns (`/rerun`), and the step it started from. */

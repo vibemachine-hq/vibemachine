@@ -7,7 +7,7 @@
  * - **What is checked out**: `ref` (`branch`, `tag`, or `commit` in every repo the step checks out), else the
  *   trigger's (a tag; a merge's commit in its repo, the branch elsewhere), else the merge branch heads. Every later
  *   node step of the same pipeline run checks out the **commits the first one got**, so build and deploy see the same
- *   code.
+ *   code. They are kept on the run (`run.commits`, VM-2476): a run resumed after a master restart and a rerun use them.
  * - **One checkout per run and node** (VM-1152, nodes of protocol 42): the steps without their own `ref` that check
  *   out the same repos on the same node share one workspace (`script.run.workspace_key`), so files a step leaves
  *   (a build's output) are there for the next one. `cleanup(runId)` sends `script.release` to every node the run
@@ -91,8 +91,6 @@ export function sharedWorkspaceKey(runId: string, repos: readonly string[] | und
 }
 
 export class NodeTarget implements PipelineTargetRunner {
-  /** Commits the first node step of a run checked out (later steps use them). */
-  private readonly commits = new Map<string, Record<string, string>>();
   /** Shared workspaces per run: node id → keys (released at cleanup). */
   private readonly workspaces = new Map<string, Map<string, Set<string>>>();
 
@@ -143,15 +141,22 @@ export class NodeTarget implements PipelineTargetRunner {
           : `a ${extra.what ?? 'node'} step needs a project to check out`,
       );
     }
-    // A step's own ref wins; else the commits earlier node steps of the run got (for the repos it checks out).
+    // A step's own ref wins; else the commits earlier node steps of the run (or of the one it reruns) got, for the
+    // repos it checks out.
     const earlier = extra.scratch
       ? []
-      : Object.entries(this.commits.get(ctx.run.id) ?? {}).filter(([r]) => !t.repos || t.repos.includes(r));
+      : Object.entries(ctx.run.commits ?? {}).filter(([r]) => !t.repos || t.repos.includes(r));
     const checkout: ScriptCheckout | null = extra.scratch
       ? null
       : !t.ref && earlier.length
         ? { commits: Object.fromEntries(earlier) }
         : stepCheckout(t, ctx.run.trigger, t.repos);
+    if (!extra.scratch && !t.ref && ctx.run.commits === null && !(checkout && 'commits' in checkout)) {
+      ctx.log(
+        'vibem: the commits of the earlier steps are not known (the run began before VibeMachine recorded them): this ' +
+          `step checks out ${checkout ? 'the ref' : 'the branch'} as it is now\n`,
+      );
+    }
     const minutes = ctx.step.timeout_minutes ?? DEFAULT_TIMEOUT_MIN;
     const timeoutS = Math.min(minutes * 60, MAX_TIMEOUT_S);
     if (minutes * 60 > MAX_TIMEOUT_S) ctx.log(`vibem: the node stops a step after ${MAX_TIMEOUT_S / 3600} h\n`);
@@ -200,9 +205,9 @@ export class NodeTarget implements PipelineTargetRunner {
       this.workspaces.set(ctx.run.id, nodes);
     }
     if (res.commits && Object.keys(res.commits).length) {
-      const known = this.commits.get(ctx.run.id) ?? {};
+      const known = ctx.run.commits ?? {};
       const fresh = Object.entries(res.commits).filter(([r]) => !(r in known));
-      this.commits.set(ctx.run.id, { ...Object.fromEntries(fresh), ...known });
+      if (fresh.length) ctx.recordCommits(Object.fromEntries(fresh));
       noted(
         `checked out ${Object.entries(res.commits)
           .map(([r, c]) => `${r}@${c.slice(0, 12)}`)
@@ -223,9 +228,8 @@ export class NodeTarget implements PipelineTargetRunner {
     return { exit_code: res.exit_code ?? 1, ...(output ? { output } : {}) };
   }
 
-  /** Forgets the run's commits and releases its shared workspaces on their nodes (best effort, never throws). */
+  /** Releases the run's shared workspaces on their nodes (best effort, never throws). */
   async cleanup(runId: string): Promise<void> {
-    this.commits.delete(runId);
     const nodes = this.workspaces.get(runId);
     this.workspaces.delete(runId);
     if (!nodes || !this.opts.release) return;
