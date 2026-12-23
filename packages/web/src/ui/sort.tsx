@@ -212,7 +212,7 @@ function SortButton({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1 rounded hover:text-tx ${right ? 'flex-row-reverse' : ''} ${active ? 'text-tx' : ''}`}
+      className={`inline-flex items-center gap-1 rounded hover:text-tx ${right ? 'flex-row-reverse text-right' : 'text-start'} ${active ? 'text-tx' : ''}`}
     >
       {label}
       {children}

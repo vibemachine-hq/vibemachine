@@ -377,7 +377,7 @@ function useNarrow<T extends HTMLElement>(px: number): [(el: T | null) => void, 
   return [ref, narrow];
 }
 
-const th = 'px-2 py-1.5 text-start text-[11px] font-semibold tracking-wide text-tx3 uppercase';
+const th = 'px-2 py-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase';
 const td = 'px-2 py-2 align-middle';
 
 function ContainerTable({
@@ -447,10 +447,7 @@ function ContainerTable({
               {groups.map((g) => (
                 <tbody key={g.key}>
                   <tr className="bg-s2">
-                    <th
-                      colSpan={compact ? cols - 2 : cols}
-                      className="px-4 py-1 text-start text-[12px] font-semibold text-tx2"
-                    >
+                    <th colSpan={compact ? cols - 2 : cols} className="px-4 py-1 text-[12px] font-semibold text-tx2">
                       {`${g.label} · ${g.items.length}`}
                     </th>
                   </tr>

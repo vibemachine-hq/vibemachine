@@ -491,7 +491,7 @@ export function AccountsPage() {
           />
           {reorder.error ? <Note tone="red">{patchError(reorder.error)}</Note> : null}
           <div className="@container">
-            <table className="w-full table-fixed text-start text-[13px] @max-[920px]:hidden">
+            <table className="w-full table-fixed text-[13px] @max-[920px]:hidden">
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
                   {/* Fixed widths, the limit (and Nodes) columns share the rest: Account never shrinks away (VM-2781). */}

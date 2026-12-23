@@ -262,7 +262,7 @@ export function JobsPage() {
             </colgroup>
             <thead>
               {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
-              <tr className="border-b border-bd text-start text-[12px] text-tx3">
+              <tr className="border-b border-bd text-[12px] text-tx3">
                 <SortTh className="px-4 py-2 font-normal" label="Job" k="job" {...sortProps} />
                 <SortTh className="px-2 py-2 font-normal" label="Scope" k="scope" {...sortProps} />
                 <SortTh className="px-2 py-2 font-normal" label="Status" k="status" {...sortProps} />

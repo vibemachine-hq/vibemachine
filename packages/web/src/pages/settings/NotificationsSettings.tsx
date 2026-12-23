@@ -619,7 +619,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
     </li>
   );
   const routingTable = (label: string, list: readonly NotifyEvent[], approve: boolean, last: boolean) => (
-    <table className="w-full text-start text-[13px]" aria-label={label}>
+    <table className="w-full text-[13px]" aria-label={label}>
       <thead className="text-[12px] text-tx3">
         <tr className="border-b border-bd">
           <th className="px-4 py-2 font-normal">Event</th>
@@ -658,7 +658,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         <tfoot className="border-t-2 border-bd">
           {approve ? (
             <tr>
-              <th scope="row" className="px-4 py-2 text-start font-normal">
+              <th scope="row" className="px-4 py-2 font-normal">
                 <span className="block">Approve from here</span>
                 <span className="block text-[12px] text-tx3">
                   approval items get Approve/Reject buttons in this channel · owner only
@@ -677,7 +677,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
           ) : null}
           {last ? (
             <tr className="border-t border-bd">
-              <th scope="row" className="px-4 py-2 text-start font-normal">
+              <th scope="row" className="px-4 py-2 font-normal">
                 <span className="block">Last delivery</span>
                 <span className="block text-[12px] text-tx3">the newest notification sent through the channel</span>
               </th>
