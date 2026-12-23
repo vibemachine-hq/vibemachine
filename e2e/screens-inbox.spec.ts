@@ -2422,7 +2422,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       const day = await page.evaluate(() =>
         new Date(Date.now() + 3 * 86_400_000).toLocaleString('en-GB', { day: 'numeric', month: 'short' }),
       );
-      await expect(page.getByText(new RegExp(`^default applies ${day}, \\d\\d:\\d\\d$`)).first()).toBeVisible();
+      await expect(page.getByText(new RegExp(`^resolves itself ${day}, \\d\\d:\\d\\d$`)).first()).toBeVisible();
       await check(page, w, info, 'inbox-tool-updates-detail');
       await page.goto(`${base()}/inbox?type=node`);
       await settle(page);
@@ -2474,7 +2474,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       await settle(page);
       // Read: answered, out of the open list.
       await page
-        .getByRole('button', { name: /^A Read/ })
+        .getByRole('button', { name: /^Read\b/ })
         .locator('visible=true')
         .first()
         .click();
@@ -2517,7 +2517,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       ).toHaveCount(1);
       await check(page, w, info, 'inbox-report-detail');
       await page
-        .getByRole('button', { name: /^A Read/ })
+        .getByRole('button', { name: /^Read\b/ })
         .locator('visible=true')
         .first()
         .click();
@@ -2956,6 +2956,7 @@ test('inbox: design reviews and account items', { tag: '@both' }, async ({ page 
       const screens = page.locator('section:has(> h3:text-is("Screenshots"))');
       await expect(screens.getByRole('button', { name: /^View usage-/ })).toHaveCount(2);
       await expect(screens.locator('img').first()).toHaveJSProperty('complete', true);
+      await page.getByText('How answering works').click();
       await expect(page.getByText('Approve marks the design done and lets its implementation start')).toBeVisible();
       // The context is rendered Markdown, without the screenshot links the gallery shows (VM-572).
       const context = page.locator('section:has(> h3:text-is("Context"))');
@@ -3167,6 +3168,7 @@ test('inbox: design reviews and account items', { tag: '@both' }, async ({ page 
       await expect(col('codex').locator('img').first()).toHaveJSProperty('complete', true);
       await col('claude').getByText('Summary').click();
       await expect(col('claude')).toContainText('中文 / العربية');
+      await page.getByText('How answering works').click();
       await expect(page.getByText('Pick makes that variant the design')).toBeVisible();
       // Pick sits in the columns; the option buttons only request changes.
       const options = page.locator('section:has(> h3:text-is("Options"))');
