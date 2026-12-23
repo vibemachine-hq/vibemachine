@@ -1,7 +1,7 @@
 // Node auto-update, part A (task VM-438): the target build per channel and whether the node runs it.
-import type { Node } from '@vibem/shared';
+import { PROTOCOL_VERSION, type Node } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { autoUpdateState, type MasterBuild, sameVersion } from './auto-update.js';
+import { autoUpdateState, refusedForProtocol, type MasterBuild, sameVersion } from './auto-update.js';
 
 const C1 = '1111111111111111111111111111111111111111';
 const C2 = '2222222222222222222222222222222222222222';
@@ -101,5 +101,20 @@ describe('autoUpdateState (VM-438)', () => {
       update_available: false,
       reason: 'not connected',
     });
+  });
+
+  it('a node refused for its protocol (VM-2320): available with follow_master, by hand on the other channels', () => {
+    const refused = { proto: PROTOCOL_VERSION - 2, commit: C2 };
+    expect(autoUpdateState({ node: node(undefined), live: null, refused, master })).toMatchObject({
+      current: { commit: C2 },
+      update_available: true,
+      reason: 'runs 0.4.0 (22222222); 0.4.0 (11111111) is available',
+    });
+    const latest = autoUpdateState({ node: node('latest'), live: null, refused, master });
+    expect(latest.update_available).toBe(false);
+    expect(latest.reason).toMatch(/^refused for its protocol \d+ .*: update it by hand$/);
+    const mismatch = { proto: 1 };
+    expect(refusedForProtocol({ status: 'cordoned', cordon_reason: 'protocol_mismatch' }, mismatch)).toBe(mismatch);
+    expect(refusedForProtocol({ status: 'cordoned', cordon_reason: 'owner' }, mismatch)).toBeNull();
   });
 });

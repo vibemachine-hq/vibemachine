@@ -42,7 +42,7 @@ version that built it. Nodes in containers are upgraded the same way on their ma
 (`docker compose -p vibem-node --profile node up -d --build`), or from the master: the node's page › Update node (on a master that runs published images the node pulls the
 same images and swaps its container; a master on a local build updates its nodes with the deploy scripts only). A master
 accepts nodes one protocol version older; a node too old is cordoned with a "protocol mismatch" problem until it is
-updated.
+updated, which it does by itself when it follows the master (below).
 
 Nodes follow a master on published images by themselves (node setting `maintenance.auto_update: follow_master`, the
 default): after the master's version changes, each node is cordoned (no new runs), waits for its active runs, pulls the

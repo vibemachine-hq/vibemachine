@@ -16,12 +16,13 @@
  * published images, swaps the container, smoke-tests it and restores the old container on failure; its outcome is an
  * inbox item only when it failed. A target build whose automatic job failed is not tried again by itself: the next
  * attempt comes with a new master build, or after someone updates the node by hand.
+ * It also takes a node the master refused for its protocol (VM-2320): the job hands it the update on its next connect.
  */
 import { JOB_TERMINAL, isTestNode, inWorkWindows, nodeSetting, type Job, type Node } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
-import { autoUpdateState, type MasterBuild } from './auto-update.js';
+import { autoUpdateState, refusedForProtocol, type MasterBuild } from './auto-update.js';
 import type { NodeService } from './service.js';
 import type { UpdateDigest } from '../updates/digest.js';
 
@@ -34,7 +35,7 @@ export const autoUpdateKey = (nodeId: string) => `node-auto-update:${nodeId}`;
 
 export interface NodeAutoUpdaterDeps {
   repos: Pick<Repositories, 'nodes' | 'runs' | 'inbox'> & Partial<Pick<Repositories, 'jobs'>>;
-  nodes: Pick<NodeService, 'liveBuild' | 'selfUpdate' | 'connected'>;
+  nodes: Pick<NodeService, 'liveBuild' | 'selfUpdate' | 'connected' | 'mismatchOf'>;
   build: () => MasterBuild;
   events?: Pick<EventBus, 'publish'>;
   now?: () => number;
@@ -169,12 +170,15 @@ export class NodeAutoUpdater {
   }
 
   private async maybeUpdate(node: Node, timeZone: string): Promise<void> {
-    if (node.status !== 'ready' || !this.deps.nodes.connected(node.id)) return;
+    const connected = this.deps.nodes.connected(node.id);
+    const refused = connected ? null : refusedForProtocol(node, this.deps.nodes.mismatchOf(node.id));
+    if (!refused && (node.status !== 'ready' || !connected)) return;
     // A run's test machine joined as a node (VM-667) lives as long as its run: never auto-updated.
     if (isTestNode(node)) return;
     const state = autoUpdateState({
       node,
       live: this.deps.nodes.liveBuild(node.id),
+      refused,
       master: this.deps.build(),
     });
     const target = state.target;
@@ -183,6 +187,7 @@ export class NodeAutoUpdater {
       this.follow(node, target, state.current);
       return;
     }
+    if (refused) return;
     const now = this.now();
     const last = this.attempts.get(node.id);
     if (last && last.commit === target.commit && now - last.at < AUTO_UPDATE_RETRY_MS) return;

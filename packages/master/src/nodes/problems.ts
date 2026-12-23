@@ -221,8 +221,11 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
           title: 'Protocol mismatch — update needed',
           message:
             `${n.name} runs VibeMachine ${n.vibem_version || '(unknown version)'}, which does not speak this master's ` +
-            `node protocol (${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): update the node. It is uncordoned by itself ` +
-            'once it reconnects with a compatible version.',
+            `node protocol (${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): ` +
+            (updatesItself(n.auto_update, ctx.now)
+              ? 'its automatic update reaches it when it connects again. '
+              : 'update the node. ') +
+            'It is uncordoned by itself once it reconnects with a compatible version.',
           since,
           fix: UNCORDON,
         });
