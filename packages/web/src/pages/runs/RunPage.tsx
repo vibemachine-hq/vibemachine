@@ -8,7 +8,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { MessageAttachment, Node, PermissionsView, Project, Run, RunGitStatus, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
-import { useDraft } from '../../ui/drafts.js';
+import { draftSent, useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
 import { ChevronLeft, ChevronRight, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -402,22 +402,18 @@ function RunActivityBlock({ run }: { run: Run }) {
  * Transcript tab as below the Live tab's box (task 365). Phones pin it above the bottom nav (VM-623, task 355).
  */
 function SteerBox({ run, down }: { run: Run; down: Node | null }) {
-  const [text, setText] = useDraft(`steer:${run.id}`);
-  const att = useComposerAttachments(`steer:${run.id}`);
-  const steer = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
-    api.ops.steerRun({ params: { id: run.id }, body }),
-  );
+  const target = `steer:${run.id}`;
+  const [text, setText] = useDraft(target);
+  const att = useComposerAttachments(target);
+  const steer = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, async (body) => {
+    const files = att.ids();
+    const updated = await api.ops.steerRun({ params: { id: run.id }, body });
+    void draftSent(target, { text: body.text, files });
+    return updated;
+  });
   const send = () => {
     const attachments = att.payload();
-    steer.mutate(
-      { text: text.trim(), ...(attachments.length ? { attachments } : {}) },
-      {
-        onSuccess: () => {
-          setText('');
-          att.clear();
-        },
-      },
-    );
+    steer.mutate({ text: text.trim(), ...(attachments.length ? { attachments } : {}) });
   };
   return (
     // Phone: the shell's main keeps 76 px for the bottom nav below the sticky box; a page-coloured shadow fills that

@@ -6,9 +6,11 @@ import {
   DRAFT_MAX_AGE_MS,
   DRAFT_PREFIX,
   draftMatches,
+  draftSent,
   draftTargets,
   dropDraft,
   hasDraft,
+  isSentFile,
   keepDraft,
   newChatDraft,
   pruneDrafts,
@@ -117,6 +119,7 @@ describe('composer drafts (VM-83)', () => {
     const off = registerComposer({
       flush: () => writeDraft(side, 'for the side chat', 3, s),
       reload: (targets, part) => void log.push(`reload ${part} ${targets.join(' ')}: ${readDraft(main, s)}`),
+      sent: () => undefined,
     });
     await swapDrafts(main, side, s, store as unknown as DraftAttachmentStore);
     off();
@@ -133,6 +136,37 @@ describe('composer drafts (VM-83)', () => {
     await swapDrafts(main, side, s, broken);
     expect(draftTargets(s)).toEqual([side]);
     expect(log).toHaveLength(3);
+  });
+
+  it('a sent message leaves the stored draft and the open composers; what changed since stays (VM-2637)', async () => {
+    const s = kv();
+    const removed: string[][] = [];
+    const store = { remove: async (ids: string[]) => void removed.push(ids) } as unknown as DraftAttachmentStore;
+    const target = 'steer:R1';
+    const told: string[] = [];
+    // A composer opened again since the send, with text it has not saved yet.
+    let unsaved = 'Use pnpm, not npm';
+    const off = registerComposer({
+      flush: () => writeDraft(target, unsaved, 2, s),
+      reload: () => undefined,
+      sent: (to, m, next) => void told.push(`${to} ${m.files.join()} [${next}]`),
+    });
+    writeDraft('steer:R2', 'Use pnpm, not npm', 1, s);
+    await draftSent(target, { text: 'Use pnpm, not npm ', files: ['f1'] }, '', s, store);
+    expect(readDraft(target, s)).toBe('');
+    expect(readDraft('steer:R2', s)).toBe('Use pnpm, not npm');
+    expect(told).toEqual(['steer:R1 f1 []']);
+    expect(removed).toEqual([['f1']]);
+    expect(isSentFile('f1')).toBe(true);
+    expect(isSentFile('f2')).toBe(false);
+    unsaved = 'and another thing';
+    await draftSent(target, { text: 'Use pnpm, not npm', files: [] }, '', s, store);
+    expect(readDraft(target, s)).toBe('and another thing');
+    // An edited message gives the box back to the text it replaced; a failing IndexedDB does not reject.
+    const broken = { remove: () => Promise.reject(new Error('gone')) } as unknown as DraftAttachmentStore;
+    await draftSent(target, { text: 'and another thing', files: ['f2'] }, 'half a thought', s, broken);
+    expect(readDraft(target, s)).toBe('half a thought');
+    off();
   });
 
   it('dots: exact targets or prefixes ending in ":" match saved drafts', () => {
