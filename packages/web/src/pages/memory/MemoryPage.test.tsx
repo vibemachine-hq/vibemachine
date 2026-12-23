@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './model.js';
-import { exportBlocked, SimilarDecisions, supersededKey, tagText } from './MemoryPage.js';
+import { exportBlocked, SimilarDecisions, StateEditor, supersededKey, tagText } from './MemoryPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -49,7 +49,7 @@ function render(path: string, items: Memory[] = entries, seed: (c: QueryClient) 
     pages: [{ items, next_cursor: null }],
     pageParams: [undefined],
   });
-  c.setQueryData(projectStateKey(P), { body: 'Checkout **done**; next: VAT.', updated_at: now });
+  c.setQueryData(projectStateKey(P), { body: 'Checkout **done**; next: VAT.', updated_at: now, version: 7 });
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -141,6 +141,31 @@ describe('memory tab (task 69)', () => {
     const html = render('/projects/shop/memory?entry=state');
     expect(html).toContain('font-semibold">done</strong>');
     expect(html).toContain('goes into every run prompt');
+  });
+
+  it('a state written while it is edited is shown beside the draft, not replaced by a plain Save (VM-2576)', () => {
+    const editor = (version: number, pending = false) =>
+      renderToString(
+        <StateEditor
+          draft={{ text: 'my text', version: 7 }}
+          current={{ body: 'the run wrote this', updated_at: now, version }}
+          pending={pending}
+          error={null}
+          onText={() => undefined}
+          onSave={() => undefined}
+          onCancel={() => undefined}
+        />,
+      );
+    expect(editor(7)).toContain('>Save</button>');
+    expect(editor(7)).not.toContain('the run wrote this');
+    const changed = editor(8);
+    expect(changed).toContain('changed while you were editing');
+    expect(changed).toContain('my text');
+    expect(changed).toContain('the run wrote this');
+    expect(changed).toContain('>Save my text</button>');
+    expect(changed).not.toContain('>Save</button>');
+    // The own write arrives before its answer: no notice.
+    expect(editor(8, true)).not.toContain('changed while you were editing');
   });
 });
 

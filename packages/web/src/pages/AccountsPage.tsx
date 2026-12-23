@@ -38,7 +38,7 @@ import { holdInView } from '../ui/scroll.js';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, RefreshError, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
@@ -374,11 +374,21 @@ export function AccountsPage() {
     </Button>
   );
 
-  if (accounts.error) return <Note tone="red">{errorMessage(accounts.error)}</Note>;
+  // A failed refresh keeps the last list, with its open dialogs (VM-2568).
   if (accounts.isPending) return <Note>Loading…</Note>;
+  if (!accounts.data) return <Note tone="red">{errorMessage(accounts.error)}</Note>;
+  const stale = (
+    <RefreshError
+      what="the accounts"
+      error={accounts.error}
+      retrying={accounts.isFetching}
+      onRetry={() => void accounts.refetch()}
+    />
+  );
   if (accounts.data.length === 0) {
     return (
       <>
+        {stale}
         <EmptyState title="No provider account yet">
           <span className="flex flex-col items-center gap-3">
             <span>Add a Claude or Codex account: a vault secret (setup-token, API key) or a login on each node.</span>
@@ -430,6 +440,7 @@ export function AccountsPage() {
   };
   return (
     <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-4">
+      {stale}
       <div className="flex flex-wrap items-center gap-3">
         <ExpertOnly>
           <p className="text-[13px] text-tx2">

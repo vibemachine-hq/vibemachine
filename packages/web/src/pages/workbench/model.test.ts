@@ -12,6 +12,7 @@ import {
   parseFilesState,
   shownRepo,
   sourceQuery,
+  sourceValue,
   uncommitted,
   viewerKind,
   type TreeEntry,
@@ -136,5 +137,22 @@ describe('shown repo (VM-694)', () => {
     expect(sourceQuery({ repo: shownRepo([code], null)?.name ?? null, run: null, ref: null })).toEqual({
       repo: 'storefront',
     });
+  });
+});
+
+describe('sourceValue', () => {
+  const branches = ['main', 'develop'];
+  const at = (s: { run?: string; ref?: string }, typing = false) =>
+    sourceValue({ run: s.run ?? null, ref: s.ref ?? null }, branches, typing);
+  it('shows the run, the listed branch or "other" for any other ref', () => {
+    expect(at({})).toBe('');
+    expect(at({ ref: 'develop' })).toBe('develop');
+    expect(at({ ref: 'v1.2' })).toBe('other');
+    expect(at({ run: '01R', ref: 'v1.2' })).toBe('run:01R');
+  });
+  it('stays on "other" while a ref is typed, whatever is shown (VM-2579)', () => {
+    expect(at({}, true)).toBe('other');
+    expect(at({ ref: 'develop' }, true)).toBe('other');
+    expect(at({ run: '01R' }, true)).toBe('other');
   });
 });

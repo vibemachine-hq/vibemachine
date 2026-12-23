@@ -364,7 +364,7 @@ describe('stale (VM-1595)', () => {
 describe('project state', () => {
   it('is one document: PUT replaces it (history kept as superseded entries), runs read it', async () => {
     const empty = await call<ProjectState>('GET', '/projects/sync-music/state');
-    expect(empty.body).toEqual({ body: '', updated_at: null });
+    expect(empty.body).toEqual({ body: '', updated_at: null, version: 1 });
     const put = await call<ProjectState>('PUT', '/projects/sync-music/state', { body: '# State\nM1 in progress' }, ctl);
     expect(put.status).toBe(200);
     expect(put.body.body).toBe('# State\nM1 in progress');
@@ -382,6 +382,28 @@ describe('project state', () => {
     expect((await call<ProjectState>('GET', '/projects/sync-music/state')).body.body).toBe('posted');
     // Capped size.
     expect((await call('PUT', '/projects/sync-music/state', { body: 'x'.repeat(16_385) })).status).toBe(400);
+  });
+
+  it('If-Match refuses to replace a state somebody else wrote meanwhile and answers with it (VM-2576)', async () => {
+    const url = '/projects/sync-music/state';
+    const put = (body: string, version?: number) =>
+      call<ProjectState>('PUT', url, { body }, owner, version ? { 'if-match': `"${version}"` } : {});
+    const empty = (await call<ProjectState>('GET', url)).body;
+    const first = await put('one', empty.version);
+    expect(first.status).toBe(200);
+    // The same text again is still another write.
+    const second = await put('one', first.body.version);
+    expect(second.body.version).not.toBe(first.body.version);
+    const stale = await call<ErrorBody>('PUT', url, { body: 'mine' }, owner, { 'if-match': `"${first.body.version}"` });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toMatchObject({ code: 'version_conflict', details: { current: second.body } });
+    expect((await call<ProjectState>('GET', url)).body).toEqual(second.body);
+    // An edited entry is a changed state too.
+    const entry = (await list('?kind=state')).items[0]!;
+    await call('PATCH', `/memory/${entry.id}`, { body: 'edited' });
+    expect((await put('mine', second.body.version)).status).toBe(409);
+    // Without If-Match the write applies.
+    expect((await put('mine')).status).toBe(200);
   });
 
   // Bug 198 (testing session 2026-11-25 #10): POST …/memory with kind `state` is a second way to set the state
