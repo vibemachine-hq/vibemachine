@@ -58,6 +58,8 @@ export class TranscriptSpool {
   private loading: Promise<void> | undefined;
   private readonly budget: number;
   private memTotal = 0;
+  /** Where the agent keeps the run reports the master has not confirmed (VM-2286, `ReportStore`). */
+  readonly reportDir: string;
 
   constructor(
     private readonly dir: string,
@@ -65,6 +67,7 @@ export class TranscriptSpool {
     opts: TranscriptSpoolOptions = {},
   ) {
     this.budget = opts.memoryBytes ?? SPOOL_MEMORY_BYTES;
+    this.reportDir = join(dir, 'reports');
   }
 
   /** Runs a restarted node re-adopts (VM-1661): their output goes on with the next seq. */

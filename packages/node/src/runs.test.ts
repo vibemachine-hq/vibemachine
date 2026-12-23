@@ -5681,7 +5681,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       expect(await second.adoptRuns()).toEqual([RUN]);
       await until(() => boxes.adopted.length === 1);
       expect(boxes.adopted).toEqual([{ id: 'c1', skipLines: 0, stdinDir: io }]);
-      await until(() => second.adoptableRuns().length === 1);
+      // Adoptable again comes a disk write before the session takes input.
+      const live = (second as unknown as { active: Map<string, { startedAt?: number }> }).active;
+      await until(() => live.get(RUN)?.startedAt !== undefined);
       expect(await second.steer(RUN, 'after the restart', 'owner')).toMatchObject({ delivered: true });
       expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('after the restart');
       boxes.finish('c1', 0);

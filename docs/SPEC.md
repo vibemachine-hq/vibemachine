@@ -524,6 +524,9 @@ one project.
   until the master acknowledges a heartbeat sent after it (VM-1295: a silently dead socket swallows what is written
   into it until the liveness check notices); unconfirmed exits up to 10 min old are queued again when the connection
   ends (a master that already got one ignores the repeat and stops the run it still sees listed).
+  Exits and `run.salvaged` reports are also on disk until then (**VM-2286**, `<spool>/reports/`, at most 7 days): the next
+  node process sends what one that stopped could not, and lists the runs of the exits in its first hello. A `run.start`
+  of the same run drops its old report; the master takes a repeated `run.salvaged` once.
   **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, file_mb, peak_mb, limit_mb}` — the agent's
   RSS and its cgroup (cgroup v2: `used_mb` = what the kernel cannot reclaim — `memory.stat` anon + shmem + kernel
   memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
@@ -1283,7 +1286,8 @@ VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule. A nod
 (its active runs go on) that goes silent is swept to `unreachable` like a ready one, keeping its `cordon_reason`, so
 its runs are lost after the grace (VM-4) and it comes back `cordoned` (VM-1278). The master's own cordons
 (`protocol_mismatch`, node updates) are not swept: a mismatched node reconnects without heartbeats, an updating one
-restarts.
+restarts. The node stays `cordoned`, but its runs are lost after the same grace since its last heartbeat (VM-2359): it
+may have died during the update, or be refused until someone updates it.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
 disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix

@@ -35,12 +35,21 @@ export interface TunnelHttpResponse {
   body: Readable;
 }
 
-/** A WebSocket relayed through the tunnel. */
+/**
+ * A WebSocket relayed through the tunnel. What the target sends (and its close) before the handlers are set is kept
+ * and handed over, in order, when they are (VM-2356).
+ */
 export interface TunnelSocket {
   send(data: Buffer, binary: boolean): void;
   close(code?: number): void;
   onMessage: ((data: Buffer, binary: boolean) => void) | undefined;
   onClose: ((code: number | undefined) => void) | undefined;
+}
+
+/** The tunnel's end of a {@link TunnelSocket}: takes what the node relays. */
+interface TunnelSocketFeed {
+  message(data: Buffer, binary: boolean): void;
+  closed(code: number | undefined): void;
 }
 
 /** An attached terminal (task 480). */
@@ -72,7 +81,7 @@ interface Stream {
   /** Request bytes sent but not yet acknowledged by the node. */
   inflight: number;
   credit?: () => void;
-  socket?: TunnelSocket;
+  socket?: TunnelSocketFeed;
   terminal?: TunnelTerminal & TunnelTerminalHandlers;
 }
 
@@ -223,7 +232,7 @@ export class TunnelClient {
   async ws(req: TunnelRequest): Promise<TunnelSocket> {
     const id = this.reserve();
     const stream: Stream = { kind: 'ws', unacked: 0, inflight: 0 };
-    const socket: TunnelSocket = {
+    const { socket, feed } = relaySocket({
       send: (data, binary) => {
         if (this.streams.get(id) !== stream) return;
         this.send({ type: 'tunnel.data', stream_id: id, data: data.toString('base64'), binary });
@@ -237,10 +246,8 @@ export class TunnelClient {
           ...(code !== undefined && code >= 1000 && code <= 4999 ? { code } : {}),
         });
       },
-      onMessage: undefined,
-      onClose: undefined,
-    };
-    stream.socket = socket;
+    });
+    stream.socket = feed;
     this.streams.set(id, stream);
     const head = this.awaitResponse(id, stream);
     this.send({
@@ -277,7 +284,7 @@ export class TunnelClient {
       case 'tunnel.data': {
         const buf = Buffer.from(msg.data, 'base64');
         if (stream.kind === 'ws') {
-          stream.socket?.onMessage?.(buf, msg.binary === true);
+          stream.socket?.message(buf, msg.binary === true);
           return;
         }
         if (stream.kind === 'terminal') {
@@ -300,7 +307,7 @@ export class TunnelClient {
           return;
         }
         this.drop(msg.stream_id, stream);
-        if (stream.kind === 'ws') stream.socket?.onClose?.(msg.code);
+        if (stream.kind === 'ws') stream.socket?.closed(msg.code);
         else if (stream.kind === 'terminal') stream.terminal?.closed();
         else stream.body?.push(null);
         return;
@@ -374,8 +381,59 @@ export class TunnelClient {
       stream.opened = undefined;
     } else if (stream.kind === 'http') stream.body?.destroy(err);
     else if (stream.kind === 'terminal') stream.terminal?.closed();
-    else stream.socket?.onClose?.(1011);
+    else stream.socket?.closed(1011);
   }
+}
+
+/**
+ * The caller gets its socket from a promise, but the node's answer and the target's first messages often arrive in one
+ * read and are handled before the caller runs: they wait here until it listens.
+ */
+function relaySocket(out: Pick<TunnelSocket, 'send' | 'close'>): { socket: TunnelSocket; feed: TunnelSocketFeed } {
+  let onMessage: TunnelSocket['onMessage'];
+  let onClose: TunnelSocket['onClose'];
+  const early: { data: Buffer; binary: boolean }[] = [];
+  let end: { code: number | undefined } | undefined;
+  const flush = () => {
+    while (onMessage && early.length > 0) {
+      const { data, binary } = early.shift()!;
+      onMessage(data, binary);
+    }
+    // The close comes after the last message, whichever handler is set first.
+    if (!onClose || !end || early.length > 0) return;
+    const { code } = end;
+    end = undefined;
+    onClose(code);
+  };
+  return {
+    socket: {
+      ...out,
+      get onMessage() {
+        return onMessage;
+      },
+      set onMessage(handler) {
+        onMessage = handler;
+        flush();
+      },
+      get onClose() {
+        return onClose;
+      },
+      set onClose(handler) {
+        onClose = handler;
+        flush();
+      },
+    },
+    feed: {
+      message: (data, binary) => {
+        early.push({ data, binary });
+        flush();
+      },
+      closed: (code) => {
+        end = { code };
+        flush();
+      },
+    },
+  };
 }
 
 function tunnelError(code: string, message: string): HttpError {

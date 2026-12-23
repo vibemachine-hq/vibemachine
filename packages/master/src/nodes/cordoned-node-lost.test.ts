@@ -1,7 +1,8 @@
 // VM-1278 (found by the backend bug hunt VM-1223): a node the owner cordoned while it still runs work (cordon = no new
 // runs, active ones finish) and that then goes away is marked `unreachable` like any other node, so sweepLost reports
 // its runs lost after the grace (VM-4). The cordon is kept as the reason and applies again when the node comes back
-// (VM-557). The master's own protocol and update cordons are not swept.
+// (VM-557). A node under one of the master's own protocol and update cordons stays `cordoned`, but its runs are lost after
+// the same grace (VM-2359).
 import type { Node } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { TokenService } from '../auth/tokens.js';
@@ -98,14 +99,29 @@ it('a cordon without a recorded reason is kept as the owner’s while offline', 
   expect(state(node.id)).toMatchObject({ status: 'cordoned', cordon_reason: 'owner' });
 });
 
-it('the master’s own protocol and update cordons are not swept', () => {
-  for (const reason of ['protocol_mismatch', 'image_update', 'auto_update', 'update_plan'] as const) {
-    const node = readyNode(`n-${reason}`);
+const OWN_CORDONS = ['protocol_mismatch', 'image_update', 'auto_update', 'update_plan'] as const;
+
+it.each(OWN_CORDONS)(
+  'a silent node the master cordoned (%s) stays cordoned; its runs are lost after the grace',
+  (reason) => {
+    const node = readyNode('own');
     mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: reason });
-  }
+    clock += 9 * 60_000;
+    expect(svc.sweep()).toEqual([]);
+    expect(state(node.id)).toEqual({ status: 'cordoned', cordon_reason: reason, lostReported: false });
+    clock += 2 * 60_000;
+    expect(svc.sweep()).toEqual([]);
+    expect(state(node.id)).toEqual({ status: 'cordoned', cordon_reason: reason, lostReported: true });
+  },
+);
+
+it('a node the master cordoned that still sends heartbeats keeps its runs', () => {
+  const node = readyNode('busy');
+  mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'image_update' });
   clock += 60 * 60_000;
-  expect(svc.sweep()).toEqual([]);
-  for (const n of mdb.repos.nodes.list()) expect(n).toMatchObject({ status: 'cordoned' });
+  beat(node.id);
+  svc.sweep();
+  expect(state(node.id)).toEqual({ status: 'cordoned', cordon_reason: 'image_update', lostReported: false });
 });
 
 it('control: the same node not cordoned is marked unreachable and its runs reported lost', () => {

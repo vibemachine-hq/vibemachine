@@ -6475,3 +6475,10 @@ provider and only that one has a usable account. It is not ended: the node would
 committed, and the session is worth resuming after the reset. The price is that its own tasks wait, at most the 36 h of
 VM-1677, and that it resumes only when the project has room again. A limit question whose reset has passed is resolved
 and asked anew; nobody is asked while another account of the provider is free.
+
+### 2026-12-23 — A silent node's runs are given up under the master's own cordons too (VM-2359)
+
+VM-1278 left the master's own cordons (`protocol_mismatch`, node updates) out of the sweep so that the status does not
+flap. That also kept the runs of such a node `running` until it was back. The status still stays `cordoned`, but the runs
+are lost 10 minutes after the last heartbeat, as on any silent node. A refused node that updates itself (VM-2320) within
+that time keeps its sessions; one that takes longer has them stopped when it is back.
