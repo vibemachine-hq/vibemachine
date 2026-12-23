@@ -424,7 +424,8 @@ export function registerTaskRoutes(
       service.load(task.id),
       () => (read ? shellCommands(read, run.id) : []),
     );
-    return { ...reviewed, integration, ...(checks ? { required_checks: checks } : {}) };
+    // A document-only task may be done already, without a test run (VM-2736): answer it as it is now.
+    return { ...reviewed, ...service.load(task.id), integration, ...(checks ? { required_checks: checks } : {}) };
   });
   /**
    * The pre-merge gate's result on a gate hold task (task VM-1704): the owner, or a test run of the project. A

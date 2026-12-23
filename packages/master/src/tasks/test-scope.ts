@@ -97,7 +97,7 @@ export function runsNamedByMerge(task: Pick<Task, 'type' | 'title' | 'descriptio
 }
 
 /** Whether a merge task is about this run's work: it names the run's branch (recorded or default) or its id. */
-function mergeNamesRun(task: Pick<Task, 'title' | 'description'>, run: Pick<Run, 'id' | 'branches'>): boolean {
+export function mergeNamesRun(task: Pick<Task, 'title' | 'description'>, run: Pick<Run, 'id' | 'branches'>): boolean {
   const text = `${task.title}\n${task.description ?? ''}`.toUpperCase();
   if (text.includes(run.id.toUpperCase())) return true;
   return Object.values(run.branches ?? {}).some((b) => b && text.includes(b.toUpperCase()));

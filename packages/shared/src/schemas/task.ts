@@ -239,6 +239,12 @@ export const Task = named(
      * phone`. Dev and test runs see it in their task block and report each check in the handoff; null = none.
      */
     verification: z.string().nullable().optional(),
+    /**
+     * Whether the task needs a test run when its runs changed only documents (VM-2736): false = it closes at review
+     * without one, true = always a test run, null = by its type (`task_types.research.test_verification`; other types
+     * always). A change outside `task_types.research.write_paths` gets a test run whatever it says.
+     */
+    test_verification: z.boolean().nullable().optional(),
     /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
     cycle_seq: z.int().nullable().optional(),
     /**
@@ -368,6 +374,8 @@ export const TaskCreate = named(
     paths: TaskPaths.optional(),
     /** Extra checks on top of the standard verification (VM-1746); empty = none. */
     verification: TaskVerification.optional(),
+    /** false = no test run when its runs changed only documents (VM-2736); null = by its type. */
+    test_verification: z.boolean().nullable().optional(),
     /**
      * Create it even though open tasks look like it (task VM-1021: owner and controllers, after a
      * `possible_duplicate` warning). Runs cannot: a duplicate from a run is always refused with `duplicate_task`.
@@ -448,6 +456,8 @@ export const TaskPatch = named(
       paths: TaskPaths,
       /** Extra checks on top of the standard verification (VM-1746); null or empty clears them. */
       verification: TaskVerification.nullable(),
+      /** false = no test run when its runs changed only documents (VM-2736); null = by its type. */
+      test_verification: z.boolean().nullable(),
     })
     .partial(),
 );

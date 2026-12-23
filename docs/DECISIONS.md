@@ -6844,3 +6844,9 @@ now keeps a greeted node connected, uses the parts of the message that pass the 
 node sends only once (`run.exit`, `run.salvaged`) get defaults for unusable fields: a run that ends with a wrong reason is
 better than one that never ends. Free text is cut to its limit; ids, branches and commits never are. The price is data
 that can go missing quietly, hence the log line and the health item.
+
+### 2026-12-23 — Document-only research closes at review without a test run (VM-2736)
+
+Owner: bug hunts and audits need no test run. The check is by what the runs changed, not by the task type alone, and
+what is not known counts as code. It is kept on the run, not read from the activity log, which is pruned. Any task may
+opt in, also by a run: the opt-in cannot skip the test of a change outside the document paths.
