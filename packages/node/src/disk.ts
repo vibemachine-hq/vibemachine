@@ -1,7 +1,7 @@
 /**
  * Node disk accounting and GC (SPEC §4.7.1 "Disk", task 132). The node measures what VibeMachine uses on its disk —
- * its own images (master/node and run image), project/run images, per-project caches (`<data>/cache/<project id>`) and workspaces (`<workspaces>/<slug>/`,
- * sessions in `<slug>/sessions/<run id>`) — plus every run's own usage (its session directory and its container's
+ * its own images (master/node and run image), project/run images,
+ * per-project caches (`<data>/cache/<project id>`) and workspaces (`<workspaces>/<slug>/`, sessions in `<slug>/sessions/<run id>`) — plus every run's own usage (its session directory and its container's
  * writable layer, Docker `SizeRw`). When the node budget (`allocatable.disk_gb`) is over 90 %, the GC frees space in
  * the SPEC order until usage is at or below the target:
  *
@@ -98,6 +98,9 @@ function repoOf(ref: string): string {
   const at = named.lastIndexOf(':');
   return at > named.lastIndexOf('/') ? named.slice(0, at) : named;
 }
+/** Built by VibeMachine for a project, a run or a job. */
+const labelled = (img: DiskImage) =>
+  Boolean(img.labels[VIBEM_LABELS.project]) || img.labels[VIBEM_LABELS.managed] === 'true';
 const tagsOf = (img: DiskImage) => img.tags.filter((t) => t !== '<none>:<none>');
 const refsOf = (img: DiskImage) => [...tagsOf(img), ...(img.digests ?? [])];
 
@@ -106,7 +109,7 @@ const refsOf = (img: DiskImage) => [...tagsOf(img), ...(img.digests ?? [])];
  * label of its published images (`ghcr.io/vibemachine-hq/vibemachine-run:<version>`, or pulled by digest without a tag).
  */
 export function isVibemImage(img: DiskImage): boolean {
-  if (img.labels[VIBEM_LABELS.project] || img.labels[VIBEM_LABELS.managed] === 'true') return true;
+  if (labelled(img)) return true;
   return OWN_TITLES.has(titleOf(img)) || img.tags.some((t) => /^vibem(?:-|achine)/.test(t));
 }
 
@@ -117,13 +120,13 @@ export function isVibemImage(img: DiskImage): boolean {
 function releaseOf(img: DiskImage): string | null {
   const title = titleOf(img);
   if (!OWN_TITLES.has(title)) return null;
-  if (img.labels[VIBEM_LABELS.project] || img.labels[VIBEM_LABELS.managed] === 'true') return null;
+  if (labelled(img)) return null;
   const refs = refsOf(img);
   return refs.length > 0 && refs.every((r) => repoOf(r).split('/').pop() === title) ? title : null;
 }
 
-/** No name at all. An image pulled by its digest has no tag either, but is still in use under that digest. */
-const dangling = (img: DiskImage) => refsOf(img).length === 0;
+/** Lost its name. VibeMachine's own image pulled by its digest has no tag either, but may be the current one. */
+const dangling = (img: DiskImage) => (labelled(img) ? tagsOf(img) : refsOf(img)).length === 0;
 
 /** Whether `img` is what `ref` names; a digest in the reference decides over its tag. */
 function named(img: DiskImage, ref: string): boolean {

@@ -267,6 +267,13 @@ describe("VibeMachine's own published images (VM-2483)", () => {
     expect(removed).toEqual(['sha256:old']);
   });
 
+  it('a project image that lost its tag is a leftover, also when it still has a digest', async () => {
+    const labels = { ...title('vibemachine-run'), 'vibem.project': 'P1' };
+    const lost = run('p', { RepoTags: [], RepoDigests: ['registry.example.com/shop-run@sha256:p'], Labels: labels });
+    const r = await gc(docker([lost, run('1.4.0')]).disk, 4000);
+    expect(r.items.map((i) => [i.step, i.target])).toEqual([['dangling_image', 'sha256:p']]);
+  });
+
   it('the release before the current one goes after the caches and before workspaces', async () => {
     const tree = () => fakeFs({ '/d/cache/P9/npm': 500, '/d/workspaces/gone/browse/x': 100 });
     const images = [pinned('1.2.0'), pinned('1.3.0'), pinned('1.4.0')];
