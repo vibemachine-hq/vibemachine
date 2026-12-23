@@ -9,6 +9,7 @@ import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import { HttpError } from '../errors.js';
 import { SecretVault } from '../secrets/vault.js';
 import { RunService, type RunDispatcher } from './service.js';
 
@@ -89,4 +90,48 @@ it('held messages of a failed resume go into the next resume, before the newer m
   // Expected (VM-172 "together, in order ... by resuming the idle session"): B goes in with C, before it.
   expect(resumes.at(-1)).toContain('B: second');
   expect(svc.inputs(get()).items.filter((i) => i.state === 'queued')).toEqual([]);
+});
+
+it('a held message refused while the session ends is dropped with it, not queued in an ended run (VM-2631)', async () => {
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'chat',
+    provider: 'claude',
+    model: 'claude-sonnet-5-5',
+    effort: 'medium',
+    status: 'running',
+    node_id: (mdb.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never) as Node).id,
+  } as never) as Run;
+  const refusals: ((e: Error) => void)[] = [];
+  svc.setDispatcher({
+    start: () => Promise.resolve(),
+    stop: () => Promise.resolve(true),
+    input: () => new Promise<void>((_res, rej) => refusals.push(rej)),
+    resume: () => Promise.resolve(),
+  } as RunDispatcher);
+  const get = () => mdb.repos.runs.get(run.id) as Run;
+  const refuse = () => refusals.shift()!(HttpError.conflict('the session takes no live input any more'));
+
+  // Held for the turn; at its end it is on its way to the node when the session ends, and the node refuses it.
+  svc.onRunEvents(run.id, [{ kind: 'text' }]);
+  await svc.input(get(), 'keep YouTube', 'owner');
+  svc.onRunEvents(run.id, [{ kind: 'result', ok: true }]);
+  expect(refusals).toHaveLength(1);
+  // Another one goes straight in at the same moment.
+  const late = svc.input(get(), 'too late', 'owner');
+  late.catch(() => undefined);
+  await new Promise((r) => setImmediate(r));
+  svc.end(get(), 'succeeded', 'agent finished', 'node:pi');
+  while (refusals.length) refuse();
+  await new Promise((r) => setImmediate(r));
+
+  expect(svc.inputs(get()).items.map((i) => [i.text, i.state, i.drop_reason])).toContainEqual([
+    'keep YouTube',
+    'dropped',
+    'session ended',
+  ]);
+  expect(svc.inputs(get()).items.filter((i) => i.state === 'queued')).toEqual([]);
+  expect(mdb.repos.events.list({ type: 'run.input.dropped' }).map((e) => e.data)).toContainEqual(
+    expect.objectContaining({ reason: 'session ended' }),
+  );
 });

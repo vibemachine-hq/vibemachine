@@ -149,6 +149,12 @@ export function sessionHint(run: Run | null, nodeDown?: string | null, hadEarlie
     case 'running':
       return 'Running — your message goes straight into the session.';
     case 'idle':
+      // The provider named no session (stopped in its first seconds, VM-2631): there is nothing to wake.
+      if (!run.session_ref) {
+        return run.mode === 'controller'
+          ? "This session can't wake (the provider recorded no session) — your next message starts a new one."
+          : "This session can't wake (the provider recorded no session) — start a new chat to go on.";
+      }
       return 'Sleeping — it wakes on your next message (its container is gone, its context is kept).';
     default:
       return 'This session ended — your next message starts a new one.';
@@ -256,11 +262,14 @@ export function ControllerChat({
   const att = useComposerAttachments(draftKey ?? null);
   // Messages waiting for the agent's turn (task VM-173): the composer says how many.
   // A sleeping session too: its last message may be edited (task VM-1415).
-  const delivery = useRunDelivery(
-    run?.id ?? '',
-    !!run && (LIVE_STATUSES.has(run.status) || run.status === 'idle'),
-  ).data;
-  const queuedCount = queuedOf(delivery?.items).length;
+  const holds = !!run && (LIVE_STATUSES.has(run.status) || run.status === 'idle');
+  const delivery = useRunDelivery(run?.id ?? '', holds).data;
+  // An ended session has no queue: what was read before its end does not count (VM-2631).
+  const queuedCount = holds ? queuedOf(delivery?.items).length : 0;
+  const queueTitle =
+    run?.status === 'idle'
+      ? 'Messages the sleeping session has not got'
+      : "Messages waiting for the agent's turn to end";
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);
@@ -941,7 +950,7 @@ export function ControllerChat({
               </button>
             ) : null}
             {loadPending ? <LimitStatus list={pending.data} /> : null}
-            {run ? <QueuedInputs runId={run.id} live={LIVE_STATUSES.has(run.status)} /> : null}
+            {run ? <QueuedInputs run={run} /> : null}
             <Composer
               className="px-4 pt-3 pb-2 max-md:px-2 max-md:pt-1.5 max-md:pb-1.5"
               value={text}
@@ -985,14 +994,14 @@ export function ControllerChat({
                 simple ? (
                   // The model · effort chip sits in the ⋯ menu in simple mode; the queue count stays.
                   queuedCount > 0 ? (
-                    <ComposerChip keep title="Messages waiting for the agent's turn to end">
+                    <ComposerChip keep title={queueTitle}>
                       {`${queuedCount} queued`}
                     </ComposerChip>
                   ) : null
                 ) : run ? (
                   <>
                     {queuedCount > 0 ? (
-                      <ComposerChip keep title="Messages waiting for the agent's turn to end">
+                      <ComposerChip keep title={queueTitle}>
                         {`${queuedCount} queued`}
                       </ComposerChip>
                     ) : null}
@@ -1253,6 +1262,7 @@ function ChatTranscript({
   toolbarIn?: HTMLElement | null;
 }) {
   const live = LIVE_STATUSES.has(run.status);
+  const ended = !live && run.status !== 'idle';
   const snap = useRunTranscript(run.id, live);
   const inputs = useQuery({
     queryKey: inputsKey(run.id),
@@ -1260,7 +1270,7 @@ function ChatTranscript({
       (await api.ops.listActivity({ query: { run: run.id, type: 'run.input', limit: 200 } })).items as ActivityEvent[],
   });
   // Delivery state (task VM-173): queued messages wait in the Queued block, delivered ones sit where the agent got them.
-  const delivery = useRunDelivery(run.id, live);
+  const delivery = useRunDelivery(run.id, !ended);
   // The wake step (VM-772): what fetching the session's other repos brought, as a system row of its own.
   const fetched = useQuery({
     queryKey: reposFetchedKey(run.id),
@@ -1285,14 +1295,14 @@ function ChatTranscript({
     // Requests the session sent into the chat (task VM-994) sit where they were asked.
     const owner = [
       // Answers to its requests read as answer rows labelled from the request (VM-1150).
-      ...linkAnswers(ownerBlocks(inputs.data ?? [], delivery.data?.items), requests.data ?? []),
+      ...linkAnswers(ownerBlocks(inputs.data ?? [], delivery.data?.items, ended), requests.data ?? []),
       ...wake,
       ...stoppedBlocks(stops.data ?? []),
       // Follow-ups of an earlier controller session are listed in the header's requests panel only (VM-1363).
       ...chatRequestBlocks((requests.data ?? []).filter((r) => r.run_id === run.id)),
     ].sort((a, b) => a.at.localeCompare(b.at));
     return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
-  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, stops.data, live, run.id]);
+  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, stops.data, live, ended, run.id]);
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);
