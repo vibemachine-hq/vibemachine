@@ -16,7 +16,17 @@ import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SortTh, statusRank, useTableSort, type SortColumns } from '../../ui/sort.js';
 import { HeldItems, useLiveList } from '../../ui/liveList.js';
-import { Card, EmptyState, ModePill, Note, Pill, RunPlacePills, RunStatusPill, StatusPill } from '../../ui/kit.js';
+import {
+  Card,
+  EmptyState,
+  ModePill,
+  Note,
+  Pill,
+  QueryRefreshError,
+  RunPlacePills,
+  RunStatusPill,
+  StatusPill,
+} from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
@@ -306,7 +316,8 @@ export function RunsPage({ project }: { project: Project }) {
         </p>
       ) : null}
 
-      {q.error ? (
+      <QueryRefreshError what="the runs" q={q} />
+      {q.error && !q.data ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : q.isPending ? (
         <Note>Loading…</Note>

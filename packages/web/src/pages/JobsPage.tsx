@@ -15,7 +15,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { readJobLog } from '../lib/jobLog.js';
 import { ago, fullTime, until } from '../ui/format.js';
-import { Card, Chip, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
+import { Card, Chip, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, SCROLL_FADE, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
@@ -207,7 +207,7 @@ export function JobsPage() {
       { replace: k !== 'job' },
     );
   };
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (!q.data) return <Note>Loading…</Note>;
   const jobs = q.data;
   const kinds = [...new Set(jobs.map((j) => j.kind))].sort();
@@ -216,6 +216,7 @@ export function JobsPage() {
   const selected = open ? (jobs.find((j) => j.id === open) ?? null) : null;
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
+      <QueryRefreshError what="the jobs" q={q} />
       <p className="text-[13px] text-tx2" aria-label="Jobs summary">
         {jobsSummary(jobs)}
       </p>
@@ -600,7 +601,8 @@ function JobDrawer({
         </dl>
         <section aria-label="Job log" className="flex min-h-[160px] flex-col">
           <h3 className="mb-1 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">Log</h3>
-          {logs.error ? (
+          <QueryRefreshError what="the log" q={logs} />
+          {logs.error && !logs.data ? (
             <Note tone="red">{errorMessage(logs.error)}</Note>
           ) : (
             // The terminal surface in both themes, the latest line with the orange cursor (DESIGN §2, §4 LogViewer;

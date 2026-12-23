@@ -19,7 +19,7 @@ import type {
 import { useState } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
@@ -331,11 +331,12 @@ export function HistoryPage() {
           </select>
         ) : null}
       </header>
+      {list ? <QueryRefreshError what={`the ${kind}s`} q={list} /> : null}
       {!kind ? (
         <EmptyState title={`No history of "${params.get('entity')}"`}>
           The link names a type this page does not know. Pick one above.
         </EmptyState>
-      ) : list?.error ? (
+      ) : list?.error && !list.data ? (
         <Note tone="red">{`Could not load the ${kind}s: ${errorMessage(list.error)}`}</Note>
       ) : missing ? (
         <EmptyState title={`${itemName} ${itemRef} not found`}>
@@ -428,11 +429,18 @@ function Versions({
     // A refused revert closes the dialog too: the reason shows inline under the diff (VM-656: the modal hid it).
     onError: () => setConfirm(false),
   });
-  if (history.error) return <Note tone="red">{`Could not load the history: ${errorMessage(history.error)}`}</Note>;
+  if (history.error && !history.data)
+    return <Note tone="red">{`Could not load the history: ${errorMessage(history.error)}`}</Note>;
   if (!history.data) return <Note>Loading the history…</Note>;
   const list = history.data;
+  const failed = <QueryRefreshError what="the history" q={history} />;
   if (list.length === 0) {
-    return <EmptyState title="No versions yet">Changes appear here once something is saved.</EmptyState>;
+    return (
+      <>
+        {failed}
+        <EmptyState title="No versions yet">Changes appear here once something is saved.</EmptyState>
+      </>
+    );
   }
   const byVersion = new Map(list.map((h) => [h.version, h]));
   const current = list.find((h) => String(h.version) === selected) ?? list[0]!;
@@ -444,111 +452,114 @@ function Versions({
   );
   const canRevert = !!previous && latest.op !== 'delete';
   return (
-    <div className="flex min-w-0 flex-wrap items-start gap-3.5">
-      <Card className="flex flex-[0_0_260px] flex-col gap-0.5 p-2 max-md:flex-[1_1_100%]">
-        {/* The entity's title as typed, not in the uppercase label style (VM-380). */}
-        {/* Two lines before clipping: long task titles stay readable (task 410). */}
-        {/* Padding on a wrapper: inside the clamped box it would show part of a third line (task 416). */}
-        <span className="block px-1.5 pt-1 pb-1.5">
-          <span className="line-clamp-2 text-[13px] font-semibold break-words text-tx2" title={title}>
-            <EntityLink to={link} exists={latest.op !== 'delete'}>
-              {title}
-            </EntityLink>
+    <>
+      {failed}
+      <div className="flex min-w-0 flex-wrap items-start gap-3.5">
+        <Card className="flex flex-[0_0_260px] flex-col gap-0.5 p-2 max-md:flex-[1_1_100%]">
+          {/* The entity's title as typed, not in the uppercase label style (VM-380). */}
+          {/* Two lines before clipping: long task titles stay readable (task 410). */}
+          {/* Padding on a wrapper: inside the clamped box it would show part of a third line (task 416). */}
+          <span className="block px-1.5 pt-1 pb-1.5">
+            <span className="line-clamp-2 text-[13px] font-semibold break-words text-tx2" title={title}>
+              <EntityLink to={link} exists={latest.op !== 'delete'}>
+                {title}
+              </EntityLink>
+            </span>
           </span>
-        </span>
-        {list.length > 1 ? (
-          <SortBar className="px-1.5 pb-1" fields={VERSION_SORT_FIELDS} sort={table.sort} onSort={table.toggle} />
-        ) : null}
-        <ul aria-label="Versions" className="flex max-h-[520px] flex-col gap-0.5 overflow-y-auto">
-          {table.sorted(list).map((h) => {
-            const on = h.version === current.version;
-            return (
-              <li key={h.seq}>
-                <button
-                  type="button"
-                  aria-current={on ? 'true' : undefined}
-                  onClick={() => onSelect(String(h.version))}
-                  className={`flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-2 text-start max-md:min-h-11 ${
-                    on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
+          {list.length > 1 ? (
+            <SortBar className="px-1.5 pb-1" fields={VERSION_SORT_FIELDS} sort={table.sort} onSort={table.toggle} />
+          ) : null}
+          <ul aria-label="Versions" className="flex max-h-[520px] flex-col gap-0.5 overflow-y-auto">
+            {table.sorted(list).map((h) => {
+              const on = h.version === current.version;
+              return (
+                <li key={h.seq}>
+                  <button
+                    type="button"
+                    aria-current={on ? 'true' : undefined}
+                    onClick={() => onSelect(String(h.version))}
+                    className={`flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-2 text-start max-md:min-h-11 ${
+                      on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="font-mono text-[12px] font-semibold">{`v${h.version}`}</span>
+                      <span className="min-w-0 flex-1 truncate text-[13px] text-tx2">
+                        {versionSummary(h, byVersion.get(h.version - 1))}
+                      </span>
+                    </span>
+                    <span className="truncate font-mono text-[11px] text-tx3" title={`${h.actor} · ${fullTime(h.at)}`}>
+                      {`${h.actor} · ${ago(h.at)}`}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+        <Card className="min-w-0 flex-[999_1_420px] overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 border-b border-bd px-3 py-2.5">
+            {previous ? <span className="font-mono text-[12px]">{`v${previous.version}`}</span> : null}
+            {previous ? <span className="text-tx3">→</span> : null}
+            <span className="font-mono text-[12px] font-semibold">{`v${current.version}`}</span>
+            <Pill tone="gray" title={fullTime(current.at)}>
+              <EntityLink to={actorEntity(current.actor, project)} quiet>
+                {current.actor}
+              </EntityLink>
+              {` · ${ago(current.at)}${current.event_seq ? ` · event #${current.event_seq}` : ''}`}
+            </Pill>
+            <span className="flex-1" />
+            {canRevert ? (
+              <Button kind="primary" disabled={revert.isPending} onClick={() => setConfirm(true)}>
+                {`Revert to v${previous.version}`}
+              </Button>
+            ) : null}
+          </div>
+          {lines.length === 0 ? (
+            <Note>{current.op === 'create' ? 'Created empty.' : 'No field changes in this version.'}</Note>
+          ) : (
+            <div className="overflow-x-auto py-2 font-mono text-[12px] leading-[1.65]" aria-label="Changes">
+              {lines.map((l, i) => (
+                <div
+                  key={`${l.path}-${l.kind}-${i}`}
+                  className={`px-3 break-words whitespace-pre-wrap ${
+                    l.kind === 'del'
+                      ? 'bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red'
+                      : 'bg-[color-mix(in_srgb,var(--green)_10%,transparent)] text-green'
                   }`}
                 >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="font-mono text-[12px] font-semibold">{`v${h.version}`}</span>
-                    <span className="min-w-0 flex-1 truncate text-[13px] text-tx2">
-                      {versionSummary(h, byVersion.get(h.version - 1))}
-                    </span>
-                  </span>
-                  <span className="truncate font-mono text-[11px] text-tx3" title={`${h.actor} · ${fullTime(h.at)}`}>
-                    {`${h.actor} · ${ago(h.at)}`}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
-      <Card className="min-w-0 flex-[999_1_420px] overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-bd px-3 py-2.5">
-          {previous ? <span className="font-mono text-[12px]">{`v${previous.version}`}</span> : null}
-          {previous ? <span className="text-tx3">→</span> : null}
-          <span className="font-mono text-[12px] font-semibold">{`v${current.version}`}</span>
-          <Pill tone="gray" title={fullTime(current.at)}>
-            <EntityLink to={actorEntity(current.actor, project)} quiet>
-              {current.actor}
-            </EntityLink>
-            {` · ${ago(current.at)}${current.event_seq ? ` · event #${current.event_seq}` : ''}`}
-          </Pill>
-          <span className="flex-1" />
-          {canRevert ? (
-            <Button kind="primary" disabled={revert.isPending} onClick={() => setConfirm(true)}>
-              {`Revert to v${previous.version}`}
-            </Button>
+                  {`${l.kind === 'del' ? '-' : '+'} ${l.path}: ${diffValueText(l.value)}`}
+                </div>
+              ))}
+            </div>
+          )}
+          {latest.op === 'delete' ? (
+            <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">Deleted — it cannot be reverted here.</p>
           ) : null}
-        </div>
-        {lines.length === 0 ? (
-          <Note>{current.op === 'create' ? 'Created empty.' : 'No field changes in this version.'}</Note>
-        ) : (
-          <div className="overflow-x-auto py-2 font-mono text-[12px] leading-[1.65]" aria-label="Changes">
-            {lines.map((l, i) => (
-              <div
-                key={`${l.path}-${l.kind}-${i}`}
-                className={`px-3 break-words whitespace-pre-wrap ${
-                  l.kind === 'del'
-                    ? 'bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red'
-                    : 'bg-[color-mix(in_srgb,var(--green)_10%,transparent)] text-green'
-                }`}
-              >
-                {`${l.kind === 'del' ? '-' : '+'} ${l.path}: ${diffValueText(l.value)}`}
-              </div>
-            ))}
-          </div>
-        )}
-        {latest.op === 'delete' ? (
-          <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">Deleted — it cannot be reverted here.</p>
+          {revert.error ? <ErrorLine className="px-3 pb-2 text-[12px]">{errorMessage(revert.error)}</ErrorLine> : null}
+        </Card>
+        {confirm && previous ? (
+          <Dialog
+            title={`Revert to v${previous.version}?`}
+            onClose={() => setConfirm(false)}
+            actions={
+              <>
+                <Button onClick={() => setConfirm(false)}>Cancel</Button>
+                <Button kind="primary" disabled={revert.isPending} onClick={() => revert.mutate(previous.version)}>
+                  Revert
+                </Button>
+              </>
+            }
+          >
+            {/* What is reverted, by name (VM-2541). */}
+            <span className="mb-1.5 block font-semibold break-words text-tx">{title}</span>
+            {`The content of v${previous.version} is saved as a new version v${latest.version + 1}`}
+            {latest.version > current.version ? `, which also drops the changes after v${current.version}` : ''}
+            {'. Nothing is lost: every version stays in the history.'}
+          </Dialog>
         ) : null}
-        {revert.error ? <ErrorLine className="px-3 pb-2 text-[12px]">{errorMessage(revert.error)}</ErrorLine> : null}
-      </Card>
-      {confirm && previous ? (
-        <Dialog
-          title={`Revert to v${previous.version}?`}
-          onClose={() => setConfirm(false)}
-          actions={
-            <>
-              <Button onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button kind="primary" disabled={revert.isPending} onClick={() => revert.mutate(previous.version)}>
-                Revert
-              </Button>
-            </>
-          }
-        >
-          {/* What is reverted, by name (VM-2541). */}
-          <span className="mb-1.5 block font-semibold break-words text-tx">{title}</span>
-          {`The content of v${previous.version} is saved as a new version v${latest.version + 1}`}
-          {latest.version > current.version ? `, which also drops the changes after v${current.version}` : ''}
-          {'. Nothing is lost: every version stays in the history.'}
-        </Dialog>
-      ) : null}
-    </div>
+      </div>
+    </>
   );
 }
 

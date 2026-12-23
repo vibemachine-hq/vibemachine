@@ -17,7 +17,7 @@ import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, Chip, EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, ErrorLine, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
 import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
@@ -280,6 +280,8 @@ export function MemoryPage({ project }: { project: Project }) {
           </Button>
         </div>
         {phone ? null : sort}
+        {/* A failed "Load more" says so at its button, not here. */}
+        {list.isFetchNextPageError ? null : <QueryRefreshError what="the entries" q={list} />}
         <ul className="flex flex-col gap-1.5">
           {showState ? (
             <li>
@@ -301,7 +303,7 @@ export function MemoryPage({ project }: { project: Project }) {
               </button>
             </li>
           ) : null}
-          {list.error ? (
+          {list.error && !list.data ? (
             <li>
               <Note tone="red">{errorMessage(list.error)}</Note>
             </li>
@@ -328,7 +330,10 @@ export function MemoryPage({ project }: { project: Project }) {
           )}
         </ul>
         {list.hasNextPage ? (
-          <div className="flex justify-center">
+          <div className="flex flex-col items-center gap-1">
+            {list.isFetchNextPageError ? (
+              <ErrorLine className="text-[12px]">{`Could not load more: ${errorMessage(list.error)}`}</ErrorLine>
+            ) : null}
             <Button onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
               {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
             </Button>
@@ -432,7 +437,12 @@ function EntryById({ id, project, onSupersede }: { id: string; project: Project;
   });
   if (q.isPending) return <Note>Loading…</Note>;
   if (!q.data) return <EmptyState title="Entry not found">{q.error ? errorMessage(q.error) : null}</EmptyState>;
-  return <EntryView memory={q.data} project={project} onSupersede={() => onSupersede(q.data!)} onDeleted={() => {}} />;
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <QueryRefreshError what="this entry" q={q} />
+      <EntryView memory={q.data} project={project} onSupersede={() => onSupersede(q.data!)} onDeleted={() => {}} />
+    </div>
+  );
 }
 
 function Meta({ label, children }: { label: string; children: ReactNode }) {
@@ -1029,44 +1039,47 @@ function StateView({
     setDraft(null);
     save.reset();
   };
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (!q.data) return <Note>Loading…</Note>;
   return (
-    <Card>
-      <div className="flex flex-col gap-3 px-5 py-4 max-md:px-3">
-        <header className="flex flex-wrap items-center gap-2">
-          <Pill tone="yellow">state</Pill>
-          <h2 className="flex-1 text-[18px] font-[650]">Project state</h2>
-          <span className="text-[12px] text-tx3" title={q.data.updated_at ? fullTime(q.data.updated_at) : undefined}>
-            {q.data.updated_at ? `updated ${ago(q.data.updated_at)}` : 'never written'}
-          </span>
-          {draft === null ? (
-            <Button onClick={() => setDraft({ text: q.data.body, version: q.data.version })}>
-              <Pencil size={13} aria-hidden="true" />
-              Edit
-            </Button>
-          ) : null}
-        </header>
-        <p className="text-[12px] text-tx3">
-          Compact current state; it goes into every run prompt (≤ 16 384 characters).
-        </p>
-        {draft !== null ? (
-          <StateEditor
-            draft={draft}
-            current={q.data}
-            pending={save.isPending}
-            error={save.error && !conflictState(save.error) ? errorMessage(save.error) : null}
-            onText={(text) => setDraft({ ...draft, text })}
-            onSave={(ifVersion) => save.mutate({ body: draft.text, ifVersion })}
-            onCancel={stopEditing}
-          />
-        ) : q.data.body.trim() ? (
-          <Markdown text={q.data.body} className="text-[14px]" />
-        ) : (
-          <p className="text-[13px] text-tx3">Empty — runs write it with `vibem state --set`.</p>
-        )}
-      </div>
-    </Card>
+    <div className="flex min-w-0 flex-col gap-3">
+      <QueryRefreshError what="the project state" q={q} />
+      <Card>
+        <div className="flex flex-col gap-3 px-5 py-4 max-md:px-3">
+          <header className="flex flex-wrap items-center gap-2">
+            <Pill tone="yellow">state</Pill>
+            <h2 className="flex-1 text-[18px] font-[650]">Project state</h2>
+            <span className="text-[12px] text-tx3" title={q.data.updated_at ? fullTime(q.data.updated_at) : undefined}>
+              {q.data.updated_at ? `updated ${ago(q.data.updated_at)}` : 'never written'}
+            </span>
+            {draft === null ? (
+              <Button onClick={() => setDraft({ text: q.data.body, version: q.data.version })}>
+                <Pencil size={13} aria-hidden="true" />
+                Edit
+              </Button>
+            ) : null}
+          </header>
+          <p className="text-[12px] text-tx3">
+            Compact current state; it goes into every run prompt (≤ 16 384 characters).
+          </p>
+          {draft !== null ? (
+            <StateEditor
+              draft={draft}
+              current={q.data}
+              pending={save.isPending}
+              error={save.error && !conflictState(save.error) ? errorMessage(save.error) : null}
+              onText={(text) => setDraft({ ...draft, text })}
+              onSave={(ifVersion) => save.mutate({ body: draft.text, ifVersion })}
+              onCancel={stopEditing}
+            />
+          ) : q.data.body.trim() ? (
+            <Markdown text={q.data.body} className="text-[14px]" />
+          ) : (
+            <p className="text-[13px] text-tx3">Empty — runs write it with `vibem state --set`.</p>
+          )}
+        </div>
+      </Card>
+    </div>
   );
 }
 
