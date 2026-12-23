@@ -452,6 +452,8 @@ one project.
   edit (`If-Match`) does not turn stale; owner actions (cordon, drain, uncordon, `PATCH`) bump it. The node reconnects with
   exponential backoff (1 s doubling to 30 s, ±20 % jitter), reset only by a connection that stayed up 30 s (VM-630: a
   master that closes the channel right after the welcome is not hammered every second; the node logs the streak once).
+  Docker limits neither labels nor names: the node clips the texts and lists of its inventory to the schema's limits,
+  and the master clips what an older node sent instead of refusing it (`clipInventory`, VM-2919).
   A node message the master fails on closes the channel (4400 "internal error") and raises one `health` item per node
   (`node-channel-error:<node>`); a newer connection of the same node replaces the older.
   Liveness (VM-601): the master answers every heartbeat with `heartbeat.ack`; a node that got one on its connection

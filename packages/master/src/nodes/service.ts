@@ -63,6 +63,7 @@ import type {
 } from '@vibem/shared';
 import { randomUUID } from 'node:crypto';
 import {
+  clipInventory,
   AccountAuthCheckResult,
   AccountProbeResult,
   NODE_HEARTBEAT_INTERVAL_MS,
@@ -2720,7 +2721,14 @@ export class NodeService {
     } catch {
       raw = undefined;
     }
-    const parsed = NodeToMasterMessage.safeParse(raw);
+    let parsed = NodeToMasterMessage.safeParse(raw);
+    if (!parsed.success && (raw as { type?: unknown } | null | undefined)?.type === 'inventory') {
+      // A node older than VM-2919 sends Docker's labels and names at any length.
+      parsed = NodeToMasterMessage.safeParse({
+        type: 'inventory',
+        inventory: clipInventory((raw as { inventory?: unknown }).inventory),
+      });
+    }
     if (!parsed.success) {
       this.send(conn.socket, { type: 'error', code: 'bad_message', message: 'malformed or unknown message' });
       conn.socket.close(NODE_WS_CLOSE.badMessage, 'bad message');

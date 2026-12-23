@@ -9,7 +9,7 @@ import type {
   InventoryVolume,
   NodeInventory,
 } from '@vibem/shared';
-import { INVENTORY_MAX_ITEMS, VIBEM_LABELS } from '@vibem/shared/node';
+import { INVENTORY_MAX_ITEMS, VIBEM_LABELS, clipInventory } from '@vibem/shared/node';
 import type { DockerEngine } from './engine.js';
 
 /** The engine calls the collector needs (a fake in tests). */
@@ -87,7 +87,8 @@ export function toContainer(c: DockerContainer): InventoryContainer {
 
 /**
  * Reads the engine's state. A failing engine (no docker on the node) gives empty lists with `error` set, so the
- * master still learns why the node shows nothing.
+ * master still learns why the node shows nothing. Docker limits neither labels nor names: they are clipped to what the
+ * master takes (VM-2919).
  */
 export async function collectInventory(
   engine: InventoryEngine,
@@ -106,7 +107,7 @@ export async function collectInventory(
     const vols = volumes.Volumes ?? [];
     const truncated = [containers, images, vols, networks].some((l) => l.length > INVENTORY_MAX_ITEMS);
     const cap = <T>(l: T[]) => l.slice(0, INVENTORY_MAX_ITEMS);
-    return {
+    return clipInventory<NodeInventory>({
       collected_at,
       containers: cap(containers).map(toContainer),
       images: cap(images).map((i): InventoryImage => {
@@ -115,7 +116,7 @@ export async function collectInventory(
           id: i.Id,
           tags: (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>').slice(0, 64),
           digests: (i.RepoDigests ?? []).filter((d) => d.includes('@sha256:')).slice(0, 64),
-          size_bytes: i.Size ?? 0,
+          size_bytes: Math.max(0, i.Size ?? 0),
           created_at: iso(i.Created),
           containers: usage.get(i.Id) ?? 0,
           labels,
@@ -138,7 +139,7 @@ export async function collectInventory(
       }),
       truncated,
       error: null,
-    };
+    });
   } catch (err) {
     return {
       collected_at,

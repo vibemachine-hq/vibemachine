@@ -74,20 +74,46 @@ export function managedLabels(input: ManagedLabelInput): Record<string, string> 
 /** Most entries per inventory list (a node with more reports the first ones and sets `truncated`). */
 export const INVENTORY_MAX_ITEMS = 500;
 
-const Labels = z.record(z.string().max(256), z.string().max(1024));
+/**
+ * Longest texts of an inventory (characters). Docker limits none of them, so they are clipped, never refused
+ * ({@link clipInventory}, VM-2919).
+ */
+export const INVENTORY_LIMITS = {
+  id: 128,
+  name: 256,
+  image: 512,
+  state: 32,
+  status: 256,
+  driver: 64,
+  project_id: 64,
+  kind: 32,
+  run_id: 64,
+  label_key: 256,
+  label_value: 1024,
+  /** One tag or digest of an image. */
+  tag: 512,
+  port_ip: 64,
+  port_type: 8,
+  error: 1024,
+  /** Ports of a container, tags and digests of an image: how many. */
+  sublist: 64,
+} as const;
+const MAX = INVENTORY_LIMITS;
+
+const Labels = z.record(z.string().max(MAX.label_key), z.string().max(MAX.label_value));
 
 /** Ownership fields derived from the labels (`managed` = `vibem.managed=true`). */
 const Ownership = {
   managed: z.boolean(),
-  project_id: z.string().max(64).nullable(),
-  kind: z.string().max(32).nullable(),
+  project_id: z.string().max(MAX.project_id).nullable(),
+  kind: z.string().max(MAX.kind).nullable(),
 };
 
 export const InventoryPort = z.object({
   private: z.int().min(0).max(65535),
   public: z.int().min(0).max(65535).nullable(),
-  ip: z.string().max(64).nullable(),
-  type: z.string().max(8),
+  ip: z.string().max(MAX.port_ip).nullable(),
+  type: z.string().max(MAX.port_type),
 });
 
 export const ORPHAN_REASONS = ['run_ended', 'run_unknown', 'project_archived', 'project_unknown'] as const;
@@ -110,18 +136,18 @@ export type ContainerOrphan = z.infer<typeof ContainerOrphan>;
 export const InventoryContainer = named(
   'InventoryContainer',
   z.object({
-    id: z.string().max(128),
-    name: z.string().max(256),
-    image: z.string().max(512),
+    id: z.string().max(MAX.id),
+    name: z.string().max(MAX.name),
+    image: z.string().max(MAX.image),
     /** Docker state: created, running, paused, restarting, removing, exited, dead. */
-    state: z.string().max(32),
+    state: z.string().max(MAX.state),
     /** Docker status text, e.g. "Up 3 minutes". */
-    status: z.string().max(256),
+    status: z.string().max(MAX.status),
     created_at: Timestamp,
-    ports: z.array(InventoryPort).max(64),
+    ports: z.array(InventoryPort).max(MAX.sublist),
     labels: Labels,
     ...Ownership,
-    run_id: z.string().max(64).nullable(),
+    run_id: z.string().max(MAX.run_id).nullable(),
     /**
      * Set by the master in its views (never trusted from a node): the container's run has ended or its project is
      * archived/deleted (SPEC §17.28 hygiene, task 234). Running orphans are stopped at `stop_at`.
@@ -134,13 +160,13 @@ export type InventoryContainer = z.infer<typeof InventoryContainer>;
 export const InventoryImage = named(
   'InventoryImage',
   z.object({
-    id: z.string().max(128),
-    tags: z.array(z.string().max(512)).max(64),
+    id: z.string().max(MAX.id),
+    tags: z.array(z.string().max(MAX.tag)).max(MAX.sublist),
     /**
      * Docker RepoDigests (`repo@sha256:<hex>`, task VM-1578): how a digest-pinned image (`repo:tag@sha256:<hex>`) is
      * found in the inventory. Absent from nodes older than VM-1578.
      */
-    digests: z.array(z.string().max(512)).max(64).optional(),
+    digests: z.array(z.string().max(MAX.tag)).max(MAX.sublist).optional(),
     size_bytes: z.number().min(0),
     created_at: Timestamp,
     /** Containers (any state) using the image. */
@@ -154,8 +180,8 @@ export type InventoryImage = z.infer<typeof InventoryImage>;
 export const InventoryVolume = named(
   'InventoryVolume',
   z.object({
-    name: z.string().max(256),
-    driver: z.string().max(64),
+    name: z.string().max(MAX.name),
+    driver: z.string().max(MAX.driver),
     created_at: Timestamp.nullable(),
     labels: Labels,
     ...Ownership,
@@ -166,9 +192,9 @@ export type InventoryVolume = z.infer<typeof InventoryVolume>;
 export const InventoryNetwork = named(
   'InventoryNetwork',
   z.object({
-    id: z.string().max(128),
-    name: z.string().max(256),
-    driver: z.string().max(64),
+    id: z.string().max(MAX.id),
+    name: z.string().max(MAX.name),
+    driver: z.string().max(MAX.driver),
     labels: Labels,
     ...Ownership,
   }),
@@ -187,10 +213,69 @@ export const NodeInventory = named(
     /** Some list had more than `INVENTORY_MAX_ITEMS` entries. */
     truncated: z.boolean(),
     /** Set when the node could not read its container runtime (no docker); the lists are then empty. */
-    error: z.string().max(1024).nullable(),
+    error: z.string().max(MAX.error).nullable(),
   }),
 );
 export type NodeInventory = z.infer<typeof NodeInventory>;
+
+const INVENTORY_LISTS = ['containers', 'images', 'volumes', 'networks'] as const;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** At most `max` characters, without half of a surrogate pair at the end; anything but a string as it is. */
+function clip(v: unknown, max: number): unknown {
+  if (typeof v !== 'string' || v.length <= max) return v;
+  const cut = v.slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
+function clipLabels(labels: Record<string, unknown>): Record<string, unknown> {
+  const out = new Map<string, unknown>();
+  for (const [key, value] of Object.entries(labels)) {
+    const k = clip(key, MAX.label_key) as string;
+    // Two keys that clip to the same text: the first stays.
+    if (!out.has(k)) out.set(k, clip(value, MAX.label_value));
+  }
+  return Object.fromEntries(out);
+}
+
+function clipObject(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  const out = { ...raw };
+  for (const k of ['id', 'name', 'image', 'state', 'status', 'driver', 'project_id', 'kind', 'run_id'] as const) {
+    if (k in out) out[k] = clip(out[k], MAX[k]);
+  }
+  for (const k of ['tags', 'digests']) {
+    const list = out[k];
+    if (Array.isArray(list)) out[k] = list.slice(0, MAX.sublist).map((t) => clip(t, MAX.tag));
+  }
+  if (Array.isArray(out.ports)) {
+    out.ports = out.ports
+      .slice(0, MAX.sublist)
+      .map((p: unknown) =>
+        isRecord(p) ? { ...p, ip: clip(p.ip, MAX.port_ip), type: clip(p.type, MAX.port_type) } : p,
+      );
+  }
+  if (isRecord(out.labels)) out.labels = clipLabels(out.labels);
+  return out;
+}
+
+/**
+ * An inventory with every text and list cut to what {@link NodeInventory} takes (VM-2919: one image label of 1590
+ * characters kept its node off the master). The node clips what it sends; the master also clips what an older node
+ * sent, so the input may have any shape: what is not a text or list of the inventory stays as it is.
+ */
+export function clipInventory<T>(raw: T): T {
+  if (!isRecord(raw)) return raw;
+  const out: Record<string, unknown> = { ...raw, error: clip(raw.error, MAX.error) };
+  for (const k of INVENTORY_LISTS) {
+    const list = out[k];
+    if (!Array.isArray(list)) continue;
+    if (list.length > INVENTORY_MAX_ITEMS) out.truncated = true;
+    out[k] = list.slice(0, INVENTORY_MAX_ITEMS).map(clipObject);
+  }
+  return out as T;
+}
 
 /** `GET /nodes/:id/inventory`: the node's last report (`inventory: null` before the first one). */
 export const NodeInventoryView = named(
