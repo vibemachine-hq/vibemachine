@@ -165,7 +165,7 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, inf
         await expect(switcher).toContainText('Node pi is slow');
       } else {
         await expect(list.locator('li')).toHaveCount(2);
-        await expect(list.locator('li').first()).toContainText('Main · inbox and notices');
+        await expect(list.locator('li').first().getByRole('img', { name: 'Main chat' })).toBeVisible();
         await expect(list.locator('li').nth(1)).toContainText('Node pi is slow');
         await expect(list.locator('li').nth(1)).toContainText('sleeping');
       }
@@ -179,11 +179,17 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, inf
       await settle(page);
       await expect(transcript).toContainText(sideText);
       await expect(transcript).not.toContainText(mainText);
-      const title = page.getByTestId('chat-title');
+      // The chat's name once (VM-2766): the title row, on phones the select. Its actions are in the ⋯ menu.
+      const titleRow = page.getByTestId('chat-title');
+      if (phone) await expect(titleRow).toBeHidden();
+      const title = phone ? switcher.locator('option:checked') : titleRow;
+      const actions = page.getByTestId('chat-status-bar').getByRole('button', { name: 'Session actions' });
+      const action = (name: string) => page.getByRole('menuitem', { name, exact: true });
       await expect(title).toContainText('Node pi is slow');
-      await expect(title.getByRole('button', { name: 'Close chat' })).toBeVisible();
+      await actions.click();
+      await expect(action('Close chat')).toBeVisible();
       // Rename it.
-      await title.getByRole('button', { name: 'Rename chat' }).click();
+      await action('Rename chat').click();
       const rename = page.getByRole('dialog', { name: 'Rename chat' });
       await rename.getByRole('textbox', { name: 'Title' }).fill('Node pi — swap and load');
       await rename.getByRole('button', { name: 'Rename' }).click();
@@ -197,13 +203,17 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, inf
       await expect(create).toBeHidden();
       await expect(title).toContainText('Release notes');
       await expect(page.getByText('Your first message starts the session.').first()).toBeVisible();
-      await title.getByRole('button', { name: 'Close chat' }).click();
+      await actions.click();
+      await action('Close chat').click();
       const close = page.getByRole('dialog', { name: 'Close chat' });
       await close.getByRole('button', { name: 'Close chat' }).click();
       await expect(page).toHaveURL(/\/controller$/);
       await settle(page);
       await expect(transcript).toContainText(mainText);
-      await expect(title.getByRole('button', { name: 'Close chat' })).toHaveCount(0);
+      await actions.click();
+      await expect(action('Rename chat')).toBeVisible();
+      await expect(action('Close chat')).toHaveCount(0);
+      await page.keyboard.press('Escape');
       // Leave the seed as it was for the other tests of this worker.
       const chats = await api<{ items: { id: string; title: string }[] }>(page, '/controller/chats');
       const side = chats.items.find((c) => c.title === 'Node pi — swap and load')!;
@@ -263,7 +273,7 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
         await expect
           .poll(
             async () => {
-              const stuckTop = (await titleRow.count())
+              const stuckTop = (await titleRow.isVisible())
                 ? (await titleRow.boundingBox())!.y
                 : (await bar.boundingBox())!.y;
               const top =
@@ -301,7 +311,7 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
         await check(page, w, info, 'chat-status-bar-stats');
         await page.keyboard.press('Escape');
       }
-      // Fresh context (icon button) still asks first.
+      // Fresh context (in the ⋯ menu) still asks first.
       await page.goto(`${base()}/projects/shop/controller`);
       await settle(page);
       // The Controller tab lists the chats beside the controller (VM-1444), so its card is narrow too: the select, not
@@ -310,12 +320,13 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
       await show.selectOption('messages');
       await expect(show).toHaveValue('messages');
       await show.selectOption('all');
-      const fresh = bar.getByRole('button', { name: 'Fresh context' });
+      await bar.getByRole('button', { name: 'Session actions' }).click();
+      const fresh = page.getByRole('menuitem', { name: 'Fresh context' });
       if (await fresh.count()) {
         await fresh.click();
         await expect(page.getByRole('dialog', { name: 'Start with fresh context?' })).toBeVisible();
         await page.getByRole('button', { name: 'Keep session' }).click();
-      }
+      } else await page.keyboard.press('Escape');
       await check(page, w, info, 'chat-status-bar-controller');
     },
   );
@@ -608,20 +619,16 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
             if (simple) {
               await expect(main.getByTestId('usage-line')).toHaveCount(0);
               await expect(main.getByText('turn finished', { exact: true })).toHaveCount(0);
-              await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveCount(0);
               await expect(main.getByText(/^session [0-9a-f]{8}/)).toHaveCount(0);
               await expect(main.getByText(/Shift\+Enter/)).toHaveCount(0);
               await expect(main.getByText(/^\d+ steps?$/).first()).toBeVisible();
-              // Housekeeping, stats and the model sit in the ⋯ menu at every width.
-              await bar.getByRole('button', { name: 'Session actions' }).click();
-              await expect(page.getByTestId('session-facts')).toBeVisible();
-              await page.keyboard.press('Escape');
-            } else {
-              await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveCount(1);
-              if (!phone) await expect(main.getByText(/Shift\+Enter/).first()).toBeVisible();
-            }
+            } else if (!phone) await expect(main.getByText(/Shift\+Enter/).first()).toBeVisible();
+            // Actions, stats and the model sit in the ⋯ menu at every width, in both modes (VM-2766).
+            await bar.getByRole('button', { name: 'Session actions' }).click();
+            await expect(page.getByTestId('session-facts')).toBeVisible();
+            await expect(page.getByRole('menuitem', { name: 'Expand all tool calls' })).toHaveCount(simple ? 0 : 1);
+            await page.keyboard.press('Escape');
             if (path === '/controller' && !phone) {
-              await expect(main.getByText('Main · inbox and notices')).toHaveCount(simple ? 0 : 1);
               await expect(main.getByText(/^\d+ of \d+$/)).toHaveCount(simple ? 0 : 1);
             }
             await check(
@@ -990,14 +997,10 @@ test(
         });
         await page.goto(`${base()}/projects/shop/controller`);
         await settle(page);
-        // Phones: Compact is in the session menu, its button would crowd the status group (VM-1372).
-        const phone = info.project.name === 'phone';
+        // Compact is in the session menu (VM-1372, VM-2766).
         const menu = page.getByRole('menu', { name: 'Session actions' });
-        if (phone) {
-          await expect(bar.getByRole('button', { name: 'Compact', exact: true })).toBeHidden();
-          await bar.getByRole('button', { name: 'Session actions' }).click();
-          await menu.getByRole('menuitem', { name: 'Compact' }).click();
-        } else await bar.getByRole('button', { name: 'Compact', exact: true }).click();
+        await bar.getByRole('button', { name: 'Session actions' }).click();
+        await menu.getByRole('menuitem', { name: 'Compact' }).click();
         const pop = page.getByRole('dialog', { name: 'Compact context' });
         await expect(pop).toBeVisible();
         await pop.getByLabel('What to keep (optional)').fill('the open checkout tasks');
@@ -1022,10 +1025,8 @@ test(
         });
         await page.reload();
         await settle(page);
-        if (phone) await bar.getByRole('button', { name: 'Session actions' }).click();
-        const disabled = phone
-          ? menu.getByRole('menuitem', { name: 'Compact' })
-          : bar.getByRole('button', { name: 'Compact', exact: true });
+        await bar.getByRole('button', { name: 'Session actions' }).click();
+        const disabled = menu.getByRole('menuitem', { name: 'Compact' });
         await expect(disabled).toBeDisabled();
         await expect(disabled).toHaveAttribute('title', /codex sessions cannot compact in place — use Fresh context/);
         expect(w.problems).toEqual([]);
@@ -1407,27 +1408,18 @@ test('chat: session actions and request windows', { tag: ['@smoke', '@both'] }, 
       await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
       await settle(page);
       mkdirSync(join(SHOTS, info.project.name), { recursive: true });
-      const phone = info.project.name === 'phone';
       const menu = page.getByRole('button', { name: 'Session actions' });
-      // Phones fold the session actions into one menu so the state stays readable; Sleep is its first item (VM-967).
-      const sleep = phone
-        ? page.getByRole('menuitem', { name: 'Sleep', exact: true })
-        : page.getByRole('button', { name: 'Sleep', exact: true });
-      if (phone) {
-        await expect(page.getByRole('button', { name: 'Sleep', exact: true })).toBeHidden();
-        await expect(page.getByText('running', { exact: true }).filter({ visible: true }).first()).toBeVisible();
-        await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-phone.png') });
-        await menu.click();
-      }
+      // The session actions are one menu so the state stays readable; Sleep is its first item (VM-967, VM-2766).
+      const sleep = page.getByRole('menuitem', { name: 'Sleep', exact: true });
+      await expect(page.getByText('running', { exact: true }).filter({ visible: true }).first()).toBeVisible();
+      await menu.click();
       await expect(sleep).toBeVisible();
       await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleep-running.png') });
       await sleep.click();
       await expect.poll(() => bodies).toEqual([{ action: 'sleep' }]);
       await expect(page.getByText('sleeping', { exact: true }).filter({ visible: true }).first()).toBeVisible();
-      if (phone) {
-        await expect(page.getByRole('menu', { name: 'Session actions' })).toHaveCount(0);
-        await menu.click();
-      }
+      await expect(page.getByRole('menu', { name: 'Session actions' })).toHaveCount(0);
+      await menu.click();
       await expect(sleep).toHaveCount(0);
       await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleeping.png') });
       expect(w.problems, 'chat sleep: errors').toEqual([]);

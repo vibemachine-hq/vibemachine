@@ -40,12 +40,13 @@ const chat = (mode: 'simple' | 'expert', r: Run) =>
   );
 
 describe('controller chat per mode (VM-2203)', () => {
-  it('expert: meter, icon actions, model chip and key hint as before', () => {
+  it('expert: meter, model chip and key hint; the actions in the ⋯ menu (VM-2766)', () => {
     const html = chat('expert', run({}));
     expect(html).toContain('context');
-    expect(html).toContain('aria-label="Sleep"');
-    expect(html).toContain('aria-label="Fresh context"');
-    expect(html).toContain('aria-label="Compact"');
+    for (const a of ['Sleep', 'Fresh context', 'Compact', 'End chat', 'Expand all tool calls']) {
+      expect(html, a).not.toContain(`aria-label="${a}"`);
+    }
+    expect(html).toContain('aria-label="Session actions"');
     expect(html).toContain('Shift+Enter');
     expect(html).toMatch(/claude-sonnet-5-5<!-- -->|claude-sonnet-5-5</);
     expect(html).toContain('>running<');
