@@ -13,6 +13,11 @@
  * any size costs the master a few socket buffers; pushes alone are held in memory (≤ `git.push_max_mb`) to be checked.
  * Pack transfers (`POST`) take a slot of the {@link GitProxyLimiter} (`git.proxy_*`): a full queue or a too long wait
  * gets a busy message git prints ({@link busyReply}), and a slot ends after `git.proxy_op_timeout_min`.
+ *
+ * Git LFS (task VM-2888): `…/<repo>.git/info/lfs/objects/batch` and the transfers `…/info/lfs/objects/<oid>/<size>` are
+ * served with the repo's own LFS server behind them ({@link LfsUpstream}): downloads with the rights of a fetch, uploads
+ * with those of a push. Transfers are piped and take no slot: git-lfs gives up on a connection that waits 30 s. A push
+ * is refused when it brings a pointer whose contents that server lacks. The lock API is not served.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, statfsSync } from 'node:fs';
@@ -21,6 +26,7 @@ import { request as httpsRequest } from 'node:https';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
+import { pipeline } from 'node:stream';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { salvageBranch } from '@vibem/shared';
@@ -32,6 +38,7 @@ import {
   parseReceivePack,
   answerCapture,
   parseReportStatus,
+  pushedLfsPointers,
   readRequestPack,
   refusalResponse,
   reportRefusal,
@@ -45,6 +52,7 @@ import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './pr
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
 import { portsOf, size as sizeText, TransferView, type Ports } from './proxy-view.js';
 import { PackSpool, pipeWindowed } from './pack-spool.js';
+import { LFS_MEDIA_TYPE, LfsError, LfsUpstream, type LfsOperation, type LfsPointer } from './lfs-upstream.js';
 import type { SshBridge, SshUpstream } from './ssh-bridge.js';
 import { sshRemote } from './ssh.js';
 
@@ -145,6 +153,12 @@ export function nodeProxyRepos(
 
 const NAME = '[A-Za-z0-9][A-Za-z0-9._-]{0,99}';
 const PATH = new RegExp(`^/git-proxy/(?:(${NAME})/)?(${NAME})\\.git(/info/refs|/git-upload-pack|/git-receive-pack)$`);
+
+const LFS_PATH = new RegExp(
+  `^/git-proxy/(?:(${NAME})/)?(${NAME})\\.git/info/lfs/objects/(?:batch|([0-9a-f]{64})/(\\d{1,15}))$`,
+);
+/** A batch request names at most this many files (git-lfs sends 100). */
+const LFS_BATCH_MAX = 1000;
 
 /** Per-run read tokens of the proxy. */
 export class GitReadProxy {
@@ -345,23 +359,229 @@ export function registerGitReadProxy(
   /** Where fetch packs are spooled beyond a few MiB (VM-1917; default: the OS temp dir). */
   spoolDir?: string,
 ): void {
+  const lfs = new LfsUpstream(bridge && ((up, command) => bridge.run(up, command)));
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
     scope.route({
-      method: ['GET', 'POST'],
+      method: ['GET', 'POST', 'PUT'],
       url: `${READ_PROXY_PREFIX}/*`,
       handler: (request, reply) =>
-        serve(request, reply, proxy, upstream, mayFetch, onAccess, push, limiter, bridge, trace, spoolDir),
+        LFS_PATH.test(new URL(request.url, 'http://x').pathname)
+          ? serveLfs(request, reply, proxy, upstream, lfs, mayFetch, onAccess, push, trace)
+          : serve(request, reply, proxy, upstream, lfs, mayFetch, onAccess, push, limiter, bridge, trace, spoolDir),
     });
   });
 }
+
+/** The grant a request's token gives, or undefined after a 401 answer. */
+function grantOf(request: FastifyRequest, reply: FastifyReply, proxy: GitReadProxy): Grant | undefined {
+  const token = tokenOf(request);
+  const grant = token ? proxy.access(token) : undefined;
+  if (!grant) {
+    void reply
+      .code(401)
+      .header('www-authenticate', 'Basic realm="VibeMachine git proxy"')
+      .send({ error: { code: 'unauthorized', message: 'git credentials required' } });
+  }
+  return grant;
+}
+
+/** Why a grant may not push or fetch, or undefined when it may. */
+function denied(
+  grant: Grant,
+  isPush: boolean,
+  push: ProxyPushOptions | undefined,
+  mayFetch: ((runId: string) => boolean) | undefined,
+): string | undefined {
+  if (isPush) {
+    if (!push || !grant.push) return 'read-only: this session cannot push; its node pushes the run branch';
+    // The node's own token (VM-963) pushes the session branch for every run type: the agent's permissions do not apply.
+    if (!grant.node && !push.mayPush(grant.runId)) return 'permissions: git.push_own is denied for this run type';
+  } else if (!grant.node && mayFetch && !mayFetch(grant.runId)) {
+    return 'permissions: git.clone or git.fetch is denied for this run type';
+  }
+  return undefined;
+}
+
+/** The repo a request names, within the grant. */
+function resolveRepo(
+  upstream: ReadProxyUpstream,
+  grant: Grant,
+  project: string | undefined,
+  repo: string,
+  isPush: boolean,
+): Promise<ResolvedUpstream | undefined> {
+  return upstream
+    .resolve({
+      runId: grant.runId,
+      scope: grant.scope,
+      ...(grant.projectId ? { projectId: grant.projectId } : {}),
+      repo,
+      ...(project ? { project } : {}),
+      ...(isPush ? { write: true } : {}),
+    })
+    .catch(() => undefined);
+}
+
+/**
+ * Git LFS (VM-2888): the batch request is answered with transfer addresses on this proxy, never the server's own ones
+ * (their headers can hold the master's credential). Each transfer asks the server again and checks the rights again, so
+ * the proxy keeps no state between the two.
+ */
+async function serveLfs(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  proxy: GitReadProxy,
+  upstream: ReadProxyUpstream,
+  lfs: LfsUpstream,
+  mayFetch?: (runId: string) => boolean,
+  onAccess?: (access: ReadProxyAccess) => void,
+  push?: ProxyPushOptions,
+  trace?: GitProxyTracer,
+): Promise<void> {
+  const say = (status: number, message: string) =>
+    void reply.code(status).type(LFS_MEDIA_TYPE).send(JSON.stringify({ message }));
+  const { pathname } = new URL(request.url, 'http://x');
+  const [, project, repo, oid, size] = LFS_PATH.exec(pathname) as unknown as [
+    string,
+    string?,
+    string?,
+    string?,
+    string?,
+  ];
+  if (oid ? request.method === 'POST' : request.method !== 'POST') return say(405, 'method not allowed');
+  const grant = grantOf(request, reply, proxy);
+  if (!grant) return;
+  let operation: LfsOperation = request.method === 'PUT' ? 'upload' : 'download';
+  let objects: LfsPointer[] = [];
+  let ref: { name: string } | undefined;
+  if (!oid) {
+    try {
+      const { body, over } = await readBody(request, 1 << 20);
+      const asked = JSON.parse(over ? '' : body.toString('utf8')) as {
+        operation?: unknown;
+        transfers?: unknown;
+        hash_algo?: unknown;
+        ref?: { name?: unknown };
+        objects?: { oid?: unknown; size?: unknown }[];
+      };
+      if (asked.operation !== 'download' && asked.operation !== 'upload') throw new Error('operation');
+      if (Array.isArray(asked.transfers) && !asked.transfers.includes('basic')) throw new Error('transfers');
+      if (asked.hash_algo !== undefined && asked.hash_algo !== 'sha256') throw new Error('hash_algo');
+      operation = asked.operation;
+      objects = asked.objects!.map((o) => {
+        if (
+          typeof o.oid !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(o.oid) ||
+          !Number.isSafeInteger(o.size) ||
+          Number(o.size) < 0
+        )
+          throw new Error('objects');
+        return { oid: o.oid, size: Number(o.size) };
+      });
+      if (objects.length > LFS_BATCH_MAX) throw new Error('objects');
+      if (typeof asked.ref?.name === 'string') ref = { name: asked.ref.name };
+    } catch {
+      return say(422, 'not a valid Git LFS batch request (basic transfers, sha256)');
+    }
+  }
+  const isPush = operation === 'upload';
+  const no = denied(grant, isPush, push, mayFetch);
+  if (no) return say(403, no);
+  const found = await resolveRepo(upstream, grant, project, repo!, isPush);
+  if (!found) return say(404, isPush ? 'repository not found, or read-only for this run' : 'repository not found');
+
+  if (!oid) {
+    try {
+      const answer = await lfs.batch(found, operation, objects, ref);
+      if (!isPush) onAccess?.({ run_id: grant.runId, project: found.project, repo: repo!, scope: grant.scope });
+      const root = `${request.protocol}://${request.host}${pathname.slice(0, -'batch'.length)}`;
+      return void reply.type(LFS_MEDIA_TYPE).send(
+        JSON.stringify({
+          transfer: 'basic',
+          hash_algo: 'sha256',
+          objects: answer.map((o) => ({
+            oid: o.oid,
+            size: o.size,
+            ...(o.error ? { error: { code: o.error.code, message: o.error.message } } : {}),
+            ...(!o.error && o.actions?.[operation]
+              ? {
+                  authenticated: true,
+                  // The caller's own token, for its next request to this proxy.
+                  actions: {
+                    [operation]: {
+                      href: `${root}${o.oid}/${o.size}`,
+                      header: { Authorization: request.headers.authorization },
+                    },
+                  },
+                }
+              : {}),
+          })),
+        }),
+      );
+    } catch (err) {
+      const e = asLfsError(err);
+      trace?.line(grant.runId, repo!, 'warn', `lfs ${operation} refused: ${e.message}`);
+      return say(e.status, e.message);
+    }
+  }
+
+  const object = { oid, size: Number(size) };
+  const op = trace?.op(grant.runId, repo!, `lfs ${operation}`, grant.node === true);
+  if (isPush) {
+    const length = request.headers['content-length'];
+    if (length !== undefined && Number(length) !== object.size) return say(422, 'the size differs from the one named');
+    const body = request.raw;
+    try {
+      await lfs.upload(found, object, body, (n) => op?.bytes('up', n));
+      op?.ended('ok');
+      body.resume(); // unread when the server had the file already
+      return void reply.code(200).send();
+    } catch (err) {
+      const e = asLfsError(err);
+      op?.ended(body.destroyed && !body.readableEnded ? 'gone' : 'error', e.message);
+      body.resume();
+      return say(e.status, e.message);
+    }
+  }
+  try {
+    const range = request.headers.range;
+    const answer = await lfs.download(found, object, range);
+    const status = answer.statusCode ?? 502;
+    if (status !== 200 && status !== 206) {
+      answer.resume();
+      throw new LfsError(status >= 400 && status !== 401 ? status : 502, `the file's server answered HTTP ${status}`);
+    }
+    reply.hijack();
+    const res = reply.raw;
+    const headers: Record<string, string> = { 'content-type': 'application/octet-stream' };
+    for (const h of ['content-length', 'content-range', 'content-encoding', 'accept-ranges']) {
+      const v = answer.headers[h];
+      if (typeof v === 'string') headers[h] = v;
+    }
+    res.writeHead(status, headers);
+    answer.on('data', (chunk: Buffer) => op?.bytes('down', chunk.length));
+    pipeline(answer, res, (err) => {
+      if (!err) op?.ended('ok');
+      else op?.ended(answer.errored ? 'error' : 'gone', err.message);
+    });
+  } catch (err) {
+    const e = asLfsError(err);
+    op?.ended('error', e.message);
+    return say(e.status, e.message);
+  }
+}
+
+const asLfsError = (err: unknown) =>
+  err instanceof LfsError ? err : new LfsError(502, err instanceof Error ? err.message : String(err));
 
 async function serve(
   request: FastifyRequest,
   reply: FastifyReply,
   proxy: GitReadProxy,
   upstream: ReadProxyUpstream,
+  lfs: LfsUpstream,
   mayFetch?: (runId: string) => boolean,
   onAccess?: (access: ReadProxyAccess) => void,
   push?: ProxyPushOptions,
@@ -379,36 +599,12 @@ async function serve(
   if ((!isPush && service !== 'git-upload-pack') || (rest === '/info/refs') !== (request.method === 'GET')) {
     return fail(reply, 403, 'forbidden', 'only smart HTTP fetch and push are served');
   }
-  const token = tokenOf(request);
-  const grant = token ? proxy.access(token) : undefined;
-  if (!grant) {
-    return void reply
-      .code(401)
-      .header('www-authenticate', 'Basic realm="VibeMachine git proxy"')
-      .send({ error: { code: 'unauthorized', message: 'git credentials required' } });
-  }
-  if (isPush) {
-    if (!push || !grant.push) {
-      return fail(reply, 403, 'forbidden', 'read-only: this session cannot push; its node pushes the run branch');
-    }
-    // The node's own token (VM-963) pushes the session branch for every run type: the agent's permissions do not apply.
-    if (!grant.node && !push.mayPush(grant.runId)) {
-      return fail(reply, 403, 'forbidden', 'permissions: git.push_own is denied for this run type');
-    }
-  } else if (!grant.node && mayFetch && !mayFetch(grant.runId)) {
-    return fail(reply, 403, 'forbidden', 'permissions: git.clone or git.fetch is denied for this run type');
-  }
+  const grant = grantOf(request, reply, proxy);
+  if (!grant) return;
+  const no = denied(grant, isPush, push, mayFetch);
+  if (no) return fail(reply, 403, 'forbidden', no);
   // Unknown and foreign repos look the same (no probing for names).
-  const found = await upstream
-    .resolve({
-      runId: grant.runId,
-      scope: grant.scope,
-      ...(grant.projectId ? { projectId: grant.projectId } : {}),
-      repo,
-      ...(project ? { project } : {}),
-      ...(isPush ? { write: true } : {}),
-    })
-    .catch(() => undefined);
+  const found = await resolveRepo(upstream, grant, project, repo, isPush);
   if (found?.ssh && !bridge) return fail(reply, 404, 'not_found', 'repository not found');
   if (!found) {
     return isPush
@@ -504,7 +700,7 @@ async function serve(
             (a) => (answer = a),
           );
         };
-    return servePush(request, reply, found, repo, grant.runId, grant.push!.branch, push!, send, grant.node);
+    return servePush(request, reply, found, repo, grant.runId, grant.push!.branch, push!, send, lfs, grant.node);
   }
   if (found.ssh) return bridge!.serve(request, reply, found.ssh, false, slot);
   const upstreamDone = op ? (status: number | undefined, error?: string) => op.upstream(status, error) : undefined;
@@ -1192,6 +1388,7 @@ async function servePush(
   branch: string,
   push: ProxyPushOptions,
   send: PushSender,
+  lfs: LfsUpstream,
   node?: true,
 ): Promise<void> {
   const limits = push.limits(runId);
@@ -1240,6 +1437,10 @@ async function servePush(
       refused = await checkPush(req, rules, read);
       const fastForward = await upstreamFastForwards(req, refused, read, found, push.ancestry);
       if (fastForward.size) refused = await checkPush(req, { ...rules, fastForward }, read);
+      if (!refused.size) {
+        const reason = await missingLfsContents((await read()).objects, found, lfs);
+        if (reason) refused = new Map(req.commands.map((c) => [c.ref, reason]));
+      }
     } catch (err) {
       const reason = `the pack could not be checked (${err instanceof Error ? err.message : String(err)})`;
       refused = new Map(req.commands.map((c) => [c.ref, reason]));
@@ -1254,6 +1455,35 @@ async function servePush(
       .send(refusalResponse(req, refused));
   }
   send(body, (ok, reason, answer) => audit({ updates, bytes: body.length, ...pushOutcome(req, ok, reason, answer) }));
+}
+
+/** Why a push may not bring its Git LFS pointers (VM-2888), or undefined: their contents would be nowhere. */
+async function missingLfsContents(
+  objects: ParsedPack['objects'],
+  found: ResolvedUpstream,
+  lfs: LfsUpstream,
+): Promise<string | undefined> {
+  const pointers = pushedLfsPointers(objects);
+  if (!pointers.length) return undefined;
+  const names = (list: typeof pointers) =>
+    `${list
+      .slice(0, 5)
+      .map((p) => p.path)
+      .join(', ')}${list.length > 5 ? ` and ${list.length - 5} more` : ''}`;
+  try {
+    const missing = await lfs.missing(found, pointers);
+    const lacking = pointers.filter((p) => missing.has(p.oid));
+    if (!lacking.length) return undefined;
+    return (
+      `${names(lacking)} (Git LFS): only the pointer was pushed, the repo's LFS server lacks the contents; upload them ` +
+      `first (git lfs push origin HEAD; "git lfs install" makes every push do it), or commit the file without Git LFS`
+    );
+  } catch (err) {
+    const e = asLfsError(err);
+    return e.unsupported
+      ? `${names(pointers)} (Git LFS): ${e.message}, so the contents would be lost; commit the file without Git LFS`
+      : `${names(pointers)} (Git LFS): could not check that the contents are on the repo's LFS server (${e.message}); try again`;
+  }
 }
 
 /**

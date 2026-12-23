@@ -826,6 +826,16 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   push is audited (`run.agent_push` event and a master log line: run, repo, ref, old→new, bytes, result). Post-run git
   is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
+  **Git LFS through the proxy (task VM-2888).** `<repo>.git/info/lfs/objects/batch` and the basic transfers are served
+  with the repo's own LFS server behind them: downloads with the rights of a fetch, uploads with those of a push. The
+  transfer addresses in the answer are the proxy's own; the server's, and the credentials it puts in their headers, stay
+  on the master, which asks the server again for each transfer. An SSH remote names its LFS server through
+  `git-lfs-authenticate` over the SSH bridge (kept at most 5 min). An address on another host than the repo's (object
+  storage) must not be local to the master or link-local. Transfers are piped and take no slot of the limits below. The
+  lock API is not served. A push that brings an LFS pointer whose contents the repo's LFS server lacks, or whose server
+  has no LFS, is refused by name like the other push checks, also with `--no-verify` or without the git-lfs hook; so are
+  pointers to a server only `.lfsconfig` names. Host-runtime runs that reach a TLS master by `http.curloptResolve` cannot
+  use git-lfs itself (it does not know that setting): their node uploads after the run.
   **Proxy load (task VM-857).** Fetch requests and answers are piped both ways with backpressure (never a whole pack in
   memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
   first read from the upstream at full speed into a spool (the first 4 MiB in memory, the rest in a 0600 temp file
@@ -3292,8 +3302,8 @@ dev|test|merge] [--global]`.
   to (`git lfs push`, to the repo's own server with the node's credentials). When it cannot, the push of that repo is
   refused like above (`push refused: the contents of <files> (Git LFS) are not on the remote: <why>`): git-lfs is not
   installed on the node (the image has it), the server takes no LFS files or lacks contents the session does not have
-  either, `.lfsconfig` names another server, or the repo is pushed through the master's git proxy (SSH remotes, GitHub
-  Apps), which serves no LFS. A pointer the remote's history already has is no reason to refuse.
+  either, or `.lfsconfig` names another server. A repo pushed through the master's git proxy (SSH remotes, GitHub Apps)
+  is uploaded through it, which needs no git-lfs on the node (VM-2888). A pointer the remote's history already has is no reason to refuse.
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
   approval, the owner approves, then a privileged master job performs it. Task 53: `vibem approve-request <gate>` (gate from
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
@@ -4139,7 +4149,9 @@ event's `data.placement`.
   pushed when it went idle). Nothing an interactive session (chat, controller) leaves uncommitted is lost (task 501):
   when it goes idle, and when it is stopped (not killed, not taken over), the node first commits the leftovers of every
   writable repo inside its container as `WIP from chat <id> <n>` (hooks off, like terminals); post-run git pushes them
-  with the session's own commits. Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
+  with the session's own commits. A session that ends by itself, on a usage limit or an error (VM-2499), gets the same
+  commit from a helper container; when that fails the session dir stays and is salvaged like a lost run's (VM-2283). The
+  branch of a failed chat is not merged, so its reason names the branch. Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
   `GET /runs?project_id=…&mode=chat`. UI: Project › Chats (list + New chat dialog + the chat); CLI `vibem chat new`.
   Harness (VM-813): the `chat` prompt (project, else global; the built-in `# Chat with the owner` is seeded and used
   when none is stored): do what the owner asks on the chat branch, commit, file tasks for work that outgrows the chat,

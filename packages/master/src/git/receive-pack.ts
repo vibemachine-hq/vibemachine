@@ -11,12 +11,14 @@
  *   the confirmed refs in {@link PushRules.fastForward};
  * - no blob over the size limit and no well-known secret shape (the token patterns of {@link SECRET_RULES}), named by
  *   the file's path in the pushed trees.
+ * - no Git LFS pointer whose contents the repo's LFS server lacks (VM-2888: {@link pushedLfsPointers}, asked by the proxy).
  * Rejections answer in git's own `report-status` format (side-band when the client asked for it), so `git push` prints
  * the reason per ref.
  */
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { createInflate, gunzipSync, inflateSync } from 'node:zlib';
+import { lfsPointer, type LfsPointer } from './lfs-upstream.js';
 
 export const ZERO_SHA = '0000000000000000000000000000000000000000';
 
@@ -84,6 +86,8 @@ export type PackObject =
       size: number;
       /** The rule of {@link SECRET_RULES} its content matches (not looked for in a blob over the limit). */
       secret?: string;
+      /** The Git LFS pointer it consists of (VM-2888). */
+      lfs?: LfsPointer;
     };
 
 export interface ParsedPack {
@@ -260,7 +264,8 @@ async function readPack(pack: Buffer, limits: PackLimits): Promise<ParsedPack> {
     if (type !== 'blob') objects.set(sha, { type, data });
     else if (!objects.has(sha)) {
       const secret = findSecret(data);
-      objects.set(sha, { type, size: data.length, ...(secret ? { secret } : {}) });
+      const lfs = lfsPointer(data);
+      objects.set(sha, { type, size: data.length, ...(secret ? { secret } : {}), ...(lfs ? { lfs } : {}) });
     }
     return sha;
   };
@@ -466,6 +471,14 @@ function blobPaths(objects: ReadonlyMap<string, PackObject>): Map<string, string
     if (tree) walk(tree, '', 0);
   }
   return out;
+}
+
+/** The Git LFS pointers a push brings, with the path of each (VM-2888). */
+export function pushedLfsPointers(objects: ReadonlyMap<string, PackObject>): (LfsPointer & { path: string })[] {
+  const found = [...objects].flatMap(([sha, o]) => (o.type === 'blob' && o.lfs ? [{ sha, ...o.lfs }] : []));
+  if (!found.length) return [];
+  const paths = blobPaths(objects);
+  return found.map(({ sha, oid, size }) => ({ oid, size, path: paths.get(sha) ?? `blob ${sha.slice(0, 12)}` }));
 }
 
 /** A size as people read it: bytes, KiB below 1 MiB, else MiB (a 4096-byte limit is not "0.0 MiB"). */

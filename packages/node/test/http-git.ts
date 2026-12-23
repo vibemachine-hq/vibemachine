@@ -4,7 +4,7 @@
  * check which credential reached which server. Bind it to a free test port (3101–3119).
  */
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 
@@ -57,14 +57,26 @@ export async function startHttpGit(
           mkdirSync(opts.lfs, { recursive: true });
           writeFileSync(join(opts.lfs, oid), body);
           res.writeHead(200).end();
+        } else if (opts.lfs && oid && req.method === 'GET' && existsSync(join(opts.lfs, oid))) {
+          res.writeHead(200).end(readFileSync(join(opts.lfs, oid)));
         } else if (opts.lfs && lfs === 'objects/batch') {
-          const { objects } = JSON.parse(body.toString()) as { objects: { oid: string; size: number }[] };
+          const { objects, operation } = JSON.parse(body.toString()) as {
+            objects: { oid: string; size: number }[];
+            operation: string;
+          };
           const href = `http://${req.headers.host}${url.pathname.replace(/batch$/, '')}`;
           json(200, {
             transfer: 'basic',
-            objects: objects.map((o) =>
-              existsSync(join(opts.lfs!, o.oid)) ? o : { ...o, actions: { upload: { href: `${href}${o.oid}` } } },
-            ),
+            // Like Gitea: the action's headers repeat the caller's own credential.
+            objects: objects.map((o) => {
+              const has = existsSync(join(opts.lfs!, o.oid));
+              const action = { href: `${href}${o.oid}`, header: { Authorization: header } };
+              if (operation === 'download')
+                return has
+                  ? { ...o, actions: { download: action } }
+                  : { ...o, error: { code: 404, message: 'Object does not exist' } };
+              return has ? o : { ...o, actions: { upload: action } };
+            }),
           });
         } else json(404, { message: 'Not found' });
       });
