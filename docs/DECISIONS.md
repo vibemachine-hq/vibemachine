@@ -6721,3 +6721,11 @@ a pause point's question names tasks that are done by design, so both were close
 repeat rule now skips what the master files itself (`system`, `schedule:`, `runbook:`) and controller requests. The rule
 on closed tasks stays for the master's other items: one about a task is unneeded once the task is closed. Only the pause
 question is exempt from it; answering it or resuming the project ends it.
+
+### 2026-12-23 — The clean-up at node start does not depend on Docker (VM-2494)
+
+One failed Docker call skipped all of it until the node's next start. Each runtime now has its own part, and only that
+part waits. Docker is asked every 5 s for 10 min: Docker Desktop needs minutes after a login, and a machine without
+Docker should not be asked for ever. Lost host runs do not wait, since their task may start again meanwhile. Their
+uncommitted work still needs a container, so it is tried once more as soon as Docker answers. Where a runtime never
+answers, leftover session dirs stay: one may belong to a session the node cannot see.

@@ -1,19 +1,16 @@
-// VM-2222: at its start the node takes care of what the previous process left: lost work to save, sleeping sessions,
-// host units that still run, leftover folders. All of it comes after one call to Docker in reapOrphans(), which
-// main.ts calls once and never again. When Docker is not up yet at that moment (a Mac after a reboot: the node and
-// Docker Desktop start together at login), nothing of it happens until the node's next start, weeks later. On a machine
-// without Docker (docs/INSTALL-NATIVE.md: runs then use the host runtime) it never happens at all.
-// Expected: SPEC 3.3 (VM-155): the work of a run whose node died is committed and pushed; SPEC 10 (VM-288): "Kept
-// sessions survive a node restart"; SPEC 10 (task 493): stopping an idle run "drops the kept worktree ... right away".
+// VM-2494 (found by the core bug hunt VM-2222): the clean-up at node start (lost work, sleeping sessions, host units,
+// leftover folders) works without Docker, and Docker's own part is repeated until Docker answers. Docker starts after
+// the node on a Mac after a reboot; a native node may have none at all (docs/INSTALL-NATIVE.md).
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ClaudeCodeAdapter } from '../../../../packages/agent-adapters/src/index.js';
-import { FakeRuntime } from '../../../../packages/shared/src/testing/index.js';
-import type { Runtime } from '../../../../packages/shared/src/index.js';
-import { AccountLocks, NodeDataDir } from '../../../../packages/node/src/data-dir.js';
-import { RunExecutor, type RunChannel, type RunStart } from '../../../../packages/node/src/runs.js';
+import { ClaudeCodeAdapter } from '@vibem/agent-adapters';
+import type { Runtime } from '@vibem/shared';
+import { FakeRuntime } from '@vibem/shared/testing';
+import { AccountLocks, NodeDataDir } from './data-dir.js';
+import { RunExecutor, type RunChannel, type RunStart } from './runs.js';
+import { Containers, die, recorder, run, until, world } from '../test/run-harness.js';
 
 const RUN = '01M8A0000000000000000000R1';
 const BRANCH = `vibem/run-${RUN}`;
@@ -30,10 +27,12 @@ const REPO = {
 };
 let tmp: string;
 let order: string[];
+let logs: string[];
 let docker: { up: boolean };
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'vibem-salv-reap-'));
   order = [];
+  logs = [];
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
@@ -44,7 +43,10 @@ function dockerRuntime(rt: FakeRuntime): Runtime {
     name: 'docker',
     start: (spec: never) => (docker.up ? rt.start(spec) : refuse()),
     list: () => (docker.up ? rt.list() : refuse()),
-    reapOrphans: () => (docker.up ? Promise.resolve([]) : refuse()),
+    reapOrphans: () => {
+      order.push(docker.up ? 'containers reaped' : 'docker asked');
+      return docker.up ? Promise.resolve([]) : refuse();
+    },
   } as unknown as Runtime;
 }
 /** The host runtime (systemd units, macOS process groups): works without Docker. */
@@ -77,7 +79,15 @@ async function nodeProcess(engine: FakeRuntime, host: FakeRuntime): Promise<RunE
           user: '995:995',
           env: {},
           repos: [
-            { name: 'ws', role: 'workspace', dir: join(tmp, 'w'), branch: BRANCH, base: 'b0', readonly: false, pushAllowed: false },
+            {
+              name: 'ws',
+              role: 'workspace',
+              dir: join(tmp, 'w'),
+              branch: BRANCH,
+              base: 'b0',
+              readonly: false,
+              pushAllowed: false,
+            },
           ],
         }),
       commits: () => Promise.resolve([{ sha: 'c1', message: 'feat: half done' }]),
@@ -101,9 +111,11 @@ async function nodeProcess(engine: FakeRuntime, host: FakeRuntime): Promise<RunE
     masterUrl: 'http://master:3100',
     runStateDir: join(tmp, 'run-state'),
     salvageRetryMs: [10],
+    keptTerminalRetryMs: [1e9, 1e9], // not what saves the work here
     stopGraceMs: 10,
     inputQuietMs: 10,
     interactiveIdleMs: 30,
+    log: (msg) => logs.push(msg),
   });
   ex.attach({
     requestSecrets: () =>
@@ -160,8 +172,9 @@ async function sleeps() {
   await vi.waitFor(() => expect(existsSync(join(tmp, 'run-state/kept', `${RUN}.json`))).toBe(true), 4000);
 }
 
-/** The next node process starts as main.ts does it; Docker was there, comes up `late` or `never`; three hours pass. */
-async function boot(when: 'there' | 'late' | 'never'): Promise<RunExecutor> {
+/** The next node process starts as main.ts does it; Docker was there, comes up `late` or `never`. The clock
+ * runs until `until` holds (the node's file reads are real, so by condition, not by a number of steps). */
+async function boot(when: 'there' | 'late' | 'never', until: (node: RunExecutor) => boolean): Promise<RunExecutor> {
   const rt = new FakeRuntime();
   for (let i = 0; i < 5; i++) rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT c1\n' });
   const next = await nodeProcess(rt, rt);
@@ -172,9 +185,10 @@ async function boot(when: 'there' | 'late' | 'never'): Promise<RunExecutor> {
     await next.adoptRuns().catch(() => []);
     await next.reapOrphans().catch(() => undefined); // main.ts logs "orphan reaping failed" and goes on
     docker.up = when !== 'never';
-    for (let i = 0; i < 180; i++) {
-      await vi.advanceTimersByTimeAsync(60_000);
-      for (let k = 0; k < 5; k++) await new Promise((r) => setImmediate(r));
+    const giveUp = performance.now() + 4000;
+    while (!until(next) && performance.now() < giveUp) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      await new Promise((r) => setImmediate(r));
     }
   } finally {
     vi.useRealTimers();
@@ -191,12 +205,12 @@ for (const when of ['there', 'late', 'never'] as const) {
   // Without Docker there is no container for the WIP commit, but what the run committed is pushed all the same.
   it(`${NAMES[when]}: the work of the lost run is saved`, async () => {
     await dies(when === 'never');
-    await boot(when);
+    await boot(when, () => order.includes(`pushed ws ${BRANCH}`));
     expect(order).toContain(`pushed ws ${BRANCH}`);
   });
   it(`${NAMES[when]}: a chat that slept is known, and its folder goes when the owner ends it`, async () => {
     await sleeps();
-    const node = await boot(when);
+    const node = await boot(when, (n) => n.hasKeptSession(RUN));
     const known = node.hasKeptSession(RUN);
     await node.stop(RUN, 'ended by the owner');
     expect({ known, folder: order.includes(`released ${RUN}`) ? 'removed' : 'left behind' }).toEqual({
@@ -206,7 +220,96 @@ for (const when of ['there', 'late', 'never'] as const) {
   });
   it(`${NAMES[when]}: host sessions the previous node left running are stopped`, async () => {
     docker = { up: true };
-    await boot(when);
+    await boot(when, () => order.includes('host units reaped'));
     expect(order).toContain('host units reaped');
   });
 }
+
+it('Docker comes late: its part runs once, and the folders go only then', async () => {
+  docker = { up: true };
+  await boot('late', () => order.includes('leftover folders removed'));
+  expect(order).toEqual(['docker asked', 'host units reaped', 'containers reaped', 'leftover folders removed']);
+});
+
+it('without Docker the node stops asking, and removes no folder of a session it cannot see', async () => {
+  docker = { up: true };
+  await boot('never', () => logs.some((l) => l.includes('going on without it')));
+  expect(order.filter((o) => o === 'docker asked')).toHaveLength(121);
+  expect(order).not.toContain('leftover folders removed');
+});
+
+it('Docker comes late: a chat resumed and put to sleep again meanwhile is no lost run', async () => {
+  await dies();
+  const rt = new FakeRuntime();
+  const next = await nodeProcess(rt, rt);
+  order = [];
+  docker.up = false;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await next.reapOrphans();
+    // What a finished resume leaves: no run state any more.
+    rmSync(join(tmp, 'run-state', `${RUN}.json`));
+    docker.up = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(order).toContain('leftover folders removed'));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(order.filter((o) => o.startsWith('pushed') || o.startsWith('released'))).toEqual([]);
+});
+
+it('a host run is pushed at once, and its uncommitted work follows as soon as Docker answers', async () => {
+  await dies(true);
+  const rt = new FakeRuntime();
+  rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT c1\n' });
+  const next = await nodeProcess(rt, rt);
+  order = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await next.reapOrphans();
+    await vi.waitFor(() => expect(logs.join('\n')).toContain('kept for another try'));
+    expect(order).toContain(`pushed ws ${BRANCH}`);
+    expect(order).not.toContain(`released ${RUN}`);
+    docker.up = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(order).toContain(`released ${RUN}`));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('a session that still runs when Docker answers late is taken over, not removed', async () => {
+  const w = await world();
+  try {
+    let up = true;
+    const removed: string[] = [];
+    const boxes = new Containers();
+    const list = boxes.list.bind(boxes);
+    const refuse = () => Promise.reject(new Error('connect ENOENT /var/run/docker.sock'));
+    Object.assign(boxes, {
+      list: () => (up ? list() : refuse()),
+      reapOrphans: async (active: ReadonlySet<string>) => {
+        if (!up) return refuse();
+        const gone = (await list()).filter((c) => !active.has(c.runId!));
+        removed.push(...gone.map((c) => c.id));
+        return gone;
+      },
+    });
+    const one = w.executor(boxes);
+    one.attach(recorder().channel);
+    await one.start(run());
+    await until(() => !!w.adoptState(), 5000, 'adoption state');
+    die(one, boxes);
+    up = false;
+    const two = w.executor(boxes, { cleanUpRetry: { every: 5, tries: 1000 } });
+    two.attach(recorder().channel);
+    expect(await two.adoptRuns()).toEqual([]);
+    await two.reapOrphans();
+    up = true;
+    await until(() => boxes.adopted.length === 1, 5000, 're-adopted');
+    expect(two.activeRuns()).toEqual([RUN]);
+    expect(removed).toEqual([]);
+  } finally {
+    await w.close();
+  }
+});

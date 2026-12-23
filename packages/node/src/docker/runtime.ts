@@ -809,9 +809,15 @@ export class DockerRuntime implements Runtime {
   }
 
   async list(): Promise<RuntimeInstance[]> {
+    return this.listCreatedBefore();
+  }
+
+  /** The managed containers; with `before` (ms) only those created earlier. */
+  private async listCreatedBefore(before = Infinity): Promise<RuntimeInstance[]> {
     const filters = encodeURIComponent(JSON.stringify({ label: [`${RUN_LABELS.managed}=true`] }));
     const all = await this.engine.json<ContainerSummary[]>('GET', `/containers/json?all=1&filters=${filters}`);
-    return all.map((c) => ({
+    const old = all.filter((c) => (c.Created ?? 0) * 1000 < before);
+    return old.map((c) => ({
       id: c.Id,
       runId: c.Labels?.[RUN_LABELS.run] ?? null,
       state: c.State === 'running' || c.State === 'restarting' ? 'running' : 'exited',
@@ -1079,14 +1085,15 @@ export class DockerRuntime implements Runtime {
   /**
    * Removes managed run containers whose run is not active (after a node restart nothing is attached to them any
    * more). With `nodeId` only containers and networks labelled `vibem.node=<nodeId>` are candidates: other nodes or
-   * masters may share this Docker daemon (task 232). Returns the removed containers.
+   * masters may share this Docker daemon (task 232). Containers created at or after `before` (ms) stay: this process
+   * started them while Docker was not reaped yet (VM-2494). Returns the removed containers.
    */
-  async reapOrphans(activeRunIds: ReadonlySet<string>, nodeId?: string): Promise<RuntimeInstance[]> {
+  async reapOrphans(activeRunIds: ReadonlySet<string>, nodeId?: string, before?: number): Promise<RuntimeInstance[]> {
     const mine = (labels: Record<string, string> | null | undefined) =>
       nodeId === undefined || labels?.[RUN_LABELS.node] === nodeId;
     // Job containers (device logins, tool installs; task 285) die with the node process that waited for them; only
     // this node's (labelled) ones — another node on the same daemon may be running its own.
-    const orphans = (await this.list()).filter(
+    const orphans = (await this.listCreatedBefore(before)).filter(
       (c) =>
         (c.labels[RUN_LABELS.kind] === 'run' &&
           mine(c.labels) &&
