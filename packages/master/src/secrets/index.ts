@@ -14,6 +14,7 @@ export {
   redactExceptSecretInputs,
   SECRET_INPUT_FIELDS,
   CREDENTIAL_BODY_ROUTES,
+  OWNER_SNIPPET_FIELDS,
   secretInputName,
   secretNameFrom,
   type SecretOwner,
