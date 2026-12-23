@@ -8,19 +8,21 @@
  */
 import { parseShell, type ShellWord } from './provision-shell.js';
 import { curl, deny, NETWORK_TOOLS, parseOptions, sed, tar, wget, type OptionSpec } from './provision-tools.js';
+import { ASSIGNMENT, KEYWORDS, mayHideOption, NO_VARS, scriptVars, type Vars } from './provision-vars.js';
 
-type Check = (args: ShellWord[], depth: number) => boolean;
+type Check = (args: ShellWord[], depth: number, vars?: Vars) => boolean;
 
 const MAX_DEPTH = 4;
 
 /** Whether the whole script only inspects the machine. */
-export function inspectsOnly(script: string, depth = 0): boolean {
+export function inspectsOnly(script: string, depth = 0, outer: Vars = NO_VARS): boolean {
   if (depth > MAX_DEPTH) return false;
   const parsed = parseShell(script);
   if (!parsed) return false;
+  const vars = scriptVars(parsed.commands, outer);
   return (
-    parsed.commands.every((c) => c.redirects.every(readsOnly) && simpleInspects(c.words, depth)) &&
-    parsed.substitutions.every((s) => inspectsOnly(s, depth + 1))
+    parsed.commands.every((c) => c.redirects.every(readsOnly) && simpleInspects(c.words, depth, vars)) &&
+    parsed.substitutions.every((s) => inspectsOnly(s, depth + 1, vars))
   );
 }
 
@@ -32,16 +34,11 @@ function readsOnly(r: { op: string; target: ShellWord }): boolean {
   return /^\/dev\/(null|stdout|stderr|fd\/[12])$/.test(r.target.value);
 }
 
-/** Words that open or close a compound command; the command they guard follows. */
-const KEYWORDS = new Set(['{', '}', '!', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'time']);
-
 /** Variables that change what a later command executes or reads as configuration. */
 const UNSAFE_VAR =
   /^(PATH|LD_\w+|BASH_ENV|ENV|BASH_FUNC_\S*|IFS|PS4|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|PYTHON\w*|PERL\w*|RUBY\w*|NODE_\w+|GIT_\w+|GCONV_PATH|LOCPATH|HOSTALIASES|EDITOR|VISUAL|PAGER|SYSTEMD_\w+|LESS\w*|MANPAGER|SSH_ASKPASS|SUDO_ASKPASS|DOCKER_\w+|CURL_HOME|WGETRC|HOME|XDG_\w+)$/;
 
-const ASSIGNMENT = /^([A-Za-z_]\w*)\+?=/;
-
-function simpleInspects(words: ShellWord[], depth: number): boolean {
+function simpleInspects(words: ShellWord[], depth: number, vars: Vars): boolean {
   let i = 0;
   while (i < words.length && !words[i]!.dynamic && KEYWORDS.has(words[i]!.value)) i++;
   const head = words[i];
@@ -54,7 +51,7 @@ function simpleInspects(words: ShellWord[], depth: number): boolean {
     // Options kept in a variable (`O='-o /etc/x'; sort $O`) would reach a tool unseen.
     if (/(^|\s)-[\w-]/.test(words[i]!.value.slice(m[0].length))) return false;
   }
-  return commandInspects(words.slice(i), depth);
+  return commandInspects(words.slice(i), depth, vars);
 }
 
 /** The command name: bare, or in a standard bin directory (`/usr/bin/cat`); other paths are unknown programs. */
@@ -153,8 +150,26 @@ function appendSafe(name: string, args: ShellWord[]): boolean {
   return name === 'systemctl' && ['status', 'show', 'cat', 'is-active', 'is-enabled', 'is-failed'].includes(verb);
 }
 
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash', 'mksh']);
+
+/** The arguments a tool may read as options: without its code's own arguments, or files after `--`. */
+function optionPart(name: string, args: ShellWord[]): ShellWord[] {
+  const upTo = (end: number) => (end < 0 ? args : args.slice(0, end));
+  if (name === 'printf' || name === '.' || name === 'source') return args.slice(0, 1);
+  if (SHELLS.has(name)) return upTo(args.findIndex((w) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.value)));
+  if (name === 'python') return upTo(args.findIndex((w) => w.value === '-c'));
+  if (/^[gm]?awk$/.test(name)) {
+    const program = parseOptions(args, AWK, true)?.operands.length ?? 0;
+    return args.slice(0, args.length - program);
+  }
+  // `export X=$(…)` sets X, whatever the value is.
+  if (ALLOW[name] === safeDeclare) return args.filter((w) => !ASSIGNMENT.test(w.value));
+  if (['sort', 'file', 'sed', 'zstdcat'].includes(name)) return upTo(args.findIndex((w) => w.value === '--'));
+  return args;
+}
+
 /** `appended`: `xargs` adds words from its input to this command. */
-function commandInspects(words: ShellWord[], depth: number, appended = false): boolean {
+function commandInspects(words: ShellWord[], depth: number, vars: Vars, appended = false): boolean {
   if (!words.length) return true;
   const [first, ...rest] = words as [ShellWord, ...ShellWord[]];
   const name = commandName(first);
@@ -164,14 +179,18 @@ function commandInspects(words: ShellWord[], depth: number, appended = false): b
     if (!appended && ASKS[name]?.(rest)) return true;
     const inner = wrapper(rest);
     if (!inner) return false;
+    if (rest.slice(0, rest.length - inner.length).some((w) => mayHideOption(w, vars))) return false;
     // Nothing left to run: a shell fed from stdin, or the command comes from what `xargs` appends.
     if (!inner.length) return !appended && BARE.has(name);
-    return commandInspects(inner, depth, appended || name === 'xargs');
+    return commandInspects(inner, depth, vars, appended || name === 'xargs');
   }
   if (appended && !appendSafe(name, rest)) return false;
   const rule = Object.hasOwn(ALLOW, name) ? ALLOW[name] : undefined;
   if (rule === undefined) return false;
-  return rule === true || rule(rest, depth);
+  if (rule === true) return true;
+  // An option the shell puts in at run time (`sort $o`, `curl $(…)`) is one the rule cannot judge.
+  if (!appendSafe(name, rest) && optionPart(name, rest).some((w) => mayHideOption(w, vars))) return false;
+  return rule(rest, depth, vars);
 }
 
 // --- argument checks ------------------------------------------------------------------------------------------
@@ -304,13 +323,16 @@ const perl: Check = (a) => {
   return false;
 };
 
+const AWK: OptionSpec = {
+  flags: 'bcPrnS',
+  valued: 'Fv',
+  long: ['posix', 'traditional'],
+  longValued: ['assign', 'field-separator'],
+};
+
 /** awk programs that write files or run commands are a change, as are program files (`-f`) and extensions. */
 const awk: Check = (a) => {
-  const p = parseOptions(
-    a,
-    { flags: 'bcPrnS', valued: 'Fv', long: ['posix', 'traditional'], longValued: ['assign', 'field-separator'] },
-    true,
-  );
+  const p = parseOptions(a, AWK, true);
   const program = p?.operands[0];
   if (!program || program.dynamic) return false;
   const writes = /\bsystem\s*\(|\|\s*getline|\|&|\bprintf?\b[^;}]*[>|]|@\s*(load|include)|\bfflush\b/;
@@ -320,7 +342,7 @@ const awk: Check = (a) => {
 };
 
 /** `find` without `-delete`/`-fprint`; `-exec` commands must inspect too. */
-const find: Check = (a, depth) => {
+const find: Check = (a, depth, vars = NO_VARS) => {
   for (let i = 0; i < a.length; i++) {
     const v = a[i]!.value;
     if (/^-(delete|fprint|fprint0|fprintf|fls)$/.test(v)) return false;
@@ -335,7 +357,7 @@ const find: Check = (a, depth) => {
       const code = cmd.some(
         (w, k) => w.value.includes('{}') && (/\s/.test(w.value) || /^-\w*[cer]$/.test(cmd[k - 1]?.value ?? '')),
       );
-      if (!cmd.length || code || !commandInspects(cmd, depth)) return false;
+      if (!cmd.length || code || !commandInspects(cmd, depth, vars)) return false;
     }
   }
   return true;
@@ -748,7 +770,7 @@ const ALLOW: Record<string, true | Check> = {
   service: (a) => (a.length === 1 && a[0]!.value === '--status-all') || (a.length === 2 && a[1]!.value === 'status'),
   sysctl: (a) =>
     deny({ short: 'wpf', valued: 'r', long: ['write', 'load', 'system'] })(a) &&
-    !a.some((w) => !w.value.startsWith('-') && w.value.includes('=')),
+    !a.some((w) => !w.value.startsWith('-') && (w.dynamic || w.value.includes('='))),
   modprobe: (a) =>
     a.some((w) => /^(-n|--dry-run|--show-depends|-D|-c|--showconfig|--show-config|-R|--resolve-alias)$/.test(w.value)),
   // Disks.
@@ -878,7 +900,7 @@ const ALLOW: Record<string, true | Check> = {
       false,
     )(a, 0) &&
     deny({ short: 'fiD', valued: 'I', long: ['file', 'interactive', 'define'] })(a) &&
-    !a.some((w) => /[;\n]/.test(w.value)),
+    !a.some((w) => w.dynamic || /[;\n]/.test(w.value)),
   ufw: (a) => {
     const ops = operands(a);
     return (

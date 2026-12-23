@@ -6637,7 +6637,7 @@ accept shortened and bundled spellings, so every such list has gaps. For the too
 the `network` danger inside approved steps. Tools whose first operand is the verb take only listed options before it:
 the value of an unknown one could be read as the verb. The cost: an unusual but harmless option (`systemctl --prop=Id
 show x`, `xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
-interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
+interpreter code is still judged by patterns. Options that only exist at run time were not seen; VM-2900 closed that.
 
 ### 2026-12-23 — A kept session goes on with the repos it has (VM-2474)
 
@@ -6755,6 +6755,14 @@ stored call keeps the session's run id, because its token is replaced with every
 Starting the plan only after the caller's turn was the alternative, but the CLI waits for the approval within that turn.
 A step that restarts Docker therefore may end the caller's turn. That is accepted: the owner approved the commands and
 the downtime, and the master, not the session, runs the plan and keeps its result.
+
+### 2026-12-23 — The provisioning guard refuses words that may become options (VM-2900)
+
+Refusing every run-time word would have sent ordinary loops over disks or interfaces to the owner, so the guard follows
+the variables a script sets itself: plain values pass, everything else (`read`, `$(…)`, the environment, `$1`) may be an
+option. Tools that read whatever they get (`cat`, `grep`, `stat` …) are not affected. The cost: `sed -n 1p "$f"` with a
+file name read from a pipe needs `--` before it, `sysctl` and `nft` take no variables, and `find "$HOME"` needs the path
+spelled out.
 
 ### 2026-12-23 — Commits made in a terminal outside its branch are kept (VM-2891)
 
