@@ -13,13 +13,13 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runAdmin } from '../../../../packages/master/src/admin.js';
 import { createMasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { dockerInstall, type DockerInstall } from './rel-docker-update.js';
+import { dockerInstall } from '../../../../scripts/install-docker-fake.mjs';
 
 const STABLE = 'v0.6.0';
 const NIGHTLY = '0.6.1-nightly.20261221';
 
 describe('install.sh --update on an install that is newer than the last stable release (VM-2222)', () => {
-  let m: DockerInstall;
+  let m: ReturnType<typeof dockerInstall>;
   beforeEach(() => {
     m = dockerInstall([STABLE, NIGHTLY, 'v0.7.0']);
     m.releases(STABLE, [NIGHTLY, STABLE]);

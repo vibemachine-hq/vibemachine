@@ -362,13 +362,17 @@ curl -fsSL …/install.sh | sudo sh -s -- --update --channel prerelease    # the
 It finds the install from what is on the machine: a standalone install by `/etc/vibemachine/install.conf`, a Docker
 one by `/opt/vibemachine/.env` or `/opt/vibemachine-node/.env` (`--native` or `--dir <dir>` pick one when there are
 several), and reads the role (master, master+node or node) from it. Without `--version` the target is the newest
-release of `--channel stable` (default). It prints `from → to` first; already on the target, it does nothing.
+release of `--channel stable` (default). It prints `from → to` first; already on the target, it does nothing (Docker:
+the running container decides, so an update that was cut off half-way can be repeated).
 
-- **Docker:** pulls the target image and pins it to the digest its tag has now, backs the master up (`vibem-master
-  backup`, the path is printed, inside the data volume), runs the target release's install.sh on the install (your
-  `.env` lines, port, registry and extra compose files are kept) and waits for the master to become healthy. When the
-  new version does not start, it installs the previous version again (pinned to its old digest), restores the backup
-  and starts it. Settings › Updates & backups shows this line with the available release's tag.
+- **Docker:** pulls the target image and pins it to the digest its tag has now, gets the release's files and other
+  images with its install.sh (from source: builds them) while the old version works on, backs the master up
+  (`vibem-master backup`, the path is printed, inside the data volume), starts the new version (your `.env` lines,
+  port, registry and extra compose files are kept) and waits for it to become healthy. When the new version was never
+  started, for example because a download failed, the old one keeps running with all its data; run the same command
+  again. When it started and does not become healthy, the previous version is installed again (its `.env` and compose
+  files from a local copy, its image is still here: no network needed), the backup restored and the master started.
+  Settings › Updates & backups shows this line with the available release's tag.
 - **Standalone:** downloads the release's bundle for this machine, checks its `.sha256`, then runs
   [`vibem self-update`](INSTALL-NATIVE.md#vibem-self-update): backup, the new release next to the old one in
   `/opt/vibemachine/releases/` (`current` switched, `previous` kept), units restarted, health check; a failure points
@@ -377,8 +381,8 @@ release of `--channel stable` (default). It prints `from → to` first; already 
   master's version (`GET /api/v1/version`) and stops with a message when the target is newer; update the master first.
   `--force` skips that check and re-installs the version that already runs.
 
-Exit codes: `0` updated (or nothing to do), `1` the update failed and was rolled back (the previous version runs with
-the backup restored), `2` failed (see the output; the backup path is printed), `3` refused, nothing changed (a node
+Exit codes: `0` updated (or nothing to do), `1` the update failed and the previous version runs (with the backup
+restored if the new version had started), `2` failed (see the output; the backup path is printed), `3` refused, nothing changed (a node
 ahead of its master, an image that cannot be pulled or moved during the update).
 
 ## Upgrading from the bundled Gitea

@@ -40,11 +40,11 @@
 #                     from what is installed (--dir or --native pick one). To --version, else the newest release of
 #                     --channel stable (default) or prerelease (nightlies and release candidates too). Docker: the
 #                     target image pinned by its digest, a master backup, the target release's install.sh, health
-#                     check; a failure rolls back (the previous version with the backup restored). Native: the bundle
+#                     check; a failure rolls back (a version that started: the backup is restored). Native: the bundle
 #                     checked against its .sha256, then `vibem self-update` (backup, switch, restart, health check,
 #                     rollback). A node never goes ahead of its master's version; already on the target = nothing to
-#                     do. Exit 0 updated, 1 rolled back, 2 failed, 3 refused (nothing changed). --force skips the
-#                     master check and re-installs the same version
+#                     do. Exit 0 updated, 1 failed and the previous version runs, 2 failed, 3 refused (nothing changed).
+#                     --force skips the master check and re-installs the same version
 #   --no-start        only write the files (edit .env, then run install.sh again or docker compose up -d)
 #   --dry-run         check this machine and print what would be installed where; writes and starts nothing
 #   --uninstall       stop and remove the containers; data stays (--purge: also the data volumes and --dir)
@@ -536,6 +536,27 @@ if ! docker info >/dev/null 2>&1; then
   fi
 fi
 compose() { (cd "$dir" && $DOCKER compose "$@"); }
+# wait_healthy <container>: healthy = the master answers, or the node is connected to its master (the image's
+# HEALTHCHECK). Fails with a message.
+wait_healthy() {
+  i=0
+  while :; do
+    state="$($DOCKER inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$1" 2>/dev/null || echo gone)"
+    [ "$state" != healthy ] || return 0
+    case "$state" in
+      exited | dead | gone | unhealthy)
+        say "install.sh: the $role is $state (cd $dir && docker compose logs $role)" >&2
+        return 1
+        ;;
+    esac
+    i=$((i + 1))
+    if [ "$i" -ge 90 ]; then
+      say "install.sh: the $role did not become healthy in 3 minutes (cd $dir && docker compose logs $role)" >&2
+      return 1
+    fi
+    sleep 2
+  done
+}
 
 # mac_runtime: which Mac Docker runtime answers (VM-2165), from the docker context and the daemon's OS name.
 mac_runtime() {
@@ -556,8 +577,10 @@ mac_runtime() {
 }
 
 # ── Update of a Docker install (VM-1485) ─────────────────────────────────────
-# The target release's install.sh on this install (pinned to the digest its tag has now), a master backup first; a
-# failed start goes back to the previous version (its install.sh with --no-start, the backup restored, then started).
+# The target release's install.sh on this install (pinned to the digest its tag has now), twice: first it only gets the
+# files and images while the old version works on, then, after a master backup, it starts them. Until the container is
+# replaced, a failure only puts .env and the compose files back; after that the old version is started again from those
+# copies with the backup restored. Neither needs the network (VM-2389).
 # The master's update notice shows this line with the release's tag (VM-1582: the master never updates itself).
 if [ "$update" = 1 ]; then
   [ -f "$dir/.env" ] || die "no VibeMachine install in $dir (--dir points at another one)"
@@ -566,23 +589,38 @@ if [ "$update" = 1 ]; then
   case "$role" in master | node) ;; *) die "$dir/.env names no role (COMPOSE_PROFILES=$role)" ;; esac
   PROJECT="$(envv COMPOSE_PROJECT_NAME)"
   current="$(envv VIBEM_INSTALL_VERSION)"
-  prev_digest="$(envv VIBEM_INSTALL_DIGEST)"
   # install.sh as the install's own user, project, registry, run image and extra compose files.
   SUDO_UID="$(envv VIBEM_UID)"
   SUDO_GID="$(envv VIBEM_GID)"
   export SUDO_UID="${SUDO_UID:-1000}" SUDO_GID="${SUDO_GID:-1000}" VIBEM_INSTALL_PROJECT="$PROJECT"
   reg="$(envv VIBEM_REGISTRY)"
   [ -z "$reg" ] || export VIBEM_REGISTRY="$reg"
-  run="$(envv VIBEM_RUN_IMAGE)"
-  [ -z "$run" ] || export VIBEM_RUN_IMAGE="$run"
   extra="$(envv COMPOSE_FILE | sed -e 's#^docker-compose.yml:docker-compose.release.yml:\{0,1\}##' -e 's#^src/docker-compose.yml:\{0,1\}##')"
   [ -z "$extra" ] || export VIBEM_INSTALL_EXTRA_COMPOSE="$extra"
   src=""
   [ "$(envv VIBEM_INSTALL_METHOD)" != install.sh-source ] || src=--from-source
+  # A source install's run image is built per version: exported, the old one would win over the new .env.
+  run="$(envv VIBEM_RUN_IMAGE)"
+  [ -z "$run" ] || [ -n "$src" ] || export VIBEM_RUN_IMAGE="$run"
+  # What runs decides, not only .env: an update cut off half-way leaves the new version in .env and the old one running.
+  old_c="$(compose ps -aq "$role" 2>/dev/null | head -n1 || true)"
+  drift=""
+  if [ -n "$old_c" ]; then
+    runs="$($DOCKER inspect -f '{{.Config.Image}}' "$old_c" 2>/dev/null || true)"
+    wants="$(compose config --images "$role" 2>/dev/null || true)"
+    if [ -n "$runs" ] && [ -n "$wants" ] && ! printf '%s\n' "$wants" | grep -qxF -- "$runs"; then
+      r="${runs%@*}"
+      # Only an image of this install's own name tells the version (not one the user set below the marker).
+      case "$r" in
+        "${reg:-ghcr.io/vibemachine-hq}/vibemachine:"* | vibemachine:*) drift="$runs"; current="${r##*:}" ;;
+      esac
+    fi
+  fi
   set --
   [ "$role" != master ] || set -- --port "$(envv VIBEM_PORT)"
   say "VibeMachine $role (Docker, $dir): ${current:-?} → $version"
-  if [ "$current" = "$version" ] && [ "$force" = 0 ]; then
+  [ -z "$drift" ] || say "$dir/.env names another version than the one that runs (an update that was cut off)."
+  if [ "$current" = "$version" ] && [ -z "$drift" ] && [ "$force" = 0 ]; then
     say "Already on $version: nothing to do."
     exit 0
   fi
@@ -607,53 +645,130 @@ if [ "$update" = 1 ]; then
     if [ -n "$new_digest" ]; then pin="$new_digest"; say "Pinned to $pin."; else say "No registry digest (a local image): not pinned."; fi
   fi
 
-  backup=""
   if [ "$role" = master ]; then
-    c="$(compose ps -q master 2>/dev/null || true)"
-    [ -n "$c" ] || die "the master is not running: start it first (cd $dir && docker compose up -d), then update"
+    old_c="$(compose ps -q master 2>/dev/null || true)"
+    [ -n "$old_c" ] || die "the master is not running: start it first (cd $dir && docker compose up -d), then update"
+  fi
+  was_running="$($DOCKER inspect -f '{{.State.Running}}' "$old_c" 2>/dev/null || true)"
+
+  # The way back: copies of what the new install.sh rewrites (the images of the old version are on this machine).
+  utmp="$(mktemp -d)"
+  for f in .env docker-compose.yml docker-compose.release.yml; do
+    [ ! -f "$dir/$f" ] || cp -p "$dir/$f" "$utmp/$f"
+  done
+  src_head=""
+  [ -z "$src" ] || src_head="$(git -C "$dir/src" rev-parse HEAD 2>/dev/null || true)"
+  if [ -n "$drift" ]; then
+    # .env already names a version that never started: the copy names the one that runs.
+    d=""
+    case "$drift" in *@*) d="${drift#*@}" ;; esac
+    awk -v v="$current" -v d="$d" -v img="$drift" '
+      /^# --- your settings below/ { below = 1 }
+      !below && /^VIBEM_(INSTALL_DIGEST|IMAGE)=/ { next }
+      !below && /^VIBEM_INSTALL_VERSION=/ { print "VIBEM_INSTALL_VERSION=" v; next }
+      !below && /^VIBEM_TAG=/ {
+        print "VIBEM_TAG=" v
+        if (d != "") { print "VIBEM_INSTALL_DIGEST=" d; print "VIBEM_IMAGE=" img }
+        next
+      }
+      !below && /^VIBEM_RUN_IMAGE=vibemachine-run:/ { print "VIBEM_RUN_IMAGE=vibemachine-run:" v; next }
+      { print }' "$dir/.env" >"$utmp/.env"
+  fi
+  put_back() {
+    for f in .env docker-compose.yml docker-compose.release.yml; do
+      [ -f "$utmp/$f" ] || continue
+      # Next to the target first: a full disk must not leave half a file.
+      cp -p "$utmp/$f" "$dir/$f.tmp" && mv "$dir/$f.tmp" "$dir/$f" || return 1
+    done
+    [ -z "$src_head" ] || git -C "$dir/src" checkout -q "$src_head"
+  }
+  # The new version took the old container's place (compose removes the old one before it starts the new one).
+  replaced() { [ -z "$old_c" ] || ! $DOCKER inspect "$old_c" >/dev/null 2>&1; }
+  # Every way out before the new version starts leaves the old files, also Ctrl-C. phase: get | start | "" (settled).
+  phase="get"
+  # shellcheck disable=SC2329 # the EXIT trap
+  update_exit() {
+    if [ "$phase" = get ] || { [ "$phase" = start ] && ! replaced; }; then
+      put_back || say "could not put the files of ${current:-the previous version} back into $dir" >&2
+    fi
+    rm -rf "$utmp"
+  }
+  trap update_exit EXIT
+  trap 'exit 130' HUP INT TERM
+
+  installer() { # installer [args]: install.sh of the target release on this install
+    f="$utmp/install.sh"
+    [ -s "$f" ] || fetch "$RAW_URL/$version/install.sh" "$f" || {
+      rm -f "$f"
+      say "could not download install.sh of $version from $RAW_URL" >&2
+      return 1
+    }
+    # shellcheck disable=SC2086 # empty or one option
+    sh "$f" --dir "$dir" --role "$role" --version "$version" $src ${pin:+--digest "$pin"} "$@"
+  }
+  # update_failed <exit code>: ends an update whose new version never started; the old one keeps its data.
+  update_failed() {
+    if [ "$1" = 3 ]; then
+      say "Refused: $image_name:$tag is not $pin any more (it moved during the update); nothing changed." >&2
+    else
+      say "" >&2
+      say "The update to $version failed (exit $1)." >&2
+    fi
+    put_back || { say "could not put the files of ${current:-the previous version} back into $dir" >&2; exit 2; }
+    if [ "$was_running" = true ] && [ "$($DOCKER inspect -f '{{.State.Running}}' "$old_c" 2>/dev/null || true)" = false ]; then
+      # Stopped for the switch, which then did not happen: it goes on with the data it has.
+      start_old || exit 2
+    fi
+    [ "$1" != 3 ] || exit 3
+    say "$version never started: ${current:-the previous version} stays, with all its data. Run the same command again to retry." >&2
+    exit 1
+  }
+  start_old() {
+    compose up -d --no-build --remove-orphans && o="$(compose ps -q "$role")" && [ -n "$o" ] && wait_healthy "$o" && return 0
+    say "${current:-the previous version} did not start again: see above${backup:+; the backup: $backup}" >&2
+    return 1
+  }
+
+  backup=""
+  # Files and images first: the old version works on meanwhile, and the backup after it is fresh. (A release from
+  # before VM-2389 only writes its files here and gets the images below.)
+  step "Getting $version"
+  rc=0
+  VIBEM_INSTALL_PREPARE=1 installer "$@" --no-start || rc=$?
+  [ "$rc" = 0 ] || update_failed "$rc"
+  if [ "$role" = master ]; then
     step "Backing up the master"
-    backup="$($DOCKER exec "$c" vibem-master backup | tail -n1)" || die "the master backup failed: nothing changed"
+    backup="$($DOCKER exec "$old_c" vibem-master backup | tail -n1)" || die "the master backup failed: nothing changed"
     [ -n "$backup" ] || die "the master backup printed no path: nothing changed"
     say "Backup: $backup (in the master's data volume)"
   fi
 
-  utmp="$(mktemp -d)"
-  trap 'rm -rf "$utmp"' EXIT
-  installer() { # installer <version> [args]: install.sh of that release on this install
-    v="$1"
-    shift
-    f="$utmp/install-$(printf '%s' "$v" | tr -c 'A-Za-z0-9_.-' '-').sh"
-    fetch "$RAW_URL/$v/install.sh" "$f" || { say "could not download install.sh of $v from $RAW_URL" >&2; return 1; }
-    sh "$f" --dir "$dir" --role "$role" --version "$v" $src "$@"
-  }
   step "Updating to $version"
+  phase=start
   rc=0
-  if [ -n "$pin" ]; then installer "$version" "$@" --digest "$pin" || rc=$?; else installer "$version" "$@" || rc=$?; fi
+  installer "$@" || rc=$?
   if [ "$rc" = 0 ]; then
+    phase=""
     say ""
     say "Updated: ${current:-?} → $version.${backup:+ The backup from before: $backup.}"
     exit 0
   fi
-  if [ "$rc" = 3 ]; then
-    say "Refused: $image_name:$tag is not $pin any more (it moved during the update); nothing changed." >&2
-    exit 3
-  fi
+  replaced || update_failed "$rc"
+  phase=""
   say "" >&2
   say "The update to $version failed (exit $rc)." >&2
-  if [ -z "$current" ] || [ "$current" = "$version" ]; then exit 2; fi
-  step "Rolling back to $current"
-  [ -z "$prev_digest" ] || set -- "$@" --digest "$prev_digest"
-  # The previous reference ran before: its digest is not checked again.
-  export VIBEM_INSTALL_VERIFY_DIGEST=0
-  installer "$current" "$@" --no-start || { say "the rollback failed: see above${backup:+; the backup: $backup}" >&2; exit 2; }
+  # The same version installed again (--force): there is no other one to go back to.
+  [ "$current" != "$version" ] || [ -n "$drift" ] || exit 2
+  step "Rolling back to ${current:-the previous version}"
+  put_back || { say "the rollback failed: see above${backup:+; the backup: $backup}" >&2; exit 2; }
   if [ -n "$backup" ]; then
     say "Restoring $backup"
     compose stop master >/dev/null 2>&1 || true
     compose run --rm --no-deps -T master vibem-master restore "$backup" --force ||
       { say "restoring the backup failed: see above (the backup: $backup)" >&2; exit 2; }
   fi
-  installer "$current" "$@" || { say "$current did not start again: see above${backup:+; the backup: $backup}" >&2; exit 2; }
-  say "Rolled back: $current runs again${backup:+ with the backup from before the update restored}."
+  start_old || exit 2
+  say "Rolled back: ${current:-the previous version} runs again${backup:+ with the backup from before the update restored}."
   exit 1
 fi
 
@@ -949,7 +1064,10 @@ keep=""
 mv "$dir/.env.tmp" "$dir/.env"
 chmod 600 "$dir/.env"
 
-if [ "$no_start" = 1 ]; then
+# With VIBEM_INSTALL_PREPARE=1 (--update, VM-2389) --no-start also gets the images, then stops.
+prepare=0
+[ "$no_start" = 0 ] || [ "${VIBEM_INSTALL_PREPARE:-0}" != 1 ] || prepare=1
+if [ "$no_start" = 1 ] && [ "$prepare" = 0 ]; then
   say "Files written to $dir (--no-start): edit $dir/.env below the marker, then run install.sh again."
   exit 0
 fi
@@ -994,6 +1112,10 @@ else
   step "Pulling the images of $version"
   compose pull
 fi
+if [ "$prepare" = 1 ]; then
+  say "The files and images of $version are here."
+  exit 0
+fi
 # macOS (VM-2165): the socket the containers get is the Docker VM's, whose group the Mac cannot stat: ask a container.
 if [ "$mac" = 1 ]; then
   # shellcheck disable=SC2016 # the inner script runs in the container
@@ -1019,16 +1141,7 @@ step "Starting VibeMachine"
 compose up -d --no-build --remove-orphans
 main="$(compose ps -q "$role")"
 [ -n "$main" ] || die "the $role container did not start (cd $dir && docker compose logs $role)"
-# Healthy = the master answers, or the node is connected to its master (the image's HEALTHCHECK).
-i=0
-while :; do
-  state="$($DOCKER inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$main" 2>/dev/null || echo gone)"
-  [ "$state" = healthy ] && break
-  case "$state" in exited | dead | gone | unhealthy) die "the $role is $state (cd $dir && docker compose logs $role)" ;; esac
-  i=$((i + 1))
-  [ "$i" -lt 90 ] || die "the $role did not become healthy in 3 minutes (cd $dir && docker compose logs $role)"
-  sleep 2
-done
+wait_healthy "$main" || exit 1
 
 # macOS (VM-2165): the containers restart with the Docker VM (restart: unless-stopped); the VM and the Mac must stay up.
 mac_notes() {

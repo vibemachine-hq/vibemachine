@@ -3733,8 +3733,7 @@
   "verification": "\n1. I followed the update block and every way the new install.sh can fail before `compose up`; nothing checks whether the container was replaced. The repro runs the real install.sh with a stand-in for docker: after a failed `compose pull` the events are stop and restore, where none are expected. Two controls pass (a good update; a version that starts and is unhealthy is rolled back with the backup). Corrected: the replaced data is set aside, not destroyed. The build case is by reading. A disk with less than 5 GB free does not get this far: the same check stops the rollback too and the master stays as it is.\n2. I read the update block: the rollback has no local copy of the old files, and the installed version comes from .env alone, which is written before the images are there. The repro runs the real install.sh; after a lost network the second try prints \"Already on v1.1.0\" while v1.0.0 runs. I looked for the same cause elsewhere and found the pruned nightly (scripts/prune-nightlies.sh deletes release and tag, the images stay); I added a test for it, which ends with exit code 2 and the broken version. The control passes. The first failure is reported with exit code 2, so the owner knows that something went wrong; the misleading part is the retry.",
   "dup_check": "\n1. bugs-dec.txt (install, update, rollback), findings.json, `vibem task similar`; closest VM-1485 (introduced --update, done), VM-1395 (pipeline self-update, removed since)\n2. bugs-dec.txt (install, update), findings.json, `vibem task similar`; closest VM-1485, VM-2238 (re-run without --port), rel-update-failed-pull-restores-backup (same block, other cause)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-failed-pull-restores-backup.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-offline-stuck-already-on.test.ts"
+   "scripts/install-update-rollback.test.mjs"
   ],
   "paths": [
    "install.sh",
