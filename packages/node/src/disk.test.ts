@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { measureDisk, runDiskGc, type DiskContainer, type DiskDocker, type DiskFs, type DiskImage } from './disk.js';
+import {
+  engineDiskDocker,
+  measureDisk,
+  runDiskGc,
+  type DiskContainer,
+  type DiskDocker,
+  type DiskFs,
+  type DiskImage,
+} from './disk.js';
 
 const MB = 1024 * 1024;
 const layout = { cache: '/d/cache', workspaces: '/d/workspaces' };
@@ -33,7 +41,7 @@ function fakeDocker(images: DiskImage[], containers: DiskContainer[] = []): Disk
     removed,
     images: () => Promise.resolve(images.filter((i) => !removed.includes(i.id))),
     containers: () => Promise.resolve(containers),
-    removeImage: (id) => {
+    removeImage: ({ id }) => {
       if (containers.some((c) => c.image_id === id)) return Promise.reject(new Error('image is in use'));
       removed.push(id);
       return Promise.resolve();
@@ -174,5 +182,152 @@ describe('disk accounting (task 132)', () => {
       { step: 'dangling_image', target: 'sha256:d', label: 'd', freed_mb: 0, error: 'conflict: in use' },
     ]);
     expect(r.over_target).toBe(true);
+  });
+});
+
+describe("VibeMachine's own published images (VM-2483)", () => {
+  const GHCR = 'ghcr.io/vibemachine-hq';
+  type Api = { id: string; RepoTags?: string[]; RepoDigests?: string[]; Labels?: Record<string, string> };
+  const title = (t: string) => ({ 'org.opencontainers.image.title': t, 'org.opencontainers.image.version': 'x' });
+  const run = (version: string, over: Partial<Api> = {}): Api => ({
+    id: `sha256:${version}`,
+    RepoTags: [`${GHCR}/vibemachine-run:${version}`],
+    ...over,
+  });
+  /** An image pulled by its digest (or one whose tag moved on): no tag. */
+  const pinned = (version: string, name = 'vibemachine-run'): Api =>
+    run(version, { RepoTags: [], RepoDigests: [`${GHCR}/${name}@sha256:${version}`], Labels: title(name) });
+
+  /** Docker's own answers for `images` (3000 MB each, oldest first), its rules for DELETE; records what is removed. */
+  function docker(images: Api[], usedIds: string[] = []) {
+    const removed: string[] = [];
+    const left = images.map((i) => ({ RepoTags: [], RepoDigests: [], ...i }));
+    const fail = (status: number, message: string) => Promise.reject(Object.assign(new Error(message), { status }));
+    const repo = (ref: string) => ref.replace(/@.*$/, '').replace(/:[^/:]*$/, '');
+    const json = (method: string, path: string) => {
+      if (method === 'DELETE') {
+        const ref = decodeURIComponent(path.split(/[/?]/)[2]!);
+        const i = left.find((x) => x.id === ref || x.RepoTags.includes(ref) || x.RepoDigests.includes(ref));
+        if (!i) return fail(404, `No such image: ${ref}`);
+        if (i.id === ref) {
+          const repos = new Set([...i.RepoTags, ...i.RepoDigests].map(repo));
+          if (i.RepoTags.length > 1 || repos.size > 1) return fail(409, 'image is referenced in multiple repositories');
+          i.RepoTags = i.RepoDigests = [];
+        } else {
+          i.RepoTags = i.RepoTags.filter((t) => t !== ref);
+          i.RepoDigests = i.RepoDigests.filter((d) => d !== ref);
+          if (!i.RepoTags.length && i.RepoDigests.every((d) => repo(d) === repo(ref))) i.RepoDigests = [];
+        }
+        if (!i.RepoTags.length && !i.RepoDigests.length) {
+          left.splice(left.indexOf(i), 1);
+          removed.push(i.id);
+        }
+        return Promise.resolve();
+      }
+      if (path.startsWith('/containers'))
+        return Promise.resolve(usedIds.map((id, n) => ({ Id: `c${n}`, ImageID: id })));
+      return Promise.resolve(
+        left.map((i) => ({
+          Id: i.id,
+          RepoTags: i.RepoTags,
+          RepoDigests: i.RepoDigests,
+          Size: 3000 * MB,
+          Created: images.findIndex((x) => x.id === i.id),
+          Labels: i.Labels ?? title('vibemachine-run'),
+        })),
+      );
+    };
+    return { disk: engineDiskDocker({ json } as never), removed };
+  }
+  const gc = (d: DiskDocker, target_mb: number, runImages: string[] = [], fs = fakeFs({})) =>
+    runDiskGc({ ...layout, runImages: () => runImages }, fs, d, { target_mb, projects: [], active_runs: [] });
+
+  it.each([
+    ['a run image built on the machine', run('a', { RepoTags: ['vibemachine-run:dev'] })],
+    ['a published run image', run('1.4.0')],
+    ['one pulled by its digest', pinned('1.4.0')],
+    ['a published node image', pinned('1.4.0', 'vibemachine')],
+  ])('the disk use counts %s', async (_name, image) => {
+    expect((await measureDisk(layout, fakeFs({}), docker([image]).disk)).images_mb).toBe(3000);
+  });
+
+  it('removes the run images of earlier releases, oldest first', async () => {
+    const { disk, removed } = docker([run('1.2.0'), run('1.3.0'), run('1.4.0')]);
+    const r = await gc(disk, 4000);
+    expect(removed).toEqual(['sha256:1.2.0', 'sha256:1.3.0']);
+    expect(r.items.map((i) => i.label)).toEqual([
+      `${GHCR}/vibemachine-run:1.2.0`,
+      `${GHCR}/vibemachine-run:1.3.0 (previous release)`,
+    ]);
+  });
+
+  it('removes a run image that lost its tag to a newer one', async () => {
+    const { disk, removed } = docker([run('old', { RepoTags: [] }), run('nightly')]);
+    await gc(disk, 4000);
+    expect(removed).toEqual(['sha256:old']);
+  });
+
+  it('the release before the current one goes after the caches and before workspaces', async () => {
+    const tree = () => fakeFs({ '/d/cache/P9/npm': 500, '/d/workspaces/gone/browse/x': 100 });
+    const images = [pinned('1.2.0'), pinned('1.3.0'), pinned('1.4.0')];
+    const a = docker(images);
+    const fsA = tree();
+    await gc(a.disk, 6200, [], fsA);
+    expect(a.removed).toEqual(['sha256:1.2.0']);
+    expect(fsA.removed).toEqual(['/d/cache/P9']);
+    const r = await gc(docker(images).disk, 0, [], tree());
+    expect(r.items.map((i) => i.step)).toEqual([
+      'old_run_image',
+      'inactive_cache',
+      'old_run_image',
+      'archived_workspace',
+    ]);
+  });
+
+  it('keeps the run image the node uses, also an older one, and the newest', async () => {
+    const images = ['1.1.0', '1.2.0', '1.3.0', '1.4.0'].map((v) => pinned(v));
+    const a = docker(images);
+    const plan = await gc(a.disk, 0, [`${GHCR}/vibemachine-run:1.2.0@sha256:1.2.0`, 'vibemachine-run:latest']);
+    expect(a.removed).toEqual(['sha256:1.3.0', 'sha256:1.1.0']);
+    expect(plan.over_target).toBe(true);
+    // The image in use is not on the machine: the node's own one counts.
+    const b = docker([run('own', { RepoTags: ['vibemachine-run:latest'] }), run('1.3.0'), run('1.4.0')]);
+    await gc(b.disk, 0, [`${GHCR}/vibemachine-run:9`, 'vibemachine-run']);
+    expect(b.removed).toEqual(['sha256:1.3.0']);
+  });
+
+  it('node images: what a container runs on stays, each kind keeps its own', async () => {
+    const node = (v: string) => ({ ...pinned(v, 'vibemachine'), id: `node:${v}` });
+    const { disk, removed } = docker([node('1'), node('2'), node('3'), node('4'), run('1.4.0')], ['node:3']);
+    await gc(disk, 0);
+    expect(removed).toEqual(['node:1', 'node:2']);
+  });
+
+  it("never removes an owner's image built on the run image (it inherits the title label)", async () => {
+    const own = (name: string): Api => run(name, { RepoTags: [`${name}:1`] });
+    const byDigest = run('d', { RepoTags: [], RepoDigests: ['registry.example.com/my-run@sha256:d'] });
+    const { disk, removed } = docker([
+      own('my-run'),
+      byDigest,
+      own('registry.example.com:5000/team/run'),
+      run('1.4.0'),
+    ]);
+    expect((await gc(disk, 0)).items).toEqual([]);
+    expect(removed).toEqual([]);
+  });
+
+  it('removes an image with names in several repositories (pulled from the registry, tagged as the master names it)', async () => {
+    const both = run('1.2.0', {
+      RepoTags: ['registry.example.com:5000/vibem/vibemachine-run:1.2.0', `${GHCR}/vibemachine-run:1.2.0`],
+      RepoDigests: ['registry.example.com:5000/vibem/vibemachine-run@sha256:x'],
+    });
+    const moved = run('1.3.0', {
+      RepoTags: ['vibem-test/vibemachine-run:1.3.0'],
+      RepoDigests: [`${GHCR}/vibemachine-run@sha256:y`],
+    });
+    const { disk, removed } = docker([both, moved, run('1.4.0')]);
+    const r = await gc(disk, 0);
+    expect(r.items.map((i) => i.error)).toEqual([undefined, undefined]);
+    expect(removed).toEqual(['sha256:1.2.0', 'sha256:1.3.0']);
   });
 });

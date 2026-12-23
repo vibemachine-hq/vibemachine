@@ -570,7 +570,10 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : {}),
     diskGc: (gc) =>
       runDiskGc(
-        nodeDiskLayout(input.dataDir, nix),
+        {
+          ...nodeDiskLayout(input.dataDir, nix),
+          runImages: () => [runImageState.current(), runImageState.own],
+        },
         input.diskFs ?? hostDiskFs(),
         input.diskDocker ?? engineDiskDocker(engine(120_000)),
         gc,

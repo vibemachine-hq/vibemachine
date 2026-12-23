@@ -1530,14 +1530,20 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   `SizeRw`) every heartbeat; exceeding the run's `disk_gb` → warning at 90 %, stop at 100 % (reason `disk_quota`).
   Hard quotas (`--storage-opt size=`) are used where the storage driver supports it (overlay2 on xfs+pquota),
   otherwise the measured soft quota applies. Node-level `disk_gb` covers images, caches and workspaces; over 90 %
-  the node GCs in order: dangling `vibem-` images → old run images → caches of inactive projects → workspaces of
-  archived projects; if still over, the node stops accepting runs and raises a `node` inbox item. Free disk on the
+  the node GCs in order: dangling `vibem-` images → old run images (of projects, and VibeMachine's own images of earlier
+  releases) → caches of inactive projects → VibeMachine's own images of the previous release → workspaces of archived
+  projects; if still over, the node stops accepting runs and raises a `node` inbox item. Free disk on the
   host below a floor (default 10 %) also blocks new runs.
 - Implemented (task 132, node protocol 6): the node measures its VibeMachine disk usage in the background at most once a
   minute (`du -skx` of `<data>/cache` and `<data>/workspaces` — the workspace root of the node — plus the sizes of
   `vibem` images and of run containers' writable layers) and reports it in the heartbeat as `disk_usage {images_mb,
   caches_mb, workspaces_mb, total_mb}` and `run_disk_mb {<run id>: MB}` (session directory + writable layer). Image
-  sizes count shared layers per image, so usage is over- rather than under-estimated. `effective_resources.disk`
+  sizes count shared layers per image, so usage is over- rather than under-estimated. `vibem` images are those with a
+  `vibem.*` label, a `vibem-`/`vibemachine` tag or the title label of VibeMachine's own images
+  (`org.opencontainers.image.title` `vibemachine` / `vibemachine-run`: published ones have a registry in their name, or
+  only a digest; VM-2483). Of its own images the GC always keeps what a container uses, the run image the node uses and
+  the newest of each kind; the release before the current one goes only when the steps before it were not enough. An
+  image an owner built on the run image inherits the title: it counts, but is never removed under its own name. `effective_resources.disk`
   shows `used_mb`, `budget_mb` (= `allocatable.disk_gb`), `host_free_pct`, `pressure` (> 90 % of the budget),
   `below_floor` (host < 10 % free) and `accepting_runs` (neither). The master starts a node GC (`disk.gc`) above 90 %,
   at most every 10 min, down to 80 % of the budget; projects are `active` (status active with a run in the last 7
