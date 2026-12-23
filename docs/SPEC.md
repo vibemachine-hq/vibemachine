@@ -4945,9 +4945,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   1024 MB default). When the terminal ends (closed, shell exited, idle, node stop) the
   node commits what was left uncommitted as `WIP from terminal <id> <n>` (inside the container, hooks off; decision 66,
   task 495), pushes the branch, and with `terminal.merge: auto` (default) the master merges it into `merge_to` like an
-  ended chat (conflicts → merge task); `manual` leaves the pushed branch to the owner. A terminal that ended on its own
-  is reported with the node's next `terminal.list` (`ended`, with its `project_id`; the master lists every 30 s and kept
-  in `<node-data>/terminals/ended.json` until reported, so a restarted node or master still audits and merges it).
+  ended chat (conflicts → merge task); `manual` leaves the pushed branch to the owner. Every end,
+  a close by the master included, is reported with the node's `terminal.list` (`ended`, with its `project_id` and a
+  `report` id; the master lists every 30 s) and kept in `<node-data>/terminals/ended.json` until the master confirmed it
+  (`ack` of a later `terminal.list`), so a lost answer, a close that timed out (180 s), a restarted node or master still
+  audits and merges it, once (**VM-2479**). The master ends a workspace terminal, and revokes its git tokens, only by such
+  a result: one missing from the list may still be pushing. Only after 15 min without a result are its tokens revoked.
   **Nothing is lost on a restart (task 498):** a node stop closes its terminals like above (≤ 20 s, the rest is
   salvaged); a node that died leaves `<node-data>/terminals/<id>.json` (spec + checkout, no secrets), and the next node
   process commits the leftovers in a fresh network-less run-image container on the kept checkout, asks the master for

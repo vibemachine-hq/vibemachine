@@ -4,7 +4,7 @@ import type { NodeTerminal } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
 import { GitReadProxy } from '../src/git/read-proxy.js';
-import { TerminalService } from '../src/terminals/service.js';
+import { TERMINAL_MISSING_MS, TerminalService } from '../src/terminals/service.js';
 import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
@@ -25,6 +25,7 @@ function setup(
     merged?: unknown[];
     nodeSecretEnv?: (vars: { name: string; secret: string }[], projectId: string) => Record<string, string>;
     readProxy?: GitReadProxy;
+    now?: () => number;
   } = {},
 ) {
   const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never);
@@ -103,6 +104,7 @@ function setup(
     ...(opts.merged ? { merge: (t: unknown) => void opts.merged!.push(t) } : {}),
     ...(opts.nodeSecretEnv ? { nodeSecretEnv: opts.nodeSecretEnv } : {}),
     ...(opts.readProxy ? { readProxy: opts.readProxy } : {}),
+    ...(opts.now ? { now: opts.now } : {}),
   });
   ref.service = service;
   return {
@@ -169,15 +171,19 @@ describe('workspace terminals on the master (task 481)', () => {
     ]);
   });
 
-  it('a failed checkout revokes at once; a shell that exited on its own is revoked when the list misses it', async () => {
+  it('a failed checkout revokes at once; one the node lost is revoked when the lists miss it for long', async () => {
     const failing = setup({ nodeFails: true });
     await expect(failing.service.open({ kind: 'workspace', project: 'shop' }, 'owner')).rejects.toThrow(/clone failed/);
     expect(failing.calls.at(-1)).toBe(`revoke shop vibem-term-${ID.toLowerCase()}`);
     db.close();
     db = memoryDb();
-    const t = setup();
+    let now = 0;
+    const t = setup({ now: () => now });
     await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
     expect(await t.service.list()).toEqual([]);
+    expect(t.calls.at(-1)).toBe('terminal.list');
+    now = TERMINAL_MISSING_MS;
+    await t.service.list();
     expect(t.calls.at(-1)).toBe(`revoke shop vibem-term-${ID.toLowerCase()}`);
     await expect(t.service.open({ kind: 'workspace', project: 'nope' }, 'owner')).rejects.toMatchObject({
       statusCode: 404,

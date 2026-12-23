@@ -6,6 +6,9 @@
  * A workspace terminal (task 481) gets a fresh checkout on its own branch `vibem/term-<id>` in a run-image container on
  * a node: the master issues read + push tokens named after the terminal (fetched by the node with `secrets.request`),
  * the node pushes the branch where it got commits when the terminal ends, and the master revokes the tokens then.
+ * Such a terminal ends only by a result of the node (VM-2479): the answer to the close, or the report the node repeats
+ * with every `terminal.list` until the master confirmed it. That it is missing from a list says nothing: the node takes
+ * it off before it commits and pushes.
  */
 import {
   API_PREFIX,
@@ -67,6 +70,7 @@ export interface TerminalServiceDeps {
   /** Merges what a workspace terminal pushed (task 495; `terminal.merge: auto`). */
   merge?: (t: TerminalPush) => void;
   newId: () => string;
+  now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -91,6 +95,19 @@ interface WorkspaceSession {
   tokenName: string;
   /** Git env for the node's `secrets.request`; dropped once the terminal is open. */
   env: Record<string, string> | null;
+  /** Who asked to close it: named in the audit when only a later report brings the result. */
+  closer?: string;
+  /** Since when the node's lists miss it, without a report of its end. */
+  missingSince?: number;
+}
+
+/** The end of a workspace terminal as its node reports it (`ended` and `kept` of `terminal.list`). */
+interface TerminalReport {
+  id: string;
+  /** Id to confirm the report with; older nodes send none and report once. */
+  report?: string;
+  pushed?: TerminalPush['pushed'];
+  errors?: string[];
 }
 
 const terminalToken = (id: string) => `vibem-term-${id.toLowerCase()}`;
@@ -103,12 +120,22 @@ const ACTIVE = new Set(['queued', 'starting', 'running', 'idle']);
 export const TERMINAL_SWEEP_MS = 30_000;
 /** Audit events searched for a terminal the master no longer knows (task 498). */
 const RECOVER_EVENTS = 2000;
+/**
+ * A workspace terminal its node neither lists nor reports as ended for this long is forgotten and its tokens revoked: the
+ * node lost its data. Longer than any commit and push; a report that comes later still merges ({@link recover}).
+ */
+export const TERMINAL_MISSING_MS = 15 * 60_000;
+/** Handled reports remembered, so one answered twice is handled once. */
+const SEEN_REPORTS = 1000;
 
 export class TerminalService {
   private readonly where = new Map<string, string>();
   private readonly workspaces = new Map<string, WorkspaceSession>();
-  /** Terminals whose credentials are being issued for a salvage: a sweep must not forget them meanwhile (VM-2300). */
-  private readonly adopting = new Set<string>();
+  /** Terminals the nodes list that the audit trail does not know as open: not searched for again. */
+  private readonly unknown = new Set<string>();
+  /** Reports this process handled, and per node those not confirmed to it yet. */
+  private readonly seen = new Set<string>();
+  private readonly unconfirmed = new Map<string, Set<string>>();
   private sweepTimer: NodeJS.Timeout | undefined;
   private sweeping = false;
 
@@ -176,7 +203,8 @@ export class TerminalService {
     if (!session) return;
     const repos = this.deps.repos.repos.list(session.project_id).map(runStartRepo);
     let env: Record<string, string> = {};
-    this.adopting.add(id);
+    // Its absence from the lists counts anew: the credentials may take a while.
+    delete session.missingSince;
     try {
       env = (await this.deps.git?.issue(session.project_id, session.slug, repos, session.tokenName)) ?? {};
     } catch (err) {
@@ -184,8 +212,6 @@ export class TerminalService {
         terminal_id: id,
         error: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      this.adopting.delete(id);
     }
     if (this.deps.readProxy) env = { ...env, ...sessionReadProxyEnv(this.deps.readProxy, id, session.project_id) };
     // Still the same session and still open (no end reported meanwhile).
@@ -451,10 +477,7 @@ export class TerminalService {
     if (!run?.node_id || !this.capable().some((n) => n.id === run.node_id)) return [];
     let listed: NodeTerminal[];
     try {
-      const res = (await this.deps.nodes.terminal(run.node_id, { type: 'terminal.list' })) as {
-        terminals?: NodeTerminal[];
-      };
-      listed = res.terminals ?? [];
+      listed = await this.ask(run.node_id);
     } catch {
       return [];
     }
@@ -484,37 +507,71 @@ export class TerminalService {
     );
   }
 
+  /**
+   * The terminals of a node. Every `terminal.list` of the master goes through here: whoever asks, the answer also
+   * brings the ends of workspace terminals, which are merged (task 495; a restarted master rebuilds the session from
+   * the audit trail, task 498) and confirmed to the node with the next request.
+   */
+  private async ask(nodeId: string): Promise<NodeTerminal[]> {
+    const ack = [...(this.unconfirmed.get(nodeId) ?? [])];
+    const res = (await this.deps.nodes.terminal(nodeId, { type: 'terminal.list', ack })) as {
+      terminals?: NodeTerminal[];
+      ended?: TerminalReport[];
+      kept?: TerminalReport[];
+    };
+    for (const report of ack) this.unconfirmed.get(nodeId)?.delete(report);
+    for (const k of res.kept ?? []) {
+      this.once(nodeId, k.report, () => {
+        const s = this.recover(k.id, nodeId);
+        if (s) this.kept(s, k.pushed ?? [], k.errors ?? []);
+      });
+    }
+    for (const e of res.ended ?? []) {
+      this.once(nodeId, e.report, () => {
+        const s = this.recover(e.id, nodeId);
+        if (s) this.ended(s, e.pushed ?? [], e.errors ?? [], s.closer ?? 'system');
+      });
+    }
+    const terminals = res.terminals ?? [];
+    this.track(nodeId, terminals);
+    return terminals;
+  }
+
+  /** Handles a node's report unless this process did already, and has it confirmed; not when handling it fails. */
+  private once(nodeId: string, report: string | undefined, handle: () => void): void {
+    if (report === undefined) return handle();
+    if (!this.seen.has(report)) {
+      handle();
+      this.seen.add(report);
+      if (this.seen.size > SEEN_REPORTS) this.seen.delete(this.seen.values().next().value!);
+    }
+    const unconfirmed = this.unconfirmed.get(nodeId) ?? new Set();
+    this.unconfirmed.set(nodeId, unconfirmed.add(report));
+  }
+
+  /** Follows a node's workspace terminals: takes on those of a previous master process, forgets lost ones. */
+  private track(nodeId: string, terminals: readonly NodeTerminal[]): void {
+    const live = new Set(terminals.map((t) => t.id));
+    for (const t of terminals) {
+      this.where.set(t.id, nodeId);
+      if (t.kind !== 'workspace' || this.workspaces.has(t.id) || this.unknown.has(t.id)) continue;
+      if (!this.recover(t.id, nodeId)) this.unknown.add(t.id);
+    }
+    const now = this.deps.now?.() ?? Date.now();
+    for (const s of [...this.workspaces.values()]) {
+      // One with credentials to fetch is being prepared or salvaged: not listed yet.
+      if (s.node_id !== nodeId || s.env !== null) continue;
+      if (live.has(s.id)) delete s.missingSince;
+      else if (now - (s.missingSince ??= now) >= TERMINAL_MISSING_MS) this.endWorkspace(s.id);
+    }
+  }
+
   /** Every terminal on the connected nodes (a node that fails to answer is left out). */
   async list(): Promise<Terminal[]> {
     const out: Terminal[] = [];
     for (const node of this.capable()) {
       try {
-        const res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.list' })) as {
-          terminals?: NodeTerminal[];
-          ended?: { id: string; project_id?: string | null; pushed?: TerminalPush['pushed']; errors?: string[] }[];
-          kept?: { id: string; pushed?: TerminalPush['pushed']; errors?: string[] }[];
-        };
-        for (const k of res.kept ?? []) {
-          const s = this.recover(k.id, node.id);
-          if (s) this.kept(s, node.name, k.pushed ?? [], k.errors ?? []);
-        }
-        // Workspace terminals that ended on their own since the last list: merge what they pushed (task 495).
-        // A restarted master rebuilds the session from the audit trail (task 498).
-        for (const e of res.ended ?? []) {
-          const s = this.recover(e.id, node.id);
-          if (s) this.ended(s, e.pushed ?? [], e.errors ?? [], 'system');
-        }
-        const live = new Set<string>();
-        for (const t of res.terminals ?? []) {
-          live.add(t.id);
-          this.where.set(t.id, node.id);
-          out.push(this.view(node, t));
-        }
-        // Workspace terminals whose shell exited on its own (the node pushed and cleaned up): revoke their tokens.
-        for (const s of [...this.workspaces.values()]) {
-          if (s.node_id === node.id && s.env === null && !live.has(s.id) && !this.adopting.has(s.id))
-            this.endWorkspace(s.id);
-        }
+        for (const t of await this.ask(node.id)) out.push(this.view(node, t));
       } catch {
         // an outdated or busy node: its terminals are not listed this time
       }
@@ -553,34 +610,31 @@ export class TerminalService {
 
   async close(id: string, actor: string): Promise<{ ok: true }> {
     const nodeId = await this.nodeOf(id);
+    // Before the wait: the end may also come as a report, now or after this request timed out.
+    const workspace = this.recover(id, nodeId);
+    if (workspace) workspace.closer = actor;
     const res = (await this.deps.nodes.terminal(nodeId, { type: 'terminal.close', id })) as {
       closed?: boolean;
-      pushed?: { repo: string; branch: string; commits: number }[];
-      errors?: string[];
       kept?: boolean;
-    };
+    } & Omit<TerminalReport, 'id'>;
     this.where.delete(id);
-    const workspace = this.workspaces.get(id);
-    if (!res.closed) {
-      this.endWorkspace(id);
-      throw HttpError.notFound('terminal not found');
-    }
-    const kept = res.kept ? this.recover(id, nodeId) : null;
-    if (kept) {
-      this.kept(kept, this.deps.repos.nodes.get(nodeId)?.name ?? nodeId, res.pushed ?? [], res.errors ?? []);
-      return { ok: true };
-    }
-    if (workspace) {
-      this.ended(workspace, res.pushed ?? [], res.errors ?? [], actor);
-      return { ok: true };
-    }
-    this.endWorkspace(id);
-    this.deps.events?.publish({
-      type: 'terminal.closed',
-      actor,
-      node_id: nodeId,
-      summary: `terminal ${id} closed`,
-      data: { terminal_id: id, pushed: [], errors: res.errors ?? [] },
+    // Ended before: what it pushed comes as a report, its tokens stay until then.
+    if (!res.closed) throw HttpError.notFound('terminal not found');
+    const pushed = res.pushed ?? [];
+    const errors = res.errors ?? [];
+    this.once(nodeId, res.report, () => {
+      if (workspace) {
+        if (res.kept) this.kept(workspace, pushed, errors);
+        else this.ended(workspace, pushed, errors, actor);
+        return;
+      }
+      this.deps.events?.publish({
+        type: 'terminal.closed',
+        actor,
+        node_id: nodeId,
+        summary: `terminal ${id} closed`,
+        data: { terminal_id: id, pushed, errors },
+      });
     });
     return { ok: true };
   }
@@ -619,7 +673,7 @@ export class TerminalService {
    * VM-2300). The terminal stays open in the audit trail, so the node's next try gets credentials again
    * ({@link adopt}); its tokens go until then. What was pushed merges when the terminal ends. The owner hears of it once.
    */
-  private kept(s: WorkspaceSession, node: string, pushed: TerminalPush['pushed'], errors: string[]): void {
+  private kept(s: WorkspaceSession, pushed: TerminalPush['pushed'], errors: string[]): void {
     this.endWorkspace(s.id);
     const inbox = this.deps.repos.inbox;
     const key = `terminal-kept:${s.id}`;
@@ -630,7 +684,7 @@ export class TerminalService {
       type: 'node',
       title,
       context: [
-        `Node ${node} could not save all work of this workspace terminal when it ended:`,
+        `Node ${this.deps.repos.nodes.get(s.node_id)?.name ?? s.node_id} could not save all work of this workspace terminal when it ended:`,
         ...errors.map((e) => `- ${e}`),
         ...(pushed.length ? [`Pushed so far: ${pushed.map((p) => `${p.branch} of ${p.repo}`).join(', ')}.`] : []),
         'The checkout stays on the node, which tries again every hour and on its next start. 7 days after the first failure it is removed.',
@@ -666,10 +720,7 @@ export class TerminalService {
     handlers: TunnelTerminalHandlers,
   ): Promise<TunnelTerminal & { readonly terminal: NodeTerminal }> {
     const nodeId = await this.nodeOf(id);
-    const listed = (await this.deps.nodes.terminal(nodeId, { type: 'terminal.list' })) as {
-      terminals?: NodeTerminal[];
-    };
-    const terminal = listed.terminals?.find((t) => t.id === id);
+    const terminal = (await this.ask(nodeId)).find((t) => t.id === id);
     if (!terminal) {
       this.where.delete(id);
       throw HttpError.notFound('terminal not found');
