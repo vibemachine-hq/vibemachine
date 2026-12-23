@@ -4940,6 +4940,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   created for it in the node's account dir (`sessions.prune`, proto 31: Claude's `projects/<cwd>/<session>.jsonl`, its
   subagent dir and todos; Codex rollouts) — `session_ref` → null once the node confirmed, else asked again on the
   next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
+  The first `gc` after an update to VM-2280 also applies the current redaction once to every stored transcript and its
+  search index (recorded in `data_migrations`; repeated on the next pass when a transcript could not be written).
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
   The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
   tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`; the

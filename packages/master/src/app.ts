@@ -481,6 +481,7 @@ import {
 } from './mcp/index.js';
 import {
   MemoryTranscriptStore,
+  storedRedaction,
   TranscriptRetention,
   TranscriptService,
   type ProviderSession,
@@ -2282,7 +2283,12 @@ export async function buildApp({
     ? new TranscriptRetention({
         repos: db.repos,
         store: transcriptStore,
-        ...(transcriptService ? { backfill: (id: string) => transcriptService.indexRun(id) } : {}),
+        ...(transcriptService
+          ? {
+              backfill: (id: string) => transcriptService.indexRun(id),
+              redaction: storedRedaction(db.sqlite, (id) => transcriptService.redactStored(id), now),
+            }
+          : {}),
         sessions: {
           prune: (nodeId: string, sessions: readonly ProviderSession[]) =>
             nodeService ? nodeService.pruneSessions(nodeId, sessions) : Promise.resolve([]),

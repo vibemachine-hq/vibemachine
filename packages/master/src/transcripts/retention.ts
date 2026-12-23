@@ -43,6 +43,8 @@ export interface TranscriptRetentionResult {
   sessions_pending: number;
   /** Runs added to the search index (task VM-9). */
   indexed?: number;
+  /** Stored transcripts the one-time redaction pass changed (only on the pass that ran it, VM-2280). */
+  redacted?: number;
 }
 
 /** Runs indexed for search per gc pass (the rest follow on the next passes). */
@@ -53,6 +55,11 @@ export interface TranscriptRetentionOptions {
   store: TranscriptStore;
   /** Indexes runs the search index has not seen yet (task VM-9); called after retention, at most `BACKFILL` runs. */
   backfill?: (runId: string) => number;
+  /**
+   * One-time pass of today's redaction over the transcripts stored before it (VM-2280): `pending` until `done` was
+   * called, which happens once every transcript was handled; otherwise the next gc starts it again.
+   */
+  redaction?: { pending(): boolean; redact(runId: string): boolean; done(): void };
   sessions?: SessionPruner;
   log?: (msg: string) => void;
 }
@@ -137,6 +144,23 @@ export class TranscriptRetention {
         }
         result.sessions_pending += sessions.length - sessions.filter((s) => handled.has(s.run_id)).length;
       }
+    }
+    const redaction = this.opts.redaction;
+    if (redaction?.pending()) {
+      result.redacted = 0;
+      let failed = 0;
+      // Live runs too: an idle controller session can be months old.
+      for (const { id } of repos.runs.list().filter((r) => r.transcript_ref !== null)) {
+        try {
+          if (redaction.redact(id)) result.redacted++;
+        } catch (err) {
+          failed++;
+          this.opts.log?.(`stored transcript of run ${id} not redacted: ${(err as Error).message}`);
+        }
+        // Let requests through between transcripts.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      if (failed === 0) redaction.done();
     }
     if (this.opts.backfill && repos.transcriptIndex) {
       result.indexed = 0;
