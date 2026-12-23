@@ -370,7 +370,11 @@ export class GiteaProvider implements GitProvider {
       // No commits between the branches, or a pull request for them is already open.
       if (/no changes|up to date|already/i.test(giteaMessage(created.body))) {
         const open = await this.findOpenPull(repo, input.head, input.base);
-        if (open === undefined) return { status: 'up_to_date' };
+        if (open === undefined) {
+          if (/already exists/i.test(giteaMessage(created.body)))
+            throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
+          return { status: 'up_to_date' };
+        }
         return this.mergePull(repo, open, input);
       }
       throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
@@ -698,12 +702,16 @@ export class GiteaProvider implements GitProvider {
     return behind === undefined ? undefined : behind === 0;
   }
 
+  /** The open pull request of the repo's own `head` into `base`; the list holds other repos' requests too (VM-2413). */
   private async findOpenPull(repo: string, head: string, base: string): Promise<number | undefined> {
-    const r = await this.request<{ number: number; head?: { ref?: string }; base?: { ref?: string } }[]>(
-      'GET',
-      `${repo}/pulls?state=open&limit=50`,
-    );
-    return (r.body ?? []).find((p) => p.head?.ref === head && p.base?.ref === base)?.number;
+    const open = await this.pages<GiteaPull>(`${repo}/pulls?state=open`);
+    return open.find(
+      (p) =>
+        p.head?.ref === head &&
+        p.base?.ref === base &&
+        !!p.head.repo?.full_name &&
+        p.head.repo.full_name === p.base.repo?.full_name,
+    )?.number;
   }
 
   private async mergePull(repo: string, index: number, input: MergeBranchInput): Promise<MergeBranchResult> {
@@ -965,8 +973,9 @@ interface GiteaPull {
   state: string;
   merged?: boolean;
   merge_commit_sha?: string | null;
-  head?: { ref?: string };
-  base?: { ref?: string };
+  /** `repo` is null once the source repo is gone. */
+  head?: { ref?: string; repo?: { full_name?: string } | null };
+  base?: { ref?: string; repo?: { full_name?: string } | null };
 }
 
 interface GiteaComment {

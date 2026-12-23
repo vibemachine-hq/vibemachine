@@ -332,8 +332,8 @@ describe('GitHubProvider (VM-16)', () => {
       html_url: `https://github.com/octo/app/pull/${n}`,
       title: 'T',
       state: 'open',
-      head: { ref: 'vibem/run-1' },
-      base: { ref: 'main' },
+      head: { ref: 'vibem/run-1', repo: { full_name: 'octo/app' } },
+      base: { ref: 'main', repo: { full_name: 'octo/app' } },
       ...extra,
     });
     let exists = false;
@@ -345,7 +345,8 @@ describe('GitHubProvider (VM-16)', () => {
           : [201, pull(5)],
       'GET /repos/octo/app/pulls': (c) => {
         expect(c.path).toContain(`head=${encodeURIComponent('octo:vibem/run-1')}`);
-        return [200, [pull(5)]];
+        // The owner's second repo of the network with the same branch (VM-2413).
+        return [200, [pull(8, { head: { ref: 'vibem/run-1', repo: { full_name: 'octo/app-fork' } } }), pull(5)]];
       },
       'PATCH /repos/octo/app/pulls/5': (c) => [200, pull(5, { title: (c.body as { title: string }).title })],
       'GET /repos/octo/app/pulls/5': () => [

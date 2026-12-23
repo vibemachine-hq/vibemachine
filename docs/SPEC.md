@@ -5307,7 +5307,7 @@ Implemented (task VM-21): repo fields `integration: direct | pull_request` (defa
 false); both need a provider with `pull_requests` (Gitea) and a repo on it (not a generic remote with its own
 credential), else 400; turning `issue_sync` on also needs a provider that lists issues (Bitbucket syncs pull requests
 only, so its issue authors are never asked for trust; VM-1230), else 400. **Pull requests**: the post-run merge of a `pull_request` repo opens a pull request of the run
-branch into `merge_to` instead of merging (an open one for the same branches is reused): title `<KEY>: <task title>`,
+branch into `merge_to` instead of merging (an open one for the same branches is reused when its source is the repo itself): title `<KEY>: <task title>`,
 body with a link to the run (`notifications.ui_url`), the run summary, each task's acceptance and handoff (how it was
 verified, test results) and links to the run's artifacts. Event `run.pr_opened` (run log step `merge`); the link is a
 `GitLink {kind: pull_request, number, url, state, run_id, task_ids, head, base, seen}`. The run's finished tasks go
@@ -7895,7 +7895,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   (`/user` uuid, added to an existing push rule's users); an access token has no account, so it gets no push rule
   (noted in `check()`); existing rules are kept, so it is idempotent. Server-side merges (VM-1161; `repository:write` +
   `pullrequest:write`): Bitbucket cannot move a branch over the API, so the master merges a pull request of `head`
-  into `base` (an open one is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
+  into `base` (an open one of the repo's own branch is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
   when that is refused a `merge_commit`; a merge Bitbucket finishes in the background (202) is polled; a missing
   `base` is created at `head`; a conflict declines the pull request the merge opened and changes nothing.
   `deleteMergedBranch` deletes only a branch that `merge-base` shows is contained in `base`. Webhooks (VM-1162;
