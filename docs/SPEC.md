@@ -1061,7 +1061,9 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
 - **Stale items** (task VM-934): an open item nobody needs any more is marked by the inbox sweep (`stale_reason`,
   `stale_at`): every linked task is done or cancelled; no linked task and the run that asked ended (not idle
   controller/chat sessions, not controller requests, not approvals whose gate has a `gate_hooks` entry: approving
-  them still calls the hook, VM-1807); or a question/decision repeats one answered in the project.
+  them still calls the hook, VM-1807); or a question/decision repeats one answered in the project (not a controller
+  request, nor one the master asks itself: runbooks that ask first, pause points, changed host keys, config sync). The
+  question of a pause point stays until it is answered or the project resumes, also with its tasks done (VM-2487).
   The mark goes away with the reason (a task reopened). `inbox.stale: auto` (default) resolves them with a note
   `inbox.stale_resolve_minutes` (default 60) after the mark, `mark` keeps them; the inbox header shows "N stale ·
   Clear" (`POST /inbox/stale/clear`), cards are dashed with the reason. System items never go stale.
@@ -1534,14 +1536,20 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   `SizeRw`) every heartbeat; exceeding the run's `disk_gb` → warning at 90 %, stop at 100 % (reason `disk_quota`).
   Hard quotas (`--storage-opt size=`) are used where the storage driver supports it (overlay2 on xfs+pquota),
   otherwise the measured soft quota applies. Node-level `disk_gb` covers images, caches and workspaces; over 90 %
-  the node GCs in order: dangling `vibem-` images → old run images → caches of inactive projects → workspaces of
-  archived projects; if still over, the node stops accepting runs and raises a `node` inbox item. Free disk on the
+  the node GCs in order: dangling `vibem-` images → old run images (of projects, and VibeMachine's own images of earlier
+  releases) → caches of inactive projects → VibeMachine's own images of the previous release → workspaces of archived
+  projects; if still over, the node stops accepting runs and raises a `node` inbox item. Free disk on the
   host below a floor (default 10 %) also blocks new runs.
 - Implemented (task 132, node protocol 6): the node measures its VibeMachine disk usage in the background at most once a
   minute (`du -skx` of `<data>/cache` and `<data>/workspaces` — the workspace root of the node — plus the sizes of
   `vibem` images and of run containers' writable layers) and reports it in the heartbeat as `disk_usage {images_mb,
   caches_mb, workspaces_mb, total_mb}` and `run_disk_mb {<run id>: MB}` (session directory + writable layer). Image
-  sizes count shared layers per image, so usage is over- rather than under-estimated. `effective_resources.disk`
+  sizes count shared layers per image, so usage is over- rather than under-estimated. `vibem` images are those with a
+  `vibem.*` label, a `vibem-`/`vibemachine` tag or the title label of VibeMachine's own images
+  (`org.opencontainers.image.title` `vibemachine` / `vibemachine-run`: published ones have a registry in their name, or
+  only a digest; VM-2483). Of its own images the GC always keeps what a container uses, the run image the node uses and
+  the newest of each kind; the release before the current one goes only when the steps before it were not enough. An
+  image an owner built on the run image inherits the title: it counts, but is never removed under its own name. `effective_resources.disk`
   shows `used_mb`, `budget_mb` (= `allocatable.disk_gb`), `host_free_pct`, `pressure` (> 90 % of the budget),
   `below_floor` (host < 10 % free) and `accepting_runs` (neither). The master starts a node GC (`disk.gc`) above 90 %,
   at most every 10 min, down to 80 % of the budget; projects are `active` (status active with a run in the last 7
@@ -5526,7 +5534,11 @@ synced task that is done or cancelled is reported once on its issue with a comme
 the issue unless `close_on_done` is off (`git.issue_synced` `{action: task_created | issue_ignored | issue_pending |
 issue_declined | issue_merged | issue_closed | issue_reopened | task_closed | task_reported}`; the link's `reported`
 remembers the status reported, so an issue the owner reopens is not closed again). Issues closed before the sync saw
-them are not imported.
+them are not imported. The report is recorded once its comment is posted and the close is a step of its own (VM-2427):
+when the host or tracker refuses it (Gitea: open dependencies; Jira: a transition that needs a field), the task gets one
+note, the link stays `open` and the next passes try the close again without a second comment, until it works, somebody
+moves the issue or the master restarts. Each issue of a pass fails alone (`errors`), the others go on; only a host that
+answers nobody (unreachable, rate limit) ends the repo's issues for that pass.
 **Issue intake rules** (task VM-843; config and decision engine VM-1225, provider trust VM-1226, applied by the sync
 VM-1227): `integrations.issue_intake` (owner-only) decides what a new issue becomes. `rules` are tried in order, the
 first match decides, no match = ignored: `{trust: owner | collaborator | contributor | anyone, min_merged_prs?,
@@ -5646,7 +5658,7 @@ no secret → 404, otherwise 202 at once. GitLab deliveries are classified by `o
 issue_comment, `merge_request` → pull_request) and name the repo by the last part of `project.path_with_namespace`;
 Gitea and GitHub by `repository.name`. GitHub's `ping` (sent once on creation) and every other event are acknowledged
 and ignored. Issue/comment/PR/review events start a sync pass after 2 s
-(deliveries in that window share it). CI failures — `status` with state failure/error (Gitea sends no branch: the
+(deliveries in that window share it); a comment carrying VibeMachine's own mark starts none (VM-2427). CI failures — `status` with state failure/error (Gitea sends no branch: the
 branch is the watched one whose head is the sha — open pull-request heads, `merge_to`, the default branch) or
 `workflow_job`/`workflow_run` completed with conclusion failure, or a GitLab `pipeline` with status failed on a
 branch (not a tag; check `pipeline` or the pipeline's name, the failed jobs not allowed to fail in the description) — on
@@ -7358,7 +7370,7 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   does not cover dangerous steps, each needs its own. A `network` step must carry its rollback. The guard is pattern-based and best effort: it also
   looks inside nested shells (`sh -c "…"`, `su -c`) and counts in-place editors (`perl -i`, `awk -i inplace`,
   `find -delete`), inline interpreter code that writes/deletes/spawns and anything piped into a shell or `eval`ed as
-  changing (task 515); command names spelled as `/usr/bin/rm`, `"rm"` or `\rm` and paths with `//` or `/./` are normalized first, running a script file (`bash x.sh`, `python3 x.py`, `./x`) and `kill`/`mount`/`losetup` count as changing, killing or removing SSH/network daemons and `tc`/`ethtool`/`resolvectl` changes are `network`, remounts, bind mounts and unmounting system filesystems are `disk` (task 520). Before approval the guard fails closed: every simple command of the script (pipelines, lists, subshells, `sh -c` bodies, command/process substitutions, here-documents, `find -exec`, `xargs`) must be an allowlisted reading tool in a reading form (`systemctl status`, `docker ps`, `apt list`, `iptables -L`, inline `python3 -c` judged by the patterns above …); unknown programs, script files, `source` (except `/etc/os-release`/`lsb-release`), shells fed from stdin or substitutions (`bash -c "$(curl …)"`, `bash <(curl …)`), dynamic command names and `PATH=`/`LD_PRELOAD=` prefixes are changes (task 520). Options and verbs are read as the tool reads them, shortened, bundled and repeated ones included, and for the tools where they decide (`curl`, `wget`, `tar`, `sed`, `docker compose config`, `ip`, `nmcli`, `tc`, `iw`, the wrappers) the guard lists what is allowed, not what is refused: `curl` and `wget` only GET/HEAD to stdout, `sudo` and other wrappers only with a command, `xargs` only in front of a tool that reads whatever is appended (no `-I`). A changing `ip`, `nmcli`, `tc` or `iw` call is `network` in any spelling (VM-2439). Danger paths are judged as the shell resolves them: quotes removed, `cd` followed, `..` collapsed, globs matched against the danger paths (`/etc/ss*`), and recursive changes of a parent (`rm -rf /etc`) count; obfuscated text that still gets through after approval carries no detectable danger. The agent is the
+  changing (task 515); command names spelled as `/usr/bin/rm`, `"rm"` or `\rm` and paths with `//` or `/./` are normalized first, running a script file (`bash x.sh`, `python3 x.py`, `./x`) and `kill`/`mount`/`losetup` count as changing, killing or removing SSH/network daemons and `tc`/`ethtool`/`resolvectl` changes are `network`, remounts, bind mounts and unmounting system filesystems are `disk` (task 520). Before approval the guard fails closed: every simple command of the script (pipelines, lists, subshells, `sh -c` bodies, command/process substitutions, here-documents, `find -exec`, `xargs`) must be an allowlisted reading tool in a reading form (`systemctl status`, `docker ps`, `apt list`, `iptables -L`, inline `python3 -c` judged by the patterns above …); unknown programs, script files, `source` (except `/etc/os-release`/`lsb-release`), shells fed from stdin or substitutions (`bash -c "$(curl …)"`, `bash <(curl …)`), dynamic command names and `PATH=`/`LD_PRELOAD=` prefixes are changes (task 520). Options and verbs are read as the tool reads them, shortened, bundled and repeated ones included, and for the tools where they decide (`curl`, `wget`, `tar`, `sed`, `docker compose config`, `ip`, `nmcli`, `tc`, `iw`, the wrappers) the guard lists what is allowed, not what is refused: `curl` and `wget` only GET/HEAD to stdout (`curl` also to `/dev/null`), for tools with a verb (`systemctl`, `loginctl`, `docker`, `apt`, `pip` …) only listed options, spelled out, before it, `sudo` and other wrappers only with a command, `xargs` only in front of a tool that reads whatever is appended (no `-I`). A changing `ip`, `nmcli`, `tc` or `iw` call is `network` in any spelling (VM-2439). Danger paths are judged as the shell resolves them: quotes removed, `cd` followed, `..` collapsed, globs matched against the danger paths (`/etc/ss*`), and recursive changes of a parent (`rm -rf /etc`) count; obfuscated text that still gets through after approval carries no detectable danger. The agent is the
   session's run (`run_id`); other run tokens do not see the session.
   *Agent (task 510):* creating a session starts the agent as a chat of the global controller's internal project whose
   first message names the session and carries the built-in skill `node-provision` (a failure — no node or account — is

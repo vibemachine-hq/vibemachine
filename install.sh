@@ -751,6 +751,7 @@ if [ "$update" = 1 ]; then
   step "Getting $version"
   rc=0
   VIBEM_INSTALL_PREPARE=1 installer "$@" --no-start || rc=$?
+  unset VIBEM_INSTALL_PREPARE
   [ "$rc" = 0 ] || update_failed "$rc"
   if [ "$role" = master ]; then
     step "Backing up the master"

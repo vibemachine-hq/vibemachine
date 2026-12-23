@@ -6491,8 +6491,7 @@
   "priority": "2",
   "where": "packages/master/src/inbox/stale.ts:46-67 (`staleReason`: closed tasks, `answeredTwin`), applied by packages/master/src/inbox/service.ts:244 `sweepStale` to every open question and decision, also those the master files itself: packages/master/src/schedules/service.ts (`runbook()`, same title each fire), packages/master/src/runbooks/service.ts (`fire()`), packages/master/src/projects/pause-points.ts:250 (`fire()`, linked to the tasks the point waited for)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/apix-runbook-question-goes-stale.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/apix-pause-question-goes-stale.test.ts"
+   "packages/master/test/inbox-own-questions.test.ts"
   ],
   "fail": "Runbook: the second question is `resolved` 61 minutes after it was asked, thread \"Resolved as stale: the same question was answered in ...\" (after `skip` and after `snooze`). Pause point: the first question is `resolved` with \"SHO-1 is done\" and the second one after a cycle as a repeated question, while the project is still `paused`. Controls (first runbook question, first cycle pause without tasks) stay open.",
   "reach": "Default settings (`inbox.stale: auto`, 60 minutes). 1. A runbook schedule that asks first (the default). The owner answers the first question; from the second week on each question is closed an hour after it is filed. 2. `Pause after this` on a task: its question is linked to that task, done by then, so it is stale from the first minute. 3. `Pause after cycle` used a second time.",

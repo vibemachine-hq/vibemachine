@@ -211,17 +211,40 @@ const without =
       ),
     );
 
-/** The first operand is one of `subs` (or there is none, or only a version/help flag when `bare`). */
-const sub =
-  (subs: string[], valued: string[] = [], bare = true): Check =>
-  (a) => {
-    const ops = operands(a, valued);
-    if (!ops.length) return bare || a.some((w) => /^(-v|-V|--version|-h|--help)$/.test(w.value));
-    return subs.includes(ops[0]!) || subs.some((s) => s.endsWith('*') && ops[0]!.startsWith(s.slice(0, -1)));
-  };
-
 const VERSION = /^(-v|-V|--version|-version|-h|--help)$/;
 const versionOnly: Check = (a) => a.length > 0 && a.every((w) => VERSION.test(w.value));
+
+/**
+ * The verb and what follows it, for tools whose first operand decides: the options before it are read as the tool reads
+ * them. Null (a change) for one not in `spec` — its value could be taken for the verb — or a value only known at run time.
+ */
+function verbs(a: ShellWord[], spec: OptionSpec): ShellWord[] | null {
+  const p = parseOptions(a, spec, true);
+  return p && p.options.every((o) => !o.value?.dynamic) ? p.operands : null;
+}
+
+/** The first operand is one of `subs` (or there is none when `bare`, or only version/help flags). */
+const sub =
+  (subs: string[], spec: OptionSpec = {}, bare = true): Check =>
+  (a) => {
+    if (versionOnly(a, 0)) return true;
+    const ops = verbs(a, spec);
+    if (!ops) return false;
+    if (!ops.length) return bare;
+    const verb = ops[0]!.value;
+    return subs.includes(verb) || subs.some((s) => s.endsWith('*') && verb.startsWith(s.slice(0, -1)));
+  };
+
+/** Options the systemd tools share, with those of one tool added (a letter may mean another thing in the next). */
+const systemd = (own: OptionSpec = {}): OptionSpec => ({
+  flags: `aqlhj${own.flags ?? ''}`,
+  valued: `HM${own.valued ?? ''}`,
+  long: [
+    ...['no-pager', 'no-legend', 'no-ask-password', 'quiet', 'all', 'full', 'value', 'user', 'system'],
+    ...(own.long ?? []),
+  ],
+  longValued: ['host', 'machine', 'json', ...(own.longValued ?? [])],
+});
 
 /** `sh -c '<script>'`: the script must inspect only. Without `-c` a shell reads a file or stdin: a change. */
 const shell: Check = (a, depth) => {
@@ -339,40 +362,36 @@ const systemctl = sub(
     'show-environment',
     'help',
   ],
-  [
-    ...['-t', '--type', '-p', '--property', '-P', '--state', '-n', '--lines', '-o', '--output'],
-    ...['-H', '--host', '-M', '--machine', '-s', '--signal', '--root', '--image', '--job-mode', '--what'],
-  ],
+  systemd({
+    flags: 'rfiT',
+    valued: 'tpPnos',
+    long: ['failed', 'plain', 'recursive', 'reverse', 'after', 'before', 'with-dependencies', 'show-types', 'global'],
+    longValued: [
+      ...['type', 'property', 'state', 'lines', 'output', 'signal', 'root', 'image', 'job-mode', 'what'],
+      ...['legend', 'timestamp'],
+    ],
+  }),
 );
 
-const DOCKER_VALUED = [
-  '-H',
-  '--host',
-  '-c',
-  '--context',
-  '--config',
-  '-l',
-  '--log-level',
-  '-f',
-  '--file',
-  '-p',
-  '--project-name',
-  '--project-directory',
-  '--env-file',
-  '--profile',
-  '--format',
-  '--filter',
-  '-n',
-  '--tail',
-  '--since',
-  '--until',
-  '--tlscacert',
-  '--tlscert',
-  '--tlskey',
-  '--ansi',
-  '--progress',
-  '--parallel',
-];
+/** Options before the command of docker, podman (`-r`) and nerdctl (`-n`, `-a`). */
+const DOCKER_GLOBAL: OptionSpec = {
+  flags: 'Dr',
+  valued: 'Hclna',
+  long: ['debug', 'tls', 'tlsverify', 'remote'],
+  longValued: [
+    ...['host', 'context', 'log-level', 'tlscacert', 'tlscert', 'tlskey'],
+    ...['url', 'connection', 'namespace', 'address'],
+  ],
+};
+/** Options between a group (`compose`, `buildx`) and its command. */
+const DOCKER_GROUP: OptionSpec = {
+  valued: 'fp',
+  long: ['compatibility', 'all-resources'],
+  longValued: [
+    ...['file', 'project-name', 'project-directory', 'env-file', 'profile', 'ansi', 'progress', 'parallel'],
+    'builder',
+  ],
+};
 /** Options of `docker compose config` that only choose what is printed (`-o` and others write files). */
 const COMPOSE_CONFIG_OPTION =
   /^(-q|--quiet|--services|--volumes|--images|--profiles|--networks|--models|--variables|--environment|--resolve-image-digests|--no-[\w-]+|--(hash|format|file|project-name|project-directory|env-file|profile|ansi|progress)(=.*)?|-f.*|-p.*)$/;
@@ -419,16 +438,70 @@ const DOCKER_GROUP_READ = [
   'images',
 ];
 const docker: Check = (a) => {
-  const ops = operands(a, DOCKER_VALUED);
-  if (!ops.length) return versionOnly(a, 0);
-  if (DOCKER_TOP.includes(ops[0]!)) return true;
-  if (!DOCKER_GROUPS.includes(ops[0]!)) return false;
-  if (ops[1] === 'config') {
-    return ops[0] === 'compose' && a.every((w) => !/^-./.test(w.value) || COMPOSE_CONFIG_OPTION.test(w.value));
+  if (versionOnly(a, 0)) return true;
+  const [top, ...rest] = verbs(a, DOCKER_GLOBAL) ?? [];
+  if (!top) return false;
+  if (DOCKER_TOP.includes(top.value)) return true;
+  if (!DOCKER_GROUPS.includes(top.value)) return false;
+  const inner = verbs(rest, DOCKER_GROUP);
+  if (!inner) return versionOnly(rest, 0);
+  const verb = inner[0]?.value;
+  if (verb === 'config') {
+    return top.value === 'compose' && rest.every((w) => !/^-./.test(w.value) || COMPOSE_CONFIG_OPTION.test(w.value));
   }
   // `buildx inspect --bootstrap` starts the builder.
-  if (a.some((w) => w.value.startsWith('--bootstrap'))) return false;
-  return ops[1] === undefined || DOCKER_GROUP_READ.includes(ops[1]);
+  if (rest.some((w) => w.value.startsWith('--bootstrap'))) return false;
+  return verb === undefined || DOCKER_GROUP_READ.includes(verb);
+};
+
+/** apt and dnf take settings on the command line that name programs or plugins to run: those are a change. */
+const aptRead = (subs: string[]): Check => {
+  const verb = sub(subs, { flags: 'q', valued: 't', long: ['quiet'], longValued: ['target-release'] }, false);
+  const plain = deny({ short: 'oc', valued: 'ta', long: ['option', 'config-file'] });
+  return (a, depth) => verb(a, depth) && plain(a);
+};
+const dnfRead = (subs: string[]): Check => {
+  const verb = sub(
+    subs,
+    {
+      flags: 'qvyC',
+      long: ['quiet', 'verbose', 'assumeyes', 'assumeno', 'cacheonly'],
+      longValued: ['repo', 'repoid', 'enablerepo', 'disablerepo', 'releasever'],
+    },
+    false,
+  );
+  const plain = deny({ short: 'c', valued: 'xde', long: ['config', 'setopt', 'installroot'] });
+  return (a, depth) => verb(a, depth) && plain(a);
+};
+/** `--python` runs the interpreter it names, `--log` writes a file. */
+const pip: Check = (a, depth) =>
+  sub(
+    ['list', 'show', 'freeze', 'check'],
+    {
+      flags: 'qv',
+      long: [
+        ...['quiet', 'verbose', 'isolated', 'no-input', 'no-color', 'no-cache-dir', 'require-virtualenv'],
+        'disable-pip-version-check',
+      ],
+      longValued: ['proxy', 'timeout', 'retries', 'cache-dir', 'trusted-host', 'cert'],
+    },
+    false,
+  )(a, depth) && deny({ long: ['log', 'python'] })(a);
+
+/** `nvidia-smi` queries; most of its other options set something, and each driver adds some. */
+const nvidiaSmi: Check = (a) => {
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i]!.value;
+    if (/^(-i|--id|-d|--display|-l|--loop|-lms|--loop-ms|--format)$/.test(v)) i++;
+    else if (v === 'topo') return true;
+    else if (
+      !/^(-L|--list-gpus|-B|--list-excluded-gpus|-q|--query|-x|--xml-format|--dtd|-u|--unit|-h|--help(-[\w-]+)?|--version|--query-[\w-]+=.*|--(id|display|loop|loop-ms|format)=.*)$/.test(
+        v,
+      )
+    )
+      return false;
+  }
+  return true;
 };
 
 const dpkg: Check = (a) => {
@@ -602,21 +675,24 @@ const ALLOW: Record<string, true | Check> = {
   sensors: deny({ short: 's', valued: 'c', long: ['set'] }),
   lsb_release: true,
   'systemd-detect-virt': true,
-  'systemd-analyze': sub([
-    'time',
-    'blame',
-    'critical-chain',
-    'plot',
-    'dot',
-    'dump',
-    'unit-paths',
-    'calendar',
-    'timestamp',
-    'timespan',
-    'cat-config',
-    'verify',
-    'security',
-  ]),
+  'systemd-analyze': sub(
+    [
+      'time',
+      'blame',
+      'critical-chain',
+      'plot',
+      'dot',
+      'dump',
+      'unit-paths',
+      'calendar',
+      'timestamp',
+      'timespan',
+      'cat-config',
+      'verify',
+      'security',
+    ],
+    systemd({ long: ['global'] }),
+  ),
   'kvm-ok': true,
   'virt-host-validate': true,
   lsinitramfs: true,
@@ -644,52 +720,32 @@ const ALLOW: Record<string, true | Check> = {
     valued: 'fFlsK',
     long: ['clear', 'read-clear', 'console-off', 'console-on', 'console-level'],
   }),
-  'nvidia-smi': (a) =>
-    without(
-      '-pm',
-      '--persistence-mode',
-      '-r',
-      '--gpu-reset',
-      '-pl',
-      '--power-limit',
-      '-ac',
-      '--applications-clocks',
-      '-rac',
-      '-c',
-      '--compute-mode',
-      '-e',
-      '--ecc-config',
-      '-mig',
-      '--multi-instance-gpu',
-      '-lgc',
-      '-rgc',
-      '-lmc',
-      '-rmc',
-      '-am',
-      '-caa',
-      '-acp',
-      '-cc',
-      '-f',
-      '--filename',
-    )(a, 0) &&
-    ['topo', undefined].includes(operands(a, ['-i', '--id', '-d', '--display', '--format', '-l', '--loop', '-lms'])[0]),
+  'nvidia-smi': nvidiaSmi,
   vcgencmd: (a) =>
     /^(measure_\w+|get_\w+|version|codec_enabled|otp_dump|bootloader_version|pmicrd|read_ring_osc|commands|mem_oom|mem_reloc_stats)$/.test(
       a[0]?.value ?? '',
     ),
-  timedatectl: sub(['status', 'show', 'list-timezones', 'timesync-status', 'show-timesync']),
+  timedatectl: sub(
+    ['status', 'show', 'list-timezones', 'timesync-status', 'show-timesync'],
+    systemd({ valued: 'pP', long: ['monitor'], longValued: ['property'] }),
+  ),
   hostnamectl: (a) => {
-    const ops = operands(a);
+    const words = verbs(a, systemd({ long: ['static', 'transient', 'pretty'] }));
+    if (!words) return versionOnly(a, 0);
+    const ops = vals(words);
     return (
       ops.length === 0 ||
       ops[0] === 'status' ||
       (ops.length === 1 && ['hostname', 'icon-name', 'chassis', 'deployment', 'location'].includes(ops[0]!))
     );
   },
-  localectl: sub(['status', 'list-*']),
-  loginctl: sub(['list-*', 'show-*', 'session-status', 'user-status', 'seat-status']),
+  localectl: sub(['status', 'list-*'], systemd()),
+  loginctl: sub(
+    ['list-*', 'show-*', 'session-status', 'user-status', 'seat-status'],
+    systemd({ valued: 'pPnos', longValued: ['property', 'lines', 'output', 'signal'] }),
+  ),
   systemctl,
-  service: (a) => a.some((w) => w.value === '--status-all') || (a.length === 2 && a[1]!.value === 'status'),
+  service: (a) => (a.length === 1 && a[0]!.value === '--status-all') || (a.length === 2 && a[1]!.value === 'status'),
   sysctl: (a) =>
     deny({ short: 'wpf', valued: 'r', long: ['write', 'load', 'system'] })(a) &&
     !a.some((w) => !w.value.startsWith('-') && w.value.includes('=')),
@@ -742,12 +798,12 @@ const ALLOW: Record<string, true | Check> = {
     })(a) && !a.some((w) => /(scterc|scttempint),/.test(w.value)),
   nvme: sub(
     ['list', 'smart-log', 'id-ctrl', 'id-ns', 'list-subsys', 'version', 'error-log', 'fw-log', 'list-ns'],
-    [],
+    {},
     false,
   ),
   hdparm: (a) => a.filter((w) => w.value.startsWith('-')).every((w) => /^-[Iig]$/.test(w.value)),
-  zpool: sub(['status', 'list', 'iostat', 'get', 'history', 'version'], [], false),
-  zfs: sub(['list', 'get', 'version'], [], false),
+  zpool: sub(['status', 'list', 'iostat', 'get', 'history', 'version'], {}, false),
+  zfs: sub(['list', 'get', 'version'], {}, false),
   btrfs: (a) => {
     const [g, s] = operands(a);
     return (
@@ -773,20 +829,21 @@ const ALLOW: Record<string, true | Check> = {
   curl,
   wget,
   ethtool,
-  resolvectl: sub([
-    'status',
-    'query',
-    'service',
-    'statistics',
-    'show-cache',
-    'show-server-state',
-    'monitor',
-    'openpgp',
-    'tlsa',
-  ]),
-  networkctl: sub(['list', 'status', 'lldp', 'label']),
+  resolvectl: sub(
+    ['status', 'query', 'service', 'statistics', 'show-cache', 'show-server-state', 'monitor', 'openpgp', 'tlsa'],
+    systemd({ valued: 'iptc', longValued: ['interface', 'protocol', 'type', 'class', 'legend'] }),
+  ),
+  networkctl: sub(
+    ['list', 'status', 'lldp', 'label'],
+    systemd({ flags: 's', valued: 'n', long: ['stats'], longValued: ['lines'] }),
+  ),
   iwconfig: (a) => a.length <= 1,
-  rfkill: sub(['list', 'event']),
+  rfkill: sub(['list', 'event'], {
+    flags: 'Jnr',
+    valued: 'o',
+    long: ['json', 'noheadings', 'raw', 'output-all'],
+    longValued: ['output'],
+  }),
   iptables,
   ip6tables: iptables,
   'iptables-legacy': iptables,
@@ -797,7 +854,29 @@ const ALLOW: Record<string, true | Check> = {
   'iptables-nft-save': deny({ short: 'fM', valued: 't', long: ['file', 'modprobe'] }),
   // nft joins its arguments: `nft list ruleset \; flush ruleset` is two commands.
   nft: (a) =>
-    sub(['list', 'describe', 'monitor'], [], false)(a, 0) &&
+    sub(
+      ['list', 'describe', 'monitor'],
+      {
+        flags: 'caejnNSpuyTst',
+        valued: 'I',
+        long: [
+          'handle',
+          'json',
+          'stateless',
+          'terse',
+          'numeric',
+          'echo',
+          'check',
+          'service',
+          'reversedns',
+          'guid',
+          'numeric-priority',
+          'numeric-protocol',
+          'numeric-time',
+        ],
+      },
+      false,
+    )(a, 0) &&
     deny({ short: 'fiD', valued: 'I', long: ['file', 'interactive', 'define'] })(a) &&
     !a.some((w) => /[;\n]/.test(w.value)),
   ufw: (a) => {
@@ -809,8 +888,8 @@ const ALLOW: Record<string, true | Check> = {
   },
   'firewall-cmd': (a) => a.every((w) => /^--(list|get|query|state|info|zone|version|help)/.test(w.value)),
   wg: sub(['show', 'showconf']),
-  tailscale: sub(['status', 'ip', 'version', 'netcheck', 'whois', 'ping']),
-  'zerotier-cli': sub(['info', 'listnetworks', 'listpeers', 'peers', 'status']),
+  tailscale: sub(['status', 'ip', 'version', 'netcheck', 'whois', 'ping'], { longValued: ['socket'] }),
+  'zerotier-cli': sub(['info', 'listnetworks', 'listpeers', 'peers', 'status'], { flags: 'j' }),
   sshd: (a) => a.some((w) => w.value === '-t' || w.value === '-T'),
   openssl: (a) =>
     ['version', 'x509', 's_client', 'crl', 'verify', 'ciphers', 'dgst'].includes(a[0]?.value ?? '') &&
@@ -830,40 +909,36 @@ const ALLOW: Record<string, true | Check> = {
       0,
     ),
   // Packages and tools.
-  apt: sub(['list', 'show', 'search', 'policy', 'depends', 'rdepends', 'madison', 'showsrc'], [], false),
-  'apt-cache': sub(
-    [
-      'policy',
-      'show',
-      'showpkg',
-      'showsrc',
-      'search',
-      'depends',
-      'rdepends',
-      'madison',
-      'stats',
-      'pkgnames',
-      'dump',
-      'unmet',
-    ],
-    [],
-    false,
-  ),
-  'apt-config': sub(['dump', 'shell'], [], false),
+  apt: aptRead(['list', 'show', 'search', 'policy', 'depends', 'rdepends', 'madison', 'showsrc']),
+  'apt-cache': aptRead([
+    'policy',
+    'show',
+    'showpkg',
+    'showsrc',
+    'search',
+    'depends',
+    'rdepends',
+    'madison',
+    'stats',
+    'pkgnames',
+    'dump',
+    'unmet',
+  ]),
+  'apt-config': aptRead(['dump', 'shell']),
   dpkg,
   'dpkg-query': true,
   rpm,
-  dnf: sub(['list', 'info', 'repolist', 'search', 'provides', 'repoquery'], [], false),
-  yum: sub(['list', 'info', 'repolist', 'search', 'provides'], [], false),
-  snap: sub(['list', 'info', 'version', 'find', 'connections', 'services'], [], false),
-  flatpak: sub(['list', 'info', 'remotes'], [], false),
+  dnf: dnfRead(['list', 'info', 'repolist', 'search', 'provides', 'repoquery']),
+  yum: dnfRead(['list', 'info', 'repolist', 'search', 'provides']),
+  snap: sub(['list', 'info', 'version', 'find', 'connections', 'services'], {}, false),
+  flatpak: sub(['list', 'info', 'remotes'], { flags: 'v', long: ['verbose'] }, false),
   docker,
   podman: docker,
   nerdctl: docker,
   git: versionOnly,
   nix: versionOnly,
-  pip: (a) => sub(['list', 'show', 'freeze', 'check'], [], false)(a, 0) && deny({ long: ['log'] })(a),
-  pip3: (a) => sub(['list', 'show', 'freeze', 'check'], [], false)(a, 0) && deny({ long: ['log'] })(a),
+  pip,
+  pip3: pip,
   crontab: (a) =>
     a.some((w) => w.value === '-l') && a.every((w, i) => /^(-l|-u)$/.test(w.value) || a[i - 1]?.value === '-u'),
   // Shells and interpreters: inline code only.

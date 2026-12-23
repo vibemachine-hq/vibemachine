@@ -376,8 +376,9 @@ describe('issue sync (task VM-21)', () => {
     mdb.repos.tasks.update(task.id, { status: 'done', handoff: 'Fixed in parser.' });
     report = await sync.syncProject(projectId);
     expect(report.issues_closed).toBe(1);
-    expect(git.posted.at(-1)).toMatchObject({ number: issue.number, close: true });
-    expect(git.posted.at(-1)?.body).toContain(`${task.key} is done in VibeMachine:\n\nFixed in parser.`);
+    // The report, then the close by itself (VM-2427).
+    expect(git.posted.at(-1)).toMatchObject({ number: issue.number, body: '', close: true });
+    expect(git.posted.at(-2)?.body).toContain(`${task.key} is done in VibeMachine:\n\nFixed in parser.`);
     expect(issue.state).toBe('closed');
     expect(mdb.repos.gitLinks.get(link!.id)?.state).toBe('closed');
   });
@@ -694,6 +695,75 @@ describe('issue intake (task VM-1227)', () => {
     await sync.syncProject(projectId);
     expect((await sync.syncProject(projectId)).issues_closed).toBe(0);
     expect(issue.state).toBe('open');
+  });
+
+  describe('an issue the host fails on (VM-2427)', () => {
+    const reports = (n: number) => git.posted.filter((p) => p.number === n && p.body.includes('is done in')).length;
+    /** `n` synced issues whose tasks are done; `fail` answers a `commentIssue` call with an error. */
+    const finished = async (n: number, fail: (number: number, close: boolean) => Error | undefined) => {
+      const issues = Array.from({ length: n }, (_, i) =>
+        git.addIssue('p-lib', { title: `Unrelated ${'abc'[i]!.repeat(9)}`, author: 'carol' }),
+      );
+      await sync.syncProject(projectId);
+      for (const i of issues) mdb.repos.tasks.update(issueLink(i.number).task_ids[0]!, { status: 'done' });
+      const post = git.commentIssue.bind(git);
+      const calls: number[] = [];
+      git.commentIssue = async (repo, number, body, opts = {}) => {
+        calls.push(number);
+        const err = fail(number, opts.close === true);
+        if (err) throw err;
+        await post(repo, number, body, opts);
+      };
+      return { issues, calls };
+    };
+
+    it('a refused close is noted once and tried again alone; the other issues go on', async () => {
+      let refuse: number[] = [];
+      const { issues } = await finished(2, (n, close) =>
+        close && refuse.includes(n) ? new GitProviderError('unavailable', 'open dependencies', 412) : undefined,
+      );
+      refuse = issues.map((i) => i.number);
+      const first = issues[0]!.number;
+      const report = await sync.syncProject(projectId);
+      expect(report.issues_closed).toBe(0);
+      expect(report.errors).toHaveLength(2);
+      expect(report.errors.join()).toContain(`issue #${first} could not be closed: open dependencies`);
+      // Still open: its comments are read on.
+      git.addComment('p-lib', first, { body: 'Waits for the other one', author: 'bob' });
+      await sync.syncProject(projectId);
+      expect(issues.map((i) => reports(i.number))).toEqual([1, 1]);
+      expect(issueLink(first)).toMatchObject({ state: 'open', reported: 'done' });
+      const task = mdb.repos.tasks.get(issueLink(first).task_ids[0]!)!;
+      expect(task.handoff).toContain('Waits for the other one');
+      expect(task.status).toBe('done');
+      expect(JSON.stringify(tasks.notes(task).items).split('could not be closed').length - 1).toBe(1);
+
+      refuse = [];
+      expect(await sync.syncProject(projectId)).toMatchObject({ issues_closed: 2, errors: [] });
+      expect(issues.map((i) => i.state)).toEqual(['closed', 'closed']);
+      expect(issues.map((i) => reports(i.number))).toEqual([1, 1]);
+      // Reopened by somebody: not closed again.
+      issues[0]!.state = 'open';
+      await sync.syncProject(projectId);
+      expect((await sync.syncProject(projectId)).issues_closed).toBe(0);
+    });
+
+    it('a refused comment does not hold back the other issues', async () => {
+      let refused = 0;
+      const { issues } = await finished(3, (n) =>
+        n === refused ? new GitProviderError('unauthorized', 'the issue is locked', 403) : undefined,
+      );
+      refused = issues[1]!.number;
+      const report = await sync.syncProject(projectId);
+      expect(report.issues_closed).toBe(2);
+      expect(report.errors).toEqual([`lib issue #${refused}: the issue is locked`]);
+    });
+
+    it('a host that answers nobody ends the pass at the first issue', async () => {
+      const { calls } = await finished(3, () => new GitProviderError('unavailable', 'Gitea unreachable (timeout)'));
+      await sync.syncProject(projectId);
+      expect(calls).toHaveLength(1);
+    });
   });
 });
 

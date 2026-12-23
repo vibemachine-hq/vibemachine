@@ -103,7 +103,7 @@ const READ_METHOD = /^(GET|HEAD|OPTIONS)$/;
 
 const CURL: OptionSpec = {
   flags: 'sSfLkIGivgqjlnNpVhMZ#012346',
-  valued: 'AeHubmxXwryYzEUPd',
+  valued: 'AeHubmxXwryYzEUPdo',
   long: (
     'silent show-error fail fail-with-body fail-early location location-trusted insecure head get include verbose ' +
     'compressed http1.0 http1.1 http2 http2-prior-knowledge http3 http3-only ipv4 ipv6 no-buffer no-progress-meter ' +
@@ -115,11 +115,11 @@ const CURL: OptionSpec = {
     'user-agent referer header user max-time connect-timeout cookie proxy proxy-user request write-out range cacert ' +
     'capath cert cert-type key key-type pass resolve connect-to interface unix-socket abstract-unix-socket retry ' +
     'retry-delay retry-max-time max-redirs noproxy url limit-rate proto proto-redir doh-url oauth2-bearer tls-max ' +
-    'ciphers speed-limit speed-time time-cond url-query data data-urlencode data-raw data-binary data-ascii'
+    'ciphers speed-limit speed-time time-cond output url-query data data-urlencode data-raw data-binary data-ascii'
   ).split(' '),
 };
 
-/** `curl` only for GET/HEAD, printing to stdout: no output, dump, cookie or trace file, no body, no upload. */
+/** `curl` only for GET/HEAD, printing to stdout or nowhere: no output, dump, cookie or trace file, no body, no upload. */
 export const curl: Reads = (args) => {
   const p = parseOptions(args, CURL);
   if (!p) return false;
@@ -133,6 +133,8 @@ export const curl: Reads = (args) => {
     if ((name === 'H' || name === 'header') && /^\s*x-(http-)?method/i.test(v)) return false;
     // `%output{file}` writes a file; `@file` is a format the guard cannot see.
     if ((name === 'w' || name === 'write-out') && /^@|%output/.test(v)) return false;
+    // Only to drop the body (`-o /dev/null -w '%{http_code}'`).
+    if ((name === 'o' || name === 'output') && v !== '/dev/null' && v !== '-') return false;
     if (name === 'url') urls.push(value!);
   }
   return urls.every((u) => !/^[a-z][\w+.-]*:\/\//i.test(u.value) || /^(https?|ftps?|file):/i.test(u.value));

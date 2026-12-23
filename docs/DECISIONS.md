@@ -6634,8 +6634,9 @@ nothing tells which of them belong to it. That may delay the freed space by a da
 The inspection allowlist named tools, but for several of them it only refused known changing options and verbs. Tools
 accept shortened and bundled spellings, so every such list has gaps. For the tools whose options or verbs decide
 (requests, `tar`, `sed`, the network tools, wrappers) the guard now lists the reading forms, and the same check decides
-the `network` danger inside approved steps. The cost: an unusual but harmless option (`curl -o /dev/null`,
-`xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
+the `network` danger inside approved steps. Tools whose first operand is the verb take only listed options before it:
+the value of an unknown one could be read as the verb. The cost: an unusual but harmless option (`systemctl --prop=Id
+show x`, `xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
 interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
 
 ### 2026-12-23 — A kept session goes on with the repos it has (VM-2474)
@@ -6684,6 +6685,32 @@ After reporting a finished task the sync recorded its issue as closed without lo
 to Done, the next pass took the open issue for reopened and brought the task back. The sync now reads the issue after the
 report (one request per finished task) and keeps the link open when the issue is. It does not walk the workflow through
 the steps between: each may notify people or need fields, so the task asks the owner to close the issue by hand.
+
+### 2026-12-23 — The disk cleanup removes images of earlier releases, the previous one late (VM-2483)
+
+The node knew VibeMachine's images by a tag starting with `vibemachine`; published ones start with `ghcr.io/…` or have
+only a digest, so they counted as 0 MB and stayed for good. They are recognised by their title label now. Projects'
+images inherit that label, so only an image whose every name is VibeMachine's own counts as a release. The previous
+release is kept for going back, but not at any price: it goes after the caches and before workspaces, because an image
+can be pulled again and unpushed work cannot. It uses the step `old_run_image`, so an older master understands the
+result. A node's reported disk use rises by these images with the update; one over 90 % of its budget cleans up then.
+
+### 2026-12-23 — A refused close is tried again without a second report (VM-2427)
+
+The sync posted a finished task's report and closed its issue in one step, and recorded both only when both worked. A
+host that refuses the close got the report again on every pass; with webhooks the comment itself asked for the next one.
+The report is now recorded first. Which closes are still open is kept in memory, not in the database: after a master
+restart the link looks like one whose issue somebody reopened, which the sync must not close, and the task's note
+already asks for a close by hand. One issue's failure no longer ends the pass for the others; an unreachable host or a
+rate limit still does, or each issue would wait for its own timeout.
+
+### 2026-12-23 — The master's own questions are never repeats (VM-2487)
+
+The stale rules (VM-934) look at titles and linked tasks. A runbook that asks first asks the same question every week, and
+a pause point's question names tasks that are done by design, so both were closed after an hour with nobody told. The
+repeat rule now skips what the master files itself (`system`, `schedule:`, `runbook:`) and controller requests. The rule
+on closed tasks stays for the master's other items: one about a task is unneeded once the task is closed. Only the pause
+question is exempt from it; answering it or resuming the project ends it.
 
 ### 2026-12-23 — The clean-up at node start does not depend on Docker (VM-2494)
 

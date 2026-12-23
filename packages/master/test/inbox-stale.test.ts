@@ -145,9 +145,18 @@ describe('stale items', () => {
     const first = (await ask({ type: 'question', title: 'Use Postgres?', options, project_id: project.id })).body;
     await call('POST', `/inbox/${first.id}/answer`, { option: 'a' });
     const again = (await ask({ type: 'question', title: 'use postgres', options, project_id: project.id })).body;
+    // A controller request is about its own occasion: the same title again is no repeat (VM-2487).
+    const doneOrNot = [
+      { key: 'done', label: 'Done' },
+      { key: 'declined', label: 'Declined' },
+    ];
+    const askAgain = { type: 'question', title: 'Rerun CI', options: doneOrNot, project_id: project.id };
+    await call('POST', `/inbox/${(await ask(askAgain)).body.id}/answer`, { option: 'done' });
+    const secondRequest = (await ask(askAgain)).body;
     const health = mdb.repos.inbox.create({ project_id: project.id, type: 'health', title: 'disk', run_id: runId });
     sweep();
     expect((await getItem(fromRun.id)).stale_reason).toBeNull();
+    expect((await getItem(secondRequest.id)).stale_reason).toBeNull();
     expect((await getItem(again.id)).stale_reason).toBe(`the same question was answered in ${first.id}`);
 
     mdb.repos.runs.update(runId, { status: 'succeeded' } as never);

@@ -157,8 +157,9 @@ docker image inspect ghcr.io/vibemachine-hq/vibemachine:v0.5.2 --format '{{index
 ```
 
 The tag stays readable (Settings › About, node updates), the digest decides what runs. Upgrading means changing the
-references (or `VIBEM_TAG`) and `docker compose up -d`; the previous image stays on the machine until you prune it, so
-going back is the same with the old reference.
+references (or `VIBEM_TAG`) and `docker compose up -d`; the previous image stays on the machine, so going
+back is the same with the old reference. The node's disk cleanup removes images of older releases when its disk budget
+is nearly used up, and the previous one only when that and the caches were not enough (Docker then pulls it again).
 
 **From source**: clone the repo and build the images on this machine, natively for its architecture (also the way to
 run an unreleased commit or your own changes):
