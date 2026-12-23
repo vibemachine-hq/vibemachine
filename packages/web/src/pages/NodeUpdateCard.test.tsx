@@ -72,6 +72,7 @@ describe('node update UI (task VM-464)', () => {
     );
     expect(runsWarning(2, false)).toBe('2 runs are active on this node: the update waits for them to end.');
     expect(runsWarning(2, true)).toContain('the update stops them and their unfinished work is lost');
+    expect(runsWarning(2, false, 1)).toBe('2 other runs are active on this node: the update waits for them to end.');
     expect(runsWarning(0, true)).toBeNull();
     // Runs the restarted node re-adopts are neither waited for nor lost; ids no longer active do not count.
     const busy = {

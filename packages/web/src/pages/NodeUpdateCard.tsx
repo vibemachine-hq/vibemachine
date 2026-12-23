@@ -60,10 +60,10 @@ export function updateRuns(n: Node): { stopped: number; kept: number } {
 }
 
 /** What the update does to the active runs, for the chosen `force` (VM-2570); null = none is affected. */
-export function runsWarning(stopped: number, force: boolean): string | null {
+export function runsWarning(stopped: number, force: boolean, kept = 0): string | null {
   if (stopped <= 0) return null;
   const one = stopped === 1;
-  const active = `${one ? '1 run is' : `${stopped} runs are`} active on this node`;
+  const active = `${stopped}${kept > 0 ? ' other' : ''} ${one ? 'run is' : 'runs are'} active on this node`;
   return force
     ? `${active}: the update stops ${one ? 'it and its' : 'them and their'} unfinished work is lost.`
     : `${active}: the update waits for ${one ? 'it' : 'them'} to end.`;
@@ -93,7 +93,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
   const [force, setForce] = useState(false);
   const start = useStartUpdate(n, onClose);
   const { stopped, kept } = updateRuns(n);
-  const warning = runsWarning(stopped, force);
+  const warning = runsWarning(stopped, force, kept);
   const summary = updateSummary(u);
   return (
     <Dialog
