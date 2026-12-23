@@ -401,7 +401,10 @@ describe('BitbucketProvider (VM-1160)', () => {
       const refused = merging('c'.repeat(40), {
         [`POST ${R}/pullrequests/12/merge`]: () => [400, { type: 'error', error: { message: 'Not allowed' } }],
       });
-      await expect(provider(refused.fetchFn).mergeBranch(input)).rejects.toMatchObject({ code: 'invalid' });
+      expect(await provider(refused.fetchFn).mergeBranch(input)).toEqual({
+        status: 'refused',
+        message: 'Bitbucket refused to merge vibem/run-1 into main (400): Not allowed',
+      });
       expect(refused.calls.some((c) => c.path.endsWith('/decline'))).toBe(true);
     });
 

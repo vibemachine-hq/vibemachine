@@ -2986,7 +2986,8 @@ dev|test|merge] [--global]`.
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
   resolves it in its own branch and reviews again. Each repo merges on its own (repos merged already stay recorded);
-  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. The answer waits ≤ 2 min
+  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. A merge the server's rules
+  refuse answers `error` with the server's text, never a conflict (VM-2250); the run-end merge files the blocked task. The answer waits ≤ 2 min
   (else 503 `merge_pending`; the merge goes on and is recorded). Not merged per task, the review goes on and the work
   merges when the run ends, as before: untrusted runs (`held`, the hold below applies at the end), repos with
   `integration: pull_request` (one pull request per run), repos VibeMachine cannot merge itself, a blocking secret scan
@@ -3086,7 +3087,9 @@ dev|test|merge] [--global]`.
   in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
   runs wait for it (a merge task in `review` or `done` satisfies it). A merge the remote refuses (VM-2183,
   `mergeRefusedByRemote`: branch protection, rulesets, a pre-receive hook, a credential without push to `merge_to`;
-  not a moved `merge_to` or a network error) files the same merge task in `backlog` with label `merge-blocked` (the
+  not a moved `merge_to` or a network error; the providers' own merge APIs say it with the result `refused` and the
+  server's text, VM-2250: GitHub's 409 other than "Merge conflict", GitLab's missing approval or required pipeline,
+  Gitea's branch protection, Bitbucket's 400) files the same merge task in `backlog` with label `merge-blocked` (the
   remote's message and the fixes; no run starts it before the owner makes it ready), the run's review tasks depend on
   it and get a `merge blocked: <repo> — …` note on top of their handoff, and one `health` inbox item per repo (key
   `merge-refused:<project>:<repo>`) names `merge_to`, the message and the fixes: let the VibeMachine user push to

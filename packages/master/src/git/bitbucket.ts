@@ -592,7 +592,8 @@ export class BitbucketProvider implements GitProvider {
       await this.request('POST', `${repo}/refs/branches`, { body: { name: temp, target: { hash: sha } } });
       try {
         const r = await this.mergeBranch({ ...input, head: temp, sha: undefined, deleteHead: false });
-        if (input.deleteHead && r.status !== 'conflict') await this.deleteBranch(input.repo, input.head);
+        if (input.deleteHead && r.status !== 'conflict' && r.status !== 'refused')
+          await this.deleteBranch(input.repo, input.head);
         return r;
       } finally {
         await this.deleteBranch(input.repo, temp);
@@ -653,11 +654,11 @@ export class BitbucketProvider implements GitProvider {
       if (res.status === 409 || /conflict/i.test(msg)) {
         return { status: 'conflict', files: await this.changedFiles(input.repo, headSha, baseSha) };
       }
-      throw new GitProviderError(
-        'invalid',
-        `Bitbucket refused to merge ${input.head} into ${input.base} (${res.status})${msg}`,
-        res.status,
-      );
+      // 400: merge checks, branch restrictions (VM-2250).
+      return {
+        status: 'refused',
+        message: `Bitbucket refused to merge ${input.head} into ${input.base} (${res.status})${msg}`,
+      };
     }
     throw new GitProviderError('invalid', `Bitbucket did not merge ${input.head} into ${input.base}`);
   }

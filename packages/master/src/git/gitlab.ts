@@ -92,6 +92,23 @@ const HOOK_FLAGS = [
 const MAINTAINER = 40;
 /** `detailed_merge_status` values that mean GitLab is still working out mergeability. */
 const CHECKING = new Set(['unchecked', 'checking', 'preparing', 'approvals_syncing']);
+/** `detailed_merge_status` values of a rule only people can satisfy or change (VM-2250): waiting does not help. */
+const REFUSED = new Set([
+  'not_approved',
+  'requested_changes',
+  'discussions_not_resolved',
+  'draft_status',
+  'jira_association_missing',
+  'merge_request_blocked',
+  'merge_time',
+  'security_policy_violations',
+  'status_checks_must_pass',
+  'locked_paths',
+  'locked_lfs_files',
+  'title_regex',
+]);
+/** A required pipeline: it may have just passed, so these count as refused only when the wait is over. */
+const PIPELINE_REQUIRED = new Set(['ci_must_pass', 'ci_still_running']);
 
 interface GlProject {
   id: number;
@@ -328,7 +345,8 @@ export class GitLabProvider implements GitProvider {
   /**
    * Post-run merge through a merge request the master opens and merges at once (GitLab has no API to move a branch).
    * GitLab works out mergeability in the background: the request is polled until it is checked. A conflict closes it
-   * and lists the files `head` changes. Fast-forward or merge commit follows the project's merge method.
+   * and lists the files `head` changes. A rule that forbids the merge (a missing approval, a required pipeline; VM-2250)
+   * is `refused`, its merge request stays open. Fast-forward or merge commit follows the project's merge method.
    */
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
     const project = await this.projectPath(input.repo);
@@ -348,7 +366,8 @@ export class GitLabProvider implements GitProvider {
       await this.request('POST', `${project}/repository/branches?branch=${enc(temp)}&ref=${enc(sha)}`);
       try {
         const r = await this.mergeBranch({ ...input, head: temp, sha: undefined, deleteHead: false });
-        if (input.deleteHead && r.status !== 'conflict') await this.deleteBranch(project, input.head);
+        if (input.deleteHead && r.status !== 'conflict' && r.status !== 'refused')
+          await this.deleteBranch(project, input.head);
         return r;
       } finally {
         await this.deleteBranch(project, temp);
@@ -384,6 +403,14 @@ export class GitLabProvider implements GitProvider {
           allow: [405, 406, 409, 422],
         });
         if (merged.status < 300) break;
+        if (REFUSED.has(detail) || (PIPELINE_REQUIRED.has(detail) && Date.now() >= deadline)) {
+          return {
+            status: 'refused',
+            message:
+              `GitLab refused to merge ${input.head} into ${input.base}: ${detail.replaceAll('_', ' ')} ` +
+              `(${merged.status})${serverMessage(merged.body)}`,
+          };
+        }
       }
       if (Date.now() >= deadline) {
         throw new GitProviderError('unavailable', `GitLab did not merge ${input.head} into ${input.base} (${detail})`);
