@@ -4785,7 +4785,9 @@ export async function buildApp({
           const live = new LiveAnswers({
             repos: db.repos,
             steer: (run, text) => runService.steer(run, text, 'system'),
-            input: (run, text, itemId) => runService.controllerInput(run, text, 'system', [], { item_id: itemId }),
+            // Nobody sends an answer again: a session that is still starting gets it once it runs (VM-2353).
+            input: (run, text, itemId) =>
+              runService.controllerInput(run, text, 'system', [], { item_id: itemId, hold_if_unavailable: true }),
             ...(globalController ? { globalProject: () => globalController.project() } : {}),
             onError: (err, run) => app.log.warn({ err, run: run.id }, 'live answer not delivered'),
           });

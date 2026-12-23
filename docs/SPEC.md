@@ -1201,8 +1201,10 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
 - **Live answers** (task VM-141): when the owner answers an item, running work runs (dev, test, merge) that hold a
   linked task, asked the item themselves, or — test runs — have a linked task in their review queue are steered with
   the answer (`run.steer`: live input for Claude, queued for Codex; recorded in the transcript), and an item a
-  controller created posts the answer into that controller's open session (running: next turn; idle: resumed; none
-  open: nothing starts). Only the owner's own answers travel — not auto-resolved defaults, not controller answers, not
+  controller created — global items without a project too — posts the answer into that controller's open session
+  (running: next turn; idle: resumed; queued, starting or asleep on a node that is away: held, it goes in once a
+  controller session runs; none open: nothing starts). The global controller gets it in its main chat, whichever chat
+  filed the item (VM-2353). Only the owner's own answers travel — not auto-resolved defaults, not controller answers, not
   approvals of gated actions (their runs poll `approve-request`).
 - **Stuck in review** (task VM-138): code, not an LLM, watches the review queue (every 10 minutes with the scheduler).
   A task that waits in `review` longer than `review.stale_after_hours` (default 6, null = off; from its latest move to
