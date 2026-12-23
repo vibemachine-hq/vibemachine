@@ -4,6 +4,7 @@ import type { Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { PREFERENCES_KEY } from '../../ui/pins.js';
+import { EMPTY_FORM, moreFieldsSet, routeSentence } from './model.js';
 import { TaskFormDialog, TaskRouteNote } from './TaskForm.js';
 
 const modes = {
@@ -14,12 +15,12 @@ const modes = {
 describe('TaskRouteNote (VM-1618)', () => {
   it('names the mode for the type; a research task asking for code gets the hint, a dev task never', () => {
     const research = renderToString(<TaskRouteNote type="research" text="Audit and remove leftovers" modes={modes} />);
-    expect(research).toContain('research → dev run (research rules): writes only docs/proposals/**, docs/research/**');
+    expect(research).toContain('Research is done by a dev run that writes only docs/proposals/**, docs/research/**.');
     expect(research).toContain('research work only files them as dev tasks');
     const question = renderToString(<TaskRouteNote type="research" text="Compare two caches" modes={modes} />);
     expect(question).not.toContain('role="note"');
     const chore = renderToString(<TaskRouteNote type="chore" text="remove the old flow" modes={modes} />);
-    expect(chore).toContain('chore → dev run');
+    expect(chore).toContain('A chore is done by a dev run.');
     expect(chore).not.toContain('role="note"');
     // Until the config is known: nothing.
     expect(renderToString(<TaskRouteNote type="research" text="x" modes={undefined} />)).toBe('');
@@ -38,6 +39,7 @@ describe('new task paths placeholder (VM-1860)', () => {
           milestones={[]}
           onClose={() => undefined}
           onSaved={() => undefined}
+          openMore
         />
       </QueryClientProvider>,
     );
@@ -71,10 +73,11 @@ describe('new task in simple mode (VM-1779)', () => {
     for (const label of ['Paths', 'Depends on', 'Parent', 'Owner review before done', 'Run profile', 'Max attempts']) {
       expect(simple).not.toContain(label);
     }
+    // Expert mode keeps the row Type, Priority, Size, Milestone open and folds the rest too (VM-2745).
     const expert = html('expert');
-    expect(expert).toContain('Paths');
-    expect(expert).toContain('Run profile');
-    expect(expert).not.toContain('More fields');
+    for (const label of ['Type', 'Priority', 'Size', 'Milestone', 'More fields']) expect(expert).toContain(label);
+    for (const label of ['Labels', 'Paths', 'Depends on', 'Run profile', 'Start in'])
+      expect(expert, label).not.toContain(label);
   });
 });
 
@@ -116,15 +119,43 @@ describe('New task › More fields in both modes (VM-2199)', () => {
     expect(simple).not.toContain('P0 urgent');
     expect(simple).toContain('Ready to start');
     expect(simple).toContain('Not ready yet');
-    expect(simple).not.toContain('More fields');
+    expect(simple).toContain('aria-expanded="true"');
   });
 
-  it('expert: the whole form as before (openMore changes nothing there)', () => {
+  it('expert: the run tuning too', () => {
     const expert = form('expert');
     for (const label of ['>Mode<', 'Verification', 'Paths', 'Max attempts', 'Run profile', 'Owner review before done'])
       expect(expert, label).toContain(label);
     for (const opt of ['P0 urgent', '>P1<', '>P2<', '>P3<']) expect(expert, opt).toContain(opt);
     expect(expert).not.toContain('Check before done');
     expect(expert).not.toContain('Ready to start');
+  });
+});
+
+describe('More fields count and the line under Type (VM-2745)', () => {
+  it('counts what differs from an empty new task among the fields of the fold', () => {
+    expect(moreFieldsSet(EMPTY_FORM, 'expert', true)).toBe(0);
+    const form = {
+      ...EMPTY_FORM,
+      type: 'bug' as const,
+      milestone_id: 'M',
+      labels: 'ui',
+      paths: 'src/**',
+      depends_on: ' ',
+    };
+    expect(moreFieldsSet(form, 'expert', true)).toBe(2);
+    // Simple mode folds type, size and milestone too, and does not show paths.
+    expect(moreFieldsSet(form, 'simple', true)).toBe(3);
+    // Start in belongs to new tasks only.
+    const backlog = { ...EMPTY_FORM, status: 'backlog' as const };
+    expect([moreFieldsSet(backlog, 'expert', true), moreFieldsSet(backlog, 'expert', false)]).toEqual([1, 0]);
+    const profile = { ...EMPTY_FORM, run_profile: { ...EMPTY_FORM.run_profile, effort: 'high' as const } };
+    expect(moreFieldsSet(profile, 'expert', false)).toBe(1);
+  });
+
+  it('says who builds a feature as a sentence', () => {
+    expect(routeSentence('feature', { mode: 'dev', kind: null, write_paths: null })).toBe(
+      'A feature is built by a dev run.',
+    );
   });
 });

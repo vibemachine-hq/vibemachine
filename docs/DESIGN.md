@@ -517,6 +517,9 @@ palette still jumps to Activity, Jobs and History by name.
   address (`?task=`) gives no `onBack`; the router closes it.
 - Closing a form with unsaved input (Escape, Back, a click beside it, ✕, Cancel) asks "Discard …?" first: Keep editing /
   Discard; an untouched form closes at once (`useDiscardGuard`, `pages/DiscardGuard.tsx`; New/Edit task, VM-2529).
+- A long form scrolls between its header and its bottom row (Cancel, the main button), which stay in view; an error of
+  the send shows right above the bottom row. Fields most entries leave alone sit under a closed "More fields" that
+  counts what is set in it: "More fields · 2 set" (New/Edit task, VM-2745).
 - Numbers, ids, paths, commands, token counts always mono.
 - Entity values are links (VM-2156): a node, account, project, task, run, milestone, pipeline, job, inbox item, … shown
   anywhere (cards, detail views, table cells) renders through `EntityLink` (`ui/EntityLink.tsx`): a real href to its

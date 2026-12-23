@@ -1646,9 +1646,13 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       const title = dialog.getByRole('textbox', { name: 'Title' });
       await expect(title).toBeFocused();
       await expect(title).not.toHaveAttribute('aria-invalid');
+      // The bottom row stays in view while the fields scroll above it (VM-2745).
       const create = dialog.getByRole('button', { name: 'Create task' });
-      await create.scrollIntoViewIfNeeded();
+      await expect(create).toBeInViewport({ ratio: 1 });
+      await dialog.getByRole('button', { name: 'More fields' }).click();
+      await dialog.getByText('Start in', { exact: true }).scrollIntoViewIfNeeded();
       await expect(title, 'Title still on screen before submit').not.toBeInViewport();
+      await expect(create).toBeInViewport({ ratio: 1 });
       await create.click();
       await expect(title).toHaveAttribute('aria-invalid', 'true');
       await expect(title).toBeFocused();
@@ -2373,7 +2377,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
             await page.locator('#main button[title="New task"]').click();
             const dialog = page.getByRole('dialog', { name: 'New task' });
             await expect(dialog).toBeVisible();
-            if (!expert) await dialog.getByRole('button', { name: 'More fields' }).click();
+            await dialog.getByRole('button', { name: 'More fields' }).click();
             for (const label of ['Type', 'Size', 'Milestone', 'Labels', 'Depends on', 'Parent', 'Start in']) {
               await expect(dialog.getByText(label, { exact: true }).first(), `${label} ${tag}`).toBeVisible();
             }

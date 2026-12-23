@@ -554,6 +554,7 @@ describe('task form dialog (task 63)', () => {
         milestones={[milestone]}
         onClose={() => {}}
         onSaved={() => {}}
+        openMore
       />,
     );
 
@@ -569,7 +570,7 @@ describe('task form dialog (task 63)', () => {
   it('edit: prefilled with keys for dependencies, no start choice, Save', () => {
     const html = form(tasks[1]!);
     expect(html).toContain('Edit SH-2');
-    expect(html).toContain('value="Checkout: apply VAT per country"');
+    expect(html).toContain('>Checkout: apply VAT per country</textarea>');
     expect(html).toContain('VAT per EU country\nInvoices show VAT');
     expect(html).toContain('value="SH-1"');
     expect(html).toContain('value="payments"');
@@ -577,7 +578,7 @@ describe('task form dialog (task 63)', () => {
     expect(html).not.toContain('Start in');
     expect(html).toContain('>Save<');
     // Phone: the dialog fills the screen.
-    expect(html).toContain('max-md:min-h-full');
+    expect(html).toContain('max-md:h-full');
   });
 });
 

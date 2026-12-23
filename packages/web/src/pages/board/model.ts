@@ -11,6 +11,7 @@ import type {
   TaskAction,
   TaskCreate,
   TaskPatch,
+  TaskRoute,
   TaskSize,
   TaskStatus,
   TaskType,
@@ -1300,4 +1301,40 @@ const EXPERT_FORM_FIELDS: ReadonlySet<FormFieldKey> = new Set([
 /** The full form's fields in `mode` (the short form of simple mode is Title, Description, Acceptance and Priority). */
 export function formFields(mode: UiMode): ReadonlySet<FormFieldKey> {
   return new Set(mode === 'simple' ? FORM_FIELDS.filter((f) => !EXPERT_FORM_FIELDS.has(f)) : FORM_FIELDS);
+}
+
+/** The fields that stand open above More fields, per mode (VM-2745). */
+const OPEN_FORM_FIELDS: Record<UiMode, readonly FormFieldKey[]> = {
+  simple: ['priority'],
+  expert: ['type', 'priority', 'size', 'milestone'],
+};
+
+/** How many of the fields under More fields hold something else than an empty new task has (VM-2745). */
+export function moreFieldsSet(form: TaskForm, mode: UiMode, isNew: boolean): number {
+  const isSet = (k: FormFieldKey): boolean => {
+    if (k === 'status') return isNew && form.status !== EMPTY_FORM.status; // Start in: new tasks only.
+    if (k === 'run_profile') return profileBody(form.run_profile) !== null;
+    const key = k === 'milestone' ? 'milestone_id' : k;
+    const v = form[key];
+    return (typeof v === 'string' ? v.trim() : v) !== EMPTY_FORM[key];
+  };
+  return [...formFields(mode)].filter((k) => !OPEN_FORM_FIELDS[mode].includes(k) && isSet(k)).length;
+}
+
+const ROUTE_WORDS: Record<TaskType, string> = {
+  feature: 'A feature is built',
+  bug: 'A bug is fixed',
+  chore: 'A chore is done',
+  research: 'Research is done',
+  design: 'A design is made',
+  test: 'A test task is done',
+  merge: 'A merge is done',
+  request: 'A request is handled',
+};
+
+/** The line under Type: 'A feature is built by a dev run.' (VM-2745; the CLI prints `taskRouteText`). */
+export function routeSentence(type: string, route: TaskRoute): string {
+  const words = ROUTE_WORDS[type as TaskType] ?? `A ${type} task is done`;
+  const paths = route.write_paths?.length ? ` that writes only ${route.write_paths.join(', ')}` : '';
+  return `${words} by a ${route.mode} run${paths}.`;
 }

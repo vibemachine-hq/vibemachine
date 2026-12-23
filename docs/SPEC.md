@@ -7787,7 +7787,7 @@ same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
   History are expert entries, also on the phone's More page); product projects show Controller, Board, Runs and
   Settings (Workbench, Memory, Automation are expert tabs); the Board has no Lanes view or lanes strip; Run now starts
   auto without the mode menu or Choose task, node…; the new-task form asks for title, description, acceptance and
-  priority with "More fields" for the rest; Settings lists General, Security, Notifications, Secrets, Updates & backups
+  priority with "More fields" for the rest (expert mode keeps type, size and milestone open too, VM-2745); Settings lists General, Security, Notifications, Secrets, Updates & backups
   and About (project settings: General, Repos & Git, Secrets, Danger zone), only the Basic keys, no Basic/Advanced
   switch, Advanced section or History & undo link. Expert mode shows everything. Hidden pages still open by link (a
   hidden tab, view or section stays listed while it is open; `?advanced=1` and `?setting=` links show the full view),
