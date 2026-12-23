@@ -505,7 +505,7 @@ import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
 import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
-import { MasterDownItems, watchdogConfig, watchdogTarget } from './inbox/master-down.js';
+import { MasterDownItems, watchdogChannel, watchdogConfig, watchdogTarget } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { keptLimitText, LimitPolicy } from './accounts/limits.js';
@@ -5611,13 +5611,15 @@ export async function buildApp({
           // outages become the `master-down` health item when the master is back.
           const masterDown = new MasterDownItems({ repos: db.repos, events: bus, now });
           const nodes = nodeService;
+          const ntfySource = push.ntfy && watchdogChannel(push.ntfy, () => nodes.refreshWatchdog());
+          const telegramSource = watchdogChannel(telegram, () => nodes.refreshWatchdog());
           nodes.watchdog = {
             config: (_nodeId, channel) =>
               watchdogConfig(
                 {
                   repos: db.repos,
-                  ntfy: () => push.ntfy?.configured() ?? null,
-                  telegram: () => telegram.configured(),
+                  ntfy: () => ntfySource?.() ?? null,
+                  telegram: telegramSource,
                   webpush: () => {
                     const subs = db.repos.pushSubscriptions.list();
                     if (subs.length === 0) return null;

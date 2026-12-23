@@ -15,7 +15,7 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
     run: Promise<R>,
   ): Promise<R> => {
     const result = await run;
-    if (push[channel]?.configured() != null) push.noteDelivery(channel, result);
+    if (push[channel]?.setUp()) push.noteDelivery(channel, result);
     return result;
   };
   registerRoute(api, routes.getPushKey, deps, () => push.publicKey());

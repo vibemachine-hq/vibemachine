@@ -156,17 +156,39 @@ describe('files in Git LFS (VM-2410)', () => {
     expect(pushed()).toBe(true);
   });
 
-  it("refuses a repo whose .lfsconfig names another server, and one behind the master's proxy", async () => {
+  it('refuses a repo whose .lfsconfig names another server', async () => {
     const s = await session({ lfsconfig: '[lfs]\n\turl = https://lfs.example.com/store\n' });
     await expect(s.push()).rejects.toThrow(/\.lfsconfig names another LFS server/);
-    await symlink(origin, join(tmp, 'remotes', 'workspace.git'));
-    server = await startHttpGit(join(tmp, 'remotes'), await freeTestPort(), { username: 'vibem-node', password: 't' });
-    const http = new WorkspaceManager(join(tmp, 'nodes'), undefined, { protocols: ['http'] });
-    const ssh = { url: server.url, token: 't', repos: ['workspace'] };
-    await expect(
-      http.push('p', 'RUN1', repoAt('http://git.example.com/ws.git'), branch, undefined, ssh),
-    ).rejects.toThrow(/model\.bin \(Git LFS\).*git proxy, which takes no LFS files/);
     expect(pushed()).toBe(false);
+  });
+
+  it("uploads through the master's git proxy, without git-lfs; refuses what neither side has (VM-2888)", async () => {
+    const real = hostGit();
+    const runner: GitRunner = {
+      run: (args, opts) =>
+        args.includes('lfs') ? Promise.reject(new GitError("git: 'lfs' is not a git command")) : real.run(args, opts),
+    };
+    const s = await session({ keepContents: false });
+    git(origin, 'config', 'http.receivepack', 'true');
+    await symlink(origin, join(tmp, 'remotes', 'workspace.git'));
+    const lfs = join(tmp, 'lfs-store');
+    const port = await freeTestPort();
+    server = await startHttpGit(join(tmp, 'remotes'), port, { username: 'vibem-node', password: 't' }, { lfs });
+    const http = new WorkspaceManager(join(tmp, 'nodes'), runner, { protocols: ['http'] });
+    // The name in the master's certificate, pinned to its address as for git.
+    const ssh = {
+      url: `http://vibem-master:${port}`,
+      resolve: `vibem-master:${port}:127.0.0.1`,
+      token: 't',
+      repos: ['workspace'],
+    };
+    const push = () => http.push('p', 'RUN1', repoAt('http://git.example.com/ws.git'), branch, undefined, ssh);
+    await expect(push()).rejects.toThrow(/^push refused: the contents of model\.bin \(Git LFS\).*neither the session/);
+    expect(pushed()).toBe(false);
+    await mkdir(join(s.object, '..'), { recursive: true });
+    await writeFile(s.object, contents);
+    await push();
+    expect([pushed(), existsSync(join(lfs, oidOf(contents)))]).toEqual([true, true]);
   });
 
   it('leaves files that only contain a pointer alone', async () => {

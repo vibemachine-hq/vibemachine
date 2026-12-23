@@ -30,6 +30,7 @@ import {
 } from '../integrations/notify-slack.js';
 import { answerable, notificationSettings } from './answer-links.js';
 import { channelSettings } from './channel-rows.js';
+import { ChannelSecrets, type ChannelVault, type SecretReader } from './channel-secrets.js';
 import type { PushUrgency } from './webpush.js';
 
 /** One Socket Mode connection. */
@@ -55,7 +56,7 @@ export const wsConnect: SlackConnect = (url, on) => {
 
 export interface SlackDeps {
   repos: Pick<Repositories, 'config' | 'inbox' | 'integrations'>;
-  vault?: { get(name: string): unknown; reveal(name: string): string };
+  vault?: ChannelVault;
   /** The `slack` integration adapter (default: one over `fetch`). */
   adapter?: IntegrationAdapter;
   /** HTTP for Socket Mode and `response_url` (and the default adapter); global fetch by default. */
@@ -95,35 +96,43 @@ export class SlackChannel {
   private readonly adapter: IntegrationAdapter;
   private readonly fetchFn: FetchLike;
   private readonly connect: SlackConnect;
+  private readonly secrets: ChannelSecrets;
 
   constructor(private readonly deps: SlackDeps) {
+    this.secrets = new ChannelSecrets(deps.vault);
     this.fetchFn = deps.fetch ?? ((url, init) => fetch(url, init));
     this.adapter = deps.adapter?.facets?.notify ? deps.adapter : new SlackIntegrationAdapter({ fetch: this.fetchFn });
     this.connect = deps.connect ?? wsConnect;
   }
 
-  private reveal(name: string | null): string | null {
-    if (!name || !this.deps.vault?.get(name)) return null;
-    try {
-      return this.deps.vault.reveal(name);
-    } catch {
-      return null;
-    }
-  }
-
   /** The secrets and settings while the channel is set up (its integration enabled, the secret readable). */
   configured(): SlackConfigured | null {
+    return this.build(this.secrets.value);
+  }
+
+  /** Whether the channel is set up; an external secret ref (VM-852) counts without being read (VM-2879). */
+  setUp(): boolean {
+    return this.build(this.secrets.present) !== null;
+  }
+
+  private readonly build = (read: SecretReader): SlackConfigured | null => {
     const n = notificationSettings(this.deps.repos);
     const slack = channelSettings(this.deps.repos, 'slack');
-    if (!slack.secret) return null;
-    const secret = this.reveal(slack.secret);
+    const secret = read(slack.secret);
     if (!secret) return null;
     return {
       secret,
       channelId: slack.channel_id,
-      appToken: this.reveal(slack.app_token_secret),
+      // Without it the message lists its options instead of buttons: not worth losing the message.
+      appToken: read(slack.app_token_secret, { optional: true }),
       uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null,
     };
+  };
+
+  /** The app token of Socket Mode, null while there is none; rejects when its backend cannot be read. */
+  private async appToken(): Promise<string | null> {
+    if (!this.setUp()) return null;
+    return this.secrets.load((read) => read(channelSettings(this.deps.repos, 'slack').app_token_secret));
   }
 
   private config(c: SlackConfigured): IntegrationConfig {
@@ -143,7 +152,8 @@ export class SlackChannel {
     n: { title: string; body: string; url: string; urgency: PushUrgency; tag?: string },
     item?: InboxItem,
   ): Promise<void> {
-    const c = this.configured();
+    const loaded = this.secrets.load(this.build);
+    const c = loaded instanceof Promise ? await loaded : loaded;
     if (!c) return;
     const buttons = c.appToken != null && answerable(this.deps.repos, item, 'slack');
     const open = item && item.status === 'open' && item.options.length > 0;
@@ -168,7 +178,7 @@ export class SlackChannel {
 
   /** `POST /notifications/slack/test`. */
   async test(): Promise<{ ok: boolean; error: string | null }> {
-    if (!this.configured()) {
+    if (!this.setUp()) {
       return {
         ok: false,
         error: 'Slack is not set up: store the webhook URL (or a bot token and the channel id) and enable the channel',
@@ -214,7 +224,7 @@ export class SlackChannel {
   private async press(p: BlockActions): Promise<'answered' | 'refused' | 'ignored'> {
     const action = p.actions?.find((a) => a.action_id?.startsWith(SLACK_ACTION_PREFIX));
     if (!action) return 'ignored';
-    const c = this.configured();
+    const c = this.build(this.secrets.present);
     const respond = (body: Record<string, unknown>) => this.respond(p.response_url, body);
     const refuse = async (text: string) => {
       await respond({ response_type: 'ephemeral', replace_original: false, text });
@@ -282,7 +292,13 @@ export class SlackChannel {
       });
       const stop = () => (socket.close(), finish());
       const check = setInterval(() => {
-        if (this.configured()?.appToken !== appToken) stop();
+        // An unreadable token (its backend is down) does not end a connection that works.
+        void this.appToken().then(
+          (now) => {
+            if (now !== appToken) stop();
+          },
+          () => undefined,
+        );
       }, 30_000);
       check.unref?.();
       signal.addEventListener('abort', stop, { once: true });
@@ -302,13 +318,13 @@ export class SlackChannel {
       });
     void (async () => {
       while (!signal.aborted) {
-        const appToken = this.configured()?.appToken;
-        if (!appToken) {
-          await wait(30_000);
-          continue;
-        }
-        const started = Date.now();
         try {
+          const appToken = await this.appToken();
+          if (!appToken) {
+            await wait(30_000);
+            continue;
+          }
+          const started = Date.now();
           await this.session(signal, appToken);
           // A connection that ended at once (refused upgrade) must not spin.
           if (Date.now() - started < 5_000) await wait(5_000);
