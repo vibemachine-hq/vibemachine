@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { HistoryEntry, Project, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, api } from '../lib/api.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { sortRows } from '../ui/sort.js';
 import { boardKey } from './board/model.js';
@@ -12,12 +13,14 @@ import {
   UndoTarget,
   VERSION_SORT_COLUMNS,
   actorLabel,
+  applyUndo,
   diffLines,
   diffValueText,
   filterItems,
   flatten,
   historyKind,
   pickItem,
+  previewUndo,
   scopedItems,
   versionSummary,
 } from './HistoryPage.js';
@@ -247,5 +250,35 @@ describe('undo plan rows (VM-2074)', () => {
 
   it('falls back to the raw id without a label (an older master)', () => {
     expect(row()).toContain('font-mono');
+  });
+});
+
+describe('undo of a previewed plan (VM-2543)', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const since = '2026-12-23T10:00:00.000Z';
+  const result = (plan: string, dry_run: boolean) => ({ plan, dry_run, items: [] });
+
+  it('applies the plan of the preview over the same range', async () => {
+    const spy = vi.spyOn(api.ops, 'undoHistory');
+    spy.mockResolvedValueOnce(result('7.aa', true) as never).mockResolvedValueOnce(result('7.aa', false) as never);
+    const done = await applyUndo('owner', await previewUndo('owner', since));
+    expect(spy.mock.calls.map(([a]) => a.body)).toEqual([
+      { actor: 'owner', since, dry_run: true },
+      { actor: 'owner', since, plan: '7.aa', dry_run: false },
+    ]);
+    expect(done).toMatchObject({ dry_run: false, since });
+    expect(done.changed).toBeUndefined();
+  });
+
+  it('shows the new plan when it has changed, and passes other errors on', async () => {
+    const old = { ...result('7.aa', true), since };
+    const spy = vi.spyOn(api.ops, 'undoHistory');
+    spy
+      .mockRejectedValueOnce(new ApiError(409, 'conflict', 'changed', { reason: 'plan_changed' }))
+      .mockResolvedValueOnce(result('9.bb', true) as never);
+    expect(await applyUndo('owner', old)).toMatchObject({ dry_run: true, plan: '9.bb', since, changed: true });
+    const other = new ApiError(409, 'conflict', 'dangerous', { reason: 'dangerous_grant' });
+    spy.mockRejectedValueOnce(other);
+    await expect(applyUndo('owner', old)).rejects.toBe(other);
   });
 });

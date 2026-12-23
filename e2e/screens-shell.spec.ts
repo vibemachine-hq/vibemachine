@@ -1905,6 +1905,14 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
       await expect(page.getByText(/^Preview · /)).toBeVisible();
       expect((await get()).data.schedule?.timezone ?? null).toBe('Asia/Tokyo');
       await check(page, w, info, 'history-undo-preview');
+      // A previewed setting changes before the undo: nothing is undone and the new plan is shown (VM-2543).
+      await patch('Asia/Seoul');
+      await page.getByRole('button', { name: /^Undo \d+ changes?$/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Undo' }).click();
+      await expect(page.getByText(/^The plan has changed since the preview/)).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      expect((await get()).data.schedule?.timezone ?? null).toBe('Asia/Seoul');
+      await check(page, w, info, 'history-undo-changed');
     } finally {
       await patch(tz);
     }

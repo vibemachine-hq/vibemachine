@@ -3,6 +3,7 @@
  * document; tags and task links; full-text search (FTS5, best match first); supersede chains. Every change is a
  * `memory.*` event.
  */
+import { createHash } from 'node:crypto';
 import type {
   GitProvider,
   Memory,
@@ -51,6 +52,15 @@ export interface MemoryServiceOptions {
   gitFor?: ProjectGit;
   /** The project's commit identity (task VM-1337, config `git.identity`); without it the provider's default. */
   identity?: (projectId: string) => GitIdentity;
+}
+
+/**
+ * The version of the state document (VM-2576). Every write is a new entry with a version of its own, and entries can be
+ * pruned, so neither that version nor a count tells two states apart: a 48-bit hash of the entry and its version does
+ * (`If-Match` takes at most 15 digits).
+ */
+function stateVersion(entry: Pick<Memory, 'id' | 'version'>): number {
+  return createHash('sha256').update(`${entry.id}:${entry.version}`).digest().readUIntBE(0, 6) + 2;
 }
 
 /** A listed entry with its search rank (lower = better; only with `q`). */
@@ -410,7 +420,11 @@ export class MemoryService {
   /** The current project state document (empty before the first one). */
   state(project: Project): ProjectState {
     const current = this.repos.memory.list(project.id, { kind: 'state', current_only: true })[0];
-    return { body: current?.body ?? '', updated_at: current?.created_at ?? null };
+    return {
+      body: current?.body ?? '',
+      updated_at: current?.created_at ?? null,
+      version: current ? stateVersion(current) : 1,
+    };
   }
 
   /** Replaces the project state: a new `state` entry that supersedes the previous one (history is kept). */

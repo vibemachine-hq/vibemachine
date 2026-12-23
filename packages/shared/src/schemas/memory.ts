@@ -215,6 +215,8 @@ export const ProjectState = named(
   z.object({
     body: z.string(),
     updated_at: Timestamp.nullable(),
+    /** For `If-Match` (VM-2576): another number after every change, not a counter; 1 = never written. */
+    version: Version,
   }),
 );
 export type ProjectState = z.infer<typeof ProjectState>;
