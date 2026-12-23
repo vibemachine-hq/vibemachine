@@ -616,12 +616,19 @@ one project.
   only: production, run and node images stay native and runs never register binfmt (CLAUDE.md rule 4, decision
   2026-12-02). Setting it up: a default-on provisioning step (§17.36) or the optional manual step of
   docs/INSTALL-NODE.md.
+- **Nodes without Docker** (task VM-2705, `nodeDockerState` in `packages/shared`): `docker_ok: false` means *host only*,
+  not broken, when the node takes host runs (it reports the `host` runtime, `runtime.allowed_runtimes` has `host`,
+  `runtime.network_ceiling` is `full`) and Docker never answered on it (no `docker_last_ok_at`) or docker runs are not
+  allowed there. Such a node has no `docker_unavailable` problem, its `node.runtime` self-test is ok, the ready check
+  counts it as ready, and placement refuses container runs on it (`has no Docker (it takes host runtime runs only)`).
+  Any other node with `docker_ok: false` is down, also one that offers both runtimes.
 - **Heartbeat fields** (task 31): `cpu` = busy share of all cores since the previous heartbeat (%), `load` (1/5/15
   min), `ram`/`disk` (MB, disk of `/`), `temperature` (°C: hottest CPU-like thermal zone, else a CPU hwmon sensor,
   else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —
   node user not in the `video` group — only the under-voltage bit from the `rpi_volt` hwmon; null off the Pi),
   `docker_ok` (Engine `/_ping` on the socket; the master adds `docker_down_since`, the receipt time of the first
-  heartbeat with `docker_ok: false`, carried over until Docker is back — the Problems card's "since", task VM-606), `clis` (`claude`, `codex`, `git`, `docker` → first line of
+  heartbeat with `docker_ok: false`, carried over until Docker is back — the Problems card's "since", task VM-606 —
+  and `docker_last_ok_at`, when Docker last answered, task VM-2705), `clis` (`claude`, `codex`, `git`, `docker` → first line of
   `--version`), `accounts` (`<provider>/<account>` for every `<node data>/accounts/<account>/<provider>/` holding the
   provider's credential file — `<account>` = account ULID or name — plus the legacy
   `~/.config/vibemachine/accounts/<provider>/<name>/` (`$VIBEM_NODE_ACCOUNTS_DIR`); the node user's own `~/.claude` /
@@ -1073,7 +1080,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   Approve / Reject…, Done / Failed…, OK / Change…, Done / Declined… — and a foot line with what applies on its own and
   when ("default A · auto-answers in 38 min", yellow under an hour). A click answers at once in the UI; the browser
   holds the answer for a 5 s undo window (Undo on the card and in a toast) and only then sends `POST
-  /inbox/:id/answer`, so a taken-back answer never reaches the master or a run (leaving the page sends what is held).
+  /inbox/:id/answer`, so a taken-back answer never reaches the master or a run. Leaving the inbox sends what is held at once, also when
+  the page is only hidden (another app or tab, a locked phone: the system may end it without notice, VM-2706).
   "Add note" adds a text to the next click; "…" options ask for a reason in the card first. Keys on desktop (no text
   field focused): `j`/`k` move between cards, `1`–`9` pick an option of the focused card, `r` the recommended one, `a`
   Approve / Done / OK (twice within 2 s on gated approvals and owner checks), `u` undo.
@@ -1100,7 +1108,7 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   per type what happens (the answer; each item with its own when they differ, VM-2656) and what is skipped and why. After it the cards show as answered with
   Undo and a toast offers Undo for the whole batch; `POST /inbox/bulk` goes out only after the **10 s** undo window
   (VM-1055; single answers wait 5 s). Undo sends nothing, a card's own Undo takes it out of the batch, and leaving the
-  page sends what is held at once (a keepalive request on page hide). The result says how many were applied, skipped
+  page or hiding it sends what is held at once (keepalive requests, VM-2706). The result says how many were applied, skipped
   and failed (Retry for failures). *Acknowledge* takes agent decisions
   (OK), health (Got it), digests and updates; *Accept recommended* answers questions, decisions and agent decisions
   with the recommended option, else the default; *Resolve…* asks for one reason (needed for gated approvals and owner
@@ -7562,7 +7570,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   so the owner approves the exact plan; a step changing remote access, disks or the kernel/bootloader must be a plan of
   its own (one approval per such step). The steps run in order (stop at the first failure), then the self-test re-runs
   (trigger \`fix\`) and is returned to the controller, or posted to its session when the owner applied the plan. CLI:
-  \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`).
+  \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`;
+  ok on a node without Docker that takes host runs, §3.3).
   \`vibem-master doctor --fix\` makes the data dir private again (go-rwx), lists the remaining problems with their hints
   and re-runs the checks.
   *Joined nodes without a probe (task VM-136, owner decision 2026-12-02):* task 511 removes the probe once a machine

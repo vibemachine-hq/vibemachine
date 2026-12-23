@@ -27,7 +27,15 @@
  * `preferred_projects` adds +8 for runs of those projects. A run with full machine access (task VM-36) only goes to a
  * node with `runtime.allow_full_access`.
  */
-import { inWorkWindows, isTestNode, nodeSetting, type Node, type NodeRunMode, type Run } from '@vibem/shared';
+import {
+  inWorkWindows,
+  isTestNode,
+  nodeDockerState,
+  nodeSetting,
+  type Node,
+  type NodeRunMode,
+  type Run,
+} from '@vibem/shared';
 import { LIVE_STATS_MAX_AGE_MS } from './resources.js';
 
 /**
@@ -133,6 +141,9 @@ export function throttledNow(throttling: string | null | undefined): boolean {
   return Number.isFinite(v) && (v & 0xc) !== 0;
 }
 
+/** A node without Docker refuses a container run (VM-2705); the scheduler and the web UI know the text. */
+export const NO_DOCKER_HERE = 'has no Docker (it takes host runtime runs only)';
+
 export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
   const candidates: PlacementCandidate[] = [];
   const accounts = new Map<string, A | null>();
@@ -170,6 +181,11 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
     }
     if (!(hb?.runtimes ?? ['docker']).includes(input.runtime)) {
       refuse(`no ${input.runtime} runtime`);
+      continue;
+    }
+    if (input.runtime === 'docker' && nodeDockerState(node) === 'host_only') {
+      // Every node lists the docker runtime; one that never had Docker cannot run it (VM-2705).
+      refuse(NO_DOCKER_HERE);
       continue;
     }
     if (!nodeSetting(node.settings, 'runtime.allowed_runtimes').includes(input.runtime)) {

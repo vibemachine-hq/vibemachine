@@ -19,6 +19,7 @@ export * from './cycle.js';
 export * from './limited-runs.js';
 export * from './flaky.js';
 export * from './node.js';
+export * from './node-docker.js';
 export * from './node-protocol.js';
 export * from './node-exec.js';
 export * from './test-machines.js';

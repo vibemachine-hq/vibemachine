@@ -2,7 +2,8 @@
  * Held bulk actions (task VM-1055, design VM-928 artboard 10 and README "Undo"): after the confirmation the selected
  * cards show as answered with Undo, but `POST /inbox/bulk` goes out only after the bulk undo window (10 s). Undo sends
  * nothing (the whole batch from the toast, one card from its row). Leaving the page sends what is held at once
- * (`keepalive` on before-unload / page hide, a plain request when the inbox unmounts) — like single answers (`pending.ts`).
+ * (`keepalive` when the page is hidden or goes away, a plain request when the inbox unmounts) — like single answers
+ * (`pending.ts`).
  */
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,7 +15,8 @@ import {
   type InboxItem,
 } from '@vibem/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, errorMessage, leavingApi } from '../../lib/api.js';
+import { onPageLeave } from '../../lib/pageLeave.js';
 import { answerLabel, cardControls } from './answers.js';
 import type { HeldAnswer } from './pending.js';
 
@@ -25,6 +27,8 @@ export interface BulkRequest {
   action: InboxBulkAction;
   ids: string[];
   reason?: string;
+  /** Names the batch in the `Idempotency-Key` of its calls: Retry of a call whose reply was lost replays it. */
+  key?: string;
 }
 
 export interface HeldBulk extends BulkRequest {
@@ -65,10 +69,13 @@ const BULK_VERB: Record<InboxBulkAction, string> = {
 export type Send = (b: BulkRequest) => Promise<InboxBulkResult>;
 
 /** One `POST /inbox/bulk` (at most `INBOX_BULK_MAX` ids). */
-const postBulk: Send = (b) =>
-  api.ops.bulkInboxItems({
-    body: { action: b.action, ids: b.ids, ...(b.reason ? { reason: b.reason } : {}) },
-  }) as Promise<InboxBulkResult>;
+const postBulk =
+  (client: typeof api): Send =>
+  (b) =>
+    client.ops.bulkInboxItems(
+      { body: { action: b.action, ids: b.ids, ...(b.reason ? { reason: b.reason } : {}) } },
+      b.key ? { idempotencyKey: `${b.key}-${b.ids[0]}` } : {},
+    ) as Promise<InboxBulkResult>;
 
 /** `ids` in pieces of at most `size` (the master takes `INBOX_BULK_MAX` per call, VM-2068). */
 export function bulkChunks(ids: readonly string[], size = INBOX_BULK_MAX): string[][] {
@@ -91,7 +98,7 @@ export function mergeBulkResults(action: InboxBulkAction, parts: readonly InboxB
   };
 }
 
-/** A chunked send that failed after some pieces went through: `done` were applied, the rest was not sent. */
+/** A chunked send of which only some pieces went through: `done` were applied, the rest was not. */
 export class BulkPartialError extends Error {
   constructor(
     readonly done: readonly string[],
@@ -107,7 +114,7 @@ export class BulkPartialError extends Error {
  */
 export async function sendInChunks(
   b: BulkRequest,
-  one: Send = postBulk,
+  one: Send = postBulk(api),
   size = INBOX_BULK_MAX,
 ): Promise<InboxBulkResult> {
   const parts: InboxBulkResult[] = [];
@@ -126,21 +133,23 @@ export async function sendInChunks(
 
 const sendBulk: Send = (b) => sendInChunks(b);
 
-/** Last resort on page hide: requests that outlive the page (cookies go along, same origin), one per piece. */
-function beacon(b: HeldBulk): void {
-  bulkChunks(b.ids).forEach((ids, i) => {
-    try {
-      void fetch('/api/v1/inbox/bulk', {
-        method: 'POST',
-        keepalive: true,
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json', 'idempotency-key': `held-bulk-${b.until}-${b.seq}-${i}` },
-        body: JSON.stringify({ action: b.action, ids, ...(b.reason ? { reason: b.reason } : {}) }),
-      }).catch(() => undefined);
-    } catch {
-      // Nothing more to do while the page goes away.
-    }
-  });
+/**
+ * The same for a page that is hidden or goes away (VM-2706): every piece starts at once, because the page may be
+ * suspended before the first one is answered.
+ */
+export async function sendAllAtOnce(
+  b: BulkRequest,
+  one: Send = postBulk(leavingApi),
+  size = INBOX_BULK_MAX,
+): Promise<InboxBulkResult> {
+  const chunks = bulkChunks(b.ids, size);
+  const settled = await Promise.allSettled(chunks.map((ids) => one({ ...b, ids })));
+  const parts = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  const failed = settled.find((r) => r.status === 'rejected');
+  if (!failed) return mergeBulkResults(b.action, parts);
+  if (!parts.length) throw failed.reason;
+  const done = chunks.filter((_, i) => settled[i]!.status === 'fulfilled').flat();
+  throw new BulkPartialError(done, failed.reason);
 }
 
 export interface HeldBulkActions {
@@ -162,8 +171,8 @@ export interface HeldBulkActions {
 
 export interface BulkHolderOptions {
   send: Send;
-  /** A request that outlives the page (page hide). */
-  beacon?: (b: HeldBulk) => void;
+  /** Sends with requests that outlive the page (page hidden, closed, reloaded). */
+  sendLeaving?: Send;
   windowMs?: number;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -178,7 +187,8 @@ export interface BulkHolderOptions {
 
 /**
  * The held batch without React (VM-1055): hold → waiting for the window → sending → gone (result) or failed (Retry);
- * Undo before the send drops it; page hide sends it with a keepalive request, unmount with a plain one.
+ * Undo before the send drops it; a page that is hidden or goes away sends it with a keepalive request, unmount with a
+ * plain one.
  */
 export class BulkHolder {
   held: HeldBulk | null = null;
@@ -211,11 +221,11 @@ export class BulkHolder {
     }, ms);
   }
 
-  private fire(b: HeldBulk): void {
+  private fire(b: HeldBulk, send: Send = this.opts.send): void {
     this.clear();
     const sending: HeldBulk = { ...b, state: 'sending' };
     this.set(sending);
-    this.opts.send(b).then(
+    send(b).then(
       async (r) => {
         await this.opts.refresh?.();
         // Another batch may have been held meanwhile: only this one ends.
@@ -239,7 +249,9 @@ export class BulkHolder {
 
   hold(b: BulkRequest & { labels: Record<string, BulkItemLabel> }): void {
     if (this.held?.state === 'waiting') this.fire(this.held);
-    this.set({ ...b, state: 'waiting', until: this.now() + this.windowMs, seq: ++this.seq });
+    const until = this.now() + this.windowMs;
+    const seq = ++this.seq;
+    this.set({ ...b, state: 'waiting', until, seq, key: `held-bulk-${until}-${seq}` });
     this.arm(this.windowMs);
   }
 
@@ -270,13 +282,9 @@ export class BulkHolder {
     if (this.held?.state === 'failed') this.set(null);
   }
 
-  /** The page goes away: a waiting batch goes out with a request that outlives it. */
-  pageHide(): void {
-    const b = this.held;
-    if (b?.state !== 'waiting') return;
-    this.clear();
-    (this.opts.beacon ?? beacon)(b);
-    this.held = { ...b, state: 'sending' };
+  /** The page is hidden or goes away: a waiting batch goes out now. It may come back, so the rows follow the send. */
+  leave(): void {
+    if (this.held?.state === 'waiting') this.fire(this.held, this.opts.sendLeaving ?? sendAllAtOnce);
   }
 
   /** The inbox unmounts: a waiting batch goes out now (no state updates any more). */
@@ -315,18 +323,11 @@ export function useHeldBulk(
           Promise.all([qc.invalidateQueries({ queryKey: ['inbox'] }), qc.invalidateQueries({ queryKey: ['tasks'] })]),
       }),
   );
-  // Leaving: the page goes away (tab closed, reload, another URL) → keepalive request; the inbox unmounts → plain
-  // request. `beforeunload` comes first, before the next document's request: a keepalive fetch started only in
-  // `pagehide` was sometimes dropped by Chromium on a navigation (VM-1055). `pagehide` stays the fallback (phones may
-  // skip `beforeunload`); the second call finds the batch sending and does nothing.
   useEffect(() => {
     mounted.current = true;
-    const hide = () => holder.pageHide();
-    window.addEventListener('beforeunload', hide);
-    window.addEventListener('pagehide', hide);
+    const off = onPageLeave(() => holder.leave());
     return () => {
-      window.removeEventListener('beforeunload', hide);
-      window.removeEventListener('pagehide', hide);
+      off();
       mounted.current = false;
       holder.unmount();
     };

@@ -79,3 +79,30 @@ describe('docker_unavailable since (task VM-606)', () => {
     expect((await dockerProblem())?.since).toBe('2026-12-02T12:05:00.000Z');
   });
 });
+
+describe('docker_last_ok_at (VM-2705)', () => {
+  const send = (at: string, docker_ok: boolean, extra: object = {}) => {
+    vi.setSystemTime(Date.parse(at));
+    (app.nodes as unknown as { onHeartbeat(id: string, hb: object): void }).onHeartbeat(node.id, {
+      at,
+      docker_ok,
+      runtimes: ['docker', 'host'],
+      ...extra,
+    });
+  };
+
+  it('a node that never had Docker and takes host runs has no problem; once Docker answered, losing it is one', async () => {
+    // A stamp the node sends itself does not count.
+    send('2026-12-02T12:00:08.000Z', false, { docker_last_ok_at: '2020-01-01T00:00:00.000Z' });
+    send('2026-12-02T12:00:38.000Z', false);
+    expect(await dockerProblem()).toBeUndefined();
+    expect(db.repos.nodes.get(node.id)!.last_heartbeat).not.toHaveProperty('docker_last_ok_at');
+    send('2026-12-02T12:01:08.000Z', true);
+    send('2026-12-02T12:01:38.000Z', false);
+    send('2026-12-02T12:02:08.000Z', false);
+    expect(await dockerProblem()).toMatchObject({ severity: 'error', since: '2026-12-02T12:01:38.000Z' });
+    expect(db.repos.nodes.get(node.id)!.last_heartbeat).toMatchObject({
+      docker_last_ok_at: '2026-12-02T12:01:08.000Z',
+    });
+  });
+});

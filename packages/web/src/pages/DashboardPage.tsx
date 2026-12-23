@@ -9,7 +9,7 @@
  */
 import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { inboxNeedsMe } from '@vibem/shared';
+import { inboxNeedsMe, nodeDockerState } from '@vibem/shared';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
 import { useNeedsMe } from './needs-me/query.js';
 import {
@@ -902,7 +902,9 @@ function NodesCard({
                   {stale || simple ? null : (
                     <NodeDockerLine
                       nodeId={n.id}
-                      showError={!n.problems?.some((p) => p.code === 'docker_unavailable')}
+                      showError={
+                        nodeDockerState(n) !== 'host_only' && !n.problems?.some((p) => p.code === 'docker_unavailable')
+                      }
                     />
                   )}
                 </li>
