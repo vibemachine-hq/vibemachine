@@ -22,6 +22,7 @@ const GH = 'ghp_smokeTestTokenNotReal0000000000001'; // secret-scan: allow (fake
 
 let db: MasterDatabase;
 let vault: SecretVault;
+let redactor: Redactor;
 let used: [string, { label: string }[]][];
 let requests: { url: string; headers: Record<string, string> }[];
 let answers: Record<string, () => Response>;
@@ -41,14 +42,13 @@ function service(
   checks?: Partial<Record<LiveSmokeProvider, SmokeCheck>>,
   extra: Partial<ConstructorParameters<typeof LiveSmokeService>[0]> = {},
 ) {
-  const redactor = new Redactor();
   return new LiveSmokeService({
     repos: db.repos,
     vault,
     events: new EventBus({ repos: db.repos }),
     fetch: fakeFetch,
     usedSecrets: () => used,
-    redact: (t) => redactor.redactString(t),
+    redact: (t, own, mask) => redactor.redactString(t, own, mask),
     now: () => Date.parse('2026-12-06T03:00:00Z'),
     ...(checks ? { checks } : {}),
     ...extra,
@@ -71,7 +71,8 @@ const putAll = () => {
 
 beforeEach(() => {
   db = memoryDb();
-  vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 7), redactor: new Redactor() });
+  redactor = new Redactor();
+  vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 7), redactor });
   used = [];
   requests = [];
   answers = {};
@@ -187,6 +188,11 @@ describe('live smoke (VM-822)', () => {
     ]);
     r = await service({ slack: leaky }).run(['slack'], 'owner');
     expect(r.results[0]!.error).toBe('bad token ***');
+    // Another vault value that contains the token is masked whole (VM-2452).
+    vault.put({ name: 'SLACK_URL', value: 'app=xoxb-slack-fake-0001;pw=fake-91' }); // secret-scan: allow (fake)
+    const both: SmokeCheck = () => Promise.resolve({ ok: false, error: 'app=xoxb-slack-fake-0001;pw=fake-91 refused' });
+    r = await service({ slack: both }).run(['slack'], 'owner');
+    expect(r.results[0]!.error).toBe('[REDACTED] refused');
     expect(JSON.stringify(r)).not.toContain('xoxb-slack-fake-0001');
   });
 

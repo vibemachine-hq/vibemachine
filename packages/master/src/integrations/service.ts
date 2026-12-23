@@ -54,6 +54,7 @@ import {
   parseExternalSecretRef,
   type SecretRefInput,
   type UnusedSecrets,
+  maskValues,
 } from '@vibem/shared';
 import { z, type ZodType } from 'zod';
 import type { Repositories } from '../db/index.js';
@@ -89,8 +90,8 @@ export interface IntegrationServiceDeps {
   /** Resolves pasted values into auto-named vault secrets (task VM-65); absent = names only. */
   inline?: InlineSecrets;
   events?: EventBus;
-  /** The master's redactor (known secret values and shapes). */
-  redact?: (text: string) => string;
+  /** The master's redactor (known secret values and shapes); `own` values are replaced by `mask` in the same pass. */
+  redact?: (text: string, own?: readonly string[], mask?: string) => string;
   /** `integrations.secret_cache_seconds` of the global config (VM-852; default 60). */
   secretCacheSeconds?: () => number;
   /** Registers a value read from an external secret backend with the master's redactor (VM-852). */
@@ -705,10 +706,7 @@ export class IntegrationService {
 
   /** Removes the config's credential values and known secrets from text an adapter or server answered (VM-821). */
   scrubFor(text: string, cfg: IntegrationConfig | undefined, max = TEXT_MAX): string {
-    let out = text;
-    for (const v of this.secretsOf(cfg)) if (v && v.length >= 4) out = out.split(v).join(MASK);
-    out = this.deps.redact ? this.deps.redact(out) : out;
-    return out.slice(0, max);
+    return this.scrub(text, this.secretsOf(cfg), max);
   }
 
   /** Enabled integrations a project may use (runs and roles, VM-818/821). */
@@ -1468,11 +1466,10 @@ export class IntegrationService {
   }
 
   /** Removes credential values (and anything the redactor knows) from adapter text. */
-  private scrub(text: string, values: readonly (string | null)[]): string {
-    let out = text;
-    for (const v of values) if (v && v.length >= 4) out = out.split(v).join(MASK);
-    out = this.deps.redact ? this.deps.redact(out) : out;
-    return out.slice(0, TEXT_MAX);
+  private scrub(text: string, values: readonly (string | null)[], max = TEXT_MAX): string {
+    const own = values.filter((v): v is string => !!v);
+    const out = this.deps.redact ? this.deps.redact(text, own, MASK) : text;
+    return maskValues(out, own, { mask: MASK }).slice(0, max);
   }
 
   private secretsOf(cfg: IntegrationConfig | undefined): (string | null)[] {
