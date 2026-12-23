@@ -513,6 +513,14 @@ describe('vibem token / secret', () => {
     // `-p` scopes like --projects (task 500: it used to be ignored and stored a global secret).
     expect((await vibem(['secret', 'set', 'SHORT', '-p', 'secret-proj'], { stdin: 'v\n' })).code).toBe(0);
     expect((await vibem(['secret', 'ls'])).out.find((l) => l.startsWith('SHORT'))).toMatch(/projects secret-proj/);
+    // Without --projects a new value keeps them; an empty list takes the secret away from all (VM-2464).
+    expect((await vibem(['secret', 'set', 'SCOPED', '-p', 'secret-proj'], { stdin: 'v\n' })).code).toBe(0);
+    const scoped = async () => (await vibem(['secret', 'ls'])).out.find((l) => l.startsWith('SCOPED'));
+    expect((await vibem(['secret', 'set', 'SCOPED'], { stdin: 'v\n' })).code).toBe(0);
+    expect(await scoped()).toMatch(/projects secret-proj/);
+    expect((await vibem(['secret', 'set', 'SCOPED', '--projects', ''], { stdin: 'v\n' })).code).toBe(0);
+    expect(await scoped()).toMatch(/ global /);
+    expect((await vibem(['secret', 'rm', 'SCOPED'])).code).toBe(0);
     expect((await vibem(['secret', 'set', 'SHORT', '-p', 'nope'], { stdin: 'v\n' })).code).not.toBe(0);
     expect((await vibem(['secret', 'set', 'EMPTY'], { stdin: '' })).code).toBe(2);
     // Renaming moves the secret; the old name is gone, and `rm` by it says where it went (task VM-105).
