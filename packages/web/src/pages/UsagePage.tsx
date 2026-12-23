@@ -42,6 +42,7 @@ import {
   USAGE_PERIODS,
   dayKey,
   historyQuery,
+  movingWindow,
   periodOf,
   periodSlug,
   previousLabel,
@@ -211,13 +212,20 @@ export function chartStart(period: Pick<UsagePeriod, 'key' | 'since'>, now = Dat
 }
 
 /** The chart's window and the one of the same length before it (for its total's delta). */
-export function chartWindows(period: UsagePeriod, now = Date.now()): { cur: UsageWindow; prev: UsageWindow } {
+export function chartWindows(
+  period: Pick<UsagePeriod, 'key' | 'since' | 'until'> & { id?: string },
+  now = Date.now(),
+): { cur: UsageWindow; prev: UsageWindow } {
   const since = chartStart(period, now);
   const start = Date.parse(since);
   const end = period.until ? Date.parse(period.until) : Math.floor(now / 60_000) * 60_000;
   return {
-    cur: { since, until: period.until },
-    prev: { since: new Date(start - (end - start)).toISOString(), until: since },
+    cur: { since, until: period.until, ...(period.id ? { id: `chart ${period.id}` } : {}) },
+    prev: {
+      since: new Date(start - (end - start)).toISOString(),
+      until: since,
+      ...(period.id ? { id: `chart before ${period.id}` } : {}),
+    },
   };
 }
 
@@ -240,6 +248,7 @@ function useUsageReport(
         } as never,
       })) as UsageReport,
     refetchInterval: win.until ? false : 60_000,
+    ...movingWindow(win, by, project, byAccount),
     enabled,
   });
 }
@@ -252,6 +261,7 @@ function useStats(breakdown: UsageBreakdown, win: UsageWindow, project: string |
         query: { group_by: GROUP_BY[breakdown], ...windowQuery(win), ...(project ? { project } : {}) } as never,
       })) as RunStats,
     refetchInterval: win.until ? false : 60_000,
+    ...movingWindow(win, breakdown, project),
     enabled,
   });
 }
@@ -266,6 +276,7 @@ function useRecentRuns(win: UsageWindow, project: string | null) {
         })
       ).items as Run[],
     refetchInterval: win.until ? false : 60_000,
+    ...movingWindow(win, project),
   });
 }
 

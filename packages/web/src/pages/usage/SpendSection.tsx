@@ -14,7 +14,7 @@ import { tokens, usd } from '../../ui/format.js';
 import { CsvButton, csvName } from '../../ui/csv.js';
 import { Card, CardHeader, Chip, ModePill, Note, SCROLL_FADE, StatusPill } from '../../ui/kit.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
-import { Delta, windowQuery, type UsageWindow } from './period.js';
+import { Delta, movingWindow, windowQuery, type UsageWindow } from './period.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { useKitMode } from '../../ui/simple.js';
 
@@ -47,6 +47,7 @@ function useSpend(group: UsageGroup, kind: SpendKind, win: UsageWindow, project:
       api.ops.getUsageBreakdown({
         query: { group_by: group, kind, ...windowQuery(win), limit, ...(project ? { project } : {}) },
       }) as Promise<UsageBreakdown>,
+    ...movingWindow(win, group, kind, project, limit),
   });
 }
 
