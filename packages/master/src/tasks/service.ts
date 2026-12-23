@@ -100,6 +100,7 @@ import {
   variantProfile,
   type DesignVariant,
 } from './design-variants.js';
+import { subtaskSettled } from './review-gate.js';
 import type { EventBus } from '../events/bus.js';
 import { PermissionService } from '../auth/permissions.js';
 import { inboxRefLookup } from '../inbox/context.js';
@@ -2475,11 +2476,8 @@ export class TaskService {
     const children = this.repos.tasks.children(task.id);
     // Most tasks have none: resolving the config for each candidate of tasks/next cost ~14 % of the call (VM-1213).
     if (!children.length) return children;
-    const settled: readonly string[] =
-      this.completeParentOn(task.project_id) === 'review'
-        ? ['done', 'cancelled', 'review', 'verified']
-        : ['done', 'cancelled'];
-    return children.filter((c) => !settled.includes(c.status));
+    const completeOn = this.completeParentOn(task.project_id);
+    return children.filter((c) => !subtaskSettled(c.status, completeOn));
   }
 
   /**

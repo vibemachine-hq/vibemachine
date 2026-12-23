@@ -1,27 +1,25 @@
-// VM-2222: a review task whose dependency waits for the owner (an owner check: `waiting`; an owner approval: `verified`)
-// can be taken by no test run, but still counts as test work: `waitsForDevWork` (tasks/review-gate.ts, VM-2037) names
-// only ready/blocked/backlog blockers. Direct mode past cycle.max_hours starts neither dev nor test, a review queue at
-// its limit pauses dev, and a pause after cycle never ends, all until the owner answers.
-// Expected: SPEC §6.2 VM-2126 "so the pause never waits for work only dev or the owner moves", VM-2037, VM-1540.
+// VM-2243: a review task whose dependency or subtask waits for the owner (an owner check: `waiting`; an owner approval:
+// `verified`) can be taken by no test run, so it is no test work: it holds no direct-mode dev phase closed, takes no
+// place in the review queue and is left over by a pause after cycle (SPEC §6.2, VM-2037, VM-2126).
 import { randomBytes } from 'node:crypto';
 import type { PausePoint, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { selectMode } from '../../../../packages/master/src/runs/mode.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { Scheduler } from '../../../../packages/master/src/scheduler/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { TaskService, type TaskActor } from '../../../../packages/master/src/tasks/index.js';
-import { cycleFullReason, reviewQueueFull } from '../../../../packages/master/src/tasks/review-gate.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountService } from '../accounts/index.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { EventBus } from '../events/bus.js';
+import { FakeGitProvider } from '../git/index.js';
+import { selectMode } from '../runs/mode.js';
+import { RunService } from '../runs/service.js';
+import { Scheduler } from '../scheduler/service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { TaskService, type TaskActor } from './index.js';
+import { cycleFullReason, reviewQueueFull, waitsForDevWork } from './review-gate.js';
+import { memoryDb } from '../../test/db.js';
 
 const HOUR = 3_600_000;
 const owner: TaskActor = { kind: 'owner', actor: 'owner' };
@@ -54,7 +52,7 @@ beforeEach(() => {
 afterEach(() => mdb.close());
 
 /** A in review (its test needs the owner), B in review on top of it (task 532: started while A was in review). */
-type How = 'owner check' | 'owner approval' | 'ready task (control, VM-2037)';
+type How = 'owner check' | 'owner approval' | 'ready task (VM-2037)';
 function chain(p: Project, how: How): { a: Task; b: Task } {
   const a = mdb.repos.tasks.create({
     project_id: p.id,
@@ -70,7 +68,7 @@ function chain(p: Project, how: How): { a: Task; b: Task } {
   } as never) as Task;
   // What a test run does with A: verify → `verified` + approval item, or wait-owner → `waiting` + owner check.
   if (how === 'owner approval') tasks.act(a, 'verify', owner, 'tested');
-  else if (how === 'ready task (control, VM-2037)') tasks.act(a, 'reject', owner, 'broken');
+  else if (how === 'ready task (VM-2037)') tasks.act(a, 'reject', owner, 'broken');
   else
     tasks.waitOwner(
       a,
@@ -97,11 +95,11 @@ const scheduler = () =>
     now: () => now,
   });
 
-const EACH: How[] = ['owner check', 'owner approval', 'ready task (control, VM-2037)'];
+const EACH: How[] = ['owner check', 'owner approval', 'ready task (VM-2037)'];
 const STATUS: Record<How, Task['status']> = {
   'owner check': 'waiting',
   'owner approval': 'verified',
-  'ready task (control, VM-2037)': 'ready',
+  'ready task (VM-2037)': 'ready',
 };
 
 describe.each(EACH)('a review task behind an %s', (how) => {
@@ -171,4 +169,66 @@ describe('pause after cycle', () => {
       expect(mdb.repos.projects.get(p.id)?.status).toBe('paused');
     },
   );
+});
+
+describe('waitsForDevWork follows the test selection', () => {
+  const add = (p: Project, data: object) =>
+    mdb.repos.tasks.create({ project_id: p.id, title: 'task', status: 'review', ...data } as never) as Task;
+  /** Whether a test run could take `t`, and the keys it waits for by the gate. */
+  const views = (p: Project, t: Task, service = tasks) => ({
+    testable: !service.next(p.id, 'test', { explain: true }).skipped?.some((s) => s.key === t.key),
+    waits: waitsForDevWork(mdb.repos, t).map((b) => b.key),
+  });
+
+  it.each(['ready', 'blocked', 'backlog', 'waiting', 'verified'] as const)('a dependency that is %s', (status) => {
+    const p = project({});
+    const dep = add(p, { status });
+    const t = add(p, { depends_on: [dep.id] });
+    expect(views(p, t)).toEqual({ testable: false, waits: [dep.key] });
+  });
+
+  it.each(['done', 'review', 'cancelled'] as const)('a dependency that is %s holds nothing', (status) => {
+    const p = project({});
+    const t = add(p, { depends_on: [add(p, { status }).id] });
+    expect(views(p, t)).toEqual({ testable: true, waits: [] });
+  });
+
+  it('a dependency in progress is only briefly in the way: the task still counts', () => {
+    const p = project({});
+    const t = add(p, { depends_on: [add(p, { status: 'in_progress' }).id] });
+    expect(views(p, t)).toEqual({ testable: false, waits: [] });
+  });
+
+  it('a design in review only while its review item is open', () => {
+    const p = project({});
+    const design = add(p, { type: 'design' });
+    const t = add(p, { depends_on: [design.id] });
+    expect(views(p, t).waits).toEqual([]);
+    mdb.repos.inbox.create({
+      project_id: p.id,
+      type: 'approval',
+      gate: 'design',
+      title: 'Review the design',
+      task_ids: [design.id],
+    } as never);
+    expect(views(p, t)).toEqual({ testable: false, waits: [design.key] });
+  });
+
+  it('a verified subtask holds its parent only while parents complete on done', () => {
+    for (const on of ['done', 'review'] as const) {
+      const p = mdb.repos.projects.create({
+        slug: `parents-${on}`,
+        name: on,
+        config_overrides: { review: { complete_parent_on: on } },
+      } as never) as Project;
+      const parent = add(p, {});
+      const verified = add(p, { status: 'verified', parent_id: parent.id });
+      const service = new TaskService({ db: mdb, completeParentOn: () => on });
+      expect(views(p, parent, service), on).toEqual(
+        on === 'done' ? { testable: false, waits: [verified.key] } : { testable: true, waits: [] },
+      );
+      const waiting = add(p, { status: 'waiting', parent_id: parent.id });
+      expect(views(p, parent, service).waits, on).toContain(waiting.key);
+    }
+  });
 });

@@ -20,7 +20,8 @@ import {
   type WorkMode,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
-import { awaitingDesignReview } from './design-review.js';
+import { awaitingDesignReview, dependencySatisfied, TEST_DEPENDENCY_MET } from './design-review.js';
+import { supersededMerge } from './test-scope.js';
 import { HttpError } from '../errors.js';
 
 /** Task types that are not dev work of a cycle (they ride along with a test pass). */
@@ -37,19 +38,20 @@ export interface CycleState {
   oldest_review_at: string | null;
 }
 
-type CycleRepos = Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox' | 'cycleStats' | 'runs'>>;
+type CycleRepos = Pick<Repositories, 'tasks'> &
+  Partial<Pick<Repositories, 'config' | 'inbox' | 'cycleStats' | 'projects' | 'runs'>>;
 
-/** The project's `cycle` and `workflow` settings; null when its config does not resolve (never blocks work). */
+/** The project's `cycle`, `workflow` and `review` settings; null when its config does not resolve (never blocks work). */
 export function cycleConfig(
   repos: Partial<Pick<Repositories, 'config'>>,
   project: Project,
-): Pick<Config, 'cycle' | 'workflow'> | null {
+): Pick<Config, 'cycle' | 'workflow' | 'review'> | null {
   try {
     const { config } = resolveConfig({
       global: (repos.config?.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
     });
-    return { cycle: config.cycle, workflow: config.workflow };
+    return { cycle: config.cycle, workflow: config.workflow, review: config.review };
   } catch {
     return null;
   }
@@ -59,19 +61,48 @@ export function cycleConfig(
 export const isMergeHold = (t: Task | undefined): t is Task =>
   !!t && t.type === 'merge' && t.labels.includes('untrusted') && !['done', 'cancelled'].includes(t.status);
 
-/** Statuses of dev work a review task can wait for: no test run takes it until a dev run moved them (VM-2037). */
-const DEV_WAIT: ReadonlySet<Task['status']> = new Set(['ready', 'blocked', 'backlog']);
+/**
+ * Whether a subtask no longer keeps its parent open (VM-108): cancelled or at `review.complete_parent_on` (`done`; with
+ * `review`, one in review or verified too).
+ */
+export const subtaskSettled = (status: Task['status'], completeParentOn: 'done' | 'review'): boolean =>
+  status === 'done' ||
+  status === 'cancelled' ||
+  (completeParentOn === 'review' && (status === 'review' || status === 'verified'));
+
+type WaitRepos = Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox' | 'projects' | 'runs'>>;
 
 /**
- * What a review task waits for that only dev work (or the owner) moves (VM-2037): its dependencies and subtasks that
- * are ready, blocked or in the backlog. No test run can take it meanwhile (VM-1540), so it makes no test due, holds no
- * dev phase closed and is no test a drain waits for. Tasks only briefly untestable (their run active, a merge in
+ * What a review task waits for that only dev work or the owner moves (VM-2037, VM-2243): its dependencies and subtasks
+ * that keep it from a test run by the rules of the test selection (`TaskService.select`: {@link dependencySatisfied},
+ * {@link subtaskSettled}) and that no active run, merge or test pass moves on — ready, blocked, in the backlog, waiting
+ * for the owner's check, verified and waiting for the owner's approval, or a design waiting for its review item. No
+ * test run can take the task meanwhile (VM-1540), so it makes no test due, holds no dev phase closed, takes no place in
+ * the review queue and is no test a drain waits for. Tasks only briefly untestable (their run active, a merge in
  * flight, a device offline) are not listed: they still count.
  */
-export function waitsForDevWork(repos: Pick<Repositories, 'tasks'>, task: Pick<Task, 'id' | 'depends_on'>): Task[] {
-  const deps = task.depends_on.map((id) => repos.tasks.get(id)).filter((d): d is Task => !!d && DEV_WAIT.has(d.status));
-  const subs = repos.tasks.children(task.id).filter((c) => DEV_WAIT.has(c.status));
-  return [...deps, ...subs];
+export function waitsForDevWork(repos: WaitRepos, task: Pick<Task, 'id' | 'project_id' | 'depends_on'>): Task[] {
+  const { runs } = repos;
+  let designs: Set<string> | null = null;
+  const held = (t: Task) =>
+    t.status === 'review'
+      ? (designs ??= awaitingDesignReview(repos, task.project_id)).has(t.id)
+      : t.status !== 'in_progress';
+  const deps = task.depends_on
+    .map((id) => repos.tasks.get(id))
+    .filter((d): d is Task => !!d && !dependencySatisfied(d, TEST_DEPENDENCY_MET) && held(d))
+    .filter((d) => !(runs && supersededMerge({ tasks: repos.tasks, runs }, d)));
+  const children = repos.tasks.children(task.id);
+  if (!children.length) return deps;
+  const completeOn = completeParentOn(repos, task.project_id);
+  return [...deps, ...children.filter((c) => !subtaskSettled(c.status, completeOn) && held(c))];
+}
+
+/** The project's effective `review.complete_parent_on`; `done` when its config is not at hand or does not resolve. */
+function completeParentOn(repos: WaitRepos, projectId: string): 'done' | 'review' {
+  const project = repos.projects?.get(projectId);
+  if (!project) return 'done';
+  return cycleConfig(repos, project)?.review.complete_parent_on ?? 'done';
 }
 
 /** The filling cycle of a project, computed from its tasks. */
@@ -81,7 +112,8 @@ export function cycleState(repos: CycleRepos, projectId: string, cycle: Config['
   const inProgress = repos.tasks.list(projectId, { status: 'in_progress' }).filter(counts).length;
   // Tasks behind an owner's merge hold (VM-856, VM-1540) count for neither: the owner decides when they merge.
   const held = (t: Task) => t.depends_on.some((id) => isMergeHold(repos.tasks.get(id)));
-  // Nor do tasks waiting for dev work (VM-2037): their test cannot start before it, so they hold no dev phase closed.
+  // Nor do tasks waiting for dev work or the owner (VM-2037, VM-2243): no test run can take them before that moved, so
+  // they hold no dev phase closed.
   const review = repos.tasks
     .list(projectId, { status: 'review' })
     .filter((t) => counts(t) && !held(t) && waitsForDevWork(repos, t).length === 0);
@@ -147,7 +179,7 @@ export const isReviewQueueFull = (review: number, limit: number) => limit > 0 &&
 /**
  * The review-queue limit (VM-2126, the VM-88 gate for every `workflow.mode`): the project's dev tasks waiting in review
  * when they reach `workflow.max_review_tasks`, else null (also at 0 = off). Counted like {@link cycleState}: tasks no
- * test run can take now (behind an owner's merge hold, waiting for dev work) do not count, so the pause never waits
+ * test run can take now (behind an owner's merge hold, behind work only dev or the owner moves) do not count, so the pause never waits
  * for work only dev or the owner can move.
  */
 export function reviewQueueFull(repos: CycleRepos, project: Project): ReviewQueue | null {

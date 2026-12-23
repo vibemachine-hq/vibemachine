@@ -6308,3 +6308,13 @@ sending and recording the delivery can send it to a chat twice, which is better 
   more than an eighth of the free disk per pack: on a nearly full disk a big pack streams, as over the limit.
 - The 60 s stay: the client sees nothing while a pack is spooled, and the node gives up a clone after 120 s without
   progress. 120 MiB need 2 MiB/s; a clone through the production proxy took 18.5 s in all.
+
+### 2026-12-23 — A review task behind one that waits for the owner is no test work (VM-2243)
+
+VM-2037 left review tasks out of the cycle gate and the drain only when a dependency or subtask was ready, blocked or in
+the backlog. One behind a task at the owner's check (`waiting`) or approval (`verified`) still counted, though no test
+run can take it: direct mode stood still, the review queue filled up and a pause after cycle never ended, all until the
+owner answered. `waitsForDevWork` now asks the rules of the test selection (`dependencySatisfied`, `supersededMerge`,
+`subtaskSettled` with `review.complete_parent_on`) instead of a list of its own. A design waiting for its review item
+and a cancelled merge task nobody replaced count as waiting for the owner too. A blocker that is in progress or waits
+for a test run still counts, as decided with VM-2037.

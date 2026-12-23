@@ -443,11 +443,11 @@ export function drainingProject(repos: Partial<Pick<Repositories, 'pausePoints'>
  * What a drain still waits for (VM-945), one line each, empty when the cycle is over: active runs of the project
  * (chats and controllers aside), merges of ended runs in flight, merge tasks of the cycle, the cycle's tasks in
  * review (their merge or their test; a design waiting for its review item is the owner's, not the cycle's, and a task
- * waiting for dev work the drain does not move is left over, VM-2037) and, with
+ * waiting for the owner or for dev work the drain does not move is left over, VM-2037, VM-2243) and, with
  * `fixups: include`, the cycle's tasks a test run sent back to ready.
  */
 export function drainWaits(
-  repos: Pick<Repositories, 'runs' | 'tasks'> & Partial<Pick<Repositories, 'inbox'>>,
+  repos: Pick<Repositories, 'runs' | 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox' | 'projects'>>,
   point: PausePoint,
   merging: ((projectId: string) => boolean) | undefined,
   now: number,
@@ -489,8 +489,9 @@ export function drainWaits(
     }
     if (t.status !== 'review' || design.has(t.id)) continue;
     if (runs.some((r) => r.task_ids.includes(t.id))) continue; // named with its run above
-    // A review task waiting for dev work the drain does not move (VM-2037: a ready, blocked or backlog dependency or
-    // subtask outside the cycle's fixups) can never be tested in it: left over, not a test the drain waits for.
+    // A review task waiting for the owner or for dev work the drain does not move (VM-2037, VM-2243: e.g. a ready,
+    // waiting or verified dependency or subtask outside the cycle's fixups) can never be tested in it: left over, not a
+    // test the drain waits for.
     const movable = (b: Task) => point.trigger.fixups === 'include' && cycle.has(b.id) && b.status === 'ready';
     if (waitsForDevWork(repos, t).some((b) => !movable(b))) continue;
     const why = unmerged.get(t.id);
