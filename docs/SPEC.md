@@ -7728,7 +7728,8 @@ Packages, `external` = any OCI registry) or opt out (`none`).
 - **Cleanup and usage** (task VM-317, backend of VM-209): the master reads every project's effective registry over the
   OCI distribution API (`/v2/_catalog`, `/tags/list`, manifests, the config blob's `created`; bearer-token or Basic auth
   with the write token, which stays on the master) — registry-agnostic, as the built-in registry (VM-292) becomes the
-  default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins; `vibemachine`,
+  default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins among all
+  projects of that registry and namespace, also when one project is cleaned and with those in the trash; `vibemachine`,
   `vibemachine-run` and `vibem-registry-test` are the platform's and never touched). Tags are grouped into versions by
   digest and sorted newest first by `created` (an index — a multi-arch image, or any buildx push with provenance — has the
   date of its first platform image, VM-2262). The policy keeps current + previous per image. An image an index points to

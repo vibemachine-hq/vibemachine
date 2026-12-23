@@ -999,8 +999,13 @@ test('settings: about, updates and backups', async ({ page }, info) => {
         vibem_version: '0.9.0',
         trigger: 'scheduled',
         vault_key: 'included',
-        parts: ['tls', 'git', 'artifacts', 'transcripts'],
-        sizes: ['tls', 'git', 'artifacts', 'transcripts'].map((part) => ({ part, files: 3, bytes: 1024 ** 2 })),
+        // With the database: the restore commands name only such a backup (VM-2384).
+        parts: ['database', 'tls', 'git', 'artifacts', 'transcripts'],
+        sizes: ['database', 'tls', 'git', 'artifacts', 'transcripts'].map((part) => ({
+          part,
+          files: 3,
+          bytes: 1024 ** 2,
+        })),
         repos: null,
         sensitive: false,
         ...o,
@@ -2122,13 +2127,18 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
             data: { integrations?: { roles?: { registry?: unknown } } };
           }
         ).data.integrations?.roles?.registry;
+      // The role takes only a row that can log in (VM-2393).
+      const secret = await page.request.post(`${base()}/api/v1/secrets`, {
+        data: { name: 'E2E_REGISTRY_TOKEN', value: 'fake-registry-token' }, // secret-scan: allow (fake)
+      });
+      expect(secret.ok(), await secret.text()).toBe(true);
       const created = await page.request.post(`${base()}/api/v1/integrations`, {
         data: {
           name: 'ghcr-e2e',
           provider: 'oci',
           kinds: ['registry'],
           url: 'https://ghcr.io',
-          auth: { method: 'none' },
+          auth: { method: 'basic', username: 'vm', secret: 'E2E_REGISTRY_TOKEN' },
           settings: { namespace: 'vm' },
         },
       });
