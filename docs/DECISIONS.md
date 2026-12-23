@@ -6392,3 +6392,12 @@ skip`; in a pipeline with `approval` it waits, like an approval given after the 
 running one starts even if the window closes while the old one stops, and a run interrupted by a restart continues
 outside the window: a half-done deploy is worse than a late one. A rerun of an old version follows the pipeline's
 current rules.
+
+### 2026-12-23 — Provisional usage becomes final at a new CLI process, not at a session line (VM-2329)
+
+Claude Code prints its `system init` line at the start of every turn. The master took each for a new session and made the
+provisional usage final, so what a background subagent spent between two turns counted again in the next result. The node
+knows when it starts a process, so it marks the first `session` event of each one (`newProcess`), and only that settles
+Claude's provisional usage; Codex starts a process per turn and settles as before. While a node is older than its master
+nothing is marked: a killed turn's provisional usage is then replaced by the next result instead of kept. Figures recorded
+before the update are not corrected.

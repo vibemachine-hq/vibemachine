@@ -207,7 +207,6 @@ class ClaudeStream {
     this.session = session;
     this.model = model;
     this.format = format;
-    this.initDone = false;
     this.toolSeq = 0;
   }
 
@@ -230,22 +229,20 @@ class ClaudeStream {
     this.lastText = '';
     this.rateLimitShown = false;
     this.promptTokens = tokens(prompt);
-    if (!this.initDone) {
-      this.initDone = true;
-      await this.emit({
-        type: 'system',
-        subtype: 'init',
-        cwd,
-        session_id: this.session.id,
-        tools: TOOLS,
-        mcp_servers: [],
-        model: this.model,
-        permissionMode: 'bypassPermissions',
-        apiKeySource: 'none',
-        claude_code_version: 'mock',
-        uuid: randomUUID(),
-      });
-    }
+    // At the start of every turn, not only of the process (VM-2329).
+    await this.emit({
+      type: 'system',
+      subtype: 'init',
+      cwd,
+      session_id: this.session.id,
+      tools: TOOLS,
+      mcp_servers: [],
+      model: this.model,
+      permissionMode: 'bypassPermissions',
+      apiKeySource: 'none',
+      claude_code_version: 'mock',
+      uuid: randomUUID(),
+    });
     for (const step of turn.steps) {
       const code = await this.step(step, null, cwd);
       if (code !== undefined) {
