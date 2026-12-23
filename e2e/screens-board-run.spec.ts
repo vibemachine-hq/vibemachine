@@ -2395,6 +2395,48 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
   );
   await step(
     page,
+    'a refused Block keeps its dialog and the typed note, from the drawer and the board (VM-2721)',
+    async () => {
+      const note = 'Waiting for the supplier: ask for the API key.';
+      for (const from of ['drawer', 'board'] as const) {
+        const res = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, {
+          data: { title: `Refused block ${from} ${info.project.name}`, status: 'ready', allow_duplicate: true },
+        });
+        expect(res.ok(), `create task: ${res.status()}`).toBe(true);
+        const task = (await res.json()) as { id: string; key: string };
+        // The task changes between the click and the master's answer: the first Block is stale.
+        await page.route(
+          `**/api/v1/tasks/${task.id}/block`,
+          async (route) => {
+            await page.request.patch(`${base()}/api/v1/tasks/${task.id}`, { data: { priority: 1 } });
+            await route.continue();
+          },
+          { times: 1 },
+        );
+        await page.goto(`${base()}/projects/shop/board${from === 'drawer' ? `?task=${task.key}` : ''}`);
+        await settle(page);
+        if (from === 'drawer') {
+          await page.getByRole('group', { name: 'Status actions' }).getByRole('button', { name: 'Block' }).click();
+        } else {
+          await page.getByRole('button', { name: `Move ${task.key} to…` }).click();
+          await page.getByRole('menuitem', { name: 'Blocked' }).click();
+        }
+        const dialog = page.getByRole('dialog', { name: `Block ${task.key}` });
+        const send = dialog.getByRole('button', { name: 'Block', exact: true });
+        await dialog.getByRole('textbox').fill(note);
+        await send.click();
+        await expect(dialog.getByRole('alert')).toContainText('Stale version');
+        await expect(dialog.getByRole('textbox')).toHaveValue(note);
+        // The task was loaded again: the same note goes through now.
+        await settle(page);
+        await send.click();
+        await expect(dialog).toHaveCount(0);
+        expect((await api<{ status: string }>(page, `/tasks/${task.id}`)).status).toBe('blocked');
+      }
+    },
+  );
+  await step(
+    page,
     'task drawer resizes and remembers its width; the task opens in its own page and window (VM-1017)',
     async () => {
       // A task of its own, so the content is known.

@@ -1523,7 +1523,10 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
   );
 }
 
-/** A status action on the task: block / reject ask for their note first (`prompt` renders that dialog). */
+/**
+ * A status action on the task: block / reject ask for their note first (`prompt` renders that dialog). It closes when
+ * the master took the action; a refusal shows in it, with the note kept (VM-2721).
+ */
 function useTaskAct(task: Task): {
   run: (a: TaskAction) => void;
   pending: boolean;
@@ -1541,20 +1544,29 @@ function useTaskAct(task: Task): {
       void client.invalidateQueries({ queryKey: ['tasks'] });
       void client.invalidateQueries({ queryKey: ['inbox'] });
     },
+    // A stale version: load the task as it is now, so that the next press goes through.
+    onError: () => void client.invalidateQueries({ queryKey: ['tasks'] }),
   });
+  const error = act.error ? errorMessage(act.error) : null;
   return {
-    run: (a) => (NOTE_ACTIONS.has(a) ? setAsking(a) : act.mutate({ action: a })),
+    run: (a) => {
+      if (!NOTE_ACTIONS.has(a)) return act.mutate({ action: a });
+      act.reset(); // an earlier action's error does not belong in this dialog
+      setAsking(a);
+    },
     pending: act.isPending,
-    error: act.error ? errorMessage(act.error) : null,
+    error: asking ? null : error,
     prompt: asking ? (
       <NotePrompt
         task={task}
         action={asking}
-        onCancel={() => setAsking(null)}
-        onConfirm={(note) => {
-          act.mutate({ action: asking, note });
+        busy={act.isPending}
+        error={error}
+        onCancel={() => {
           setAsking(null);
+          if (!act.isPending) act.reset();
         }}
+        onConfirm={(note) => act.mutate({ action: asking, note }, { onSuccess: () => setAsking(null) })}
       />
     ) : null,
   };
@@ -1587,7 +1599,7 @@ function StatusActions({ task, project }: { task: Task; project: Project }) {
   const [pausing, setPausing] = useState(false);
   const closed = ['done', 'verified', 'cancelled'].includes(task.status);
   const pauseItem = drawerExtras(mode).pauseUnderMore && points.data && !closed && !pointFor(points.data, pauseTarget);
-  if (shown.length + more.length === 0 && !pauseItem && !pausing) return null;
+  if (shown.length + more.length === 0 && !pauseItem && !pausing && !act.prompt) return null;
   return (
     <div className="px-4 pb-3">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status actions">
@@ -1710,15 +1722,21 @@ const NOTE_HINT: Partial<Record<TaskAction, string>> = {
   reject: 'The note becomes the handoff; the attempt counter goes up.',
 };
 
-/** Asks for the note of a block / reject before the action runs. */
+/** Asks for the note of a block / reject before the action runs; the caller closes it once the action went through. */
 export function NotePrompt({
   task,
   action,
+  busy = false,
+  error = null,
   onCancel,
   onConfirm,
 }: {
   task: Task;
   action: TaskAction;
+  /** The action is on its way to the master. */
+  busy?: boolean;
+  /** Why the last try failed; the note stays for the next one. */
+  error?: string | null;
   onCancel: () => void;
   onConfirm: (note: string) => void;
 }) {
@@ -1730,7 +1748,7 @@ export function NotePrompt({
       actions={
         <>
           <Button onClick={onCancel}>Back</Button>
-          <Button kind="primary" onClick={() => onConfirm(note)}>
+          <Button kind="primary" disabled={busy} onClick={() => onConfirm(note)}>
             {ACTION_LABEL[action]}
           </Button>
         </>
@@ -1747,6 +1765,7 @@ export function NotePrompt({
         className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
       />
       {NOTE_HINT[action] ? <p className="mt-1 text-[12px] text-tx3">{NOTE_HINT[action]}</p> : null}
+      {error ? <ErrorLine className="mt-2 text-[13px]">{error}</ErrorLine> : null}
     </Dialog>
   );
 }
