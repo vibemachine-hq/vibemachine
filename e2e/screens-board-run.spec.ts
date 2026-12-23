@@ -1327,11 +1327,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         expect((await list()).map((a) => a.priority)).toEqual(before.map((_, i) => i));
         await check(page, w, info, 'accounts-priority-moved');
         // Edit › Priority: equal priorities share the work.
-        await page
-          .getByRole('button', { name: `Edit ${second.name}` })
-          .filter({ visible: true })
-          .first()
-          .click();
+        await accountAction(page, second.name, `Edit ${second.name}`);
         const dialog = page.getByRole('dialog');
         await expect(dialog.getByLabel('Priority')).toHaveValue('0');
         await dialog.getByLabel('Priority').fill('1');
