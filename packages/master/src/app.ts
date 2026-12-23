@@ -4387,6 +4387,7 @@ export async function buildApp({
           new ProjectImporter({
             db,
             projects: projectService,
+            ...(configService ? { config: configService } : {}),
             transcripts: transcriptStore,
             history: repoHistory,
             newId,

@@ -1,27 +1,20 @@
-// VM-2222: importing an archive into an existing project replaces or merges the project's config and definition of done
+// VM-2248 (bug hunt VM-2222): importing an archive into an existing project replaces or merges the project's config and definition of done
 // with a raw UPDATE: no new version, no history entry, no `config.changed` event, no validation. The settings it had
 // are gone for good (no revert, no undo), an editor that still holds the old version writes over the import without a
 // 409, and settings this version cannot read are stored, after which the project's config page answers 500.
 // A settings import inserts global skills (and pipelines) without a history entry: the first edit cannot be reverted.
 // Expected (SPEC §17.18): every version of config layers and project settings is kept, written in the same transaction
 // as the change; §17.1: a stale If-Match answers 409; the same settings by PATCH are refused with 400.
-import type {
-  HistoryEntry,
-  Project,
-  ProjectArchive,
-  ProjectImportResult,
-  SettingsArchive,
-  Skill,
-} from '@vibem/shared';
+import type { HistoryEntry, Project, ProjectArchive, ProjectImportResult, SettingsArchive, Skill } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+import { memoryDb } from '../../test/db.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;
@@ -64,8 +57,12 @@ const stored = (id: string) => db.repos.projects.get(id)!;
 /** A project with settings of its own and a template project's archive. */
 async function setup(): Promise<{ project: Project; archive: ProjectArchive }> {
   const template = (await call<Project>('POST', '/projects', { name: 'Template', key_prefix: 'TP' })).body;
-  expect((await call('PATCH', `/projects/${template.slug}/config`, { workflow: { max_dev_runs: 2 } })).status).toBe(200);
-  expect((await call('PATCH', `/projects/${template.slug}`, { definition_of_done: 'From the template.' })).status).toBe(200);
+  expect((await call('PATCH', `/projects/${template.slug}/config`, { workflow: { max_dev_runs: 2 } })).status).toBe(
+    200,
+  );
+  expect((await call('PATCH', `/projects/${template.slug}`, { definition_of_done: 'From the template.' })).status).toBe(
+    200,
+  );
   const archive = (await call<ProjectArchive>('GET', `/projects/${template.slug}/export?only=settings`)).body;
   const project = (await call<Project>('POST', '/projects', { name: 'Shop', key_prefix: 'SH' })).body;
   expect((await call('PATCH', `/projects/${project.slug}/config`, OWN)).status).toBe(200);
@@ -73,11 +70,15 @@ async function setup(): Promise<{ project: Project; archive: ProjectArchive }> {
   return { project: stored(project.id), archive };
 }
 
-describe('VM-2222 import into an existing project and its history', () => {
+describe('VM-2248 import into an existing project and its history', () => {
   for (const settings of ['replace', 'merge'] as const) {
     it(`settings: ${settings} is a new version, so the settings it had can be brought back`, async () => {
       const { project, archive } = await setup();
-      const res = await call<ProjectImportResult>('POST', '/projects/import', { archive, into: project.slug, settings });
+      const res = await call<ProjectImportResult>('POST', '/projects/import', {
+        archive,
+        into: project.slug,
+        settings,
+      });
       expect(res.status, JSON.stringify(res.body)).toBe(201);
       const after = stored(project.id);
       expect(after.config_overrides).toMatchObject({ workflow: { max_dev_runs: 2 } });
@@ -98,9 +99,14 @@ describe('VM-2222 import into an existing project and its history', () => {
     const res = await call('POST', '/projects/import', { archive, into: project.slug, settings: 'replace' });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     // The Settings page was open since before the import and saves its definition of done.
-    const stale = await call('PATCH', `/projects/${project.slug}`, { definition_of_done: 'My own rules, v2.' }, {
-      'if-match': `"${project.version}"`,
-    });
+    const stale = await call(
+      'PATCH',
+      `/projects/${project.slug}`,
+      { definition_of_done: 'My own rules, v2.' },
+      {
+        'if-match': `"${project.version}"`,
+      },
+    );
     expect(stale.status, JSON.stringify(stale.body)).toBe(409);
   });
 

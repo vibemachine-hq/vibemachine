@@ -10,7 +10,7 @@
  * provisioned repo with its history instead of the template seed. Live state does not travel: in-progress tasks go back to
  * ready, waiting ones to blocked, an active project arrives paused.
  */
-import { eq, getTableColumns } from 'drizzle-orm';
+import { and, eq, getTableColumns } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { FOLLOWUP_WHEN_PATTERN, migrateConfigLayer } from '@vibem/shared';
 import type {
@@ -27,6 +27,7 @@ import type {
 import { dangerDroppedNote, withoutDangerKeys } from '../auth/presets.js';
 import { formatTaskKey, type MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
+import { ConfigService } from '../config/service.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import { putRules, splitRuleExtras } from '../prompts/rules-migration.js';
@@ -54,6 +55,8 @@ export interface ProjectImportInput {
 export interface ProjectImporterOptions {
   db: Pick<MasterDatabase, 'db' | 'repos' | 'transaction'>;
   projects: Pick<ProjectService, 'create'>;
+  /** Writes the imported settings as a version of the project (VM-2248); default: one over `db` and `events`. */
+  config?: Pick<ConfigService, 'checkImported' | 'importProject'>;
   secrets?: SecretLookup;
   transcripts?: TranscriptStore;
   events?: EventBus;
@@ -152,7 +155,17 @@ interface PlannedRepo {
 }
 
 export class ProjectImporter {
-  constructor(private readonly opts: ProjectImporterOptions) {}
+  private readonly config: Pick<ConfigService, 'checkImported' | 'importProject'>;
+
+  constructor(private readonly opts: ProjectImporterOptions) {
+    this.config = opts.config ?? new ConfigService({ db: opts.db, ...(opts.events ? { events: opts.events } : {}) });
+  }
+
+  /** Rows, versions and their events together: listeners hear of the import only once all of it is stored. */
+  private atomic<T>(fn: () => T): T {
+    const run = () => this.opts.db.transaction(fn);
+    return this.opts.events ? this.opts.events.atomic(run) : run();
+  }
 
   async import(given: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
     const archived = given.archive.project.config_overrides;
@@ -217,6 +230,7 @@ export class ProjectImporter {
       ...(histories.has(r.input.name) ? { history: true } : {}),
     }));
     checkRows(archive);
+    this.config.checkImported(layerOf(source));
     // The archived git provider that is not here yet (VM-1544) stays the project's: the project needs it (runs held, one
     // inbox item) until the integration exists and `move-git` onto it connects the repos.
     const pendingProvider = input.git_provider ? undefined : missing.missing_refs.git_providers?.[0];
@@ -252,7 +266,7 @@ export class ProjectImporter {
       },
     );
     try {
-      this.opts.db.transaction(() => this.fill(created, archive, mcpTaken, repos, notes));
+      this.atomic(() => this.fill(created, archive, mcpTaken, repos, notes, actor));
     } catch (err) {
       // The rows are rolled back; the empty project goes too (repos it provisioned stay on the provider).
       projects.delete(created.id);
@@ -303,6 +317,7 @@ export class ProjectImporter {
     if (!internal) throw HttpError.conflict('this master has no global controller to import the internal project into');
     const notes: string[] = [];
     checkRows(archive);
+    this.config.checkImported(layerOf(archive.project));
     const existing = internal.current();
     if (existing) this.checkClashes(existing.id, archive);
     const mcpTaken = archive.entities.mcp_servers
@@ -376,7 +391,7 @@ export class ProjectImporter {
       );
     }
     try {
-      this.opts.db.transaction(() => this.fill(project, archive, mcpTaken, [], notes, { internal: true, seqOffset }));
+      this.atomic(() => this.fill(project, archive, mcpTaken, [], notes, actor, { internal: true, seqOffset }));
     } catch (err) {
       throw invalid(`the archive could not be imported: ${(err as Error).message}`);
     }
@@ -435,6 +450,7 @@ export class ProjectImporter {
     const archived = (archive.project.config_overrides as Record<string, unknown> | null) ?? {};
     const mode = input.settings ?? 'merge';
     const config = withSettings ? (mode === 'replace' ? archived : deepMerge(current, archived)) : undefined;
+    if (config) this.config.checkImported(config as JsonObject);
     const archivedDod = str(archive.project.definition_of_done);
     const dod =
       withSettings && (mode === 'replace' || archivedDod) && (archivedDod ?? '') !== (project.definition_of_done ?? '')
@@ -470,11 +486,11 @@ export class ProjectImporter {
           .get() as { n: number } | undefined
       )?.n ?? 0;
     try {
-      this.opts.db.transaction(() =>
-        this.fill(project, archive, mcpTaken, [], notes, {
+      this.atomic(() =>
+        this.fill(project, archive, mcpTaken, [], notes, actor, {
           seqOffset: counter,
           skip,
-          ...(config ? { config } : {}),
+          ...(config && changes.config.length ? { config } : {}),
           ...(dod !== undefined ? { definitionOfDone: dod } : {}),
         }),
       );
@@ -710,6 +726,7 @@ export class ProjectImporter {
     mcpTaken: string[],
     repos: PlannedRepo[],
     notes: string[],
+    actor: string,
     into: {
       internal?: boolean;
       seqOffset?: number;
@@ -721,6 +738,7 @@ export class ProjectImporter {
     } = {},
   ): void {
     const skip = into.skip;
+    const existingProject = into.internal || skip !== undefined;
     const { db } = this.opts.db;
     const e = archive.entities;
     const ids = new Map<string, string>();
@@ -829,8 +847,8 @@ export class ProjectImporter {
         })
         .filter((r) => r.task_id !== null),
       // An imported pipeline does not fire on its own until the owner turns it on (a copy next to its source would
-      // deploy twice); manual starts work.
-      pipelines: e.pipelines.map((r) => ({ ...map(r), project_id: project.id, enabled: false })),
+      // deploy twice); manual starts work. Switched off below, as a version of its own (VM-2248).
+      pipelines: e.pipelines.map((r) => ({ ...map(r), project_id: project.id })),
       followups: importableFollowups(e).map((r) => {
         const m = map(r);
         const [, kind, ref, env] = FOLLOWUP_WHEN_PATTERN.exec(str(r.when) ?? '') ?? [];
@@ -846,7 +864,10 @@ export class ProjectImporter {
           task_ids: ((m.task_ids as unknown[] | null) ?? []).filter((d) => known(d) !== null),
         };
       }),
-      history: e.history.map((r) => ({ ...map(r), project_id: project.id, event_seq: null })),
+      // An existing project keeps its own versions: the archived project's would hide those of the same number (VM-2248).
+      history: e.history
+        .filter((r) => !existingProject || r.entity !== 'project')
+        .map((r) => ({ ...map(r), project_id: project.id, event_seq: null })),
       runs: e.runs.map((r) => {
         const { transcript, ...m } = map(r);
         const entries = Array.isArray(transcript) ? (transcript as TranscriptEntry[]) : [];
@@ -895,6 +916,12 @@ export class ProjectImporter {
             !(entity === 'history' && (there.has(r.entity_id as string) || r.entity_id === project.id)),
         );
       }
+    }
+    // The archived versions of the project take the place of its creation here (VM-2248).
+    if (!existingProject && rows.history?.some((r) => r.entity === 'project')) {
+      db.delete(t.entityHistory)
+        .where(and(eq(t.entityHistory.entity, 'project'), eq(t.entityHistory.entity_id, project.id)))
+        .run();
     }
     const insert = (entity: ProjectArchiveEntity, list: Row[]) => {
       const table = TABLES[entity];
@@ -954,9 +981,12 @@ export class ProjectImporter {
       insert(entity, rows[entity] ?? []);
     }
 
+    for (const p of rows.pipelines ?? []) {
+      if (p.enabled !== false) this.opts.db.repos.pipelines.update(p.id as string, { enabled: false });
+    }
+
     // Project fields the create call does not take; the counter keeps the archived numbers free.
     const source = archive.project;
-    const existingProject = into.internal || skip !== undefined;
     if (existingProject) {
       // An existing project keeps its own name, status and priority (the internal one: config and definition of done
       // come along; another one: as planned, VM-1487).
@@ -970,28 +1000,47 @@ export class ProjectImporter {
       const dod = into.internal ? (str(source.definition_of_done) ?? '') : into.definitionOfDone;
       db.update(t.projects)
         .set({
-          ...(config ? { config_overrides: config } : {}),
-          ...(dod !== undefined ? { definition_of_done: dod } : {}),
           task_counter: Math.max(maxSeq, counter ?? 0, into.internal ? offset + (Number(source.task_counter) || 0) : 0),
         })
         .where(eq(t.projects.id, project.id))
         .run();
+      if (config || dod !== undefined) {
+        this.config.importProject(
+          project,
+          config as JsonObject | undefined,
+          dod !== undefined ? { definition_of_done: dod } : {},
+          actor,
+        );
+      }
     }
     const status = source.status === 'archived' || source.status === 'done' ? source.status : 'paused';
     if (source.status === 'active' && !existingProject) {
       notes.push('the project arrives paused: resume it when its repos are ready');
     }
-    if (!existingProject)
+    if (!existingProject) {
+      // The imported settings are the version after the archived ones, so no number stands for two (VM-2248).
+      const last = Math.max(
+        0,
+        ...(rows.history ?? []).filter((r) => r.entity === 'project').map((r) => Number(r.version) || 0),
+      );
       db.update(t.projects)
         .set({
-          status: status as Project['status'],
-          priority: typeof source.priority === 'number' ? source.priority : 0,
-          config_overrides: map((source.config_overrides as Record<string, unknown> | null) ?? {}),
-          definition_of_done: str(source.definition_of_done) ?? '',
+          ...(last ? { version: Math.max(last, Number(source.version) || 0) } : {}),
           task_counter: Math.max(maxSeq, Number(source.task_counter) || 0),
         })
         .where(eq(t.projects.id, project.id))
         .run();
+      this.config.importProject(
+        project,
+        map(layerOf(source)),
+        {
+          status: status as Project['status'],
+          priority: typeof source.priority === 'number' ? source.priority : 0,
+          definition_of_done: str(source.definition_of_done) ?? '',
+        },
+        actor,
+      );
+    }
 
     // Transcripts go to the store and the search index (after the run rows exist).
     const store = this.opts.transcripts;
@@ -1126,6 +1175,11 @@ function checkRows(archive: ProjectArchive): void {
       if (gone.length) throw invalid(`${entity}[${i}] lacks ${gone.join(', ')}`);
     });
   }
+}
+
+/** The archived project's config layer ({} when it carries none). */
+function layerOf(source: ProjectArchive['project']): JsonObject {
+  return isPlain(source.config_overrides) ? (source.config_overrides as JsonObject) : {};
 }
 
 function invalid(message: string): HttpError {

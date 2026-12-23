@@ -5577,6 +5577,12 @@ the issue intake would take their open issues again as new tasks). A repo's pull
 (VM-2245): both stay on a repo that keeps its remote when the git provider here supports them, and for later when that
 provider is still missing; a repo given another remote keeps only the pull request mode. What cannot stay is named in a
 note, on a dry run too, because its finished work is then merged directly.
+Versions (VM-2248): the imported settings are a version of the project like any change (history entry, `config.changed`,
+the permission and full access audits), so a revert or an undo of a later edit brings them back and a page opened before
+the import gets 409. A new project continues after the archived versions; an existing project (and the internal one)
+keeps only its own, never the archived project's. A pipeline that arrives switched off gets a version for that. Settings
+this version cannot read refuse the import with 400 naming the paths, on a dry run too, before anything is created;
+names this master lacks do not.
 Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
 tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or

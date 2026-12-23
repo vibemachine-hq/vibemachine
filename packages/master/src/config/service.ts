@@ -639,6 +639,70 @@ export class ConfigService {
     else this.patchGlobal(doc, actor, undefined, {}, writer, undefined, opts);
   }
 
+  /** Refuses (400, with the paths) an archived project layer this version cannot read, before an import writes (VM-2248). */
+  checkImported(layer: JsonObject): void {
+    this.importedLayer(layer);
+  }
+
+  private importedLayer(layer: JsonObject): JsonObject {
+    try {
+      return this.validated('project', pruneEmptyObjects(layer), (doc) => ({
+        global: this.globalData(),
+        project: doc,
+      }));
+    } catch (err) {
+      const errors = err instanceof HttpError && Array.isArray(err.details) ? err.details : null;
+      if (!errors) throw err;
+      const list = (errors as { path: string; message: string }[])
+        .slice(0, 5)
+        .map((e) => `${e.path.replace(/^body\./, '')}: ${e.message}`);
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `the archived settings do not fit this version (${list.join('; ')}); nothing was imported`,
+        errors,
+      );
+    }
+  }
+
+  /**
+   * The settings an import gives a project (VM-2248): one new version with its history entry, the change event and the
+   * audits of a patch. `layer` replaces the project's (undefined = unchanged) and must be valid. What it names and this
+   * master lacks (secrets, integrations, nodes) does not refuse it: the import reports that and the project waits.
+   */
+  importProject(
+    project: Project,
+    layer: JsonObject | undefined,
+    fields: Partial<Pick<Project, 'status' | 'priority' | 'definition_of_done'>>,
+    actor: string,
+  ): Project {
+    return this.atomic(() => {
+      const current = this.repos.projects.get(project.id) ?? project;
+      const before = current.config_overrides;
+      const next = layer ? this.importedLayer(layer) : before;
+      const paths = changedConfigPaths(before, next);
+      const updated =
+        this.repos.projects.update(project.id, { ...fields, config_overrides: next }, 'project import') ?? current;
+      if (paths.length === 0) return updated;
+      this.opts.events?.publish({
+        type: 'config.changed',
+        project_id: project.id,
+        actor,
+        summary: `config of ${project.name} imported: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`,
+        data: { layer: 'project', paths },
+      });
+      const global = this.globalData() as ConfigOverrides;
+      const layers: [Layers, Layers] = [
+        { global, project: before as ConfigOverrides },
+        { global, project: next as ConfigOverrides },
+      ];
+      this.auditFullAccess(layers, actor, project.name, project.id);
+      const grants = this.permissionsCheck(paths, layers, { confirmDanger: true });
+      if (grants) this.auditPermissions(before, next, grants, actor, { id: project.id, name: project.name });
+      return updated;
+    });
+  }
+
   /** Applies a merge patch to the global layer; `ifMatch` against the config row version (0 = not yet stored). */
   patchGlobal(
     patch: JsonObject,

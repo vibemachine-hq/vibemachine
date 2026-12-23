@@ -6341,3 +6341,13 @@ covers `vibem secret set` and sessions that woke up with the new credential. Aft
 against the new column `accounts.credential_at` decides. Spent credits and successes of the old credential are ignored
 too. Usage limits still count whichever credential reports them: they belong to the provider account and reset by
 themselves.
+
+### 2026-12-23 — An import writes versions, not past the history (VM-2248)
+
+A project import set config and definition of done with a raw update and stored the archived project's versions under the
+id of the project it went into, so a later revert or undo restored empty settings or another project's. The imported
+settings now go through the config service as one new version; a new project's number continues after the archived ones,
+and an existing project takes none of the archived project's versions. Settings that do not validate refuse the whole
+import with 400 instead of being stored (the settings page then answered 500) or dropped (the project would run without
+its gates and limits). What the settings name and this master lacks still only shows in the result, as before. Global
+skills and pipelines of a settings import get their first history entry.

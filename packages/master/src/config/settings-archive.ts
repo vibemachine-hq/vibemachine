@@ -246,7 +246,23 @@ export class SettingsArchiver {
     }
     if (!dryRun && inserts.length) {
       this.opts.db.transaction(() => {
-        for (const [table, row] of inserts) this.opts.db.db.insert(table).values(columnsOf(table, row)).run();
+        for (const [table, row] of inserts) {
+          this.opts.db.db.insert(table).values(columnsOf(table, row)).run();
+          // Entities with a history start it here, so their first edit can be reverted (VM-2248).
+          const entity = table === t.skills ? 'skill' : table === t.pipelines ? 'pipeline' : null;
+          const id = String(row.id);
+          const stored = entity === 'skill' ? repos.skills.get(id) : entity ? repos.pipelines.get(id) : undefined;
+          if (!entity || !stored) continue;
+          const { version } = stored;
+          repos.history.record({
+            entity,
+            entity_id: id,
+            version,
+            op: 'create',
+            data: stored,
+            reason: 'settings import',
+          });
+        }
       });
     }
 
