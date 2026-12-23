@@ -46,7 +46,7 @@ import {
 } from 'lucide-react';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { ReportBody } from './inbox/ReportBody.js';
-import { SHEET_LABEL, SHEET_ROW, Sheet } from '../ui/Sheet.js';
+import { SHEET_FIELD, SHEET_LABEL, SHEET_ROW, Sheet } from '../ui/Sheet.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useLiveSearchParams } from '../ui/searchParams.js';
@@ -1805,8 +1805,6 @@ function useInboxKeys(answers: HeldAnswers) {
 }
 
 /** A removable filter tag of the filter line. */
-/** A field label inside the Filters sheet's padded body (the sheet's group label without its own padding). */
-const SHEET_FIELD = 'text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
 
 /** The project inbox's OK all in the head; marked so the head stays on phones (`data-keep`) only when it shows. */
 function OkAllKeep({ children }: { children: ReactNode }) {

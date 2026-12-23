@@ -17,6 +17,8 @@ export const SHEET_ROW =
 export const SHEET_ROW_ON = 'bg-s3 font-semibold shadow-[inset_3px_0_0_var(--ac)] hover:bg-s3';
 /** A group label between rows ("Other projects"). */
 export const SHEET_LABEL = 'px-4 pt-2.5 pb-1 text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
+/** The name above a select or field in a sheet (Inbox and Search filters). */
+export const SHEET_FIELD = 'text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
 
 export function Sheet({
   title,

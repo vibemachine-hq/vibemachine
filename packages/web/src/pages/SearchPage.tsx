@@ -15,13 +15,17 @@ import {
   type SearchHit,
   type SearchType,
 } from '@vibem/shared';
-import { Search } from 'lucide-react';
+import { Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { Card, Chip, EmptyState, Note, Pill, StatusPill, type Tone } from '../ui/kit.js';
+import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, type Tone } from '../ui/kit.js';
+import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { SHEET_FIELD, Sheet } from '../ui/Sheet.js';
+import { ExpertOnly } from '../ui/simple.js';
+import { Tag } from './controls.js';
 import { reposKey } from './repos/ReposPage.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -183,6 +187,18 @@ export function splitHighlights(snippet: string): SnippetPart[] {
   return parts;
 }
 
+/** Whether a hit's snippet says more than its title (VM-2765: memory hits repeated the title's first words). */
+export function snippetAdds({ title, snippet }: Pick<SearchHit, 'title' | 'snippet'>): boolean {
+  const plain = (text: string) =>
+    splitHighlights(text)
+      .map((p) => p.text)
+      .join('')
+      .replace(/^[\s…]+|[\s…]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+  return !plain(title).includes(plain(snippet));
+}
+
 /**
  * Where a hit opens: task → its project board with the task drawer, inbox → the item's detail, memory → the entry in
  * the project's memory tab, run → the run's transcript (the Controller's runs: its page). `slugOf` maps project
@@ -281,16 +297,31 @@ export function Highlighted({ snippet, className = '' }: { snippet: string; clas
   );
 }
 
-/** DESIGN §4 SearchResult: type pill + title + meta, snippet with highlights. */
+/** The matching labels or tags of a hit (VM-2765). */
+export function HitLabels({ labels }: { labels: readonly string[] | undefined }) {
+  if (!labels?.length) return null;
+  return (
+    <span className="flex min-w-0 flex-wrap gap-1">
+      {labels.map((l) => (
+        <Tag key={l}>{l}</Tag>
+      ))}
+    </span>
+  );
+}
+
+/** DESIGN §4 SearchResult: type pill + title + meta, snippet with highlights, matching labels as tags. */
 export function SearchResultRow({ hit, href, project }: { hit: SearchHit; href: string; project: string }) {
   return (
     <li className="min-w-0 border-b border-bd last:border-b-0">
       <Link to={href} className="flex min-w-0 flex-col gap-1 px-4 py-3 hover:bg-s2 max-md:min-h-12">
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 max-md:items-start">
           <Pill tone={searchTypeTone(hit.type)}>{hit.type}</Pill>
-          {hit.key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{hit.key}</span> : null}
-          {/* Phones wrap the full title and put the meta on its own line below (VM-379: titles were cut). */}
-          <span className="min-w-0 flex-1 basis-40 text-[14px] font-semibold break-words md:truncate" title={hit.title}>
+          {hit.key ? <span className="shrink-0 font-mono text-[12px] leading-5 text-tx2">{hit.key}</span> : null}
+          {/* Phones: two lines of title, the pill at the first (VM-2765), the meta on its own line below (VM-379). */}
+          <span
+            className="min-w-0 flex-1 basis-40 text-[14px] leading-5 font-semibold break-words max-md:line-clamp-2 md:truncate"
+            title={hit.title}
+          >
             {hit.title}
           </span>
           {/* The title gets the space: the project name shrinks first (task 349). */}
@@ -301,9 +332,10 @@ export function SearchResultRow({ hit, href, project }: { hit: SearchHit; href: 
             <StatusPill status={hit.status} />
           </span>
         </span>
-        {hit.snippet ? (
+        {snippetAdds(hit) ? (
           <Highlighted snippet={hit.snippet} className="line-clamp-2 text-[13px] break-words text-tx2" />
         ) : null}
+        <HitLabels labels={hit.labels} />
       </Link>
     </li>
   );
@@ -410,6 +442,50 @@ export function SearchPage() {
   const filtered = types.length > 0 || project !== null || sinceId !== '';
   const fileProject = project ? projectMap.get(project) : undefined;
 
+  // Phones: the type chips scroll in one row, date and project are in a sheet as in the Inbox (VM-2765).
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  // An active chip beyond the edge (Files opened by a link) scrolls into view.
+  const chipRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (phone) {
+      chipRow.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
+  }, [phone, inFiles]);
+  const filterCount = (project ? 1 : 0) + (sinceId && !inFiles ? 1 : 0);
+  const selectClass =
+    'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 max-md:w-full max-md:text-[14px]';
+  // File search has no date filter: hide it there rather than show a squeezed disabled select (task 410).
+  const dateSelect = inFiles ? null : (
+    <select
+      aria-label="Date"
+      value={sinceId}
+      onChange={(e) => set({ since: e.target.value || null })}
+      className={selectClass}
+    >
+      {SEARCH_SINCE.map((o) => (
+        <option key={o.id} value={o.id}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+  const projectSelect = (
+    <select
+      aria-label="Project"
+      value={project ?? ''}
+      onChange={(e) => set({ project: e.target.value || null })}
+      className={`${selectClass} md:w-52`}
+    >
+      <option value="">All projects</option>
+      {(projects.data ?? []).map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </select>
+  );
+
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <form role="search" onSubmit={submit} className="flex min-w-0 flex-col gap-1">
@@ -433,69 +509,95 @@ export function SearchPage() {
             {total !== null && items.length < total ? (
               <span className="text-tx3">{` · showing ${items.length}`}</span>
             ) : null}
-            {' · '}
-            <span className="font-mono">{`${search.data.ms} ms`}</span>
+            <ExpertOnly>
+              {' · '}
+              <span className="font-mono">{`${search.data.ms} ms`}</span>
+            </ExpertOnly>
           </p>
         ) : null}
       </form>
 
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filters">
-        <Chip active={!inFiles && types.length === 0} onClick={() => set({ types: null, in: null })}>
-          All
-        </Chip>
-        {SEARCH_TYPE_CHIPS.map((t) => (
-          <Chip
-            key={t}
-            active={!inFiles && types.includes(t)}
-            onClick={() => set({ types: toggleType(types, t).join(',') || null, in: null })}
-          >
-            {SEARCH_TYPE_LABEL[t]}
-            {/* Per-type counts over the whole match, not the merged page (VM-699); `1000+` at the cap. */}
-            {q && counts.data ? (
-              <span className="font-mono text-tx3">{countText(counts.data.counts[t] ?? 0)}</span>
-            ) : null}
-          </Chip>
-        ))}
-        <Chip active={inFiles} onClick={() => set({ in: inFiles ? null : 'files' })} label="Files">
-          Files
-          {/* Files are searched on demand: a dash keeps the chip row consistent (VM-379). */}
-          <span className="font-mono text-tx3" title="Files are searched when you open this tab">
-            –
-          </span>
-        </Chip>
-        {/* File search has no date filter: hide it there rather than show a squeezed disabled select (task 410). */}
-        {inFiles ? null : (
-          <select
-            aria-label="Date"
-            value={sinceId}
-            onChange={(e) => set({ since: e.target.value || null })}
-            className="ml-auto h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:ml-0 max-md:h-11 max-md:min-w-[8rem] max-md:flex-1"
-          >
-            {SEARCH_SINCE.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        )}
-        <label
-          className={`flex items-center gap-1.5 text-[12px] text-tx2 max-md:w-full max-md:text-[13px] ${inFiles ? 'ml-auto max-md:ml-0' : ''}`}
+      <div className="flex min-w-0 items-center gap-1.5 md:flex-wrap" role="group" aria-label="Filters">
+        <div
+          ref={chipRow}
+          className={`flex min-w-0 items-center gap-1.5 md:flex-wrap max-md:flex-1 max-md:overflow-x-auto ${SCROLL_FADE}`}
         >
-          <span>Project</span>
-          <select
-            value={project ?? ''}
-            onChange={(e) => set({ project: e.target.value || null })}
-            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 max-md:flex-1 md:w-52"
+          <Chip active={!inFiles && types.length === 0} onClick={() => set({ types: null, in: null })}>
+            All
+          </Chip>
+          {SEARCH_TYPE_CHIPS.map((t) => (
+            <Chip
+              key={t}
+              active={!inFiles && types.includes(t)}
+              onClick={() => set({ types: toggleType(types, t).join(',') || null, in: null })}
+            >
+              {SEARCH_TYPE_LABEL[t]}
+              {/* Per-type counts over the whole match, not the merged page (VM-699); `1000+` at the cap. */}
+              {q && counts.data ? (
+                <span className="font-mono text-tx3">{countText(counts.data.counts[t] ?? 0)}</span>
+              ) : null}
+            </Chip>
+          ))}
+          <Chip active={inFiles} onClick={() => set({ in: inFiles ? null : 'files' })} label="Files">
+            Files
+            {/* Files are searched on demand: a dash keeps the chip row consistent (VM-379). */}
+            <span className="font-mono text-tx3" title="Files are searched when you open this tab">
+              –
+            </span>
+          </Chip>
+        </div>
+        {phone ? (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={filterCount ? `Filter (${filterCount} on)` : 'Filter'}
+            onClick={() => setFiltersOpen(true)}
+            className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2"
           >
-            <option value="">All projects</option>
-            {(projects.data ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            {filterCount ? (
+              <span className="absolute -top-1 -right-1 min-w-4 rounded-full bg-ac px-1 text-center font-mono text-[10px] leading-4 font-semibold text-ac-tx">
+                {filterCount}
+              </span>
+            ) : null}
+          </button>
+        ) : (
+          <div className="ml-auto flex min-w-0 items-center gap-1.5 text-[12px] text-tx2">
+            {dateSelect}
+            <span>Project</span>
+            {projectSelect}
+          </div>
+        )}
       </div>
+      {phone && filtersOpen ? (
+        <Sheet
+          title="Filter"
+          label="Filter"
+          aside={
+            <button
+              type="button"
+              onClick={() => set({ since: null, project: null })}
+              className="h-11 px-2 text-[13px] text-blue"
+            >
+              Reset
+            </button>
+          }
+          onClose={() => setFiltersOpen(false)}
+        >
+          <div className="flex flex-col gap-3 px-4 pb-3">
+            {dateSelect ? (
+              <div className="flex flex-col gap-1">
+                <span className={SHEET_FIELD}>Time</span>
+                {dateSelect}
+              </div>
+            ) : null}
+            <div className="flex flex-col gap-1">
+              <span className={SHEET_FIELD}>Project</span>
+              {projectSelect}
+            </div>
+          </div>
+        </Sheet>
+      ) : null}
 
       {inFiles ? (
         !q ? (
@@ -504,7 +606,18 @@ export function SearchPage() {
           </EmptyState>
         ) : !fileProject ? (
           <Card>
-            <Note>Choose a project to search its files.</Note>
+            {phone ? (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                className="min-h-11 px-4 text-start text-[13px] text-blue"
+                onClick={() => setFiltersOpen(true)}
+              >
+                Choose a project to search its files
+              </button>
+            ) : (
+              <Note>Choose a project to search its files.</Note>
+            )}
           </Card>
         ) : (
           <FileResults q={q} project={fileProject} />
