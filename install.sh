@@ -59,6 +59,11 @@
 # Afterwards: cd <dir> && docker compose ps|logs|pull|up -d. Documentation: docs/INSTALL.md in the repo.
 set -eu
 
+# All of the script is one function, called on its last line (VM-2231): in `curl … | sh` the script itself is on stdin,
+# so sh must have read all of it before a command runs that reads stdin too (`docker compose run` forwards it to the
+# container). A download cut half-way runs nothing. Not indented: the tests pick functions out by their first column.
+main() {
+
 REPO=vibemachine-hq/vibemachine
 # Where a release's files are (`<url>/download/<tag>/<file>`, file:// works in tests).
 RELEASES_URL="${VIBEM_INSTALL_RELEASES_URL:-https://github.com/$REPO/releases}"
@@ -1030,3 +1035,7 @@ else
 fi
 say "Manage it with: cd $dir && docker compose ps | logs -f master | pull && docker compose up -d"
 mac_notes
+}
+
+# Nothing here asks on stdin (sudo asks on the terminal), so no command gets it.
+main "$@" </dev/null

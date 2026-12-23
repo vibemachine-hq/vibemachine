@@ -1,15 +1,24 @@
-// VM-2222: on macOS the documented one-liner `curl … install.sh | sh` stops after "Pulling the images" and exits 0
-// without starting anything. The script itself is on stdin; `docker compose run -T` (reading the Docker socket's group,
-// VM-2165) is attached with `-i` on by default ("Keep STDIN open even if not attached (default true)"), so the docker CLI
-// reads the rest of the script from the pipe and sh (bash on macOS, which reads a piped script byte by byte) sees its end.
-// Expected (docs/INSTALL.md › macOS, "The Docker Compose line installs the master … on a Mac too"): the master starts.
+// VM-2231: `curl … install.sh | sh` on macOS stopped after "Pulling the images" with exit 0 and started nothing. The
+// script itself is on stdin, and `docker compose run -T` (reading the Docker socket's group, VM-2165) forwards stdin to
+// the container (`--interactive` is on by default), so it ate the rest of the script. The control runs it from a file.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-const ROOT = resolve(import.meta.dirname, '../../../..');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = 'v0.0.0-pipe';
 
 // A docker CLI of a healthy Mac runtime. `compose run` without -d copies its stdin to the container, as the real one
@@ -35,9 +44,9 @@ esac
 exit 0
 `;
 
-describe('install.sh on macOS through the documented pipe (VM-2222)', () => {
-  let dir: string;
-  let env: NodeJS.ProcessEnv;
+describe('install.sh on macOS through the documented pipe (VM-2231)', () => {
+  let dir;
+  let env;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'vibem-inst-pipe-'));
     const stub = join(dir, 'stub');
@@ -47,7 +56,7 @@ describe('install.sh on macOS through the documented pipe (VM-2222)', () => {
     for (const f of ['docker-compose.yml', 'docker-compose.release.yml']) {
       copyFileSync(join(ROOT, f), join(dir, 'raw', VERSION, f));
     }
-    const put = (name: string, text: string) => {
+    const put = (name, text) => {
       writeFileSync(join(stub, name), text);
       chmodSync(join(stub, name), 0o755);
     };
@@ -67,31 +76,53 @@ describe('install.sh on macOS through the documented pipe (VM-2222)', () => {
       STUB_CALLS: join(dir, 'calls'),
       STUB_UP: join(dir, 'up'),
     };
-    writeFileSync(env.STUB_CALLS!, '');
+    writeFileSync(env.STUB_CALLS, '');
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   const ARGS = `--version ${VERSION} --host 192.0.2.44`;
-  const run = (line: string) =>
-    spawnSync('/bin/bash', ['-c', line], { cwd: dir, env: { ...env, INSTALL: join(ROOT, 'install.sh') }, encoding: 'utf8' });
+  const run = (line) =>
+    spawnSync('/bin/bash', ['-c', line], {
+      cwd: dir,
+      env: { ...env, INSTALL: join(ROOT, 'install.sh') },
+      encoding: 'utf8',
+    });
 
   it('control: the same install from a file starts the master', () => {
     const r = run(`sh "$INSTALL" ${ARGS} </dev/null`);
     expect(r.stderr).toBe('');
     expect(r.stdout).toContain(`VibeMachine ${VERSION} is running: http://192.0.2.44:3100`);
-    expect(existsSync(env.STUB_UP!)).toBe(true);
+    expect(existsSync(env.STUB_UP)).toBe(true);
     expect(r.status).toBe(0);
   });
 
   it('curl … | sh -s -- starts the master too', () => {
     const r = run(`cat "$INSTALL" | sh -s -- ${ARGS}`);
-    const calls = readFileSync(env.STUB_CALLS!, 'utf8');
+    const calls = readFileSync(env.STUB_CALLS, 'utf8');
     expect(calls).toMatch(/compose run --rm --no-deps -T --user 0:0 --entrypoint sh master/);
-    // While the bug is there the last output is "==> Pulling the images of …", exit 0, and `compose up` never ran.
-    expect({ status: r.status, started: calls.includes('compose up -d'), tail: r.stdout.trim().split('\n').slice(-1) }).toMatchObject({
+    expect({
+      status: r.status,
+      started: calls.includes('compose up -d'),
+      tail: r.stdout.trim().split('\n').slice(-1),
+    }).toMatchObject({
       status: 0,
       started: true,
     });
     expect(r.stdout).toContain(`VibeMachine ${VERSION} is running`);
+  });
+
+  it("a node's join line starts the node", () => {
+    const join = '--role node --master https://192.0.2.10:3100 --token tok-fake'; // secret-scan: allow (fake)
+    const r = run(`cat "$INSTALL" | sh -s -- --version ${VERSION} ${join}`);
+    expect(r.stdout).toContain('is connected to https://192.0.2.10:3100');
+    expect(readFileSync(env.STUB_CALLS, 'utf8')).toContain('compose up -d');
+    expect(r.status).toBe(0);
+  });
+
+  it('a download cut half-way runs nothing and fails', () => {
+    const r = run(`head -n 900 "$INSTALL" | sh -s -- ${ARGS}`);
+    expect(r.status).not.toBe(0);
+    expect(r.stdout).toBe('');
+    expect(readFileSync(env.STUB_CALLS, 'utf8')).toBe('');
   });
 });
