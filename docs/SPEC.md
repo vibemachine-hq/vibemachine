@@ -1080,7 +1080,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   Approve / Reject…, Done / Failed…, OK / Change…, Done / Declined… — and a foot line with what applies on its own and
   when ("default A · auto-answers in 38 min", yellow under an hour). A click answers at once in the UI; the browser
   holds the answer for a 5 s undo window (Undo on the card and in a toast) and only then sends `POST
-  /inbox/:id/answer`, so a taken-back answer never reaches the master or a run (leaving the page sends what is held).
+  /inbox/:id/answer`, so a taken-back answer never reaches the master or a run. Leaving the inbox sends what is held at once, also when
+  the page is only hidden (another app or tab, a locked phone: the system may end it without notice, VM-2706).
   "Add note" adds a text to the next click; "…" options ask for a reason in the card first. Keys on desktop (no text
   field focused): `j`/`k` move between cards, `1`–`9` pick an option of the focused card, `r` the recommended one, `a`
   Approve / Done / OK (twice within 2 s on gated approvals and owner checks), `u` undo.
@@ -1107,7 +1108,7 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   per type what happens (the answer; each item with its own when they differ, VM-2656) and what is skipped and why. After it the cards show as answered with
   Undo and a toast offers Undo for the whole batch; `POST /inbox/bulk` goes out only after the **10 s** undo window
   (VM-1055; single answers wait 5 s). Undo sends nothing, a card's own Undo takes it out of the batch, and leaving the
-  page sends what is held at once (a keepalive request on page hide). The result says how many were applied, skipped
+  page or hiding it sends what is held at once (keepalive requests, VM-2706). The result says how many were applied, skipped
   and failed (Retry for failures). *Acknowledge* takes agent decisions
   (OK), health (Got it), digests and updates; *Accept recommended* answers questions, decisions and agent decisions
   with the recommended option, else the default; *Resolve…* asks for one reason (needed for gated approvals and owner
