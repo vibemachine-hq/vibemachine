@@ -120,6 +120,13 @@ export function errorField(err: unknown): string | null {
   return typeof field === 'string' && field ? field : null;
 }
 
+/** The entity's version now, when a write was refused because it changed since it was read (409 `version_conflict`). */
+export function conflictVersion(err: unknown): number | null {
+  if (!(err instanceof ApiError) || err.code !== 'version_conflict') return null;
+  const version = (err.details as { current?: { version?: unknown } } | undefined)?.current?.version;
+  return typeof version === 'number' ? version : null;
+}
+
 /** A 404 from the API: the thing does not exist (an empty state), not a failure (red text) — VM-413. */
 export function isNotFound(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404;

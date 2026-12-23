@@ -5308,7 +5308,9 @@ existing endpoints are brought in line by the foundation tasks (149–158).
 1. **Optimistic concurrency.** Every mutable entity has an integer `version`; responses carry `ETag: "<version>"`;
    PATCH/PUT/state actions accept `If-Match` (CLI `--if-version`, MCP field `expected_version`) and return
    `409 version_conflict` with the current entity when stale. Without `If-Match` the write applies (last-writer-wins)
-   but agents/controllers are instructed to send it for read-modify-write.
+   but agents/controllers are instructed to send it for read-modify-write. Telemetry is no edit and keeps `version`:
+   node heartbeats (VM-729) and what the use of an account measures (VM-2571: usage counters, provider limit windows,
+   `checked_at`, a node login's `last_ok_at`); an account's state changes and owner actions bump it.
 2. **Idempotency.** All writes (POST creates and actions; PATCH, PUT and DELETE since VM-2004) accept `Idempotency-Key`
    (CLI/MCP send one automatically per invocation, so a retry after a lost answer never applies a write twice); the master stores key → response for 24 h per token; a replay returns the stored response, a key
    reused with a different body → `422 idempotency_mismatch`. A response carrying a secret (a token, a join or
