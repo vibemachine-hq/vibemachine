@@ -6527,3 +6527,11 @@ before. Deleting is refused like for a live run, so nothing in the trash can com
 wait for kept runs (that could take 36 h); the node just does not take them back until it is uncordoned. The owner's
 plain cordon keeps its meaning (VM-959): the node goes on with its own sessions. A message from the owner still wakes a
 sleeping chat of an archived or done project; only the master's own wake-ups stop.
+
+### 2026-12-23 — A registry row is read by its own provider's rules (VM-2393)
+
+GHCR, Docker Hub and Harbor rows were read like a plain OCI registry (URL + `settings.namespace`) and could not be used.
+Host, namespace and login now follow the provider of the row; only `oci` rows are still guessed from the host. The
+`registry` role refuses a row that lacks one of them instead of failing at the first image. GHCR without `owner` and
+without a login name is refused too: asking GitHub for the token's login at every use would make the setting depend on
+the network. A GitHub App row is refused: GHCR takes no installation tokens, and its secret is the App's private key.

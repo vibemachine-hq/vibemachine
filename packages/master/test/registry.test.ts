@@ -311,7 +311,7 @@ describe('registry access of a project for its images (task VM-208)', () => {
     } as RegistryInput);
     const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'credentials_missing' });
-    setRegistry(db, { kind: 'external', url: 'https://ghcr.io' } as RegistryInput);
+    setRegistry(db, { kind: 'external', url: 'https://registry.example.com' } as RegistryInput);
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'incomplete' });
   });
 });
