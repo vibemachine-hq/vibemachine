@@ -5205,6 +5205,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     window); the node connects to the run container's address (`dockerTunnelResolver`); previews are served at
     `/api/v1/preview/<run>/<port>/` for the owner, for ports in config `preview.ports`, with a sandbox CSP (opaque
     origin), owner credentials stripped and app cookies confined to the preview path (SECURITY.md T5, G14).
+    The answer is relayed as soon as it comes, also while the request body still arrives; the target has 60 s to
+    answer, counted from the last progress of the body (VM-2338).
     Terminals/takeover reuse the WebSocket stream kind with their tasks.
     Terminal, preview and browser WebSockets end with the login that opened them, like the event stream (point 3): no
     frame passes in either direction once it is signed out, revoked or expired (VM-2229).

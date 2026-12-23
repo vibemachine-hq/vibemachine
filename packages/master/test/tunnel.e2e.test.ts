@@ -330,6 +330,50 @@ describe('tunnel previews (task 158)', () => {
   });
 });
 
+describe('uploads that are still arriving when the target fails (VM-2338)', () => {
+  /** An upload in two parts; the second one is sent only after `between`. */
+  const upload = (t: Awaited<ReturnType<typeof setup>>, port: number, between: (first: Promise<unknown>) => unknown) =>
+    new Promise<number | string>((resolve) => {
+      const req = httpRequest(
+        `${t.preview}/${port}/upload`,
+        { method: 'POST', headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/octet-stream' } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+          req.end(Buffer.alloc(16 * 1024));
+        },
+      );
+      req.on('error', (err) => resolve(err.message));
+      void between(new Promise((sent) => req.write(Buffer.alloc(16 * 1024), sent)));
+    });
+
+  it('only the upload fails, before its body is complete; the master goes on', async () => {
+    const t = await setup();
+    const fatal: unknown[] = [];
+    const others = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    const onFatal = (err: unknown) => void fatal.push(err);
+    process.on('unhandledRejection', onFatal);
+    try {
+      // Nothing listens on the target port.
+      expect(await upload(t, 9, () => undefined)).toBe(502);
+      // The app closes the connection once the upload reached it.
+      const seen = t.target.seen.length;
+      const reset = upload(t, 3000, async (first) => {
+        await first;
+        await until(() => t.target.seen.length > seen);
+        t.target.seen.at(-1)!.socket.destroy();
+      });
+      expect(await reset).toBe(502);
+      expect((await t.call('/3000/page')).status).toBe(200);
+      expect(fatal).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onFatal);
+      for (const l of others) process.on('unhandledRejection', l);
+    }
+  });
+});
+
 describe('in-process node of a master+node master (task 254)', () => {
   it('tunnels previews and wipes its accounts like vibem-node run', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'vibem-local-node-'));

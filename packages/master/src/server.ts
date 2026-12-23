@@ -269,6 +269,19 @@ export function installShutdown(master: RunningMaster, timeoutMs: number, exit =
   process.once('SIGINT', onSignal);
 }
 
+/**
+ * Logs a promise rejection nobody handled instead of letting Node end the process: one failed request must not stop
+ * every run, page and transfer. Uncaught exceptions still end it. Returns a function that removes the handler.
+ */
+export function installRejectionLog(log: { error(obj: object, msg: string): void }): () => void {
+  const onRejection = (reason: unknown) => {
+    const err = reason instanceof Error ? reason : new Error(String(reason));
+    log.error({ err }, 'unhandled promise rejection');
+  };
+  process.on('unhandledRejection', onRejection);
+  return () => void process.off('unhandledRejection', onRejection);
+}
+
 /** The login check of accounts is on unless `VIBEM_ACCOUNT_LOGIN_CHECK=0`; test masters (`VIBEM_TESTING=1`) need `=1`. */
 export function accountLoginCheckOn(env: Record<string, string | undefined>): boolean {
   const v = env.VIBEM_ACCOUNT_LOGIN_CHECK?.trim();
