@@ -524,6 +524,9 @@ one project.
   until the master acknowledges a heartbeat sent after it (VM-1295: a silently dead socket swallows what is written
   into it until the liveness check notices); unconfirmed exits up to 10 min old are queued again when the connection
   ends (a master that already got one ignores the repeat and stops the run it still sees listed).
+  Exits and `run.salvaged` reports are also on disk until then (**VM-2286**, `<spool>/reports/`, at most 7 days): the next
+  node process sends what one that stopped could not, and lists the runs of the exits in its first hello. A `run.start`
+  of the same run drops its old report; the master takes a repeated `run.salvaged` once.
   **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, file_mb, peak_mb, limit_mb}` — the agent's
   RSS and its cgroup (cgroup v2: `used_mb` = what the kernel cannot reclaim — `memory.stat` anon + shmem + kernel
   memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
