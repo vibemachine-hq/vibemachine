@@ -1,11 +1,11 @@
-// VM-2222 (core bug hunt 2026-12-22), second part of nodb-host-failed-status-call-ends-run: what the node agent makes of
-// one failed `systemctl show`. The real RunExecutor and HostRuntime report the run as "succeeded: agent finished", push
-// its branch (the master merges the branch of a succeeded run) and release its session folder while the agent works on;
-// a stop finds no run any more. Expected: nothing happens, a failed call says nothing about the unit (VM-1673).
+// VM-2418 (from the core bug hunt VM-2222): what the node agent makes of one failed `systemctl show` during a host run:
+// nothing. A failed call says nothing about the unit (VM-1673); it must not report the run as succeeded, push its branch
+// or release its session folder while the agent works on, and a stop must still end the agent.
+// Real RunExecutor and HostRuntime on the harness's fake systemd.
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { join } from 'node:path';
-import { ClaudeCodeAdapter } from '../../../../packages/agent-adapters/src/index.js';
-import { HostRuntime, type HostCommands } from '../../../../packages/node/src/host/runtime.js';
+import { ClaudeCodeAdapter } from '@vibem/agent-adapters';
+import { HostRuntime, type HostCommands } from './host/runtime.js';
 import {
   branch,
   Containers,
@@ -20,7 +20,7 @@ import {
   within,
   world,
   type World,
-} from './node-harness.js';
+} from '../test/run-harness.js';
 
 let w: World;
 let systemd: ReturnType<typeof fakeSystemd>;
