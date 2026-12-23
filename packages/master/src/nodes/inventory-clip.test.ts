@@ -54,9 +54,6 @@ it('stores an unclipped inventory clipped and keeps the channel open', () => {
     for (const o of [...inv.images, ...inv.volumes, ...inv.networks]) {
       expect(o.labels).toEqual({ description: 'd'.repeat(1024), ['k'.repeat(256)]: 'v' });
     }
-    // What is no inventory at all is still refused.
-    sock.emit({ type: 'inventory', inventory: 'none' });
-    expect(sock.closed).toEqual([4400]);
   } finally {
     svc.stop();
     mdb.close();

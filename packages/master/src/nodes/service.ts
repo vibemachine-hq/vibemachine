@@ -63,7 +63,6 @@ import type {
 } from '@vibem/shared';
 import { randomUUID } from 'node:crypto';
 import {
-  clipInventory,
   AccountAuthCheckResult,
   AccountProbeResult,
   NODE_HEARTBEAT_INTERVAL_MS,
@@ -130,6 +129,7 @@ import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { TunnelClient } from './tunnel.js';
+import { RejectedMessages, repairMessage, messageType, type RejectedNodeMessage } from './rejected.js';
 import { normalArch } from './node-image.js';
 import { DISK_GC_PROTOCOL, gcTargetMb, type NodeDiskMonitor } from './disk.js';
 import type { NodeVramMonitor } from './vram.js';
@@ -203,6 +203,8 @@ export interface NodeServiceOptions {
   /** Stores `run.event` transcripts (task 39); without it run events are acknowledged and dropped. */
   transcripts?: Pick<TranscriptService, 'ingest'>;
   onError?: (err: unknown) => void;
+  /** Logs a node message that failed the schema: type and field paths, no values (VM-2919). */
+  onRejected?: (entry: RejectedNodeMessage) => void;
   /** The built-in registry's `host:port` for `welcome` (task VM-292), null when another kind is configured. */
   registryCaHost?: () => string | null;
   /** Stores the node's own log lines from `hello` and heartbeats (task VM-470); without it they are dropped. */
@@ -418,6 +420,11 @@ export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 export class NodeService {
   private readonly now: () => number;
   private readonly connections = new Map<string, Connection>();
+  private readonly rejected = new RejectedMessages({
+    now: () => this.now(),
+    items: () => this.healthItems(),
+    log: (entry) => this.opts.onRejected?.(entry),
+  });
   /**
    * When each node last joined or greeted (VM-715, this master process only): a node without a heartbeat yet counts as
    * offline only when it is not connected and was not seen within the unreachable limit — the same rule as heartbeats.
@@ -2574,6 +2581,7 @@ export class NodeService {
       this.connections.delete(node.id);
       conn.socket.close(NODE_WS_CLOSE.replaced, 'node removed');
     }
+    this.rejected.forget(node.id);
     // Its health and node items end with it (task VM-326).
     const inbox = this.repos.inbox;
     if (inbox) resolveNodeItems({ repos: { inbox }, events: this.opts.events }, node);
@@ -2682,21 +2690,25 @@ export class NodeService {
     }
   }
 
+  private healthItems(): HealthItems | undefined {
+    const inbox = this.repos.inbox;
+    if (!inbox) return undefined;
+    return new HealthItems({
+      repos: { inbox },
+      ...(this.opts.events ? { events: this.opts.events } : {}),
+      now: this.now,
+    });
+  }
+
   /**
    * One health item per node and episode when a node message fails inside the master (VM-630): the channel closes and
    * the node reconnects and replays, so a message that fails every time would otherwise only show as a node that keeps
    * dropping. The open item absorbs the repeats.
    */
   private reportChannelError(nodeId: string, err: unknown): void {
-    const inbox = this.repos.inbox;
-    if (!inbox) return;
     try {
       const node = this.repos.nodes.get(nodeId);
-      new HealthItems({
-        repos: { inbox },
-        ...(this.opts.events ? { events: this.opts.events } : {}),
-        now: this.now,
-      }).raise({
+      this.healthItems()?.raise({
         key: `node-channel-error:${nodeId}`,
         title: `Node ${node?.name ?? nodeId}: the master closed its channel after an internal error`,
         context:
@@ -2721,20 +2733,79 @@ export class NodeService {
     } catch {
       raw = undefined;
     }
-    let parsed = NodeToMasterMessage.safeParse(raw);
-    if (!parsed.success && (raw as { type?: unknown } | null | undefined)?.type === 'inventory') {
-      // A node older than VM-2919 sends Docker's labels and names at any length.
-      parsed = NodeToMasterMessage.safeParse({
-        type: 'inventory',
-        inventory: clipInventory((raw as { inventory?: unknown }).inventory),
-      });
+    const parsed = NodeToMasterMessage.safeParse(raw);
+    if (parsed.success) this.handle(nodeId, conn, parsed.data);
+    else this.onInvalid(nodeId, conn, raw, parsed.error.issues);
+  }
+
+  /**
+   * A message that failed the schema (VM-2919). A greeted node keeps its channel, else it would reconnect and send the
+   * same again forever: the usable rest is handled, and whoever waits for the message gets an answer. Closed (4400) are
+   * what is no message of the protocol and everything before a valid hello.
+   */
+  private onInvalid(
+    nodeId: string,
+    conn: Connection,
+    raw: unknown,
+    issues: readonly { path: PropertyKey[]; code: string }[],
+  ): void {
+    const type = messageType(raw);
+    const report = (closed: boolean) => {
+      try {
+        const name = this.repos.nodes.get(nodeId)?.name ?? nodeId;
+        const entry = this.rejected.add({ id: nodeId, name }, raw, issues, closed);
+        if (!entry && !closed) return;
+      } catch (err) {
+        this.opts.onError?.(err); // reporting must not decide about the channel
+      }
+      const message = type === 'unknown' ? 'malformed or unknown message' : `invalid ${type} message`;
+      this.send(conn.socket, { type: 'error', code: 'bad_message', message });
+    };
+    if (type === 'hello' && !conn.greeted) {
+      // Its log lines are the only part of a hello the node can do without.
+      const parsed = NodeToMasterMessage.safeParse({ ...(raw as object), log: undefined });
+      if (parsed.success) {
+        report(false);
+        this.handle(nodeId, conn, parsed.data);
+        return;
+      }
     }
-    if (!parsed.success) {
-      this.send(conn.socket, { type: 'error', code: 'bad_message', message: 'malformed or unknown message' });
+    if (type === 'unknown' || type === 'hello' || !conn.greeted) {
+      report(true);
       conn.socket.close(NODE_WS_CLOSE.badMessage, 'bad message');
       return;
     }
-    const msg = parsed.data;
+    const repaired = repairMessage(raw, this.now());
+    // An older node's inventory that only had to be clipped is no fault.
+    if (type !== 'inventory' || repaired.kind !== 'message') report(false);
+    switch (repaired.kind) {
+      case 'message':
+        this.handle(nodeId, conn, repaired.message, repaired.ack);
+        return;
+      case 'refuse':
+        this.send(conn.socket, {
+          type: repaired.answer,
+          request_id: repaired.request_id,
+          ok: false,
+          error: { code: 'bad_message', message: 'the master could not read the request' },
+        });
+        return;
+      case 'fail_stream':
+        conn.tunnel.handle({
+          type: 'tunnel.error',
+          stream_id: repaired.stream_id,
+          code: 'bad_message',
+          message: 'the node sent an invalid message on this stream',
+        });
+        return;
+      case 'drop':
+        if (Array.isArray(repaired.ack)) this.send(conn.socket, { type: 'watchdog.ack', ids: repaired.ack });
+        else if (repaired.ack) this.send(conn.socket, { type: 'run.ack', ...repaired.ack });
+    }
+  }
+
+  /** `ack`: what to confirm of a repaired batch (`run.event` seq, `watchdog.events` ids), dropped parts included. */
+  private handle(nodeId: string, conn: Connection, msg: NodeToMasterMessage, ack?: number | string[]): void {
     if (msg.type === 'hello') {
       this.onHello(nodeId, conn, msg);
       return;
@@ -2758,6 +2829,7 @@ export class NodeService {
         this.opts.onError?.(err);
         seq = Math.max(0, ...entries.map((e) => e.seq));
       }
+      if (typeof ack === 'number') seq = Math.max(seq, ack);
       this.send(conn.socket, { type: 'run.ack', run_id: msg.run_id, seq });
       return;
     }
@@ -2821,7 +2893,7 @@ export class NodeService {
     }
     if (msg.type === 'watchdog.events') {
       this.watchdog?.events(nodeId, msg.events);
-      this.send(conn.socket, { type: 'watchdog.ack', ids: msg.events.map((e) => e.id) });
+      this.send(conn.socket, { type: 'watchdog.ack', ids: Array.isArray(ack) ? ack : msg.events.map((e) => e.id) });
       return;
     }
     if (msg.type === 'inventory') {
@@ -2830,6 +2902,7 @@ export class NodeService {
     }
     if (msg.log) this.ingestLog(nodeId, msg.log);
     this.onHeartbeat(nodeId, msg.heartbeat);
+    this.rejected.settled(nodeId, conn.greetedAt ?? this.now());
     // The node's liveness signal (task VM-601): it reconnects when these stop coming.
     this.send(conn.socket, { type: 'heartbeat.ack', at: new Date(this.now()).toISOString() });
   }
