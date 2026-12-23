@@ -6,7 +6,8 @@
  * `X-Hub-Signature: sha256=…`), GitLab sends the secret itself (`X-Gitlab-Token`, compared in constant time). Answered
  * at once (202), handled afterwards:
  * - issue, comment, pull request and review events → a provider sync pass of the project soon (coalesced), so issues
- *   become tasks and review comments task notes without waiting for `git.poll_minutes` (VM-21);
+ *   become tasks and review comments task notes without waiting for `git.poll_minutes` (VM-21); VibeMachine's own
+ *   comments (they carry its mark) ask for none (VM-2427);
  * - CI failures (`status` failure/error, `workflow_job`/`workflow_run` completed with conclusion failure, a GitLab
  *   `pipeline` that failed, a Bitbucket `repo:commit_status_*` with state FAILED) → on the head
  *   branch of an open pull request VibeMachine opened: a note on its tasks; on `merge_to`/the default branch: one open
@@ -31,6 +32,7 @@ import { ownMergeShas } from '../git/poll.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { CiWorkflowRuns } from '../git/ci-workflow-runs.js';
 import type { ProjectGit } from '../git/providers.js';
+import { VIBEM_MARK } from '../runs/merge.js';
 import type { TaskService } from '../tasks/service.js';
 
 export { ciTaskTitle, type CiFailure } from '../git/ci-failures.js';
@@ -343,6 +345,18 @@ export function payloadRepoName(kind: WebhookKind, payload: Record<string, unkno
   return typeof name === 'string' ? name : null;
 }
 
+/** The text of the comment a delivery is about, or null. */
+function commentOf(kind: WebhookKind, payload: Record<string, unknown>): string | null {
+  const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+  const text =
+    kind === 'gitlab'
+      ? payload.object_kind === 'note' && obj(payload.object_attributes).note
+      : kind === 'bitbucket'
+        ? obj(obj(payload.comment).content).raw
+        : obj(payload.comment).body;
+  return typeof text === 'string' ? text : null;
+}
+
 /** What the headers of a delivery say. */
 export interface DeliveryMeta {
   event: string;
@@ -485,6 +499,9 @@ export class GitWebhooks {
           ? (BITBUCKET_SYNC_FAMILIES[meta.event.split(':')[0] ?? ''] ?? meta.event)
           : meta.event;
     if (SYNC_EVENTS.test(event)) {
+      // The sync's own comment coming back: a pass for it would answer itself (VM-2427).
+      if (commentOf(kind, payload)?.startsWith(VIBEM_MARK.trim()))
+        return { status: 202, body: { accepted: false, reason: 'own comment' } };
       if (!this.opts.sync) return { status: 202, body: { accepted: false, reason: 'sync unavailable' } };
       void this.opts.sync
         .soon(project.id)

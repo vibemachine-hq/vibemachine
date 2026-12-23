@@ -6684,3 +6684,12 @@ After reporting a finished task the sync recorded its issue as closed without lo
 to Done, the next pass took the open issue for reopened and brought the task back. The sync now reads the issue after the
 report (one request per finished task) and keeps the link open when the issue is. It does not walk the workflow through
 the steps between: each may notify people or need fields, so the task asks the owner to close the issue by hand.
+
+### 2026-12-23 — A refused close is tried again without a second report (VM-2427)
+
+The sync posted a finished task's report and closed its issue in one step, and recorded both only when both worked. A
+host that refuses the close got the report again on every pass; with webhooks the comment itself asked for the next one.
+The report is now recorded first. Which closes are still open is kept in memory, not in the database: after a master
+restart the link looks like one whose issue somebody reopened, which the sync must not close, and the task's note
+already asks for a close by hand. One issue's failure no longer ends the pass for the others; an unreachable host or a
+rate limit still does, or each issue would wait for its own timeout.

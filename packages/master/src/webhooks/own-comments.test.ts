@@ -1,19 +1,17 @@
-// VM-2222: second file of prov-tracker-close-refused-comments-every-pass, on a git host with webhooks. Gitea takes the
-// comment and refuses to close an issue with open dependencies (412). The comment itself comes back as an
-// `issue_comment` delivery, which asks for the next pass two seconds later, which comments again: an endless loop.
-// Expected: SPEC §17.13 "a synced task that is done or cancelled is reported once on its issue with a comment".
+// A finished task whose issue the host refuses to close (VM-2427): the report's own `issue_comment` delivery asked for
+// the next pass, which reported again, every 2 seconds. The real Gitea adapter, sync and webhook receiver together.
 import { createHmac } from 'node:crypto';
-import type { Project, Repo } from '../../../../packages/shared/src/index.js';
+import type { Project, Repo } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import type { FetchLike } from '../../../../packages/master/src/git/fetch.js';
-import { GiteaProvider } from '../../../../packages/master/src/git/gitea.js';
-import { ProviderSync } from '../../../../packages/master/src/git/provider-sync.js';
-import { InboxService } from '../../../../packages/master/src/inbox/service.js';
-import { TaskService, type TaskActor } from '../../../../packages/master/src/tasks/service.js';
-import { GitWebhooks, webhookSecretName } from '../../../../packages/master/src/webhooks/git.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import type { FetchLike } from '../git/fetch.js';
+import { GiteaProvider } from '../git/gitea.js';
+import { ProviderSync } from '../git/provider-sync.js';
+import { InboxService } from '../inbox/service.js';
+import { TaskService, type TaskActor } from '../tasks/service.js';
+import { GitWebhooks, webhookSecretName } from './git.js';
+import { memoryDb } from '../../test/db.js';
 
 const OWNER: TaskActor = { kind: 'owner', actor: 'owner' };
 const SECRET = 'hook-secret'; // secret-scan: allow (fake)
@@ -25,13 +23,15 @@ let repo: Repo;
 let sync: ProviderSync;
 let tasks: TaskService;
 let comments: string[];
+/** What the receiver answered to the comments' deliveries. */
+let answers: unknown[];
 let state: 'open' | 'closed';
 /** Whether Gitea refuses to close the issue. */
 let blocked: boolean;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.parse('2026-12-22T10:00:00Z') });
-  [comments, state, blocked] = [[], 'open', true];
+  [comments, answers, state, blocked] = [[], [], 'open', true];
   mdb = memoryDb();
   project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
   const created = mdb.repos.repos.create({
@@ -72,11 +72,19 @@ beforeEach(() => {
       return reply(200, first && searchParams.get('type') !== 'pulls' ? [issue()] : []);
     }
     if (pathname.endsWith('/issues/1/comments') && method === 'POST') {
-      comments.push((JSON.parse(String(init.body)) as { body: string }).body);
-      const raw = JSON.stringify({ action: 'created', repository: { name: 'shop' }, issue: { number: 1 } });
+      const { body } = JSON.parse(String(init.body)) as { body: string };
+      comments.push(body);
+      const raw = JSON.stringify({
+        action: 'created',
+        repository: { name: 'shop' },
+        issue: { number: 1 },
+        comment: { body },
+      });
       const signature = createHmac('sha256', SECRET).update(raw).digest('hex');
       const delivery = `d-${comments.length}`;
-      void hooks.receive('shop', raw, { event: 'issue_comment', signature, delivery }, 'gitea');
+      void hooks
+        .receive('shop', raw, { event: 'issue_comment', signature, delivery }, 'gitea')
+        .then((r) => answers.push(r.body));
       return reply(201, { id: comments.length });
     }
     if (pathname.endsWith('/issues/1/comments')) return reply(200, []);
@@ -130,8 +138,9 @@ async function reportsAfterOneMinute(): Promise<number> {
 }
 
 describe('a finished task whose Gitea issue has open dependencies, with webhooks', () => {
-  it('is reported once', async () => {
+  it('is reported once; the comment coming back asks for no pass', async () => {
     expect(await reportsAfterOneMinute()).toBe(1);
+    expect(answers).toEqual([{ accepted: false, reason: 'own comment' }]);
   });
 
   it('control: when Gitea closes the issue it is reported once', async () => {

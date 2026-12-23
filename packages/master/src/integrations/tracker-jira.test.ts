@@ -404,6 +404,36 @@ describe('Jira issues in the provider sync: intake and status both ways (VM-846)
     });
   });
 
+  it('a refused transition: reported once, noted, tried again; the other issues go on (VM-2427)', async () => {
+    let refuse = true;
+    const fetch: typeof jira.fetch = (url, init) =>
+      refuse && init.method === 'POST' && url.endsWith('/SHOP-2/transitions')
+        ? Promise.resolve(Response.json({ errors: { resolution: 'Resolution is required.' } }, { status: 400 }))
+        : jira.fetch(url, init);
+    tracker = new JiraIntegrationAdapter({ fetch }).facets.tracker(config());
+    // Newest update first: SHOP-2 leads.
+    jira.add(1, { summary: 'Older', reporter: JIRA_ME });
+    jira.add(2, { summary: 'Newer', reporter: JIRA_ME });
+    await pass();
+    for (const n of [2, 1]) tasks.act(taskOf(n), 'done', OWNER);
+    const reports = (key: string) =>
+      jira.issues.get(key)!.comments.filter((c) => c.text.includes('is done in VibeMachine')).length;
+    for (let i = 0; i < 4; i++) {
+      const report = await sync.syncProject(project.id);
+      expect(report.errors).toEqual([expect.stringMatching(/#2 could not be closed: .*Resolution is required/)]);
+    }
+    expect([reports('SHOP-1'), reports('SHOP-2')]).toEqual([1, 1]);
+    expect(jira.issues.get('SHOP-1')!.status).toBe('Done');
+    expect(taskOf(2).status).toBe('done');
+    expect(link(2)).toMatchObject({ state: 'open', reported: 'done' });
+    expect(JSON.stringify(tasks.notes(taskOf(2)).items).split('could not be closed').length - 1).toBe(1);
+
+    refuse = false;
+    expect((await pass()).issues_closed).toBe(1);
+    expect(jira.issues.get('SHOP-2')!.status).toBe('Done');
+    expect(reports('SHOP-2')).toBe(1);
+  });
+
   it('a tracker that cannot be used holds the issues back instead of reading the repo host', async () => {
     sync = new ProviderSync({
       repos: mdb.repos,
