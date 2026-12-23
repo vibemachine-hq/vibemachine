@@ -100,7 +100,7 @@ export interface SecretPutInput {
   /** Already encrypted by the vault; stored as is. */
   value_enc: string;
   project_ids?: string[];
-  /** Set on create only (an auto-created secret keeps it when replaced); undefined = created by hand. */
+  /** Kept on replace when undefined; undefined on create = created by hand. */
   created_for?: string;
 }
 
@@ -123,6 +123,7 @@ export function secretRepository({ db, now }: RepoContext) {
         ...defined({
           value_enc: input.value_enc,
           project_ids: input.project_ids,
+          created_for: input.created_for,
           updated_at: ts,
         }),
         ...bump(),

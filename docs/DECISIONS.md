@@ -6601,3 +6601,12 @@ name. Other commits may be a dropped try, so they are not merged: the node pushe
 and names them in the run's git errors. Keeping the session dir for them instead would hold the test work of the run's
 tasks for up to 7 days over a forgotten branch. Only commits made since the run was created count, so a pull request an
 agent fetched to look at is neither taken over nor saved. Not covered: a detached HEAD in an extra `git worktree`.
+
+### 2026-12-23 — Deploy keys and auto-created secrets survive a move to a new master (VM-2458)
+
+A deploy key's name holds the project's id, which a project import changes. The secrets file now names the project, and
+the import stores the key under the id the project has here; without the project it is left out, because a key under the
+old id would never be used. `created_for` goes along too, but integrations and automations get new ids. Instead of
+mapping them in the file, a pasted value also rotates an auto-created secret whose only user is the field's owner, who
+then counts as the one it was created for. That needs no order between the secrets and the settings import. A secret
+made by hand, or used elsewhere too, is still never overwritten.

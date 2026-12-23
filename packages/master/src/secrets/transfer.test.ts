@@ -11,6 +11,8 @@ import type { MasterDatabase } from '../db/index.js';
 import { loadEnv } from '../env.js';
 import { EventBus } from '../events/bus.js';
 import { ANSWER_KEY_SECRET } from '../push/ntfy.js';
+import { DeployKeys, deployKeySecret } from '../git/ssh.js';
+import { InlineSecrets } from './inline.js';
 import { SecretTransfer } from './transfer.js';
 import { SecretVault } from './vault.js';
 
@@ -92,13 +94,12 @@ describe('SecretTransfer', () => {
     const blogA = a.db.repos.projects.create({ slug: 'blog', name: 'Blog' });
     a.vault.put({ name: 'GITEA_TOKEN', value: VALUE, project_ids: [shopA.id, blogA.id] });
     a.vault.put({ name: 'GLOBAL_ONE', value: 'global-value-12345' });
-    a.vault.put({ name: 'VIBEM_DEPLOY_KEY_SHOP', value: '-----BEGIN KEY-----x', project_ids: [shopA.id] });
     const { file } = await a.transfer.export(PASS, 'owner');
 
     // The new master has `shop` (another id), not `blog`.
     const shopB = b.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     const plan = await b.transfer.import({ file, passphrase: PASS, dry_run: true }, 'owner');
-    expect(plan).toMatchObject({ dry_run: true, created: 3, replaced: 0, skipped: 0 });
+    expect(plan).toMatchObject({ dry_run: true, created: 2, replaced: 0, skipped: 0 });
     expect(plan.items.find((i) => i.name === 'GITEA_TOKEN')).toEqual({
       name: 'GITEA_TOKEN',
       action: 'create',
@@ -110,14 +111,13 @@ describe('SecretTransfer', () => {
     expect(b.db.repos.events.list({ type: 'secret.imported' } as never)).toEqual([]);
 
     const done = await b.transfer.import({ file, passphrase: PASS }, 'owner');
-    expect(done).toMatchObject({ dry_run: false, created: 3 });
+    expect(done).toMatchObject({ dry_run: false, created: 2 });
     expect(b.vault.reveal('GITEA_TOKEN', { projectId: shopB.id })).toBe(VALUE);
     expect(b.vault.get('GITEA_TOKEN')?.project_ids).toEqual([shopB.id]);
     expect(b.vault.get('GLOBAL_ONE')?.project_ids).toEqual([]);
-    expect(b.vault.reveal('VIBEM_DEPLOY_KEY_SHOP')).toBe('-----BEGIN KEY-----x');
     const ev = b.db.repos.events.list({ type: 'secret.imported' } as never);
     expect(ev).toHaveLength(1);
-    expect(ev[0]!.data).toMatchObject({ created: ['GITEA_TOKEN', 'GLOBAL_ONE', 'VIBEM_DEPLOY_KEY_SHOP'] });
+    expect(ev[0]!.data).toMatchObject({ created: ['GITEA_TOKEN', 'GLOBAL_ONE'] });
     expect(JSON.stringify(ev)).not.toContain(VALUE);
   });
 
@@ -150,6 +150,105 @@ describe('SecretTransfer', () => {
   });
 });
 
+describe('SSH deploy keys move with their project (VM-2458)', () => {
+  const project = (m: Master, slug: string) => m.db.repos.projects.create({ slug, name: slug });
+
+  it('stores the key under the id the project has here, scoped to no project', async () => {
+    const old = project(a, 'shop');
+    const key = new DeployKeys(a.vault).ensure(old);
+    const { file } = await a.transfer.export(PASS, 'owner');
+    const shop = project(b, 'shop');
+    const name = deployKeySecret(shop.id);
+    const res = await b.transfer.import({ file, passphrase: PASS }, 'owner');
+    expect(res.items).toEqual([{ name, action: 'create', projects: ['shop'], missing_projects: [] }]);
+    expect(b.vault.list().map((s) => [s.name, s.project_ids])).toEqual([[name, []]]);
+    expect(new DeployKeys(b.vault).ensure(shop).fingerprint).toBe(key.fingerprint);
+  });
+
+  it('leaves the key out while its project is missing', async () => {
+    new DeployKeys(a.vault).ensure(project(a, 'shop'));
+    const { file } = await a.transfer.export(PASS, 'owner');
+    const res = await b.transfer.import({ file, passphrase: PASS }, 'owner');
+    expect(res).toMatchObject({
+      created: 0,
+      skipped: 1,
+      items: [{ action: 'skip', reason: 'missing_project', projects: [], missing_projects: ['shop'] }],
+    });
+    expect(b.vault.list()).toEqual([]);
+    project(b, 'shop');
+    expect(await b.transfer.import({ file, passphrase: PASS }, 'owner')).toMatchObject({ created: 1 });
+  });
+
+  it('a key the project has generated here is reported and replaced only on request', async () => {
+    const key = new DeployKeys(a.vault).ensure(project(a, 'shop'));
+    const { file } = await a.transfer.export(PASS, 'owner');
+    const shop = project(b, 'shop');
+    const keys = new DeployKeys(b.vault);
+    const own = keys.ensure(shop);
+    const kept = await b.transfer.import({ file, passphrase: PASS }, 'owner');
+    expect(kept.items[0]).toMatchObject({ action: 'skip', reason: 'exists', projects: ['shop'] });
+    expect(keys.ensure(shop).fingerprint).toBe(own.fingerprint);
+    await b.transfer.import({ file, passphrase: PASS, replace: true }, 'owner');
+    expect(keys.ensure(shop).fingerprint).toBe(key.fingerprint);
+  });
+});
+
+describe('auto-created secrets stay auto-created after a move (VM-2458)', () => {
+  /** A master with one field (of a `kind` row with this id) that holds a secret. */
+  function withField(m: Master, kind: string, id: string) {
+    const inline = new InlineSecrets(m.vault);
+    const field = { secret: null as string | null };
+    inline.addSource(function* () {
+      if (field.secret) yield { secret: field.secret, kind, id, label: id };
+    });
+    const paste = (value: string) =>
+      (field.secret = inline.resolve({ value }, { kind, id, suggest: 'HOOK', current: field.secret, actor: 'owner' }));
+    return { inline, field, paste };
+  }
+  const names = (m: Master) => m.vault.list().map((s) => s.name);
+
+  it.each([
+    ['a setting, named alike on both masters', 'setting', 'gate_hooks.ci.secret', 'gate_hooks.ci.secret'],
+    ['an integration, with a new id', 'integration', 'OLDID', 'NEWID'],
+  ])('a new value rotates the secret of %s, and cleanup finds it once unused', async (_what, kind, idA, idB) => {
+    withField(a, kind, idA).paste('first-fake-value');
+    const { file } = await a.transfer.export(PASS, 'owner');
+    await b.transfer.import({ file, passphrase: PASS }, 'owner');
+    const there = withField(b, kind, idB);
+    there.field.secret = 'HOOK'; // the settings import brings the name
+    expect(there.paste('second-fake-value')).toBe('HOOK');
+    expect(there.paste('third-fake-value')).toBe('HOOK');
+    expect(names(b)).toEqual(['HOOK']);
+    expect(b.vault.reveal('HOOK')).toBe('third-fake-value');
+    expect(b.vault.get('HOOK')?.created_for).toBe(`${kind}:${idB}`);
+    there.field.secret = null;
+    expect(there.inline.allUnused()).toEqual(['HOOK']);
+  });
+
+  it('an import with replace keeps whose secret it is here', async () => {
+    withField(a, 'integration', 'OLDID').paste('first-fake-value');
+    const { file } = await a.transfer.export(PASS, 'owner');
+    b.vault.put({ name: 'HOOK', value: 'hand-fake-value' });
+    await b.transfer.import({ file, passphrase: PASS, replace: true }, 'owner');
+    expect(b.vault.reveal('HOOK')).toBe('first-fake-value');
+    expect(b.vault.get('HOOK')?.created_for).toBeNull();
+  });
+
+  it('never rotates a secret made by hand, or one that something else uses too', async () => {
+    withField(a, 'integration', 'OLDID').paste('first-fake-value');
+    a.vault.put({ name: 'BY_HAND', value: 'hand-fake-value' });
+    const { file } = await a.transfer.export(PASS, 'owner');
+    await b.transfer.import({ file, passphrase: PASS }, 'owner');
+    const one = withField(b, 'integration', 'NEWID');
+    one.field.secret = 'BY_HAND';
+    expect(one.paste('second-fake-value')).toBe('HOOK_2');
+    one.field.secret = 'HOOK';
+    one.inline.addSource(() => [{ secret: 'HOOK', kind: 'integration', id: 'OTHER', label: 'other' }]);
+    expect(one.paste('third-fake-value')).toBe('HOOK_3');
+    expect(b.vault.reveal('HOOK')).toBe('first-fake-value');
+  });
+});
+
 describe('secrets export/import API (VM-1481)', () => {
   let db: MasterDatabase;
   let app: FastifyInstance;
@@ -176,6 +275,22 @@ describe('secrets export/import API (VM-1481)', () => {
 
   const call = (url: string, payload: object, bearer = owner) =>
     app.inject({ method: 'POST', url: `/api/v1${url}`, headers: { authorization: `Bearer ${bearer}` }, payload });
+
+  it('deletes the deploy key of a project that is not here, never one in use (VM-2458)', async () => {
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const del = (name: string) =>
+      app.inject({ method: 'DELETE', url: `/api/v1/secrets/${name}`, headers: { authorization: `Bearer ${owner}` } });
+    const shown = await app.inject({
+      url: `/api/v1/projects/${shop.id}/deploy-key`,
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect(shown.statusCode).toBe(200);
+    const orphan = deployKeySecret('01JGONE0000000000000000000');
+    db.repos.secrets.put({ name: orphan, value_enc: 'x' });
+    expect((await del(deployKeySecret(shop.id))).statusCode).toBe(409);
+    expect((await del(orphan)).statusCode).toBe(200);
+    expect(db.repos.secrets.get(orphan)).toBeUndefined();
+  });
 
   it('round-trips through the owner API; controllers and runs get 403', async () => {
     const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });

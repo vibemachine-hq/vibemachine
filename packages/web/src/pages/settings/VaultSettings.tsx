@@ -174,6 +174,7 @@ export function Secrets({
               <tbody className="divide-y divide-bd max-md:block">
                 {list.map((s) => {
                   const system = s.name.startsWith(DEPLOY_KEY_PREFIX);
+                  const keyProject = system ? bySlug.get(s.name.slice(DEPLOY_KEY_PREFIX.length)) : undefined;
                   const generated = GENERATED_SECRETS[s.name];
                   const users = generated ? [generated.uses] : usedBy(s, accounts.data ?? []);
                   return (
@@ -187,9 +188,15 @@ export function Secrets({
                       <td className="px-2 py-2 max-md:pl-4">
                         <span className="flex flex-wrap gap-1">
                           {system ? (
-                            <span title="SSH deploy key of a project; show or rotate it on the project's Repos tab">
+                            <span
+                              title={
+                                keyProject
+                                  ? "SSH deploy key of a project; show or rotate it on the project's Repos tab"
+                                  : 'SSH deploy key of a project that is not on this master; nothing uses it'
+                              }
+                            >
                               <Pill tone="tx3" wrap>
-                                {`system · deploy key of ${bySlug.get(s.name.slice(DEPLOY_KEY_PREFIX.length)) ?? 'a deleted project'}`}
+                                {`system · deploy key of ${keyProject ?? 'a deleted project'}`}
                               </Pill>
                             </span>
                           ) : generated ? (
@@ -236,7 +243,20 @@ export function Secrets({
                         {ago(s.updated_at)}
                       </td>
                       <td className="px-4 py-2 max-md:ml-auto">
-                        {system ? null : generated ? (
+                        {system ? (
+                          keyProject || !projects.data ? null : (
+                            <span className="flex justify-end gap-1">
+                              <Button
+                                square
+                                kind="danger"
+                                label={`Delete ${s.name}`}
+                                onClick={() => setRemoving(s.name)}
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                              </Button>
+                            </span>
+                          )
+                        ) : generated ? (
                           <span className="flex justify-end gap-1">
                             <Button onClick={() => setRemoving(s.name)} label={`Rotate ${s.name}`}>
                               <RotateCcw size={13} aria-hidden="true" />
