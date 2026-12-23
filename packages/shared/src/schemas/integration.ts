@@ -24,7 +24,7 @@ export type IntegrationKind = z.infer<typeof IntegrationKind>;
 
 /**
  * The providers of the spec (§17.44.2) and the kinds each can serve. A provider without an adapter on this master can
- * still be recorded (migration, later milestones); its Test answers that no adapter is available. Adapters registered
+ * still be recorded (migration, later milestones); its Test answers `not_tested`, which is no failure (VM-2703). Adapters registered
  * by tests or plugins add their own providers with the kinds they declare.
  */
 export const INTEGRATION_PROVIDER_KINDS: Readonly<Record<string, readonly IntegrationKind[]>> = {
@@ -109,6 +109,29 @@ export const INTEGRATION_EXTRA_SECRET_FIELDS: Readonly<Record<string, readonly I
   oci: [PULL_SECRET],
   ghcr: [PULL_SECRET],
   dockerhub: [PULL_SECRET],
+  // What pipeline steps read of a deploy target besides its secret (VM-849, VM-851, VM-1157).
+  docker: [
+    {
+      key: 'ca',
+      label: 'CA certificate',
+      help: 'Only for tcp://: the CA (PEM) that signed the Docker engine’s certificate.',
+      multiline: true,
+    },
+    {
+      key: 'cert',
+      label: 'Client certificate',
+      help: 'Only for tcp://: the client certificate (PEM) that belongs to the client key above.',
+      multiline: true,
+    },
+  ],
+  kubernetes: [
+    {
+      key: 'ca',
+      label: 'CA certificate',
+      help: 'Only with a service-account token: the CA certificate (PEM) of the cluster. A kubeconfig has its own.',
+      multiline: true,
+    },
+  ],
   // Socket Mode answer buttons (VM-840, VM-1692): the same app's app-level token, read as `auth.extra.app_token`.
   slack: [
     {
@@ -256,8 +279,8 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       key: 'docker_host',
       label: 'Docker host',
       help:
-        'tcp://host:2376 (TLS: the client key as the secret, the CA and client certificate as extra secrets ca and ' +
-        'cert) or ssh://user@host[:port] (the SSH key as the secret). Pipeline docker steps use it (VM-1157).',
+        'tcp://host:2376 (TLS: the client key as the secret, the CA and the client certificate below) ' +
+        'or ssh://user@host[:port] (the SSH key as the secret). Pipeline docker steps use it (VM-1157).',
       placeholder: 'ssh://deploy@docker.example.com',
       required: true,
     },
@@ -736,6 +759,11 @@ export const IntegrationTestResult = named(
     ok: z.boolean(),
     /** The service answered at all. */
     reachable: z.boolean(),
+    /**
+     * The test could not tell (VM-2703): this master has no test for the provider, or only a node can reach the target.
+     * `ok` is false and `error` says why, but it is no failure: health is `unknown` and no inbox item is raised.
+     */
+    not_tested: z.boolean().optional(),
     version: z.string().nullable(),
     /** Who the credential belongs to (user, bot, account), when the provider says. */
     identity: z.string().nullable(),

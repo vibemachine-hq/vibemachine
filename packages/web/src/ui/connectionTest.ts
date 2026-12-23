@@ -6,7 +6,8 @@
  *    a node not connected yet, a token minted later);
  * 3. the stored entity is tested right after save, and a failure stays in view instead of being swallowed;
  * 4. the test passes only when the capabilities the entity's roles need are there (git: push and merge, notify: send,
- *    registry: pull and push), not merely when the service answers.
+ *    registry: pull and push), not merely when the service answers;
+ * 5. a test that could not tell (`not_tested`, VM-2703) is neither green nor red and keeps the plain Add / Save.
  */
 import { roleNeeding, ROLE_CAPABILITIES } from '@vibem/shared';
 import type { IntegrationTestResult, McpCheckList, RepoAccessResult } from '@vibem/shared';
@@ -30,6 +31,8 @@ export interface ConnectionResult {
   summary: string;
   checks: ConnectionCheck[];
   tested_at: string | null;
+  /** The test could not tell (VM-2703; why is in `summary`): not ok, but no failure either. */
+  not_tested?: boolean;
 }
 
 /** What each role needs and which role needs a capability: shared with the master's health (VM-2187). */
@@ -62,6 +65,7 @@ export function fromIntegrationTest(r: IntegrationTestResult, kinds: readonly st
       summary: sentence(r.error ?? (r.reachable ? 'the test failed' : 'not reachable')),
       checks,
       tested_at: r.tested_at,
+      ...(r.not_tested ? { not_tested: true } : {}),
     };
   }
   if (lacking.length) {

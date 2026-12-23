@@ -8372,7 +8372,15 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   the identity the credential belongs to, detected capabilities and **missing token scopes** per capability (e.g. "PR
   mode needs `pull_requests: write`"). The result is stored as `capabilities` and `last_test`, published as
   `integration.tested`; it never returns a credential. A passing Test counts as a successful health check; a failing
-  one (other than only missing scopes) as a failed one (VM-1341).
+  one (other than only missing scopes) as a failed one (VM-1341). A test that could not tell answers `not_tested` with
+  the reason in `error` (VM-2703): the provider has no adapter here, or the master cannot reach a deploy target that a
+  node may reach. It is neither: health goes to `unknown` and an open health item is resolved.
+- **Deploy targets (task VM-2703)**: the `docker`, `kubernetes` and `portainer` adapters (kind `deploy`,
+  `integrations/deploy-adapter.ts`). Test and health log in from the master as a pipeline's dry-run does (§17.45.5,
+  VM-2192: the same code) and change nothing: the Docker engine's version over TLS or SSH, a SelfSubjectAccessReview,
+  Portainer's environments. Only the login counts; a step's environment, namespace and rights are its dry-run's. A
+  refused token or SSH login is a revoked credential. An SSH host's key is not pinned by a test (pins stay on the
+  step). `ssh` has no adapter: pipelines take no SSH-host integrations yet, so its test is `not_tested`.
 - **Health**: a periodic check every `integrations.health_minutes` (default 15; 0 = off) of each enabled integration
   that a role or an allowed project uses — the adapter's cheapest authenticated call. One failure → `degraded`, two in
   a row → `failing`, which raises one `health` inbox item per integration (key `integration:<id>`, the error, the Test

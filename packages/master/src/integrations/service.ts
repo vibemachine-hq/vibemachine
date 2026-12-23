@@ -159,7 +159,7 @@ function scopeWhere(row: { provider: string; url: string | null }): string {
 
 /** The next health after one check (§17.44.3): one failure degraded, two in a row (or a revoked credential) failing. */
 export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOutcome, at: string): IntegrationHealth {
-  if (outcome.ok && outcome.unchecked) {
+  if (outcome.unchecked) {
     return {
       state: 'unknown',
       error: null,
@@ -181,6 +181,9 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
     failures,
   };
 }
+
+/** The outcome of a test or check that could not tell (VM-2703). */
+const NOT_CHECKED: IntegrationHealthOutcome = { ok: false, unchecked: true };
 
 /** What a health result comes from: a periodic check, the owner's Test (nothing missing), a notification send. */
 export type HealthSource = 'check' | 'test' | 'delivery';
@@ -1492,6 +1495,7 @@ export class IntegrationService {
     return {
       ok: outcome.ok,
       reachable: outcome.reachable,
+      ...(outcome.not_tested ? { not_tested: true } : {}),
       version: clean(outcome.version),
       identity: clean(outcome.identity),
       capabilities,
@@ -1516,8 +1520,9 @@ export class IntegrationService {
         {
           ok: false,
           reachable: false,
+          not_tested: true,
           capabilities: [],
-          error: `no adapter for provider ${row.provider} on this master yet (planned in the integrations milestones)`,
+          error: `not tested: VibeMachine has no connection test for provider ${row.provider} yet`,
         },
         undefined,
         at,
@@ -1565,8 +1570,13 @@ export class IntegrationService {
         'integration.tested',
         after,
         actor,
-        `integration ${after.name} tested: ${result.ok ? 'ok' : `failed (${result.error ?? 'error'})`}`,
-        { ok: result.ok, missing_scopes: result.missing_scopes, error: result.error },
+        `integration ${after.name} tested: ${result.ok ? 'ok' : result.not_tested ? (result.error ?? 'not tested') : `failed (${result.error ?? 'error'})`}`,
+        {
+          ok: result.ok,
+          ...(result.not_tested ? { not_tested: true } : {}),
+          missing_scopes: result.missing_scopes,
+          error: result.error,
+        },
       );
     });
     // A passing test is a successful check: health recovers (rotation resolves a failing item at once). A failing one
@@ -1576,7 +1586,10 @@ export class IntegrationService {
       // A test missing no scopes proved the credential may do everything (an ntfy publish): it clears a failed send
       // too; with scopes missing it is only a check (VM-2188).
       // The row as stored now: its capabilities are this test's (VM-2187 reads the role gaps from them).
-      if (result.ok) {
+      if (result.not_tested) {
+        // Neither passed nor failed (VM-2703): whatever an earlier check said no longer stands.
+        this.applyHealth(this.repo.get(row.id) ?? current, NOT_CHECKED);
+      } else if (result.ok) {
         this.applyHealth(
           this.repo.get(row.id) ?? current,
           { ok: true },
@@ -1686,6 +1699,8 @@ export class IntegrationService {
         ].join('\n'),
         urgency: 'normal',
       });
+    } else if (next.state === 'unknown') {
+      this.health().resolve(key, `integration ${row.name} cannot be checked from here`);
     } else if (next.state === 'ok') {
       this.health().resolve(
         key,
@@ -1794,10 +1809,21 @@ export class IntegrationService {
   }
 
   /**
+   * Rows whose provider has no adapter cannot be checked; before VM-2703 a manual test marked them degraded or failing
+   * for good. Their health goes back to `unknown` and the inbox item is resolved.
+   */
+  private forgetUntestable(): void {
+    for (const row of this.repo.list()) {
+      if (row.health.state !== 'unknown' && !this.adapter(row.provider)) this.applyHealth(row, NOT_CHECKED);
+    }
+  }
+
+  /**
    * The periodic pass: every enabled integration with an adapter whose last check is `integrations.health_minutes`
    * old. Roles (VM-818) will narrow this to integrations a role or an allowed project uses.
    */
   async healthTick(): Promise<number> {
+    this.forgetUntestable();
     const minutes = this.deps.healthMinutes?.() ?? 15;
     if (minutes <= 0) return 0;
     const now = (this.deps.now ?? Date.now)();

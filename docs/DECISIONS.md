@@ -6811,3 +6811,12 @@ working should see the newest refusal first. The on/off switch sends no `If-Matc
 that approves without it gets 400 `revision_required` instead of a silent default. Filling in the current revision on
 the server or in the CLI would approve a plan nobody named. A counter, not a hash: step progress changes the stored
 plan but not what was approved. A run approving its own throwaway test machine proposes the plan itself and may leave it out.
+
+### 2026-12-23 — Deploy targets are tested by the pipelines' own login; a test may end "not tested" (VM-2703)
+
+Changes the VM-817 note of 2026-12-06: the Test of a provider without an adapter answered `ok: false`, which counted as a
+failed health check, so a working target stood as failing for good. `docker`, `kubernetes` and `portainer` now have
+adapters that reuse the pipeline dry-run's login, so a test and a dry-run cannot disagree. A third outcome,
+`not_tested`, covers a provider without a test and a target the master cannot reach: steps connect from a node, so the
+master's view proves nothing. The price: a target that goes down shows as "not checked", not as failing, also when the
+master reached it before; an alert from the wrong place that no edit can clear was the worse error.

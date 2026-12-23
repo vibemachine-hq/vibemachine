@@ -35,10 +35,11 @@ export function useAccountTest(id: string) {
 export function AccountTestResult({ result }: { result: IntegrationTestResult | string | null }) {
   if (!result) return null;
   const failed = typeof result === 'string' || !result.ok;
+  const untold = typeof result !== 'string' && result.not_tested === true;
   return (
     <div
       role="status"
-      className={`mt-0.5 line-clamp-4 text-[11px] [overflow-wrap:anywhere] ${failed ? 'text-red' : 'text-green'}`}
+      className={`mt-0.5 line-clamp-4 text-[11px] [overflow-wrap:anywhere] ${untold ? 'text-tx2' : failed ? 'text-red' : 'text-green'}`}
     >
       {typeof result === 'string' ? result : accountTestLine(result)}
     </div>

@@ -127,6 +127,42 @@ describe('integration health (VM-817)', () => {
     expect(await service.healthTick()).toBe(0);
   });
 
+  it('a provider without a test is not tested: no failure, however often it is tested (VM-2703)', async () => {
+    const host = service.create({ name: 'box', provider: 'ssh', url: 'https://box.example.com' }, 'owner');
+    for (let i = 0; i < 3; i++) {
+      expect(await service.test(host.id, 'owner')).toMatchObject({
+        ok: false,
+        not_tested: true,
+        error: 'not tested: VibeMachine has no connection test for provider ssh yet',
+      });
+    }
+    expect(service.get(host.id).health).toMatchObject({ state: 'unknown', failures: 0, error: null });
+    expect(openItems()).toHaveLength(0);
+    expect(healthEvents()).toEqual([]);
+  });
+
+  it('the periodic pass clears a failure recorded for a provider without a test (VM-2703)', async () => {
+    const hub = add();
+    adapter.healthQueue = [{ ok: false, revoked: true, error: 'no adapter for provider ssh on this master yet' }];
+    await service.checkHealth(hub.id);
+    expect(openItems()).toHaveLength(1);
+    mdb.repos.integrations.update(hub.id, { provider: 'ssh' });
+    expect(await service.healthTick()).toBe(0);
+    expect(service.get(hub.id).health).toMatchObject({ state: 'unknown', failures: 0, error: null });
+    expect(openItems()).toHaveLength(0);
+  });
+
+  it('a failing target that becomes unreachable from the master is unknown, its item resolved (VM-2703)', async () => {
+    const hub = add();
+    adapter.healthQueue = [
+      { ok: false, revoked: true, error: 'token refused' },
+      { ok: false, unchecked: true, error: 'only a node can reach it' },
+    ];
+    expect(await service.checkHealth(hub.id)).toMatchObject({ state: 'failing' });
+    expect(await service.checkHealth(hub.id)).toMatchObject({ state: 'unknown', failures: 0 });
+    expect(openItems()).toHaveLength(0);
+  });
+
   it('disabling or removing a failing integration resolves its item', async () => {
     const hub = add();
     adapter.healthQueue = [{ ok: false, revoked: true, error: 'revoked' }];
