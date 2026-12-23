@@ -6559,3 +6559,11 @@ The node runs `git lfs push` from its staging repo instead of the repo's hooks, 
 ignores the address in `.lfsconfig`, which the run can write too: another server means a refusal, not an upload there.
 The image gets Debian's `git-lfs` without its system-wide filters; with them every checkout of the node would download
 LFS files. On a native node git-lfs stays the owner's choice: without it only runs that add LFS files are refused.
+
+### 2026-12-23 — A kept run takes its turn for a slot in the scheduler's pass (VM-2357)
+
+A run kept on a usage limit asked once a minute for a free slot, which the scheduler had always filled seconds after a
+run ended. The pass now resumes it itself, ordered like its project (priority, then least recently run) and before that
+project's new runs. Reserving a slot for the minute check was the other way; it leaves slots empty and needs the same
+order twice. A better project priority still goes first, so a kept run of a low-priority project may wait longer. The
+minute check stays: it ends sessions after 36 h and resumes them while the scheduler is off.
