@@ -1246,7 +1246,6 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
       void qc.invalidateQueries({ queryKey: ['nodes'] });
     },
   });
-  const hb = n.last_heartbeat;
   const cores = n.effective_resources.totals.cpus;
   const ram = n.effective_resources.totals.memory_mb;
   return (
