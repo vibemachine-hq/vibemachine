@@ -185,6 +185,29 @@ export function buttonName(button: number): 'left' | 'middle' | 'right' | 'none'
   return button === 0 ? 'left' : button === 1 ? 'middle' : button === 2 ? 'right' : 'none';
 }
 
+/** CDP `clickCount` from `MouseEvent.detail`: 2 selects a word, 3 a line; a press is at least one click, a move none. */
+export function clickCount(type: 'mousePressed' | 'mouseReleased' | 'mouseMoved', detail: number): number {
+  return type === 'mouseMoved' ? 0 : Math.max(1, detail);
+}
+
+/**
+ * The keys that paste: Ctrl/Cmd+V (with Shift: as plain text) and Shift+Insert. On a non-Latin layout `key` is that
+ * layout's letter, so the physical key counts there.
+ */
+export function isPasteShortcut(e: {
+  key: string;
+  code: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  if (e.altKey) return false;
+  if (e.key === 'Insert') return e.shiftKey && !e.ctrlKey && !e.metaKey;
+  if (e.ctrlKey === e.metaKey) return false;
+  return e.key.toLowerCase() === 'v' || (e.code === 'KeyV' && e.key.length === 1 && e.key.charCodeAt(0) > 127);
+}
+
 const KEY_CODES: Record<string, number> = {
   Backspace: 8,
   Tab: 9,

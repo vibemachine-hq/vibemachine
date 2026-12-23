@@ -417,6 +417,16 @@ describe('inbox helpers (task 67)', () => {
   });
 });
 
+describe('type chips', () => {
+  it('no chip holds another button: a press anywhere on Owner checks filters (VM-2678)', () => {
+    const html = render('/inbox', [question]);
+    const chips = html.match(/<button[^>]*aria-pressed="[^"]*"[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    const owner = chips.find((c) => c.includes('Owner checks'));
+    expect(owner).toContain('title="An owner check asks you to confirm');
+    for (const c of chips) expect(c.match(/<button/g)).toHaveLength(1);
+  });
+});
+
 describe('phone quick filters (task 384)', () => {
   it('focus parses urgent/blocking and filters the loaded items', async () => {
     const { parseFocus, matchesFocus } = await import('./InboxPage.js');
