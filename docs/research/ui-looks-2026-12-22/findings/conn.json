@@ -1,0 +1,425 @@
+{
+ "findings": [
+  {
+   "id": "CONN-01",
+   "severity": "P1",
+   "title": "AI accounts: on a tablet the account names are not shown at all and buttons are printed over each other; on a laptop the account cell is a tall stack of small links",
+   "screen": "Integrations › AI › Account pool",
+   "path": "/integrations/ai",
+   "widths": "768 to 1180 (worst at 768), 1280",
+   "themes": "any",
+   "mode": "expert (names cut in simple mode too)",
+   "wrong": "1. Expert, 768 px: the Account column is 0 px wide (measured: name 'claude-max' 0 of 76 px, 'claude · Max 20x' 0 of 112 px). No row says which account it is. The links 'Refresh limits', 'Check login' and 'Replace token' run into the State column and stand on top of the 'health ok' pill. 2. The column stays too narrow for a long way: 23 px at 820, 62 px at 900, 123 px at 1024 and only 74 px at 1100, because there the sidebar opens. At 1024 the name reads 'claude-…'. In simple mode at 768 it reads 'claude…'. 3. At 1280 every account needs five lines: name, kind, then three text links below each other that look like facts, not buttons. 4. Two green pills say nearly the same: 'ok' and below it 'health ok', with an orange word 'Test' beside it. 5. The two limit cells wrap to four lines of small text ('from provider · 5 min ago', '928k tok via VibeMachine', 'holds about $35').",
+   "propose": "Below about 1200 px of window width show the account cards that phones already have, instead of the table. In the table give Account a minimum of about 180 px and let the other columns share the rest. One state per account: show a second pill only when health is not ok. Put Refresh limits, Check login, Replace token, Test and Edit into one ⋮ menu at the end of the row, as simple mode partly does. In the limit cells keep the percentage, the bar and the reset time; move the three extra lines into a tooltip or a fold.",
+   "cause": "AccountsPage.tsx:473 a fixed-layout table whose other columns take 112 + 136 + 72 px plus 51 % of the width (lines 477 to 493): at a table width of 647 px nothing is left for Account, the only column without a width. Cards are used only below 768 px (max-md, line 505). The links are RefreshLimits (line 971) and ReplaceCredential (949); the second pill is AccountIntegration in line 741. The table does not know that the open sidebar takes 230 px from it.",
+   "paths": [
+    "packages/web/src/pages/AccountsPage.tsx",
+    "packages/web/src/pages/integrations/AccountIntegration.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/01-ai-768.png",
+    ".playwright-mcp/looks-crops/conn/01-ai-1024.png",
+    ".playwright-mcp/looks-crops/conn/01-ai-1280.png"
+   ],
+   "dup": "account pool, accounts page, 768, tablet. VM-1324 (done: health pill at 1280, widened State), VM-2205 (done: simple mode content), VM-2506 and VM-2571 (open: behaviour), VM-2737 (open: centred headers). None covers the width or the links.",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "CONN-02",
+   "severity": "P2",
+   "title": "Settings, Secrets: on a tablet or small laptop the Edit, Replace and Delete buttons are outside the card, and long names are cut while a column shows only dots",
+   "screen": "Settings › Secrets",
+   "path": "/settings?section=secrets",
+   "widths": "768 to 1100 (buttons), 1280 (names)",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. At 768 px the table is 736 px wide in a card of 447 px, at 1100 px in one of 603 px, at 1024 in one of 703 px. Edit, Replace and Delete, the Updated date and most of Value lie outside on the right, and nothing shows that the card scrolls sideways. 2. At 1280 px names are cut at 220 px: 'INTEGRATION_PORTAINER_…', 'INTEGRATION_REGISTRY_H…', 'GITEA_TOKEN_GITEA_EXAM…'. Six of nine names start with INTEGRATION_, so the cut part is the one that tells them apart. 3. The Value column (72 px) shows the same eight dots in every row; the grey box above already says that values are never shown. 4. The pill 'by name only' stands on eight of nine rows. 'system · Web Push keys' breaks into two lines inside its round pill. 5. The explanation box above the table is one 45-word paragraph; at 768 px it takes seven lines beside Export and Import.",
+   "propose": "Drop the Value column and give its room to Name. Show names whole, wrapping at an underscore if needed. Show the scope only when a secret is limited to projects or belongs to the system. Below about 1100 px show the two-line rows that phones already have, or keep only Replace in the row and put Edit and Delete in a ⋮ menu. Shorten the box to one sentence ('Values are encrypted and never shown again. Back up master.key with the database.') and leave Export and Import beside it.",
+   "cause": "settings/VaultSettings.tsx:161 min-w-[640px] on the table; line 182 max-w-[220px] truncate on the name; line 167 the Value column; line 209 the 'by name only' pill; line 128 the paragraph. The stacked rows start only below 768 px (max-md), although the settings menu takes about 145 px and the sidebar 230 px of the width.",
+   "paths": [
+    "packages/web/src/pages/settings/VaultSettings.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/05-secrets-768.png",
+    ".playwright-mcp/looks-crops/conn/05-secrets-1280.png"
+   ],
+   "dup": "secrets, vault. VM-2558, VM-2559, VM-2564, VM-2565, VM-2724 (all open) are behaviour of the same page. VM-2737 covers only the centred headers.",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "CONN-03",
+   "severity": "P2",
+   "title": "Pipeline editor: Save scrolls away on a long form, and the steps, the main part, come last",
+   "screen": "Project › Automation › a pipeline",
+   "path": "/projects/shop/automation/pipelines/smoke-health",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. Save, Test, Run and Discard stand only at the top. After an edit further down, nothing on the screen says that there are unsaved changes and there is no Save. Settings pages and a node's Settings show a bar at the bottom for this. 2. The list of steps starts 1,615 px from the top at 1280 px (measured), almost two screens down, after General, Triggers, Rules, and Variables and secrets. For a new pipeline the order is the same. 3. Two rows of switches stand below each other: 'Definition | Runs' and 'Form | YAML', in the same shape. 4. On the Runs view the buttons Save, Test and Delete stay on the page, although there is nothing to save. 5. The Concurrency help reads 'queue: one at a time · replace: a new trigger cancels the current run · skip': 'skip' has no explanation. 6. The rare rules (conditions, windows, at most per hour) are always open and empty, with a help line each. 7. At 390 px name, version, buttons and both switches take about 210 px before the first field.",
+   "propose": "Show the shared bar at the bottom ('1 change · Discard · Save') as soon as something is changed. Order: General, Triggers, Steps, Rollback steps, then Variables and secrets and Rules. Fold Rules to one line ('Rules: queue, at most 10 per hour') that opens on a click; the same for empty Variables. Put 'Form | YAML' at the right end of the row that has 'Definition | Runs'. On Runs show only Run. Complete the help: 'skip: a new trigger is ignored while one runs'.",
+   "cause": "pipelines/PipelinesPage.tsx:395 to 415, the header is a normal row without sticky position and there is no save bar; :446 and pipelines/PipelineEditor.tsx:183 are the two Segmented rows; the cards follow in a fixed order in PipelineEditor.tsx (Rules at line 664); line 673 holds the unfinished help text. The project page keeps its own header fixed (about 220 px at 1280), so the editor's header is the part that scrolls out.",
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/10-pipe-scrolled.png",
+    ".playwright-mcp/looks-crops/conn/10-pipe-editor.png"
+   ],
+   "dup": "pipeline editor. VM-2575, 2580, 2581, 2582, 2596, 2597, 2603, 2617, 2650, 2685, 2686 (open) are lost or changed input, none is about layout or a save bar. A bar would also make VM-2685 easier to see.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-04",
+   "severity": "P2",
+   "title": "Integrations: on Git two add buttons open two different forms for the same thing, and the add button has another name and place on almost every tab",
+   "screen": "Integrations, all tabs, and Add dialogs",
+   "path": "/integrations/git",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. Git shows '+ Add integration' and right below it an orange '+ Provider'. 'Add integration' opens 'Add a git integration' with a list of providers (GitHub.com first), '+ Provider' opens 'Add a git provider' with three buttons (Gitea first). Both add a GitHub, GitLab or Gitea server; nothing says which one to use. 2. The same job is called 'Add' (Registry, Notifications, Trackers, Deploy, Secrets), 'Add integration' and 'Provider' (Git), 'Add integration' and 'Account' (AI), 'Add integration' and 'Add server' (MCP). 3. On AI the two add buttons stand below each other in two rows. On MCP four buttons stand in one row; at 768 px they press the intro text into a column of seven lines. 4. 'Add a git integration' is about 1,100 px high for GitHub. With 'Token' chosen as the sign-in it still asks for GitHub App id, App installation id and the App's private key, and also for how changes arrive and how often to poll.",
+   "propose": "One add button per tab, at the same place right of the intro line, always primary, named after what it adds: 'Add git provider', 'Add registry', 'Add channel', 'Add AI account', 'Add tracker', 'Add deploy target', 'Add secret store', 'Add MCP server'. On Git one form with the full provider list. On AI and MCP the first step of the dialog asks which kind it is. Import JSON and Check all go into a ⋮ menu beside it. In the git form show the fields of the chosen sign-in only and fold the rest under 'More options'.",
+   "cause": "integrations/IntegrationsPage.tsx:177 to 185 draws the tab's own button, OWN_ADD_PANELS (line 594) makes it secondary on git and ai; settings/GitSettings.tsx:140 brings '+ Provider' with its own form; AccountsPage.tsx '+ Account'; mcp/McpSettings.tsx its four buttons (VM-1087 joined the two rows there). integrations/model.ts:228 fieldsForMethod returns every field unless the method is 'app', so the App fields also show for a token.",
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/web/src/pages/integrations/model.ts",
+    "packages/web/src/pages/settings/GitSettings.tsx",
+    "packages/web/src/pages/AccountsPage.tsx",
+    "packages/web/src/pages/mcp/McpSettings.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/03-git-two-forms.png",
+    ".playwright-mcp/looks-crops/conn/03-git-page.png",
+    ".playwright-mcp/looks-crops/conn/13-mcp-768.png"
+   ],
+   "dup": "VM-1250 (done: only one of the two is orange, and called the git one a passing state), VM-1087 (done: MCP keeps two adds on purpose, as different things), VM-1174 (cancelled as its duplicate), VM-2515 (open: an added provider does not appear). VM-2741 (open) is about field and dialog style only.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-05",
+   "severity": "P2",
+   "title": "Integrations on a phone: opened by a link or reloaded, the MCP or Secrets tab is outside the visible part of the tab row",
+   "screen": "Integrations › MCP, Secrets",
+   "path": "/integrations/mcp",
+   "widths": "390",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "At 390 px the row ends with 'Secre…' and no tab is marked as open. Measured after everything had loaded: MCP stands at 415 to 469 px, Secrets at 325 to 411 px, on a screen of 390 px. After a tap from another tab it is right (324 to 378 px), so it happens after a reload or from a link, for example from Settings or the inbox.",
+   "propose": "Use the shared helper that the project tabs use: it brings the open tab into view again when the row gets wider.",
+   "cause": "integrations/IntegrationsPage.tsx:250 to 259 has its own effect that runs once per tab. The counts ('Git 2', 'Registry 3') arrive later and make the row wider, and the position is not corrected. ui/scroll.ts useActiveInView already handles exactly this (its comment names 'tab counts arriving'). NodesPage.tsx:783 has the same private copy; its tabs measured right, but should use the helper too.",
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/web/src/pages/NodesPage.tsx",
+    "packages/web/src/ui/scroll.ts"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/02-tab-390.png"
+   ],
+   "dup": "tab row, tab strip, off-screen. VM-353 and VM-1258 (done) fixed the same problem for the project tabs with the shared helper; this page never used it, so it is not a return of them.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-06",
+   "severity": "P2",
+   "title": "Node page: the red Remove button stands between everyday buttons, and an unreachable node says so six times before anything useful",
+   "screen": "Nodes › a node, header and Overview",
+   "path": "/nodes/pi5-master",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. The header has four buttons at one level: Diagnose with controller, a red 'Remove node…', Cordon and a red 'Drain'. The one that removes the node for good stands in the middle, also on a healthy node. 2. 'Drain' opens a question first but has no dots; 'Cordon' beside it acts at once. 3. On an unreachable node a click on Cordon changes nothing on the page: the pill, the banner and the button stay the same although the node is cordoned from then on. 4. 'Unreachable' or 'no heartbeat' stands in the pill, the facts line, the red banner, the Problems card, the Health tile, the Live card and the self-test. The Problems card starts right below the banner and repeats it. 5. The Tools card holds only a sentence that sends you to the Tools tab. The Placement card shows dashes for labels and taints. 6. The last known values of CPU, RAM and temperature are drawn so faint that they are hard to read: contrast 2.2 to 1 in light, 2.7 to 1 in dark (4.5 is the usual minimum). 7. At 768 px pill and chips wrap to four short lines because the buttons keep their full row.",
+   "propose": "Buttons: Diagnose, Cordon, 'Drain…' and a ⋮ menu with Rename and Remove node…. This is what the approved design asks for. Show a second pill 'cordoned' and the button Uncordon also while the node is unreachable. When the only problem is the lost connection, show the banner with the fix and leave out the Problems card and the self-test entry. Drop the Tools card; show Placement only when something is set. Keep the grey for old values, but at a contrast of at least 4.5 to 1. Below 1024 px put the buttons on their own row.",
+   "cause": "NodesPage.tsx:1224 to 1250 (RemoveNode between DiagnoseButton and Cordon; RemoveNode itself at 1426 is a red button); docs/DESIGN.md 'Node detail' lists 'Diagnose, Cordon/Uncordon, Drain…, ⋮ rename/remove'. Line 1230 tests n.status only, which stays 'unreachable' while cordon_reason is set. ToolsSummaryCard at 963, OverviewTab at 981. The faint values come from opacity-45 (lines 577 and 1661).",
+   "paths": [
+    "packages/web/src/pages/NodesPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/06-node-1280.png",
+    ".playwright-mcp/looks-crops/conn/06-node-768.png"
+   ],
+   "dup": "node header, overview, cordon. VM-704 (done: words and bars of the same cards), VM-605 and VM-607 (done: contradicting tiles), VM-362 (done: built the header). None moved Remove or cut the repeats.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-07",
+   "severity": "P2",
+   "title": "Node settings: 57 settings on one page of 7,460 px, each says its default up to four times and has two ways to edit it",
+   "screen": "Nodes › a node › Settings",
+   "path": "/nodes/pi5-master/settings",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. All nine sections stand open below each other: 7,458 px at 1280 px. The menu on the left only jumps. 2. One row says the same thing again and again. Example 'Reserve disk': field '20 GB', small text 'default 20 GB', effective value '20 GB', badge 'DEFAULT'. 51 badges say DEFAULT on this page (height and badges measured on a freshly joined node). 3. Every number, text and switch can be changed in the row, and a pencil beside it opens a dialog with the same single field. 4. Every row shows the internal key ('reserve.disk_gb') and 'applies to placement'. By the code this is the same in simple mode (not looked at there). 5. The fields have different widths from row to row because the unit (GB, MB, CPUs, PIDs) takes its room from the field.",
+   "propose": "Show one section at a time, chosen in the menu, as the global Settings do; search goes over all of them. One line per setting: name, field with a fixed width, unit. Show the badge only when the value is not the default, and an 'effective' value only when it differs from the field. Put the default into the field as a placeholder. Drop the pencil where the row can be edited; keep it for lists. Move range, key and 'applies to' behind the ? help that other settings use.",
+   "cause": "NodeSettingsCard.tsx, SettingRow: description, 'default … · applies to …' (line 539), the effective value with SourceBadge (558) and the edit button (562). docs/DESIGN.md 'Node detail' describes 'one scrolling page' and the extra dialog as built with VM-363, so it has to change with it; that text is a record of the build, not marked as an owner decision.",
+   "paths": [
+    "packages/web/src/pages/NodeSettingsCard.tsx",
+    "docs/DESIGN.md"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/07-node-settings.png"
+   ],
+   "dup": "node settings. VM-363 (done: grouped the page this way), VM-706 (done: small cosmetics), VM-2594 and VM-2471 (open: behaviour).",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-08",
+   "severity": "P2",
+   "title": "Nodes list on a tablet: names break into pieces while the number of runs, labels and version are cut off at the right",
+   "screen": "Nodes",
+   "path": "/nodes",
+   "widths": "768 to 1100",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "At 768 px the table is 841 px wide in a card of 647 px (measured), at 1100 px in one of 803 px. The Node column gets 77 px: 'hunt-live' and 'pi5-master' break at the hyphen and 'arm64 · 4c · 7.9 GB' takes three lines, so a row is about 90 px high. Runs is cut in the middle ('3 · 1 session'), Labels and Version are not visible, and nothing shows that the card scrolls. Meanwhile Role has a column of its own in which every row says 'node', and Temp another one.",
+   "propose": "Below about 1100 px show the node cards that phones have, two side by side. In the table give Node at least 160 px and no break inside a name, show Role as a small pill only for the master, put Temp under CPU, and hide 'no labels'.",
+   "cause": "NodesPage.tsx:450 a table with free column widths; CPU and RAM (227 px) and Version (130 px) keep their width, so Node shrinks to its shortest word. The cards are used only below 768 px, and the open sidebar (from 1100 px on) takes 230 px more.",
+   "paths": [
+    "packages/web/src/pages/NodesPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/04-nodes-768.png"
+   ],
+   "dup": "nodes table, nodes list, 768, tablet. VM-703 (done: page summary on phones, Machines being added), VM-794 (done: added the Role column). None about this width.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-09",
+   "severity": "P2",
+   "title": "Integrations, Git: a settings page of 1,700 px, with the default provider shown twice and nine rare limits always open",
+   "screen": "Integrations › Git",
+   "path": "/integrations/git",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any (the rare limits show in simple mode too)",
+   "wrong": "1. Seven cards stand below each other: Git providers, Default provider, Test a remote, SSH host keys, Git, Explain, Webhooks and polling. 2. 'Default provider' repeats the row marked 'default' in the table above (same address, same 'reachable'), plus a four-line text about other git servers. 3. 'SSH host keys' is a card to say that there are none. 4. The card 'Git' has nine rows, among them four limits of an internal proxy ('Git proxy: operations waiting'). Simple mode shows them as well. 5. The empty 'Explain' card takes 290 px of the width for the sentence 'Select a key to see where its value comes from.' 6. 'Webhooks and polling' is at the very bottom, 1,400 px below the provider it describes, in a smaller type than the other cards. 7. In the table the star button is the only sign for 'make default'.",
+   "propose": "One card for the providers, and a click on a row opens its details: abilities, webhooks and polling, test. Below it one folded line 'Commit author and polling', and one folded 'Limits' with the six technical rows (hidden in simple mode). 'Test a remote' becomes a button in the header of the providers card. Show 'SSH host keys' only when there is one, and Explain only after a click on a key. Put 'Make default' into the row's ⋮ menu.",
+   "cause": "integrations/LegacyPanels.tsx case 'git' puts GitSettings (cards at settings/GitSettings.tsx:138, 664, 771 and 871) and the whole 'git' group of the settings under each other; integrations/IntegrationsPage.tsx:1223 MirroredEvents draws the last card with its own heading instead of CardHeader.",
+   "paths": [
+    "packages/web/src/pages/integrations/LegacyPanels.tsx",
+    "packages/web/src/pages/settings/GitSettings.tsx",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/03-git-page.png"
+   ],
+   "dup": "git providers, git settings. VM-1861 (done: texts of the dialog), VM-1038 (done: moved the old settings here as they were), VM-2514 to 2516 (open: behaviour).",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-10",
+   "severity": "P3",
+   "title": "Integrations, cards: tags and lines that say nothing, three kinds of on and off in one card",
+   "screen": "Integrations › Registry, Notifications, Trackers, Deploy, Secrets",
+   "path": "/integrations/registry",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. The grey tag repeats the tab ('registry' on Registry, 'deploy' on Deploy, 'secrets' on Secrets). 2. 'Used by —' and 'Projects all projects' stand on every new card. 3. One card has a checkbox for the role, a switch for MCP and a checkbox for Enabled. 4. 'MCP for agents' has a grey box of its own on every card, on a notification channel and a secret store too, although it is off. 5. The reason for 'failing' or 'degraded' stands at the bottom, about 200 px below the pill. 6. The heading says 'Other integrations' where there are no others above. 7. A single card fills half of the row and leaves the other half empty.",
+   "propose": "Head: name, provider and address, state pill, and directly below it the reason in red when something is wrong. Then only facts that are set. One switch at the top right for enabled. Roles as 'Use for project images' with the same switch. MCP as one line in the ⋮ menu or behind 'More' until it is on. Call the group after the tab ('Registries', 'Channels'). A single card takes the full width with its facts side by side.",
+   "cause": "integrations/IntegrationsPage.tsx IntegrationCard from line 295: the kinds pills (369), 'Used by' always drawn (404), McpForAgents (451), healthError after it (453), Enabled as a checkbox (478); the heading in line 209.",
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/web/src/pages/integrations/UsedFor.tsx",
+    "packages/web/src/pages/integrations/McpForAgents.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/09-card.png"
+   ],
+   "dup": "integration card. VM-1250 (done: double error, names), VM-1757 (done: added 'Used for'), VM-2561, 2562, 2688, 2703 (open: wrong content of the same lines).",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "CONN-11",
+   "severity": "P3",
+   "title": "Node page, Resources: numbers and fields do not line up, the right column is empty for 1,300 px, GPU texts are cut",
+   "screen": "Nodes › a node › Resources",
+   "path": "/nodes/pi5-master/resources",
+   "widths": "1280, 768",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. In one row plain numbers stand about 8 px higher than the numbers in fields, and the unit of one field touches the next number ('CPU 0', 'MB 0 GB'). Total is '7.9 GB' while Reserve beside it is '806 MB' and Allocatable '7258 MB'. 2. The same values can also be changed on the Settings tab under Capacity and reserve, in another form. 3. A small Disk card is alone in the right column (360 px wide); below it about 1,300 px stay empty while the charts are squeezed to 590 px. 4. The GPU row cuts '6.0 GB / 16.0 G…', and the button 'shared · max 1' breaks into two lines. 5. The disk appears twice, as 'Disk' in Resources and as the card 'Disk'.",
+   "propose": "A real table: one row per resource, one column per number, all in GB with one decimal, right aligned, with the unit in the column title. Show the values as text with one Edit button, or link to Settings for changes, so there is one place to edit them. Use the full width: merge the Disk card into the disk row and put the charts two side by side from 1024 px on. Give the memory text of the GPU its own line.",
+   "cause": "NodesPage.tsx:1664 a grid of six equal cells per resource, text cells and 28 px high fields without a common base line; :731 the two-column layout with only DiskCard on the right; :1828 the GPU grid whose bar column may shrink to 10rem.",
+   "paths": [
+    "packages/web/src/pages/NodesPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/08-node-res.png",
+    ".playwright-mcp/looks-crops/conn/08-node-gpu.png"
+   ],
+   "dup": "node resources, gpu. VM-19 (done: built it), VM-310 and VM-687 (done: charts), VM-187 (done: old numbers dropped).",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-12",
+   "severity": "P3",
+   "title": "Pipelines list: long names are cut without dots, the time breaks into three lines on a tablet, and Run is a narrow strip on a phone",
+   "screen": "Pipelines, project Automation",
+   "path": "/pipelines",
+   "widths": "390, 768, 1280",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. At 768 and 1280 px 'deploy-web-production-eu-west-with-a-long-name' is cut in the middle of a letter (357 of 368 px at 1280, 204 of 368 px at 768), without '…'. 2. At 768 px '9 min ago' takes three lines in a 25 px column. 3. At 390 px Run is a bare icon 30 px wide and 44 px high, beside a ⋮ button of 44 by 44; the design asks for 44 px. 4. The tag 'global' is orange, although nothing is asked of the owner; the project tag beside it is grey.",
+   "propose": "Cut names with '…' and show the full name on hover; put the project tag on the second line together with the description. Keep state and time on one line, or put the time below the pill. On phones Run gets 44 by 44 px. Draw 'global' grey like the project tag.",
+   "cause": "automations/AutomationRow.tsx:125 truncate stands on an outer element, but the name inside it is a flex row (pipelines/PipelinesPage.tsx, PipelineRow, 'flex min-w-0 flex-wrap'), and '…' does not work through that. AutomationRow.tsx:122 gives the last run 0.7 parts of the width. ROW_BUTTON (line 198) has a height for phones but no width. The 'global' pill has tone 'ac'.",
+   "paths": [
+    "packages/web/src/pages/automations/AutomationRow.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/11-pipes-768.png",
+    ".playwright-mcp/looks-crops/conn/11-pipes-390.png"
+   ],
+   "dup": "pipeline list, automation row. VM-1253 (done: height of the links in the same row), VM-2660 (open: clicks in its dialogs).",
+   "regression_of": null,
+   "checked": false,
+   "merged_into": "VM-2761"
+  },
+  {
+   "id": "CONN-13",
+   "severity": "P3",
+   "title": "Integrations, Notifications: seven rows say not set up, each with a test button that cannot work",
+   "screen": "Integrations › Notifications",
+   "path": "/integrations/notifications",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. Telegram, ntfy, Discord, Slack, Matrix, Email and Webhook each take a row with 'no events ticked', a yellow 'not set up', a link 'Add a … integration' and a button 'Send test'. That is about 330 px (770 px on a phone) for seven things that do not exist. 2. 'Send test' is active on these rows and only answers 'ntfy is not set up'. 3. A channel that does exist ('ntfy-phone') stands below all this under 'Other integrations', while the row 'ntfy' above says 'not set up'. 4. On a phone the test button jumps: beside the link for ntfy, Slack, Matrix and Email, on its own line for Telegram, Discord and Webhook. 5. Yellow is used for something that is only not chosen.",
+   "propose": "List the channels that are set up first, as cards with their test button. Below them one line 'Add a channel:' with seven small buttons. No row, no yellow pill and no test button for a channel that is not set up.",
+   "cause": "settings/NotificationsSettings.tsx:898 to 921 draws the same row for every built-in channel, also without an integration; the integrations that were added come from integrations/IntegrationsPage.tsx as a second list with the heading in line 209.",
+   "paths": [
+    "packages/web/src/pages/settings/NotificationsSettings.tsx",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/12-notif.png"
+   ],
+   "dup": "channels, send test. VM-1249 (done: an added channel could not be used), VM-1693 (done: channels read their integration), VM-2398 (open: ntfy login).",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-14",
+   "severity": "P3",
+   "title": "MCP servers: orange tags on every built-in server, and the drawer of a built-in server shows nine locked fields",
+   "screen": "Integrations › MCP",
+   "path": "/integrations/mcp",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. 'built-in' stands in orange on all seven rows. Orange means 'needs you' everywhere else. 2. Until somebody presses 'Check all', Nodes says 'unchecked' and Tools and Tokens show a dash on every row: three columns without content. 3. A click on a built-in server opens the full edit form with name, scope, transport, install, version, package, command, arguments and more greyed out. What can be changed (description, providers, secrets, modes) is spread between them, partly below the edge of the screen. 4. The box 'Built-in server: …' in the drawer is set in more than the fields below it.",
+   "propose": "Show 'built-in' in grey, or not at all, and mark only 'custom' and 'preinstalled'. Hide the three columns until there is a result and show one line 'Not checked yet · Check all' instead. For a built-in server show its facts as short text at the top (command, package, version) and below it only the fields that can be changed. docs/DESIGN.md asks for the orange tag ('McpRow … built-in orange'), against its own palette rule of the owner ('Orange = needs you / primary'); change that line with it.",
+   "cause": "mcp/McpSettings.tsx:143 the kind pill takes its tone from the kind table, built-in = accent; the three columns are always drawn. mcp/McpDrawer.tsx:172 'locked' only disables the fields of the one form.",
+   "paths": [
+    "packages/web/src/pages/mcp/McpSettings.tsx",
+    "packages/web/src/pages/mcp/McpDrawer.tsx",
+    "docs/DESIGN.md"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/13-mcp.png",
+    ".playwright-mcp/looks-crops/conn/14-mcp-drawer.png"
+   ],
+   "dup": "mcp. VM-422 (done: locked fields looked editable), VM-1087 (done: one header), VM-2586 and VM-2587 (open: lost input), VM-2741 (open: field colours).",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-15",
+   "severity": "P3",
+   "title": "Edit account: 64 colour squares take a third of the dialog and push the plan and the priority to the bottom",
+   "screen": "Integrations › AI › Edit account",
+   "path": "/integrations/ai",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "The dialog opens with the name and then eight rows of eight colour squares, about 270 px high, for the least important setting. Many of the colours look the same (several greens, browns and teals). Plan and Priority come after them; at 1280 by 860 the dialog fills the window from top to bottom.",
+   "propose": "Show the colour as one square beside the name with 'Change'; the 64 squares open in a small popover. Then Plan and Priority. The palette itself stays as it is.",
+   "cause": "AccountsPage.tsx:1409 draws AccountColorPicker openly between name and plan; ui/accountColors.tsx:161 is the 8 by 8 grid. docs/DESIGN.md 'Account colours' describes the 8 by 8 group in the Edit dialog; it can stay the same group inside the popover.",
+   "paths": [
+    "packages/web/src/pages/AccountsPage.tsx",
+    "packages/web/src/ui/accountColors.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/15-acc-edit.png"
+   ],
+   "dup": "colour, palette. VM-348 (done: built it), VM-740 (done: used it in charts), VM-2084 (done: priority numbers).",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONN-16",
+   "severity": "P3",
+   "title": "Trackers and Registry: raw code and an error with placeholders where a sentence belongs",
+   "screen": "Integrations › Trackers and Registry",
+   "path": "/integrations/trackers",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any (simple mode too)",
+   "wrong": "1. Trackers shows the rules for new issues as code, in simple mode too: '[{\"trust\":\"collaborator\",\"mode\":\"auto\",\"status\":\"backlog\"},{\"trust\":\"anyone\",\"mode\":\"confirm\"}]', with 'Edit as JSON' as the only way to change them. On a phone the code is cut. 2. Registry says in red 'the address of the built-in registry is unknown: set the URL of its integration (Integrations › builtin) to https://<master host>:<port>'. The field to do so is on the same card, 100 px below, under another name ('Address nodes use'). 3. Six lines about certificates and tokens stand between that error and the field.",
+   "propose": "Trackers: one line per rule in words ('Collaborators: becomes a task at once', 'Everyone else: you are asked first') with two selects per line; JSON only in expert mode behind a link. Registry: 'No address yet. Enter the address your nodes use to reach this master.' directly at the field, and the explanation folded under 'How it works'.",
+   "cause": "integrations/IssueIntake.tsx uses the generic settings row, which has no form for a list of rules and falls back to JSON. settings/RegistrySettings.tsx:248 prints the master's message (packages/master/src/registry/facet.ts:163) beside the label and the long text below it.",
+   "paths": [
+    "packages/web/src/pages/integrations/IssueIntake.tsx",
+    "packages/web/src/pages/settings/RegistrySettings.tsx",
+    "packages/master/src/registry/facet.ts"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conn/16-intake.png",
+    ".playwright-mcp/looks-crops/conn/17-registry.png"
+   ],
+   "dup": "issue intake, registry. VM-1757 (done: moved the rules here), VM-843 and VM-1225 (done: the rules), VM-2646 (open: old values in the address fields).",
+   "regression_of": null,
+   "checked": true
+  }
+ ],
+ "rejected": [
+  {
+   "candidate": "T7, MCP list at 768 px prints text over its pills",
+   "why": "Not visible. The description is held to one line, the tool measured its hidden second line. Looked at in both modes. What is wrong there is the intro text squeezed to seven lines (in CONN-04)."
+  },
+  {
+   "candidate": "IA2, primary on some tabs and not on others",
+   "why": "Corrected: every tab has exactly one orange button. The names, the places and the two different git forms are the problem (CONN-04)."
+  },
+  {
+   "candidate": "TB, a return of VM-1258",
+   "why": "Confirmed as a problem (CONN-05), but not a return: this page has its own code and never used the shared helper."
+  },
+  {
+   "candidate": "OR, project MCP, Board lanes",
+   "why": "Only MCP and the 'global' tag of Pipelines are in this area (CONN-14, CONN-12). Board and LaneLimit are left to their area."
+  },
+  {
+   "candidate": "PL, name cut and narrow Run button",
+   "why": "Confirmed (CONN-12); Run measured 30 by 44 px, not 29."
+  },
+  {
+   "candidate": "Centred table headers in Nodes, Account pool, Logins per node, Secrets",
+   "why": "Seen, already filed as VM-2737."
+  }
+ ],
+ "owner_choice": [
+  {
+   "what": "Node page: Cordon acts at once, without a question",
+   "recommendation": "Keep it so, it can be undone with one click, but show the result clearly also on an unreachable node (CONN-06)."
+  }
+ ],
+ "covered": "Integrations: all eight tabs at 1280 light in expert and simple mode; Git, Registry, Notifications, AI, MCP at 390; AI, MCP, Git, Notifications, logins at 768; AI, Git, Secrets at 1920 simple. Dialogs at 1280: add on Git, Registry, Notifications, AI; git provider add, edit, remove; deploy remove and MCP for agents; MCP server drawer new and built-in, import; account edit; account wizard first page and four methods (first step). Test result on a card, Send test, Check all. Nodes list, all eight tabs of an unreachable node and overview, runs, settings of a joined live node, cordoned node, remove, drain, rename, device, setting and variable dialogs, add node both ways with a created token, one provisioning page. Pipelines list, editor in form and YAML, run list, two run pages, run and test dialogs, row menu, at 1280 and 390. Dark at 1280: AI, Registry, MCP, node overview and resources, add node, account edit, MCP drawer, pipeline run.",
+ "not_covered": "Not opened: replace token, project settings › Integrations and MCP, the login step of the account wizard with a running login, plan approval dialogs, mount dialog, node update and packages dialogs. Taken but not looked at: add tracker, deploy, secrets and MCP integration dialogs, pipeline delete dialog, the editor with an added trigger, window and secret. Dark at 390 and 768, expert at 1920, loading and error states. The live node has no Docker, so containers, tools and disk use had no real data. Leads to check: (1) add dialogs list every project as a checkbox without a limit, with many projects the buttons may move far down; (2) Add node, Manual on a phone: the command breaks inside the certificate checksum, and the checksum is shown twice; (3) node overview at 390 px: about 270 px of header, with the buttons in two rows, before the first card; (4) in the git add dialog the choice Paste value / Use existing secret stands right of the label with two choices and below it with three; (5) simple mode, AI at 1280 and 1920: Tokens per day is a lone text link beside a card."
+}

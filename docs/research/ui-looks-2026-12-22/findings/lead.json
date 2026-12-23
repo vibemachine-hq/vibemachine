@@ -169,6 +169,45 @@
    ],
    "dup": "searched for dialog, drawer, field, input, grey: only bugs of single dialogs, none about their look",
    "regression_of": null
+  },
+  {
+   "id": "LEAD-06",
+   "checked": true,
+   "severity": "P3",
+   "title": "Empty pages: search, filters, counters and statistics stand above the message that there is nothing yet, and the button to add the first thing is often missing in it",
+   "screen": "Board (all views), Project runs, Inbox, Memory, Pipelines, Automation, Integrations, on a fresh install with one new project",
+   "path": "/projects/<slug>/board, /projects/<slug>/runs, /inbox, /integrations/trackers",
+   "widths": "any",
+   "themes": "any",
+   "mode": "expert (simple mode shows fewer of them)",
+   "wrong": [
+    "1. Tools for nothing. Board without tasks: view switch, search, Filters, '0 tasks', Board menu, 'Lanes: 0 open' and an orange '0 of 8 parallel lanes (owner-set)' come before 'No tasks yet'. Runs without runs: three statistics cards ('no ended work runs', 'no flaky tests'), five status filters and a mode filter, and the message starts at y 580 of 860. Inbox without items: '0 to answer 0 FYI 0 urgent' with an orange zero, three tabs with 0, three selects and 14 type filters with 0.",
+    "2. No button where it is needed. 'No tasks yet. Add one with + Task' names a button at the other end of the page; Runs and Jobs offer nothing. Milestones, Nodes and AI have the button inside the message.",
+    "3. Three looks: a dashed card in the middle of the page (Board, Runs, Inbox, Milestones), a white card over the full width with small text (Pipelines, Rules, Schedules), plain grey text without a card (Lanes, Memory).",
+    "4. The texts 'No trackers integrations yet' and 'Add one to connect VibeMachine to a trackers service' are put together from the tab name and are not correct English."
+   ],
+   "propose": [
+    "While a list is empty and no filter is set, show only what still makes sense: the view switch and the message. Search, filters, sort, counters and statistics appear with the first item.",
+    "The message always holds the button that adds the first item ('+ Task', 'Run now', '+ Pipeline'), and the same button in the toolbar is hidden then, so there is one orange button.",
+    "One look for a whole empty page or tab: the shared EmptyState card. One look for an empty section inside a page: one grey line in the section's card.",
+    "Texts per tab: 'No issue trackers yet', 'No deploy targets yet'."
+   ],
+   "cause": "ui/kit.tsx:433 EmptyState is used on most pages but the toolbars are drawn before and without looking at the count: board/BoardPage.tsx:478, runs/RunsPage.tsx, InboxPage.tsx. PipelinesPage.tsx:99 has its own text card. integrations/IntegrationsPage.tsx:200 builds the text from tab.label.",
+   "paths": [
+    "packages/web/src/ui/kit.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx",
+    "packages/web/src/pages/runs/RunsPage.tsx",
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/web/src/pages/automations/**",
+    "packages/web/src/pages/memory/**"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/lead/empty-1.png"
+   ],
+   "dup": "searched for empty state, 'no ... yet': VM-394, VM-1028, VM-1246 (done) fixed single texts",
+   "regression_of": null
   }
  ]
 }

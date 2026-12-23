@@ -5,7 +5,8 @@ owner reviews the list first; 2026-12-23: at most 200 tasks for the whole audit)
 A finding is filed when it has "checked": true and is not in filed.json yet. Its screenshots become artifacts of VM-2224
 (artifacts.json: path -> id) and are attached to the new task. A refusal because of similar tasks is printed: decide, then set
 "not_duplicate": true and run it again for that id. Run with python3 -I from the repo root:
-  python3 -I docs/research/ui-looks-2026-12-22/file.py [--dry] [ID ...]
+  python3 -I docs/research/ui-looks-2026-12-22/file.py [--dry] [--upload] [ID ...]
+--upload only uploads the screenshots (they outlive the run's files; the task gets them by artifact id).
 """
 import json
 import os
@@ -67,7 +68,7 @@ def describe(f, ids):
     ]
     if f.get('cause'):
         parts.append(f"In the code (read, not changed): {text(f['cause'])}")
-    parts.append(f"Screenshots: {shots}. They are attached here and are artifacts of VM-2224.")
+    parts.append(f"Screenshots: {shots}. They are artifacts of VM-2224.")
     if f.get('regression_of'):
         parts.append(f"This was fixed before in {f['regression_of']} and is back.")
     if f.get('dup'):
@@ -86,6 +87,9 @@ for f in todo:
     if dry:
         print(f"{f['id']}: P{prio} {f['title'][:120]} | {len(f['shots'])} shots | {f.get('paths')}")
         continue
+    if '--upload' in sys.argv:
+        print(f['id'], [upload(f['id'], p) for p in f['shots'][:3]])
+        continue
     if len(set(filed.values())) >= LIMIT:
         print(f"{f['id']}: limit of {LIMIT} tasks reached, not filed")
         continue
@@ -97,13 +101,16 @@ for f in todo:
     for g in f.get('paths', []):
         cmd += ['--paths', g]
     for p, _ in ids:
-        cmd += ['--attach', p]
+        if os.path.exists(p):  # a later run has only the artifact
+            cmd += ['--attach', p]
     if f.get('not_duplicate'):
         cmd.append('--not-duplicate')
     code, out, err = run(cmd)
     os.unlink(tmp.name)
     if code != 0:
         print(f"{f['id']}: NOT FILED ({code}) {(err or out).strip()[:900]}")
+        if 'guard_exceeded' in err + out:
+            break  # refused calls count too: the next run files the rest
         continue
     data = json.loads(out)
     filed[f['id']] = data.get('key') or data.get('task', {}).get('key')
