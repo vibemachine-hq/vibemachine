@@ -6634,8 +6634,9 @@ nothing tells which of them belong to it. That may delay the freed space by a da
 The inspection allowlist named tools, but for several of them it only refused known changing options and verbs. Tools
 accept shortened and bundled spellings, so every such list has gaps. For the tools whose options or verbs decide
 (requests, `tar`, `sed`, the network tools, wrappers) the guard now lists the reading forms, and the same check decides
-the `network` danger inside approved steps. The cost: an unusual but harmless option (`curl -o /dev/null`,
-`xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
+the `network` danger inside approved steps. Tools whose first operand is the verb take only listed options before it:
+the value of an unknown one could be read as the verb. The cost: an unusual but harmless option (`systemctl --prop=Id
+show x`, `xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
 interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
 
 ### 2026-12-23 — A kept session goes on with the repos it has (VM-2474)
