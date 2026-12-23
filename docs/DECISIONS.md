@@ -6250,3 +6250,36 @@ hour. The close still succeeds for the owner; the inbox item says what is not sa
 records that the owner set the remote, and the integration's provider is asked whether it hosts it: one more request per
 call. Existing repos are trusted where the activity log or the project's creator shows that the owner set the remote; the
 others work again once the owner sets the same remote, with the command the refusal names.
+
+### 2026-12-23 — The node reads session worktrees through its own git dir (VM-2255)
+
+The file browser and the prompt context run git on a session worktree with a temporary git dir the node writes: its own
+config, copies of HEAD, index and excludes, the session's refs and objects by path. Chosen over switching single
+settings off per call, because the list of settings grows with git and the run can change its config at any time.
+Consequences: changes inside a submodule do not mark it as modified in the file browser (a moved submodule commit
+does), and the node user's own git config does not apply to these reads.
+
+### 2026-12-23 — A request names one project (VM-2228)
+
+The route guard checks every project a request names (path, `?project=`, body `project_id`/`project`), not one of them.
+It does so for undeclared fields too, so a new route needs no list of its own. Query and body naming different projects
+is a 400 for every caller, the owner included: permissions, the trash freeze and the audit follow one project, which
+must be the one that changes. An object in the path still wins, as the handlers read it.
+
+### 2026-12-23 — History reverts follow the rules of the entity's own route (VM-2230, VM-2345, VM-2346)
+
+`HistoryService` checks each restored entity before it writes: the capability of the entity's edit or delete route, the
+pipeline write rule and the trash. The capabilities are read from `ROUTE_CAPABILITIES`, so a remapped route also changes
+its revert. A project's status is no longer restored, because pause, archive, trash and restore each have their own
+rules. An undo skips what the caller may not change and applies the rest; a capability on `ask` asks the owner once for
+the whole call. `POST /history/undo` has no route capability on purpose: an explicit allow of `tasks.history_revert`
+would open it to project controllers, so the service only applies the deny. `POST /tasks/:id/revert` keeps
+`tasks.revert_own` as its only capability.
+
+### 2026-12-23 — Every owner WebSocket ends with its login (VM-2229)
+
+The rule of VM-2011 and VM-2089 (a dead credential closes the socket with 4401, a session sign-out at once) now lives
+in one helper, `LiveLogins`, and also covers the terminal, preview and browser sockets. They check before each frame and
+every 30 s when idle. They send no pings of their own, so a busy client is not dropped for a late pong. The terminal's
+shell stays open: the owner may have signed out only one of several devices, and sees and closes it in the Workbench. A
+preview origin has its own cookie, so its link and session remember the login they came from and end with it.

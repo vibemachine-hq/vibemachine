@@ -2,11 +2,13 @@
  * Terminal routes (SPEC §14.1, task 480): `/terminals` (list, open), `/terminals/:id` (get, close) and the owner's
  * attach WebSocket `/terminals/:id/attach`: binary frames = terminal output (scrollback first), text frames from the
  * client = JSON `{"t":"i","d":"…"}` (input) / `{"t":"r","cols":n,"rows":n}` (resize). Output is acknowledged to the
- * node once the WebSocket handed it to the socket, so a slow browser slows the shell instead of filling memory.
+ * node once the WebSocket handed it to the socket, so a slow browser slows the shell instead of filling memory. The
+ * socket ends with the login that opened it (4401, VM-2229); the shell stays open for the next attach.
  */
 import { filtersOf, routes, TerminalClientFrame } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
+import type { LiveLogins } from '../auth/live-logins.js';
 import { HttpError } from '../errors.js';
 import type { TerminalService } from '../terminals/service.js';
 import { actorOf } from './actor.js';
@@ -17,6 +19,7 @@ export async function registerTerminalRoutes(
   api: FastifyInstance,
   deps: RegisterDeps,
   terminals: TerminalService,
+  logins: LiveLogins,
 ): Promise<void> {
   registerRoute(api, routes.listTerminals, deps, async ({ query, principal }) =>
     pageList(await terminals.list(), query, principal, {
@@ -38,6 +41,7 @@ export async function registerTerminalRoutes(
   };
   const attach = (socket: WebSocket, request: FastifyRequest) => {
     const id = (request.params as { id: string }).id.toUpperCase();
+    const live = logins.watch(socket, request.principal);
     let handle: Awaited<ReturnType<TerminalService['attach']>> | undefined;
     let closed = false;
     // Credit for output sent before the attach resolved (the scrollback) is returned once the handle exists.
@@ -52,7 +56,7 @@ export async function registerTerminalRoutes(
       else handle!.resize(frame.cols, frame.rows);
     };
     socket.on('message', (data: Buffer, isBinary: boolean) => {
-      if (isBinary) return;
+      if (isBinary || !live()) return;
       let parsed: ReturnType<typeof TerminalClientFrame.safeParse>;
       try {
         parsed = TerminalClientFrame.safeParse(JSON.parse(data.toString('utf8')));
@@ -70,7 +74,7 @@ export async function registerTerminalRoutes(
     terminals
       .attach(id, {
         data: (chunk) => {
-          if (socket.readyState !== socket.OPEN) return;
+          if (!live()) return;
           socket.send(chunk, { binary: true }, () => ack(chunk.length));
         },
         closed: () => socket.close(1000, 'terminal ended'),
@@ -78,7 +82,7 @@ export async function registerTerminalRoutes(
       .then(
         (h) => {
           handle = h;
-          if (closed) return h.close();
+          if (closed || !live()) return h.close();
           if (owed > 0) h.ack(owed);
           owed = 0;
           for (const f of queued.splice(0)) apply(f);

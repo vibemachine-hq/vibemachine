@@ -38,7 +38,7 @@ import {
 } from './mirror-scan.js';
 import { credentialArgs, hostGitExec, type Creds, type GitExec } from './mirrors.js';
 import type { ProjectGit } from './providers.js';
-import { parseCredential } from './remote-creds.js';
+import { repoCredential } from './remote-creds.js';
 
 /** Gate of the "merge blocked by the secret scan" items: raised by the master only, answered by the owner only. */
 export const MERGE_SCAN_GATE = 'merge_scan';
@@ -283,9 +283,10 @@ export class MergeSecretScan {
   }
 
   private async credentials(repo: Repo): Promise<Creds> {
-    return repo.credential
-      ? this.reveal(repo.credential)
-      : ((await (this.opts.gitFor?.forProject(repo.project_id) ?? this.opts.git).gitCredential?.()) ?? null);
+    return repoCredential(repo, {
+      reveal: (name) => this.reveal(name),
+      provider: () => (this.opts.gitFor?.forProject(repo.project_id) ?? this.opts.git).gitCredential?.(),
+    });
   }
 
   /** Fetches the merge branch and `branch` into the repo's cache; returns the cache's path. */
@@ -331,9 +332,9 @@ export class MergeSecretScan {
     });
   }
 
-  private reveal(name: string): Creds {
+  private reveal(name: string): string {
     if (!this.opts.vault) throw new Error('the secrets vault is not available');
-    return parseCredential(this.opts.vault.reveal(name));
+    return this.opts.vault.reveal(name);
   }
 
   private warned(run: Run, repo: Repo, branch: string, scan: MirrorScan): void {

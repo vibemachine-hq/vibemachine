@@ -17,11 +17,11 @@ import {
   type Project,
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import type { Repo } from '@vibem/shared';
+import type { GitProvider, Repo } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { gitLsRemote, type LsRemote, type RemoteHeads } from '../git/poll.js';
-import { parseCredential } from '../git/remote-creds.js';
+import { repoCredential } from '../git/remote-creds.js';
 import { FILES_PROTOCOL, type NodeService } from '../nodes/index.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -35,10 +35,10 @@ type Nodes = Pick<NodeService, 'files' | 'protocolOf'>;
 export interface RemoteHeadDeps {
   lsRemote?: LsRemote;
   /**
-   * The hosting provider's own git identity (built-in git, Gitea) for repos without their own credential — the
-   * provider of the repo's project (task 411).
+   * The provider of the repo's project (task 411): its own git identity (built-in git, Gitea) reads repos with provider
+   * access and no credential of their own.
    */
-  gitCredential?: (repo: Repo) => Promise<{ username: string; password: string } | null>;
+  gitFor?: { forProject(projectId: string): Pick<GitProvider, 'gitCredential'> };
   vault?: { get(name: string): unknown; reveal(name: string): string };
   now?: () => number;
 }
@@ -70,11 +70,11 @@ export class RemoteHeadCache {
 
   private async list(repo: Repo): Promise<RemoteHeads> {
     const { vault } = this.deps;
-    const credential =
-      repo.credential && vault?.get(repo.credential)
-        ? parseCredential(vault.reveal(repo.credential))
-        : ((await this.deps.gitCredential?.(repo)) ?? { username: '', password: '' });
-    return (this.deps.lsRemote ?? gitLsRemote)(repo.remote, credential);
+    const credential = await repoCredential(repo, {
+      reveal: (name) => (vault?.get(name) ? vault.reveal(name) : null),
+      provider: () => this.deps.gitFor?.forProject(repo.project_id).gitCredential?.(),
+    });
+    return (this.deps.lsRemote ?? gitLsRemote)(repo.remote, credential ?? { username: '', password: '' });
   }
 }
 

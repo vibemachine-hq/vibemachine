@@ -5166,7 +5166,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    session prepared before VM-955 — and, task 220, no symlink or special file anywhere below `.git`, checked only
    after the run's container has exited), imports the session branch into the session's staging repo and pushes it to
    the remote URL from the master record — every node git call runs with `core.hooksPath=/dev/null` and
-   `core.fsmonitor=false`. Runs mount the session `ws` (rw) and `meta` (ro), each at its own path, as
+   `core.fsmonitor=false`. Reads of a session worktree (file browser, prompt context) go through a git dir of the
+   node's own (`node/src/worktree-git.ts`, VM-2255), not the session's git config. Runs mount the session `ws` (rw) and `meta` (ro), each at its own path, as
    `PreparedWorkspace.user` (the node uid).
 7. **Full version stamping.** A run records the exact versions of everything that shaped it: provider + CLI version,
    model, effort, image digest (or host toolchain fingerprint), prompt-builder block versions + options hash, skills
@@ -5204,11 +5205,13 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     `/api/v1/preview/<run>/<port>/` for the owner, for ports in config `preview.ports`, with a sandbox CSP (opaque
     origin), owner credentials stripped and app cookies confined to the preview path (SECURITY.md T5, G14).
     Terminals/takeover reuse the WebSocket stream kind with their tasks.
+    Terminal, preview and browser WebSockets end with the login that opened them, like the event stream (point 3): no
+    frame passes in either direction once it is signed out, revoked or expired (VM-2229).
     Preview origins (task 253): with `VIBEM_PREVIEW_HOST=<suffix>` (a wildcard DNS name pointing at the master, e.g.
     `*.preview.vibem.lan`) every run port is served at the root of its own host `<run>-<port>.<suffix>` (same port
     as the master), without the sandbox, so SPAs can call their own backend with their own cookies. The UI/CLI link
     is `GET /api/v1/preview-open/<run>/<port>` (owner): a single-use one-minute token, traded on the preview host for
-    a host-only `vibem_preview` cookie (12 h, bound to run and port). Preview hosts serve nothing but the proxy.
+    a host-only `vibem_preview` cookie (12 h, bound to run and port, ends with the login that opened it, VM-2229). Preview hosts serve nothing but the proxy.
     Without the setting `preview-open` redirects to the sandboxed path.
     Suffix (decision 47, task 271): global config `preview.host` (an own wildcard domain, or `off` = sandboxed path
     mode only) › `VIBEM_PREVIEW_HOST` › the zero-setup default `<master IPv4 with dashes>.sslip.io` (public wildcard
@@ -5651,6 +5654,13 @@ and a revert never turns a danger switch on — not even the owner's (403: switc
 Revert and applied undo migrate legacy switches before checking the restored layer (VM-2025). Explicit permission
 denials apply. Restoring dangerous grants requires owner confirmation (`confirm_danger: true`). Restores emit the
 usual permission and full access audits and include `layer`, `paths` and `reverted: true` in config change events.
+A revert or undo of any entity follows the rules of the entity's own route (VM-2230, VM-2345, VM-2346): besides
+`tasks.history_revert` it needs the route's capability (`tasks.edit`, plus `tasks.priority` and `tasks.depends_on` when
+those fields change; `tasks.delete` or `milestones.edit` to undo a creation; `milestones.edit`, `skills.edit`,
+`pipelines.edit`, `config.write` for projects, `config.write_global`), and global pipelines stay the owner's
+(§17.45.6). A project's status is never restored: it moves only through the project's own actions. Nothing in a trashed
+project is reverted (409 `project_deleted`). An undo skips such items with the reason, in the preview too; an undo by a
+caller that is denied `tasks.history_revert` is refused (403).
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
@@ -6021,7 +6031,9 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   Implemented (task 234): the master's `OrphanTracker` sweeps the inventories every 60 s; reasons `run_ended`,
   `run_unknown` (label names a run this master does not know), `project_archived`, `project_unknown` — only for
   containers labelled `vibem.node=<the reporting node>`: containers of other nodes/masters on a shared Docker daemon,
-  or unlabelled ones of older versions, are never orphans (task 232). Views carry
+  or unlabelled ones of older versions, are never orphans (task 232). A shared session container (label `vibem.share`,
+  §10) belongs to no single run: it is an orphan (`run_ended`) only when its project has no live controller session on
+  that node (VM-2337). Views carry
   `container.orphan {reason, since, stop_at, stopped_at, stop_error}`; a running orphan is stopped once, 10 min after it
   was first seen (`docker.orphan_stopped` activity); a test stack left running by a run is reported once as
   `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Sessions join when they exist.

@@ -1,5 +1,6 @@
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import type { AccessTarget } from '../auth/authorize.js';
 import type { Principal } from '../auth/routes.js';
 import type { ConfigService } from '../config/index.js';
 import type { Repositories } from '../db/index.js';
@@ -23,11 +24,14 @@ function requester(principal: Principal | null): PackageRequester {
 /**
  * The list a package edit targets (task VM-895): a project controller always edits its own project's list — without
  * `project` it used to fall through to the cluster-wide shared list, which only the owner and the global controller
- * may change. Naming another project is refused by the route guard.
+ * may change. Naming another project is refused by the route guard; the edit takes the project the guard checked
+ * (`target`, VM-2228).
  */
-function listProject(principal: Principal | null, project: string | undefined): string | undefined {
+function listProject(principal: Principal | null, project: string | undefined, target: AccessTarget) {
   const grant = principal?.grant;
-  if (grant?.kind === 'controller' && grant.project !== null) return project ?? grant.project;
+  if (grant?.kind === 'controller' && grant.project !== null) {
+    return target.kind === 'project' ? target.id : grant.project;
+  }
   return project;
 }
 
@@ -90,11 +94,11 @@ export function registerPackageRoutes(
   registerRoute(api, routes.setNixpkgs, deps, ({ body, principal }) =>
     packages.setRevision(body.revision, actorOf(principal)),
   );
-  registerRoute(api, routes.addPackages, deps, ({ body, principal }) =>
-    packages.add(body.attrs, listProject(principal, body.project), actorOf(principal)),
+  registerRoute(api, routes.addPackages, deps, ({ body, principal, target }) =>
+    packages.add(body.attrs, listProject(principal, body.project, target), actorOf(principal)),
   );
-  registerRoute(api, routes.removePackages, deps, ({ body, principal }) =>
-    packages.remove(body.attrs, listProject(principal, body.project), actorOf(principal)),
+  registerRoute(api, routes.removePackages, deps, ({ body, principal, target }) =>
+    packages.remove(body.attrs, listProject(principal, body.project, target), actorOf(principal)),
   );
   registerRoute(api, routes.pinPackage, deps, ({ body, principal }) =>
     packages.pin(body.attr, body.revision, actorOf(principal)),
