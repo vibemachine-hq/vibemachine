@@ -20,6 +20,8 @@ import {
   buttonName,
   CdpSession,
   cdpHttp,
+  clickCount,
+  isPasteShortcut,
   keyEventParams,
   modifiers,
   normalizeUrl,
@@ -324,12 +326,15 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
       ...p,
       button: type === 'mouseMoved' ? 'none' : buttonName(e.button),
       buttons: e.buttons,
-      clickCount: type === 'mouseMoved' ? 0 : 1,
+      clickCount: clickCount(type, e.detail),
       modifiers: modifiers(e),
     });
   };
   const key = (type: 'keyDown' | 'keyUp', e: KeyboardEvent<HTMLElement>) => {
     if (!control || !cdp.current) return;
+    // Left to this browser, which then fires `paste` (below). Not forwarded: the remote browser would paste its own
+    // clipboard on top.
+    if (isPasteShortcut(e)) return;
     e.preventDefault();
     cdp.current.post('Input.dispatchKeyEvent', keyEventParams(type, e));
   };
@@ -354,6 +359,20 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  }, [control]);
+
+  // Pasted text is inserted at the remote caret. Listens on the document: the view is not editable, so browsers may fire
+  // `paste` at the body (or at an old selection) instead of the focused view.
+  useEffect(() => {
+    if (!control) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData('text');
+      if (!text || !cdp.current || document.activeElement !== view.current) return;
+      e.preventDefault();
+      cdp.current.post('Input.insertText', { text });
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
   }, [control]);
 
   const agentLine = agents.length
@@ -479,13 +498,6 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
           onMouseUp={(e) => mouse('mouseReleased', e)}
           onMouseMove={(e) => mouse('mouseMoved', e)}
           onContextMenu={(e) => control && e.preventDefault()}
-          onPaste={(e) => {
-            // Pasted text (and text that arrives without key events) is inserted at the remote caret.
-            const text = e.clipboardData.getData('text');
-            if (!control || !text || !cdp.current) return;
-            e.preventDefault();
-            cdp.current.post('Input.insertText', { text });
-          }}
           className={`relative flex items-start justify-center bg-[#0b0d10] outline-none ${frame ? '' : 'h-[min(60vh,600px)] min-h-[240px]'} ${
             control ? 'cursor-default ring-2 ring-blue ring-inset' : 'cursor-not-allowed'
           }`}

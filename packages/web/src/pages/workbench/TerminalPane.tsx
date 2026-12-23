@@ -441,6 +441,11 @@ function TerminalView({
   const [loadError, setLoadError] = useState<string | null>(null);
   const writable = useRef(terminal.writable);
   writable.current = terminal.writable;
+  // The list is read every 15 s and answers with a new object each time (`last_used_at`, `clients`): the socket below
+  // must not depend on it, or every read would cut the connection (VM-2673).
+  const latest = useRef(terminal);
+  latest.current = terminal;
+  const attachPath = terminal.attach_path;
 
   const send = useCallback((data: string) => {
     if (!writable.current) return;
@@ -527,7 +532,7 @@ function TerminalView({
     if (attempt === 0 || !x || endedBefore) return;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
-    const sock = new WebSocket(attachUrl(terminal.attach_path));
+    const sock = new WebSocket(attachUrl(attachPath));
     sock.binaryType = 'arraybuffer';
     ws.current = sock;
     sock.onopen = () => {
@@ -543,7 +548,7 @@ function TerminalView({
       if (ended) return;
       if (finalClose(ev.code)) {
         setConn('ended');
-        onEnded(terminal);
+        onEnded(latest.current);
         return;
       }
       setConn('reconnecting');
@@ -555,7 +560,7 @@ function TerminalView({
       sock.close();
     };
     // `attempt` drives reconnects; the path never changes for one terminal.
-  }, [attempt, terminal, endedBefore, onEnded]);
+  }, [attempt, attachPath, endedBefore, onEnded]);
 
   useEffect(() => {
     const x = xterm.current;
