@@ -741,7 +741,9 @@ if [ "$node_role" = 1 ]; then
       echo "note: going on as the node stored in $node_conf; to join with a new token instead, delete that file and run this again" >&2
     elif [ "$used" != "$given" ]; then
       join=1
-      master_url="${master_url:-$(sed -n 's/.*"master": *"\([^"]*\)".*/\1/p' "$node_conf" | head -n1)}"
+      if [ -z "$master_url" ]; then
+        master_url="$(sed -n 's/.*"master": *"\([^"]*\)".*/\1/p' "$node_conf" | head -n1)"
+      fi
       echo "new join token: joining $master_url again instead of going on as the node stored in $node_conf"
     fi
   fi
