@@ -721,6 +721,11 @@ export class GiteaProvider implements GitProvider {
       await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
       return { status: 'up_to_date' };
     }
+    // The server's rules forbid the merge (VM-2250): final, the pull request stays open and `base` unchanged.
+    const refused = (status: number): MergeBranchResult => ({
+      status: 'refused',
+      message: `Gitea refused to merge ${input.head} into ${input.base} (${status})${said}`,
+    });
     const attempt = (Do: 'fast-forward-only' | 'merge') =>
       this.request('POST', `${repo}/pulls/${index}/merge`, {
         body: {
@@ -732,6 +737,7 @@ export class GiteaProvider implements GitProvider {
         allow: Do === 'fast-forward-only' ? [405, 409, 500] : [405, 409],
       });
     let merged: 'fast_forward' | 'merged' | undefined;
+    let said = '';
     // Fast-forward when `base` is an ancestor of `head`, decided from the branches, not from Gitea's merge answers:
     // while Gitea still checks the pull request it refuses both styles with "try again later", and falling back to a
     // merge commit as soon as fast-forward was refused turned fast-forwardable branches into merge commits whenever
@@ -755,6 +761,9 @@ export class GiteaProvider implements GitProvider {
             throw new GitProviderError('unavailable', `Gitea could not merge${giteaMessage(ff.body)}`, 500);
           }
           ffable = false; // diverged (base moved since the check): a merge commit from now on
+        } else {
+          said = giteaMessage(ff.body);
+          if (GITEA_REFUSED.test(said)) return refused(ff.status);
         }
       }
       if (ffable !== true) {
@@ -763,6 +772,8 @@ export class GiteaProvider implements GitProvider {
           merged = 'merged';
           break;
         }
+        said = giteaMessage(full.body);
+        if (GITEA_REFUSED.test(said)) return refused(full.status);
       }
       const pr = await this.request<{ mergeable?: boolean; merged?: boolean }>('GET', `${repo}/pulls/${index}`);
       if (pr.body?.merged) {
@@ -779,7 +790,7 @@ export class GiteaProvider implements GitProvider {
         return { status: 'conflict', files: (files.body ?? []).map((f) => f.filename) };
       }
       if (Date.now() >= deadline + 20_000) {
-        throw new GitProviderError('unavailable', `Gitea did not merge ${input.head} into ${input.base}`);
+        throw new GitProviderError('unavailable', `Gitea did not merge ${input.head} into ${input.base}${said}`);
       }
     }
     const head = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(input.base)}`);
@@ -1071,6 +1082,10 @@ function stripQuery(path: string): string {
 }
 
 /** Short server message for errors (Gitea answers `{message}`); capped, never echoes request bodies. */
+/** What Gitea says when a branch's protection forbids a merge, unlike "Please try again later" (VM-2250). */
+const GITEA_REFUSED =
+  /not allowed to merge|not ready to be merged|enough approvals|required status checks|requested changes|review requests|behind the base branch|protected files|push ?rejected|pre-receive hook/i;
+
 function giteaMessage(body: unknown): string {
   if (body && typeof body === 'object' && 'message' in body && typeof body.message === 'string') {
     return `: ${body.message.slice(0, 200)}`;

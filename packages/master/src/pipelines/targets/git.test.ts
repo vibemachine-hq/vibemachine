@@ -89,6 +89,13 @@ describe('GitTarget', () => {
       exit_code: 1,
       error: 'branch develop not found in app',
     });
+    // A branch rule is named as such, not as a conflict (VM-2250).
+    const message = 'GitHub refused to merge develop into main (409): Repository rule violations found';
+    git.mergeOutcomes.set('app:develop', { status: 'refused', message });
+    expect(await target.run(stepContext(step({ action: 'merge', from: 'develop', into: 'main' })))).toEqual({
+      exit_code: 1,
+      error: message,
+    });
   });
 
   it('merge: fast_forward lets the host fast-forward; expect merges exactly the checked commit (VM-1388, VM-1405)', async () => {

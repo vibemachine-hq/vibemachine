@@ -59,13 +59,16 @@ const ns: Record<string, Handler> = {
   'GET /api/v4/namespaces/tanuki': () => [200, { id: 3, full_path: 'tanuki', kind: 'user' }],
 };
 
-function provider(fetchFn: FetchLike, opts: { owner?: string | null; token?: string | null } = {}) {
+function provider(
+  fetchFn: FetchLike,
+  opts: { owner?: string | null; token?: string | null; mergeCheckMs?: number } = {},
+) {
   return new GitLabProvider({
     url: 'https://gitlab.example.com/',
     ...(opts.owner === null ? {} : { owner: opts.owner ?? 'acme/team' }),
     token: () => (opts.token === null ? undefined : (opts.token ?? TOKEN)),
     fetch: fetchFn,
-    mergeCheckMs: 2_000,
+    mergeCheckMs: opts.mergeCheckMs ?? 2_000,
   });
 }
 
@@ -244,6 +247,23 @@ describe('GitLabProvider (VM-16)', () => {
       expect(s.calls.some((c) => c.path.endsWith('/merge'))).toBe(false);
       const none = merging({ statuses: ['mergeable'], commits: 0 });
       expect(await provider(none.fetchFn).mergeBranch(input)).toEqual({ status: 'up_to_date' });
+    });
+
+    it('a rule that forbids the merge is refused at once; a required pipeline after the wait (VM-2250)', async () => {
+      const no = { [`PUT ${P}/merge_requests/9/merge`]: () => [405, { message: '405 Method Not Allowed' }] as never };
+      const s = merging({ statuses: ['checking', 'not_approved'], extra: no });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({
+        status: 'refused',
+        message: 'GitLab refused to merge vibem/run-1 into main: not approved (405): 405 Method Not Allowed',
+      });
+      // The run branch and the merge request stay.
+      expect(s.calls.some((c) => c.method === 'DELETE' || JSON.stringify(c.body ?? {}).includes('state_event'))).toBe(
+        false,
+      );
+      const ci = merging({ statuses: ['ci_must_pass', 'mergeable'] });
+      expect(await provider(ci.fetchFn).mergeBranch(input)).toMatchObject({ status: 'merged' });
+      const red = merging({ statuses: ['ci_must_pass'], extra: no });
+      expect(await provider(red.fetchFn, { mergeCheckMs: 0 }).mergeBranch(input)).toMatchObject({ status: 'refused' });
     });
 
     it('reuses an open merge request for the same branches; a missing base is created at the head', async () => {

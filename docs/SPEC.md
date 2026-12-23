@@ -2992,7 +2992,8 @@ dev|test|merge] [--global]`.
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
   resolves it in its own branch and reviews again. Each repo merges on its own (repos merged already stay recorded);
-  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. The answer waits ≤ 2 min
+  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. A merge the server's rules
+  refuse answers `error` with the server's text, never a conflict (VM-2250); the run-end merge files the blocked task. The answer waits ≤ 2 min
   (else 503 `merge_pending`; the merge goes on and is recorded). Not merged per task, the review goes on and the work
   merges when the run ends, as before: untrusted runs (`held`, the hold below applies at the end), repos with
   `integration: pull_request` (one pull request per run), repos VibeMachine cannot merge itself, a blocking secret scan
@@ -3092,7 +3093,9 @@ dev|test|merge] [--global]`.
   in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
   runs wait for it (a merge task in `review` or `done` satisfies it). A merge the remote refuses (VM-2183,
   `mergeRefusedByRemote`: branch protection, rulesets, a pre-receive hook, a credential without push to `merge_to`;
-  not a moved `merge_to` or a network error) files the same merge task in `backlog` with label `merge-blocked` (the
+  not a moved `merge_to` or a network error; the providers' own merge APIs say it with the result `refused` and the
+  server's text, VM-2250: GitHub's 409 other than "Merge conflict", GitLab's missing approval or required pipeline,
+  Gitea's branch protection, Bitbucket's 400) files the same merge task in `backlog` with label `merge-blocked` (the
   remote's message and the fixes; no run starts it before the owner makes it ready), the run's review tasks depend on
   it and get a `merge blocked: <repo> — …` note on top of their handoff, and one `health` inbox item per repo (key
   `merge-refused:<project>:<repo>`) names `merge_to`, the message and the fixes: let the VibeMachine user push to
@@ -5694,6 +5697,10 @@ those fields change; `tasks.delete` or `milestones.edit` to undo a creation; `mi
 (§17.45.6). A project's status is never restored: it moves only through the project's own actions. Nothing in a trashed
 project is reverted (409 `project_deleted`). An undo skips such items with the reason, in the preview too; an undo by a
 caller that is denied `tasks.history_revert` is refused (403).
+A restored task follows the rules of an edit (VM-2247): a link to a deleted task or milestone is left out, and so is one
+that would form a cycle (a task whose old parent does not fit keeps its present one; the event's summary names what was
+left out). The milestones and parents it leaves or joins are updated as after an edit. An undo of several tasks judges each link by what
+the others get back, and decides what to skip before it writes anything.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
@@ -6159,7 +6166,8 @@ The owner can see **everything a run has started right now** and control it by h
   owner event adds "(queued: … delivered as its next input when it resumes)"). When the CLI exits with steers queued,
   no stop pending and a succeeded outcome, the node resumes the session instead of going to post-run: a new process
   in the same workspace and container spec with the provider's resume (Claude `--resume <session id>`) and the queued
-  messages as its stdin, live input open again (run-log `session` step "resuming the session for N steer message(s)…";
+  messages as its stdin, live input open again (with a stdin relay: a fresh io dir; a first message the relay does not
+  take fails the start, VM-2251) (run-log `session` step "resuming the session for N steer message(s)…";
   at most 10 per run). Steer is refused only once post-run started: 409 `post_run` "the session ended and post-run
   started (commit, push, merge)…". Steers still queued when the run ends otherwise (stopped, failed, limited) are
   reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. **VM-1774:** a work
