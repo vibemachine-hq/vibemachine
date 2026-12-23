@@ -364,7 +364,9 @@ export class McpService {
         throw HttpError.badRequest(`${fixed} of a built-in MCP server cannot change (it ships in the run image)`);
     }
     const next = { ...current, ...stripUndefined(patch) } as McpServer;
-    this.validate(next);
+    // A server that misses a secret can be switched off (VM-2438): that is what ends the hold on its project's runs.
+    // Switching it on again needs the secret, and so does a new reference.
+    this.validate(next, next.enabled ? undefined : new Set(mcpSecretRefs([current])));
     const updated = this.repos.mcpCatalog.update(name, stripUndefined(patch) as Partial<McpServer>) ?? next;
     // How the server starts may have changed: its old checks say nothing about it any more (task 137).
     if (CHECK_FIELDS.some((k) => patch[k] !== undefined)) this.repos.mcpChecks.clear(name);

@@ -5739,7 +5739,8 @@ until the integration exists; `move-git` onto that name then gives the repos it 
 archive without it only the provider named `builtin` was the built-in git — repos of any other provider are connected
 again by URL and their bundles are not pushed, with a note naming them (VM-1545). Missing secrets come with where they are used (`missing_secret_uses`).
 Needs secrets (task VM-1517): a project whose secrets or git provider are missing on this master (repo/mirror
-credentials, secret settings and `{{secret:…}}` references of its config, its MCP servers and automations) is held —
+credentials, secret settings and `{{secret:…}}` references of its config, its MCP servers and automations; not those
+switched off, nor global automations, whose own delivery reports it, VM-2438) is held —
 the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming each and where it is used; controller
 and chat sessions still start — and one inbox item lists them. It clears by itself once all exist and comes back when
 a used secret is deleted (`GET /projects/:id/secret-needs`, `vibem project show`). Import keeps the names of missing

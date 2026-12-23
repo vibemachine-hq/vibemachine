@@ -6,8 +6,9 @@
  * list is empty. Interactive sessions (controller, chats) still start: they help to fix it.
  *
  * What a project needs: its repos' credentials and mirror credentials, secret settings of its config layer and
- * `{{secret:NAME}}` references in it, its MCP servers and automations, and its git provider. External refs
- * (`<integration>:<path>#<key>`) are the integration's business and not counted.
+ * `{{secret:NAME}}` references in it, its MCP servers and automations, and its git provider. Not counted (VM-2438): a
+ * switched-off server or automation, which nothing uses, and a global automation, whose own delivery fails and reports
+ * it. External refs (`<integration>:<path>#<key>`) are the integration's business and not counted either.
  */
 import { parseExternalSecretRef, type InboxCreate, type InboxItem, type Project } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -66,10 +67,15 @@ export class ProjectSecretNeeds {
       add(node, `setting ${path}`);
     }
     refsIn(config, 'project config');
-    for (const server of mcpCatalog.list().filter((s) => s.scope === 'project' && s.project_id === project.id)) {
+    const servers = mcpCatalog.list().filter((s) => s.scope === 'project' && s.project_id === project.id && s.enabled);
+    for (const server of servers) {
       refsIn({ env: server.env, headers: server.headers }, `MCP server ${server.name}`);
     }
-    for (const rule of automations.list({ project_id: project.id })) {
+    // The list has the global rules too.
+    const rules = automations
+      .list({ project_id: project.id, enabled: true })
+      .filter((r) => r.project_id === project.id);
+    for (const rule of rules) {
       const then = rule.then as { secret?: unknown } | undefined;
       add(then?.secret, `automation ${rule.name}`);
       refsIn(rule.then, `automation ${rule.name}`);
