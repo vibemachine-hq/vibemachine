@@ -606,6 +606,8 @@ export interface Tally {
   auth?: boolean;
   /** The last turn ended mid tool use (VM-1774): the session was ended while it worked; a later ok result clears it. */
   interrupted?: boolean;
+  /** The agent went on after its last result (a steer, a wake-up; VM-2285): that result was not its final one. */
+  working?: boolean;
 }
 
 export class RunExecutor {
@@ -966,6 +968,17 @@ export class RunExecutor {
       if (!runAdapter(this.opts.adapters, a.run)) {
         this.opts.log?.(`run ${id}: no ${a.run.provider} adapter on this node any more; not re-adopted`);
         continue;
+      }
+      // Cut off with its machine or Docker (VM-2285): nothing to take over. The master ends the run as lost (an
+      // interactive one goes idle) and the salvage saves its work.
+      if (c.state !== 'running' && !a.stop) {
+        const end = await runtime.exitOf?.(c.id).catch(() => undefined);
+        if (end && cutOff(end, a.tally, !!a.run.interactive)) {
+          this.opts.log?.(
+            `run ${id}: its session was cut off (exit code ${end.exitCode ?? 'unknown'}); not re-adopted`,
+          );
+          continue;
+        }
       }
       const entry: ActiveRun = {
         abort: new AbortController(),
@@ -1382,6 +1395,39 @@ export class RunExecutor {
     this.salvageTimers.set(id, timer);
   }
 
+  /**
+   * Commits what a dead session left uncommitted as `WIP from lost run <id>` per writable repo, in a fresh network-less
+   * run-image container on its checkout, never on the node. Throws when anything could not be committed.
+   */
+  private async commitLostWork(run: RunState['run'], ws: PreparedWorkspace): Promise<void> {
+    const id = run.id;
+    let handle: RuntimeHandle | undefined;
+    try {
+      handle = await this.opts.runtime.start({
+        runId: id,
+        image: this.opts.image,
+        argv: ['sleep', 'infinity'],
+        env: { ...ws.env, VIBEM_RUN_ID: id },
+        cwd: ws.dir,
+        mounts: ws.mounts,
+        limits: { memoryMb: Math.min(run.memory_mb, 512), cpus: 1, pids: 256 },
+        labels: managedLabels({
+          kind: 'run',
+          createdBy: 'system',
+          project: run.project_id,
+          run: id,
+          ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+        }),
+        user: ws.user,
+        network: 'none',
+      });
+      const log = (msg: string) => this.opts.log?.(`run ${id}: ${msg}`);
+      await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log, run.git_identity, true);
+    } finally {
+      await handle?.stop(0).catch(() => undefined);
+    }
+  }
+
   private async salvageLostRun(state: RunState, resumed: AbortSignal): Promise<void> {
     const { run, ws, ended } = state;
     const id = run.id;
@@ -1430,33 +1476,12 @@ export class RunExecutor {
         return;
       }
       if (!ended || ended.wip) {
-        let handle: RuntimeHandle | undefined;
         try {
-          handle = await this.opts.runtime.start({
-            runId: id,
-            image: this.opts.image,
-            argv: ['sleep', 'infinity'],
-            env: { ...ws.env, VIBEM_RUN_ID: id },
-            cwd: ws.dir,
-            mounts: ws.mounts,
-            limits: { memoryMb: Math.min(run.memory_mb, 512), cpus: 1, pids: 256 },
-            labels: managedLabels({
-              kind: 'run',
-              createdBy: 'system',
-              project: run.project_id,
-              run: id,
-              ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
-            }),
-            user: ws.user,
-            network: 'none',
-          });
-          await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log, run.git_identity, true);
+          await this.commitLostWork(run, ws);
         } catch (err) {
           // Stopped meanwhile: the next node process salvages the run, or its resume has the dir.
           if (stop.aborted) return;
           errors.push(`WIP commit${ended ? '' : ' after a node restart'}: ${(err as Error).message}`.slice(0, 2000));
-        } finally {
-          if (handle) await handle.stop(0).catch(() => undefined);
         }
       }
       const credentials = gitCredentials(secrets);
@@ -3455,6 +3480,10 @@ export class RunExecutor {
     /** Repos whose post-run git failed, and whether it ran at all (VM-2283). */
     const unpushed: string[] = [];
     let postRunDone = false;
+    /** The uncommitted work of a session that was cut off could not be committed (VM-2285). */
+    let wipLeft = false;
+    /** This node stops and the session was cut off with it (VM-2285): all of it is the next node process's. */
+    let left = false;
     let clone: CloneStepTracker | undefined;
     const mask = (text: string) =>
       secretValues.reduce((t, v) => (v.length >= 6 ? t.split(v).join('***') : t), text).slice(-RUN_LOG_OUTPUT_MAX);
@@ -4468,6 +4497,26 @@ export class RunExecutor {
       // Taken over (task 81): the interrupted session stays resumable in its worktree.
       if (entry.keepSession && exit.outcome === 'stopped')
         exit = { ...exit, outcome: 'idle', reason: entry.stopReason! };
+      // Killed from outside before the agent's result (VM-2285): its uncommitted work is saved like a lost run's.
+      const cut = !entry.stopReason && !entry.jobsAbandoned && !cloneStep.failure && !ended.killed;
+      if (cut && cutOff(ended, tally, !!run.interactive)) {
+        if (this.closing.signal.aborted) {
+          left = true;
+          return;
+        }
+        const how = `the session was cut off (exit code ${ended.exitCode ?? 'unknown'})`;
+        // The master resumes an interactive one in its kept worktree on the next message, as after a node restart.
+        if (run.interactive && threadId && !entry.host) {
+          exit = { ...exit, outcome: 'idle', reason: `${how}; the next message resumes it` };
+        }
+      }
+      const died = diedWithoutResult(ended, tally) || cutOff(ended, tally, !!run.interactive);
+      if (cut && died && exit.outcome === 'failed' && ws) {
+        await this.commitLostWork(this.runState(run, ws).run, ws).catch((err: Error) => {
+          wipLeft = true;
+          this.opts.log?.(`run ${run.id}: WIP commit of the cut-off session failed: ${err.message}; tried again`);
+        });
+      }
       // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
       begin('push');
       if (!entry.salvage) git = await this.postRun(run, ws, credentials, remoteCreds ?? {}, ssh, unpushed);
@@ -4483,6 +4532,8 @@ export class RunExecutor {
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // Docker went away under a node that stops too (VM-2285): the next node process finds out how the session ended.
+      left = this.closing.signal.aborted && entry.startedAt !== undefined && !exited && !entry.stopReason;
       limitKept = false;
       const { session_kept: _kept, ...before } = exit;
       exit = entry.stopReason
@@ -4498,103 +4549,110 @@ export class RunExecutor {
       this.dropInputTimers(entry.input);
       if (entry.interactive?.idle) clearTimeout(entry.interactive.idle);
       // A failed output stream or wait must not leave the container running on a released workspace (task 403).
-      if (entry.handle && !exited) {
+      if (entry.handle && !exited && !left) {
         await entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       }
       await lease?.release().catch(() => undefined);
       browser?.release();
-      // The run's test stack goes with it (task 97): containers, networks, volumes, images and tags it created through
-      // the proxy (images labelled vibem.keep=true stay for runtime.run_image_ttl_hours, VM-884).
-      if (entry.dockerProxy) {
-        const proxy = entry.dockerProxy;
-        entry.dockerProxy = undefined;
-        await proxy.close().catch(() => undefined);
-        const removed = await proxy.cleanup();
-        const { containers, networks, volumes, images, tags, kept, errors } = removed;
-        if (containers || networks || volumes || images || tags || kept || errors.length) {
-          this.opts.log?.(
-            `run ${run.id}: removed its test stack (${containers} containers, ${networks} networks, ` +
-              `${volumes} volumes, ${images} images, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
-              `${errors.length ? `; ${errors.join('; ')}` : ''}`,
-          );
-        }
-      }
-      // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
-      // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
-      if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
-        const kept: KeptSession = {
-          projectId: run.project_id,
-          projectSlug: run.project_slug,
-          provider: run.provider,
-          network: run.network,
-          memoryMb: Math.min(run.resources.mem_limit_mb, 2048),
-          dir: ws.dir,
-          user: ws.user,
-          mounts: ws.mounts,
-          env: ws.env,
-          repos: run.repos,
-        };
-        this.kept.set(run.id, kept);
-        // On disk too (task VM-288): a node restart would otherwise reap the dir, and with it the CLI's conversation.
-        await this.saveKeptState(run.id, kept).catch((err: Error) =>
-          this.opts.log?.(`run ${run.id}: recording the kept session failed: ${err.message}`),
-        );
+      if (left) {
+        this.opts.log?.(`run ${run.id}: cut off while the node stops; the next node process saves its work`);
+        clearInterval(entry.track?.timer);
+        await entry.dockerProxy?.close().catch(() => undefined);
+        this.active.delete(run.id);
       } else {
-        this.kept.delete(run.id);
-        await this.dropKeptState(run.id);
-        await this.closeSessionShells(run.id);
+        // The run's test stack goes with it (task 97): containers, networks, volumes, images and tags it created through
+        // the proxy (images labelled vibem.keep=true stay for runtime.run_image_ttl_hours, VM-884).
+        if (entry.dockerProxy) {
+          const proxy = entry.dockerProxy;
+          entry.dockerProxy = undefined;
+          await proxy.close().catch(() => undefined);
+          const removed = await proxy.cleanup();
+          const { containers, networks, volumes, images, tags, kept, errors } = removed;
+          if (containers || networks || volumes || images || tags || kept || errors.length) {
+            this.opts.log?.(
+              `run ${run.id}: removed its test stack (${containers} containers, ${networks} networks, ` +
+                `${volumes} volumes, ${images} images, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
+                `${errors.length ? `; ${errors.join('; ')}` : ''}`,
+            );
+          }
+        }
+        // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
+        // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
+        if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
+          const kept: KeptSession = {
+            projectId: run.project_id,
+            projectSlug: run.project_slug,
+            provider: run.provider,
+            network: run.network,
+            memoryMb: Math.min(run.resources.mem_limit_mb, 2048),
+            dir: ws.dir,
+            user: ws.user,
+            mounts: ws.mounts,
+            env: ws.env,
+            repos: run.repos,
+          };
+          this.kept.set(run.id, kept);
+          // On disk too (task VM-288): a node restart would otherwise reap the dir, and with it the CLI's conversation.
+          await this.saveKeptState(run.id, kept).catch((err: Error) =>
+            this.opts.log?.(`run ${run.id}: recording the kept session failed: ${err.message}`),
+          );
+        } else {
+          this.kept.delete(run.id);
+          await this.dropKeptState(run.id);
+          await this.closeSessionShells(run.id);
+        }
+        // The session dir has the only copy of what was not pushed (VM-2283): it stays, and the salvage tries again.
+        const began = entry.startedAt !== undefined || !!adoption;
+        const unsaved: RunState | undefined =
+          ws &&
+          began &&
+          exit.outcome !== 'idle' &&
+          !limitKept &&
+          !clone?.failure &&
+          (!postRunDone || entry.salvage || wipLeft || unpushed.length > 0) &&
+          this.opts.workspace.push &&
+          ws.repos.some((r) => !r.readonly && r.role !== 'reference' && r.branch)
+            ? {
+                ...this.runState(run, ws),
+                ended: !postRunDone || entry.salvage || wipLeft ? { wip: true } : { wip: false, repos: unpushed },
+              }
+            : undefined;
+        if (this.opts.workspace.release && exit.outcome !== 'idle' && !limitKept && !unsaved) {
+          await this.opts.workspace
+            .release(run.project_slug, run.id, run.repos)
+            .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
+        }
+        this.active.delete(run.id);
+        await this.untrack(entry, false);
+        if (unsaved) {
+          // On a full disk the state written at the start stays: a later node process salvages the run from it.
+          await this.writeRunState(unsaved).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
+        } else await this.dropRunState(run.id);
+        await channel.closeRun(run.id).catch(() => undefined);
+        // What it used (task VM-441): the peak the run stats saw (at least the limit for an OOM kill) and the limit.
+        const limitMb = run.resources.mem_limit_mb ?? null;
+        const peak = exitPeak(this.opts.runPeaks?.take(run.id) ?? null, limitMb, exit.oom);
+        // Processes/threads (VM-758): the entrypoint's cgroup report, else the highest sample of the run stats.
+        const sampledPids = this.opts.runPeaks?.takePids(run.id) ?? null;
+        const pidsPeak =
+          endedPids?.peak !== null && endedPids?.peak !== undefined
+            ? Math.max(endedPids.peak, sampledPids ?? 0)
+            : sampledPids;
+        channel.reportRun({
+          type: 'run.exit',
+          run_id: run.id,
+          at: new Date(this.now()).toISOString(),
+          ...exit,
+          ...git,
+          peak_memory_mb: peak,
+          limit_mb: limitMb,
+          pids_peak: pidsPeak,
+          pids_limit: endedPids?.limit ?? run.resources.pids ?? null,
+          ...(endedPids ? { pids_refused: endedPids.refused } : {}),
+          ...(unsaved ? { work_kept: true } : {}),
+        });
+        if (unsaved) void this.salvageRun(unsaved);
       }
-      // The session dir has the only copy of what was not pushed (VM-2283): it stays, and the salvage tries again.
-      const began = entry.startedAt !== undefined || !!adoption;
-      const unsaved: RunState | undefined =
-        ws &&
-        began &&
-        exit.outcome !== 'idle' &&
-        !limitKept &&
-        !clone?.failure &&
-        (!postRunDone || entry.salvage || unpushed.length > 0) &&
-        this.opts.workspace.push &&
-        ws.repos.some((r) => !r.readonly && r.role !== 'reference' && r.branch)
-          ? {
-              ...this.runState(run, ws),
-              ended: !postRunDone || entry.salvage ? { wip: true } : { wip: false, repos: unpushed },
-            }
-          : undefined;
-      if (this.opts.workspace.release && exit.outcome !== 'idle' && !limitKept && !unsaved) {
-        await this.opts.workspace
-          .release(run.project_slug, run.id, run.repos)
-          .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
-      }
-      this.active.delete(run.id);
-      await this.untrack(entry, false);
-      if (unsaved) {
-        // On a full disk the state written at the start stays: a later node process salvages the run from it.
-        await this.writeRunState(unsaved).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
-      } else await this.dropRunState(run.id);
-      await channel.closeRun(run.id).catch(() => undefined);
-      // What it used (task VM-441): the peak the run stats saw (at least the limit for an OOM kill) and the limit.
-      const limitMb = run.resources.mem_limit_mb ?? null;
-      const peak = exitPeak(this.opts.runPeaks?.take(run.id) ?? null, limitMb, exit.oom);
-      // Processes/threads (VM-758): the entrypoint's cgroup report, else the highest sample of the run stats.
-      const sampledPids = this.opts.runPeaks?.takePids(run.id) ?? null;
-      const pidsPeak =
-        endedPids?.peak !== null && endedPids?.peak !== undefined
-          ? Math.max(endedPids.peak, sampledPids ?? 0)
-          : sampledPids;
-      channel.reportRun({
-        type: 'run.exit',
-        run_id: run.id,
-        at: new Date(this.now()).toISOString(),
-        ...exit,
-        ...git,
-        peak_memory_mb: peak,
-        limit_mb: limitMb,
-        pids_peak: pidsPeak,
-        pids_limit: endedPids?.limit ?? run.resources.pids ?? null,
-        ...(endedPids ? { pids_refused: endedPids.refused } : {}),
-        ...(unsaved ? { work_kept: true } : {}),
-      });
-      if (unsaved) void this.salvageRun(unsaved);
     }
   }
 
@@ -5261,8 +5319,10 @@ export function autoCommitArgv(
 function tallyEvent(t: Tally, ev: AgentEvent): void {
   if (ev.kind === 'result') {
     t.result = ev.ok;
+    t.working = false;
     if (ev.ok) t.interrupted = false;
-  } else if (ev.kind === 'limit') t.limit = ev.message;
+  } else if (ev.kind === 'text' || ev.kind === 'tool') t.working = true;
+  else if (ev.kind === 'limit') t.limit = ev.message;
   else if (ev.kind === 'error') {
     t.error = ev.message;
     if (ev.reason === 'auth') t.auth = true;
@@ -5297,6 +5357,27 @@ export function stderrForReason(tail: string | undefined): string {
   return text.length > 600 ? `…${text.slice(-599)}` : text;
 }
 
+/** The session died on a signal, or nobody knows how, before the agent gave its final result (VM-2285). */
+function diedWithoutResult(exit: Pick<RuntimeExit, 'exitCode'>, t: Tally): boolean {
+  return (exit.exitCode === null || exit.exitCode > 128) && (t.result === undefined || t.working === true) && !t.limit;
+}
+
+/** Exit codes of a session killed from outside: SIGKILL, SIGTERM and Docker's 255 for a container a power cut ended. */
+const OUTSIDE_EXITS: ReadonlySet<number | null> = new Set([null, 137, 143, 255]);
+
+/**
+ * Whether a session that nobody stopped was cut off (VM-2285): its machine or Docker went down, or it was killed from
+ * outside. A work run only before its agent's final result; an interactive one has a result per turn and never ends.
+ */
+export function cutOff(
+  exit: Pick<RuntimeExit, 'exitCode' | 'oom'> & Partial<Pick<RuntimeExit, 'pids'>>,
+  t: Tally,
+  interactive: boolean,
+): boolean {
+  if (!OUTSIDE_EXITS.has(exit.exitCode) || exit.oom || exit.pids?.refused || t.limit || t.auth) return false;
+  return interactive || diedWithoutResult(exit, t);
+}
+
 /** The run's outcome from the container exit and what the adapter saw. */
 export function outcomeOf(
   exit: Pick<RuntimeExit, 'exitCode' | 'killed' | 'oom' | 'pids' | 'stderrTail'>,
@@ -5320,7 +5401,9 @@ export function outcomeOf(
     t.error ??
     (t.result === false
       ? 'the agent reported a failed result'
-      : `exit code ${exit.exitCode}${signal ? ` (${signal})` : ''}`);
+      : exit.exitCode === null
+        ? 'the session was cut off: it left no exit code'
+        : `exit code ${exit.exitCode}${signal ? ` (${signal})` : ''}`);
   // The pids limit refused a process or thread (VM-758): Node and other runtimes abort when they cannot start a
   // thread, so the limit is the likely cause, named with its config key.
   const pids = exit.pids && exit.pids.refused > 0 ? exit.pids : undefined;

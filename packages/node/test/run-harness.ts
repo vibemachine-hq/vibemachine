@@ -280,6 +280,10 @@ export class Containers implements Runtime {
     const at = /^at:(\d+)$/.exec(opts.cursor ?? '');
     return Promise.resolve(this.handle(id, at ? Number(at[1]) : (opts.skipLines ?? 0), !!opts.stdinDir));
   }
+  exitOf(id: string): Promise<Pick<RuntimeExit, 'exitCode' | 'oom'>> {
+    const { exitCode = null, oom } = this.box(id).exit ?? {};
+    return Promise.resolve({ exitCode, ...(oom ? { oom } : {}) });
+  }
   private notify(id: string): void {
     const box = this.box(id);
     for (const w of box.wake) w();

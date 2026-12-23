@@ -10,6 +10,7 @@ import { OOM_MARKER } from '../docker/runtime.js';
 import {
   HOST_HOME,
   HOST_IO_DIR,
+  HOST_WRAPPER,
   HostRuntime,
   envFileLine,
   literalCommand,
@@ -122,6 +123,12 @@ describe('hostUnitArgs', () => {
     );
     expect(sudoersDropIn('01RUN', 'vibem')).toContain('\nvibem ALL=(ALL:ALL) NOPASSWD: ALL\n');
     expect(() => sudoersDropIn('01RUN', 'x ALL=(ALL) ALL\n#')).toThrow(/invalid run user/);
+  });
+
+  it('the wrapper leaves the exit code of its command in the io dir (VM-2285)', async () => {
+    const r = spawnSync('/bin/sh', ['-c', HOST_WRAPPER, 'vibem-run', dir, 'sh', '-c', 'exit "$1"', 'x', '7']);
+    expect(r.status).toBe(7);
+    expect(await readFile(join(dir, 'exit'), 'utf8')).toBe('7\n');
   });
 
   it('unit names and env file quoting', () => {

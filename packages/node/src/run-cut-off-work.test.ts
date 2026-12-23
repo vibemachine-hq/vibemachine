@@ -1,22 +1,18 @@
-// VM-2222 (core bug hunt 2026-12-22): a reboot of the node's machine or a restart of its Docker daemon throws away what
-// the running sessions had not committed. The containers are killed with the node agent; the next agent finds them
-// exited, "re-adopts" them (VM-1661) and finishes the runs as usual: `failed`, a push of the commits, session dir gone.
-// Before VM-1661 the same reboot led to the salvage. Expected: the owner's decision of 2026-11-30 (VM-155), "work of a
-// run whose node died or restarted is not lost": a `WIP from lost run <id>` commit on the run branch (SPEC §3.3).
-// In an orderly shutdown the node agent and the containers get their SIGTERM together (the native unit has no order
-// against docker.service, Docker stops all containers at once): then the old agent still sees the end of the sessions and
-// cleans up in the same way, with its channel to the master already closed. A node agent outside a container lives on
-// while only Docker restarts and sees the end of its containers.
+// VM-2285 (from the core bug hunt VM-2222): a reboot of the node's machine or a restart of its Docker cuts sessions off.
+// What they had not committed becomes a `WIP from lost run <id>` commit on the run branch (owner's decision of
+// 2026-11-30, VM-155; SPEC §3.3, §6.1 step 4), whoever sees the end of the session: the next node agent, which finds
+// the container exited; the old one, stopped together with the containers in an orderly shutdown; or a node agent
+// outside a container, which lives on while only Docker restarts.
 // Real git and workspaces; the commit helper's script really runs.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Runtime, RuntimeHandle } from '@vibem/shared';
-import { WorkspaceManager } from '../../../../packages/node/src/workspace.js';
-import { gitSeeds } from '../../../../packages/node/test/git-seeds.js';
-import { startHttpGit, type HttpGitServer } from '../../../../packages/node/test/http-git.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
+import type { Runtime, RuntimeExit, RuntimeHandle } from '@vibem/shared';
+import { WorkspaceManager } from './workspace.js';
+import { gitSeeds } from '../test/git-seeds.js';
+import { startHttpGit, type HttpGitServer } from '../test/http-git.js';
+import { listenOnTestPort } from '../../master/test/ports.js';
 import {
   Containers,
   RUN,
@@ -26,6 +22,7 @@ import {
   init,
   recorder,
   repo,
+  result,
   run,
   salvageCreds,
   text,
@@ -33,7 +30,7 @@ import {
   within,
   world,
   type World,
-} from './node-harness.js';
+} from '../test/run-harness.js';
 
 const seeds = gitSeeds();
 afterAll(() => seeds.cleanup());
@@ -64,7 +61,9 @@ class Machine extends Containers {
     return {
       ...handle,
       exec: (argv: readonly string[]) =>
-        Promise.resolve(execFileSync(argv[0]!, argv.slice(1), { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })),
+        Promise.resolve(
+          execFileSync(argv[0]!, argv.slice(1), { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+        ),
     } as RuntimeHandle;
   }
 }
@@ -83,7 +82,11 @@ const pushed = (file: string) => {
 };
 
 /** A session with a commit and uncommitted work; the machine goes down with node agent and container; both come back. */
-async function reboot(exitCode: number, containerGone: boolean, agent: 'dies first' | 'stops too' | 'lives on' = 'dies first') {
+async function reboot(
+  exitCode: number,
+  containerGone: boolean,
+  agent: 'dies first' | 'stops too' | 'lives on' = 'dies first',
+) {
   const boxes = new Machine();
   const node = () => {
     const rec = recorder({
@@ -130,14 +133,13 @@ async function reboot(exitCode: number, containerGone: boolean, agent: 'dies fir
   const two = node();
   await two.ex.adoptRuns();
   await two.ex.reapOrphans();
-  // (A stopping agent that finished the run itself leaves nothing for this one.)
-  const told = await within(() => two.rec.exits.length + two.rec.salvaged.length > 0, agent === 'stops too' ? 1500 : 8000);
+  const told = await within(() => two.rec.exits.length + two.rec.salvaged.length > 0, 8000);
   return { first: pushed('first.txt'), second: pushed('second.txt'), masterTold: told };
 }
 
 const saved = { first: 'committed', second: 'not committed yet', masterTold: true };
 
-describe('VM-2222 the uncommitted work of a session when its machine reboots', () => {
+describe('the uncommitted work of a session when its machine reboots', () => {
   it('control: is saved on the run branch when Docker no longer has the container', async () => {
     expect(await reboot(137, true)).toEqual(saved);
   });
@@ -153,5 +155,55 @@ describe('VM-2222 the uncommitted work of a session when its machine reboots', (
   });
   it('is saved after a restart of Docker under a node agent that lives on', async () => {
     expect(await reboot(143, false, 'lives on')).toEqual(saved);
+  });
+});
+
+describe('a session that ends under a running node agent', () => {
+  /** One session that printed `lines` and then ended with `exit`; `helper` fails the container of the WIP commit. */
+  async function ended(
+    lines: string[],
+    exit: RuntimeExit,
+    o: { run?: Parameters<typeof run>[0]; helper?: 'fails' } = {},
+  ) {
+    const boxes = new Containers();
+    const start = boxes.start.bind(boxes);
+    boxes.start = (spec) =>
+      boxes.boxes.size > 0 && o.helper ? Promise.reject(new Error('Docker is not running')) : start(spec);
+    const rec = recorder();
+    const ex = w.executor(boxes);
+    ex.attach(rec.channel);
+    await ex.start(run({ repos: [repo], ...o.run }));
+    await until(() => boxes.boxes.size === 1, 5000, 'session started');
+    boxes.print('c1', ...lines);
+    boxes.box().exit = exit;
+    boxes.finish('c1', 0);
+    await until(() => rec.exits.length === 1, 5000, 'exit');
+    return { exit: rec.exits[0]!, helpers: boxes.boxes.size - 1, ex };
+  }
+  const killed = { exitCode: 137, killed: false };
+
+  it('keeps the work on the node when it cannot be committed yet', async () => {
+    const r = await ended([init(), text('working')], killed, { helper: 'fails' });
+    // What was committed is pushed all the same.
+    expect(r.exit).toMatchObject({ outcome: 'failed', work_kept: true, branches: { workspace: branch } });
+    expect(w.order).not.toContain(`release ${RUN}`);
+  });
+  it('saves the work of one that ran out of memory too, which still fails for that reason', async () => {
+    const r = await ended([init(), text('working')], { ...killed, oom: true });
+    expect(r.exit).toMatchObject({ outcome: 'failed', reason: 'oom: the run exceeded its memory limit' });
+    expect(r.helpers).toBe(1);
+  });
+  it('counts a result only as final when the agent did not go on after it', async () => {
+    expect((await ended([init(), text('a'), result('done')], killed)).helpers).toBe(0);
+  });
+  it('saves the work when the agent went on after a result', async () => {
+    expect((await ended([init(), text('a'), result('done'), text('one more thing')], killed)).helpers).toBe(1);
+  });
+  it('leaves a chat idle in its worktree: the next message resumes it', async () => {
+    const r = await ended([init(), text('a'), result('done')], killed, {
+      run: { mode: 'chat', interactive: { idle_minutes: 30 } } as never,
+    });
+    expect(r.exit).toMatchObject({ outcome: 'idle', reason: expect.stringContaining('cut off (exit code 137)') });
+    expect(r.ex.hasKeptSession(RUN)).toBe(true);
   });
 });

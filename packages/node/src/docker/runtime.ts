@@ -819,6 +819,15 @@ export class DockerRuntime implements Runtime {
     }));
   }
 
+  /** How an exited container ended (VM-2285), without touching it. */
+  async exitOf(id: string): Promise<Pick<RuntimeExit, 'exitCode' | 'oom'>> {
+    const { State } = await this.engine.json<{ State?: { ExitCode?: number; OOMKilled?: boolean } }>(
+      'GET',
+      `/containers/${encodeURIComponent(id)}/json`,
+    );
+    return { exitCode: State?.ExitCode ?? null, ...(State?.OOMKilled ? { oom: true } : {}) };
+  }
+
   /** Shared session containers this process hosts sessions in (VM-2121), by share key. */
   private readonly holders = new Map<string, SharedHolder>();
   /** One holder change at a time per share key (two chats starting at once share one container). */
