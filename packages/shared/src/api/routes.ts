@@ -4645,7 +4645,7 @@ const nodeRoutes = defineRoutes({
       "Update the node to the master's image, as a job node.update (task VM-448): the published node and run images " +
       'the master runs (VM-1581: never built), drain (unless force), the node replaces its own container — also a ' +
       'node cordoned for a protocol mismatch, through the update offer on its next connect — then the job waits for ' +
-      "it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force), in_process, " +
+      "it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force or reinstall), in_process, " +
       'not_connected, update_running, local_build (the master runs an unpublished build)',
     tags: ['nodes'],
     scopes: [O, CG],

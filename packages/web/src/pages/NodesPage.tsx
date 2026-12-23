@@ -9,7 +9,7 @@
  * on its own sweep). Queries are keyed `['nodes', …]`, so `node.*` live events refresh them; heartbeats are polled.
  */
 import { useNodesQuery } from '../ui/nodeDown.js';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodeGpuUsage } from '@vibem/shared';
 import { clearNodeRemoving, markNodeRemoving, nodeQueryEnabled } from './node-removal.js';
 import {
@@ -41,6 +41,7 @@ import {
   NodeStatePill,
   Note,
   Pill,
+  RefreshError,
   ResourceMeter,
   RunStatusPill,
   SCROLL_FADE,
@@ -299,13 +300,17 @@ export function useNodeList() {
   return useNodesQuery();
 }
 
+/** The node as the last loaded list has it: shown until its own request answers. */
+function listedNode(qc: QueryClient, id: string): Node | undefined {
+  return qc.getQueryData<Node[]>(NODES_KEYS.list)?.find((n) => n.id === id || n.name === id);
+}
+
 function useNode(id: string) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: NODES_KEYS.detail(id),
     queryFn: () => api.ops.getNode({ params: { id } }) as Promise<Node>,
-    placeholderData: () =>
-      qc.getQueryData<Node[]>(NODES_KEYS.list)?.find((n) => n.id === id || n.name === id) as Node | undefined,
+    placeholderData: () => listedNode(qc, id),
     refetchInterval: 15_000,
     enabled: nodeQueryEnabled(id),
   });
@@ -350,8 +355,12 @@ function NodeList() {
   // Live: a toggle right after another URL change keeps it (VM-1449).
   const [params, setParams] = useLiveSearchParams();
   const showTest = params.get('test') === '1';
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  // A failed refresh keeps the last list, with its open dialogs (VM-2568).
   if (q.isPending) return <Note>Loading…</Note>;
+  if (!q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  const stale = (
+    <RefreshError what="the nodes" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
+  );
   const { nodes, hidden } = listedNodes(q.data, showTest);
   const testCount = q.data.filter((n) => isTestNode(n)).length;
   const toggleTest =
@@ -378,6 +387,7 @@ function NodeList() {
   if (q.data.length === 0) {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+        {stale}
         {/* The one next action sits inside the empty state, full width like the cards below (VM-703). */}
         <EmptyState title="No node has joined yet" wide>
           <span className="flex flex-col items-center gap-3">
@@ -410,6 +420,7 @@ function NodeList() {
   const versions = [...new Set(nodes.map((n) => n.build ?? n.vibem_version))];
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      {stale}
       {/* Cluster summary (task 383): ready nodes, run slots in use, versions. */}
       {/* On phones the summary takes its own full-width row, the buttons the next one (VM-703). */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -686,13 +697,17 @@ export function nodeTab(segment: string | undefined): NodeTab {
 function NodeDetail() {
   const { id = '', tab: segment } = useParams();
   const tab = nodeTab(segment);
+  const qc = useQueryClient();
   const q = useNode(id);
+  // A failed refresh keeps the page, with its unsaved settings and open dialogs (VM-2568); the placeholder from the
+  // list goes away with the error, so it is read again here. Only a node that is gone (404) replaces it.
+  const n = q.data ?? listedNode(qc, id);
   const back = (
     <Link to="/nodes" className="mb-2 inline-flex h-8 items-center gap-1.5 text-[13px] text-tx2 hover:text-tx">
       <ArrowLeft size={15} aria-hidden="true" /> Nodes
     </Link>
   );
-  if (q.error) {
+  if (q.error && (!n || isNotFound(q.error))) {
     // A 404 is an empty state with a way back, not red error text (VM-413).
     return (
       <EmptyState title={isNotFound(q.error) ? 'Node not found' : 'Node not loaded'}>
@@ -709,7 +724,7 @@ function NodeDetail() {
       </EmptyState>
     );
   }
-  if (!q.data) {
+  if (!n) {
     return (
       <div className="mx-auto max-w-[1240px]">
         {back}
@@ -717,9 +732,9 @@ function NodeDetail() {
       </div>
     );
   }
-  const n = q.data;
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      <RefreshError what="this node" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       <div>
         {back}
         <NodeHeader node={n} nav={<NodeTabs node={n} tab={tab} />} />

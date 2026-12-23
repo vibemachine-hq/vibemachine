@@ -5,7 +5,7 @@
  * an "update available" pill; the node page a banner on every tab and, on System, the latest update job with its log.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { updatesItself, type Job, type JobLogLine, type Node } from '@vibem/shared';
+import { updatesItself, type Job, type JobLogLine, type Node, type NodeUpdateRequest } from '@vibem/shared';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -52,11 +52,33 @@ export function UpdatePill({ node: n }: { node: Node }) {
   );
 }
 
+/** Active runs the update ends or waits for, and those the restarted node re-adopts (VM-1661), which go on. */
+export function updateRuns(n: Node): { stopped: number; kept: number } {
+  const adoptable = new Set(n.last_heartbeat?.adoptable_runs ?? []);
+  const kept = (n.runs_resources?.runs ?? []).filter((r) => adoptable.has(r.run_id)).length;
+  return { stopped: Math.max(0, (n.runs_resources?.active_runs ?? 0) - kept), kept };
+}
+
+/** What the update does to the active runs, for the chosen `force` (VM-2570); null = none is affected. */
+export function runsWarning(stopped: number, force: boolean, kept = 0): string | null {
+  if (stopped <= 0) return null;
+  const one = stopped === 1;
+  const active = `${stopped}${kept > 0 ? ' other' : ''} ${one ? 'run is' : 'runs are'} active on this node`;
+  return force
+    ? `${active}: the update stops ${one ? 'it and its' : 'them and their'} unfinished work is lost.`
+    : `${active}: the update waits for ${one ? 'it' : 'them'} to end.`;
+}
+
+/** The request: when nothing differs the update is a reinstall, which still waits for the runs without `force`. */
+export function updateBody(available: boolean, force: boolean): NodeUpdateRequest {
+  if (force) return { force: true };
+  return available ? {} : { reinstall: true };
+}
+
 function useStartUpdate(n: Node, onDone: () => void) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (force: boolean) =>
-      api.ops.updateNodeImage({ params: { id: n.id }, body: force ? { force: true } : {} }),
+    mutationFn: (body: NodeUpdateRequest) => api.ops.updateNodeImage({ params: { id: n.id }, body }),
     onSuccess: () => {
       onDone();
       void qc.invalidateQueries({ queryKey: ['jobs'] });
@@ -65,12 +87,13 @@ function useStartUpdate(n: Node, onDone: () => void) {
   });
 }
 
-/** The confirmation: what happens, and `force` (no waiting for active runs; also when nothing differs). */
+/** The confirmation: what happens, and `force` (no waiting for active runs), never preselected. */
 function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void }) {
   const u = n.update!;
-  const [force, setForce] = useState(!u.available);
+  const [force, setForce] = useState(false);
   const start = useStartUpdate(n, onClose);
-  const runs = n.runs_resources?.active_runs ?? 0;
+  const { stopped, kept } = updateRuns(n);
+  const warning = runsWarning(stopped, force, kept);
   const summary = updateSummary(u);
   return (
     <Dialog
@@ -79,7 +102,11 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={start.isPending} onClick={() => start.mutate(force)}>
+          <Button
+            kind="primary"
+            disabled={start.isPending}
+            onClick={() => start.mutate(updateBody(u.available, force))}
+          >
             Update node
           </Button>
         </>
@@ -94,10 +121,10 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
           Afterwards the job checks that the node is back on the master&apos;s version, Docker works and the run image
           is there.
         </p>
-        {runs > 0 ? (
-          <p className="text-yellow">
-            {runs === 1 ? '1 run is' : `${runs} runs are`} active on this node: the update waits for{' '}
-            {runs === 1 ? 'it' : 'them'} to end.
+        {kept > 0 ? <p>{kept === 1 ? '1 active run goes' : `${kept} active runs go`} on across the update.</p> : null}
+        {warning ? (
+          <p role="status" className={force ? 'text-red' : 'text-yellow'}>
+            {warning}
           </p>
         ) : null}
         <label className="flex items-start gap-2 max-md:min-h-11 max-md:items-center">
@@ -107,10 +134,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
             checked={force}
             onChange={(e) => setForce(e.target.checked)}
           />
-          <span>
-            Force: update even when nothing differs and do not wait for active runs (they are lost with the old
-            container)
-          </span>
+          <span>Force: do not wait for active runs</span>
         </label>
         {start.error ? <ErrorLine className="break-words">{errorMessage(start.error)}</ErrorLine> : null}
       </div>

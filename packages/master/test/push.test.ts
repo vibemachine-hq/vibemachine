@@ -181,7 +181,10 @@ describe('web push API and notifier (task 86)', () => {
     expect(second).not.toBe(first);
     expect(db.repos.secrets.get(VAPID_SECRET)).toBeDefined();
     expect((await call('DELETE', `/secrets/${ANSWER_KEY_SECRET}`)).status).toBe(404); // not generated yet: nothing to rotate
-    expect((await call('DELETE', '/secrets/VIBEM_DEPLOY_KEY_01M97Z0000000000000000000P')).status).toBe(409);
+    const shop = db.repos.projects.resolve('shop')!;
+    expect((await call('DELETE', `/secrets/VIBEM_DEPLOY_KEY_${shop.id}`)).status).toBe(409);
+    // The key of a project that is not on this master belongs to nothing (VM-2458): here, none is stored.
+    expect((await call('DELETE', '/secrets/VIBEM_DEPLOY_KEY_01M97Z0000000000000000000P')).status).toBe(404);
   });
 
   it('pushes routed events with deep links; unrouted ones stay quiet; gone subscriptions are removed', async () => {

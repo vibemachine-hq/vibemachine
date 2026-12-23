@@ -352,3 +352,26 @@ describe('provisioning pages', () => {
     expect(html).not.toContain('probe offline');
   });
 });
+
+/** The query's last refetch failed: TanStack keeps `data` and sets the error. */
+function failRefresh(c: QueryClient, key: readonly unknown[], error: Error = new Error('master away')) {
+  c.getQueryCache().find({ queryKey: key })!.setState({ status: 'error', error });
+}
+
+describe('a failed background refresh (VM-2568)', () => {
+  it('the session page and the machines card keep what they have', () => {
+    const page = render('/nodes/provisions/01SESS', (c) => {
+      c.setQueryData(PROVISION_KEYS.detail('01SESS'), session());
+      failRefresh(c, PROVISION_KEYS.detail('01SESS'));
+    });
+    expect(page).toContain('Could not refresh this session: ');
+    expect(page).toContain('NVIDIA driver');
+    const card = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, []);
+      c.setQueryData(PROVISION_KEYS.probes, [probe]);
+      failRefresh(c, PROVISION_KEYS.probes);
+    });
+    expect(card).toContain('Machines being added');
+    expect(card).toContain('Could not refresh: ');
+  });
+});
