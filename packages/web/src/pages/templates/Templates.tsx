@@ -13,6 +13,7 @@ import { ago } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 
 export const TEMPLATES_KEY = ['templates', 'list'] as const;
 export const DEFAULT_TEMPLATE_NAME: string = DEFAULT_TEMPLATE;
@@ -83,13 +84,31 @@ export function templateNameFrom(slug: string): string {
   return TEMPLATE_NAME_RE.test(s) ? s : 'my-template';
 }
 
+/** What a built-in's tile says under its name: at most five words (VM-2747). */
+const TILE_TEXT: Record<(typeof BUILTIN_TEMPLATES)[number], string> = {
+  generic: 'Any language',
+  'node-ts': 'pnpm and Vitest',
+  'python-uv': 'uv and pytest',
+  rust: 'clippy and rustfmt',
+  android: 'Gradle wrapper, JDK 17',
+  'docs-only': 'Markdown, no build',
+};
+
+/** The tile's short text: a built-in's own, a custom template's description when it has at most five words. */
+export function tileText(t: Pick<ProjectTemplate, 'name' | 'description' | 'builtin'>): string | null {
+  if (t.builtin) return (TILE_TEXT as Record<string, string>)[t.name] ?? null;
+  const words = t.description.trim().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 5 ? words.join(' ') : null;
+}
+
 /**
- * `TemplatePicker` (DESIGN §4): a grid of template buttons (title + a description clamped to two lines), the selected
- * one with an orange border and its full description under the grid; custom templates carry a "custom" tag. While
- * the list loads or fails the project still gets the default template.
+ * `TemplatePicker` (DESIGN §4): a grid of template buttons (title + at most five words), on phones a select; the
+ * selected one's full description stands once below (VM-2747). Custom templates carry a "custom" tag. While the list
+ * loads or fails the project still gets the default template.
  */
 export function TemplatePicker({ value, onChange }: { value: string; onChange: (name: string) => void }) {
   const templates = useTemplates();
+  const phone = useMediaQuery(PHONE_QUERY);
   const list = orderTemplates(templates.data ?? []);
   const selected = list.find((t) => t.name === value);
   return (
@@ -105,43 +124,57 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
         <p className="text-[12px] text-tx3">Loading templates…</p>
       ) : (
         <>
-          <div
-            role="radiogroup"
-            aria-labelledby="template-picker-label"
-            className="grid grid-cols-3 gap-2 p-0.5 max-sm:grid-cols-2 sm:max-h-[262px] sm:overflow-y-auto"
-          >
-            {list.map((t, i) => {
-              const on = t.name === value;
-              return (
-                <button
-                  key={t.name}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  tabIndex={rovingTabIndex(list, i, (x) => x.name === value)}
-                  title={`${t.name}: ${t.description}`}
-                  onClick={() => onChange(t.name)}
-                  className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s2 px-2.5 py-2 text-start hover:bg-s3 ${on ? 'border-ac ring-1 ring-ac' : 'border-bd'}`}
-                >
-                  {/* The whole title, wrapped (VM-1819: 'Node.js + TypeScr…' was cut and the tooltip needs a hover). */}
-                  <span className="flex w-full min-w-0 items-start gap-1">
-                    <span className="min-w-0 text-[13px] leading-tight font-semibold text-tx [overflow-wrap:anywhere]">
-                      {t.title}
+          {phone ? (
+            <select
+              aria-labelledby="template-picker-label"
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              className="h-12 w-full min-w-0 rounded-md border border-bd bg-bg px-3 text-[15px] text-tx"
+            >
+              {list.map((t) => (
+                <option key={t.name} value={t.name}>
+                  {t.builtin ? t.title : `${t.title} (custom)`}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div
+              role="radiogroup"
+              aria-labelledby="template-picker-label"
+              className="grid grid-cols-3 gap-2 p-0.5 max-sm:grid-cols-2 sm:max-h-[262px] sm:overflow-y-auto"
+            >
+              {list.map((t, i) => {
+                const on = t.name === value;
+                const text = tileText(t);
+                return (
+                  <button
+                    key={t.name}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    tabIndex={rovingTabIndex(list, i, (x) => x.name === value)}
+                    title={t.description || undefined}
+                    onClick={() => onChange(t.name)}
+                    className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s2 px-2.5 py-2 text-start hover:bg-s3 ${on ? 'border-ac ring-1 ring-ac' : 'border-bd'}`}
+                  >
+                    {/* The whole title, wrapped (VM-1819: 'Node.js + TypeScr…' was cut and the tooltip needs a hover). */}
+                    <span className="flex w-full min-w-0 items-start gap-1">
+                      <span className="min-w-0 text-[13px] leading-tight font-semibold text-tx [overflow-wrap:anywhere]">
+                        {t.title}
+                      </span>
+                      {t.builtin ? null : (
+                        <span className="ml-auto shrink-0 text-[10px] text-tx3 uppercase">custom</span>
+                      )}
                     </span>
-                    {t.builtin ? null : <span className="ml-auto shrink-0 text-[10px] text-tx3 uppercase">custom</span>}
-                  </span>
-                  <span className="line-clamp-2 text-[11px] text-tx3 [overflow-wrap:anywhere]">
-                    {t.description || t.name}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {/* The picked template's full description (the cards clamp it to 2 lines, VM-1819), then what it brings. */}
-          {selected ? (
-            <p className="text-[12px] text-tx3 [overflow-wrap:anywhere]" data-testid="template-picked">
-              {selected.description ? <span className="block text-tx2">{selected.description}</span> : null}
-              <span className="font-mono text-tx2">{selected.name}</span> · {bundleSummary(selected)}
+                    {text ? <span className="text-[11px] text-tx3 [overflow-wrap:anywhere]">{text}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {selected?.description ? (
+            <p className="text-[12px] text-tx2 [overflow-wrap:anywhere]" data-testid="template-picked">
+              {selected.description}
             </p>
           ) : null}
         </>

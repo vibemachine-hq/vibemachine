@@ -131,7 +131,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `SettingsSubNav` | 150–200 px vertical list for settings sections (global and project); active item s3 |
 | `Dialog` | centered card on `--scrim` (dark `rgba(5,6,8,.62)`, light `rgba(20,23,28,.38)`), title + close, primary action bottom-right |
 | `Drawer` | 380 px right panel on s1 for edit forms and logs (MCP edit, job logs, task drawer) |
-| `TemplatePicker` | 3-column grid of template buttons (name + one-line stack); selected = orange border |
+| `TemplatePicker` | 3-column grid of template buttons (name + at most five words), on phones a select; selected = orange border, its full description once below (VM-2747) |
 | `MilestoneTable` / `MilestoneRow` | VM-1443 (replaces `MilestoneCard`): grouped dense table (Current → Open, work left → Nothing left, check acceptance → Done) of 44 px rows — key, name + status line, `StackedProgress` (6 px, done green, verified teal, review yellow, in progress blue, blocked orange) with done/total, done by, status or **Check…**, chevron — expanding in place to acceptance + Tasks / Details / Check acceptance…; see **Board › Milestones** |
 | `SegmentedProgress` | 10 px bar split by status colours (milestones, test reports) |
 | `ChatList` / `ChatItem` | list of manual chats (title, draft dot, state, provider · model · age); "New chat" dialog with provider segmented, model, effort, node. **VM-1444:** in a product's Controller tab a 248 px list — the Controller item pinned first, then "Chats N" with New, the open one on s2 (`?chat=<id>`; none = the controller); phones: `ChatSwitcher`, a select of the same list ("Controller · N chats") with a square New button above the conversation. A workshop's Chat tab keeps its 300 px right column |
@@ -309,7 +309,7 @@ palette still jumps to Activity, Jobs and History by name.
   status, current task, milestone bar, last run, next mode pill, tokens today, template tag). **New project dialog**
   (Tweak `dialog`): name field with live slug ("folder and repos are created automatically · rename any time"),
   optional `TemplatePicker` (generic, node-ts, python-uv, rust, android, docs-only, then the owner's custom templates;
-  title + description per button, 2 columns on phones; task VM-776), hint to describe it to the
+  tiles, a select on phones; task VM-776, VM-2747), hint to describe it to the
   global controller instead, Create project. Expert mode: **More options** holds the key prefix, filled with the one
   the master would take; a taken or invalid one is refused at the field (VM-2819).
 - **Projects phone** (`ProjectsPhone`): status chips, one card per project (name, status, tokens, current task,
@@ -520,7 +520,7 @@ palette still jumps to Activity, Jobs and History by name.
   Discard; an untouched form closes at once (`useDiscardGuard`, `pages/DiscardGuard.tsx`; New/Edit task, VM-2529).
 - A long form scrolls between its header and its bottom row (Cancel, the main button), which stay in view; an error of
   the send shows right above the bottom row. Fields most entries leave alone sit under a closed "More fields" that
-  counts what is set in it: "More fields · 2 set" (New/Edit task, VM-2745).
+  counts what is set in it: "More fields · 2 set" (New/Edit task, VM-2745; New project keeps its bottom row too, VM-2747).
 - Numbers, ids, paths, commands, token counts always mono.
 - Entity values are links (VM-2156): a node, account, project, task, run, milestone, pipeline, job, inbox item, … shown
   anywhere (cards, detail views, table cells) renders through `EntityLink` (`ui/EntityLink.tsx`): a real href to its
@@ -715,7 +715,7 @@ platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctr
   accent border, the install kind's log command in a dark mono box), the password pair, the Defaults fieldset and a
   muted line naming what is deferred (tools, git, notifications). Screens 2–4: Skip beside Continue (the primary
   button names the action: Set up and sign in, Create project, Add task). Screen 3: three source cards (From a
-  description, New project, Existing repository); the description is a textarea. Screen 5 (`ReadyCheck`): a bordered
+  description, Empty repository, Existing repository); the description is a textarea. Screen 5 (`ReadyCheck`): a bordered
   list, one row per check — green check, red ✕ (missing, bold label) or dashed circle (pending) — with a muted detail
   line and the fix button on the right (below on phones), then **Start the first run** (primary, play icon) with
   "2 missing" / "Ready"; the footer has Back and Finish later. Phone: progress dashes and "n / 5", 50 px buttons

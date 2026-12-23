@@ -1,6 +1,6 @@
 // Project templates in the web UI (task VM-776).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Project, ProjectTemplate } from '@vibem/shared';
+import { BUILTIN_TEMPLATES, type Project, type ProjectTemplate } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
@@ -18,6 +18,7 @@ import {
   orderTemplates,
   skillName,
   templateNameFrom,
+  tileText,
 } from './Templates.js';
 
 const empty = {
@@ -100,20 +101,32 @@ describe('template helpers (VM-776)', () => {
 });
 
 describe('TemplatePicker (VM-776)', () => {
-  it('offers built-in and custom templates with descriptions; the selected one is checked', () => {
+  it('offers built-in and custom templates; the selected one is checked and described once', () => {
     const html = render(<TemplatePicker value="node-ts" onChange={() => undefined} />, LIST);
     expect(html).toContain('Template (optional)');
     expect(html).toContain('role="radiogroup"');
-    for (const t of LIST) expect(html).toContain(`${t.name} description`);
+    // Tiles: a built-in's own short text, a custom one's description of at most five words (VM-2747).
+    for (const text of ['Any language', 'pnpm and Vitest', 'alpha description']) expect(html).toContain(`>${text}<`);
     expect(html).toContain('Node.js + TypeScript');
-    expect(html).toMatch(/aria-checked="true"[^>]*title="node-ts: /);
+    expect(html).toMatch(/aria-checked="true"[^>]*title="node-ts description"/);
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
     expect(html.match(/>custom</g)).toHaveLength(2);
-    // The selection's full description and bundle below the grid (VM-1819); the card title is not truncated.
-    expect(html).toMatch(/data-testid="template-picked"><span[^>]*>node-ts description<\/span>/);
-    expect(html).toContain('1 milestone');
+    // The selection's full description below the grid (VM-1819), once and without its raw name and bundle (VM-2747).
+    expect(html).toMatch(/data-testid="template-picked">node-ts description<\/p>/);
+    expect(html.match(/>node-ts description</g)).toHaveLength(1);
+    expect(html).not.toContain('1 milestone');
     expect(html).not.toMatch(/truncate[^"]*">Node\.js \+ TypeScript/);
     expect(html.indexOf('Generic')).toBeLessThan(html.indexOf('Alpha'));
+  });
+
+  it('every built-in has a tile text of at most five words; a longer custom description stays off the tile', () => {
+    for (const name of BUILTIN_TEMPLATES) {
+      const text = tileText({ name, description: 'x', builtin: true });
+      expect(text, name).toBeTruthy();
+      expect(text!.split(' ').length, name).toBeLessThanOrEqual(5);
+    }
+    expect(tileText({ name: 'a', description: 'one two three four five six', builtin: false })).toBeNull();
+    expect(tileText({ name: 'a', description: '', builtin: false })).toBeNull();
   });
 
   it('while loading says so', () => {
