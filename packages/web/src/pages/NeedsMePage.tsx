@@ -16,6 +16,7 @@ import { Markdown } from '../transcript/markdown.js';
 import { ENTITY_HIT, EntityLink } from '../ui/EntityLink.js';
 import { ago, plural } from '../ui/format.js';
 import { Chip, EmptyState, ErrorLine, LoadError, Pill, type Tone } from '../ui/kit.js';
+import { useProjectByRef } from '../ui/projects.js';
 import { ExpertOnly, useKitMode } from '../ui/simple.js';
 import { Button, INPUT } from './controls.js';
 import { sendInChunks } from './inbox/bulk-pending.js';
@@ -23,10 +24,11 @@ import { CardAnswers } from './inbox/CardAnswers.js';
 import {
   acceptPlan,
   blockHref,
+  filterProjects,
+  GLOBAL_PROJECT,
   groupCounts,
   inGroup,
   inProject,
-  projectsOf,
   itemHref,
   NEEDS_ME_GROUP_LABELS,
   NEEDS_ME_GROUPS,
@@ -51,7 +53,10 @@ export function NeedsMePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const all = q.data?.items ?? [];
   const project = params.get('project');
-  const projects = projectsOf(all);
+  // The filter keeps its project after that project's last item is answered (VM-2670); its name then comes from here.
+  const filtered = useProjectByRef(project ?? '', project !== null && project !== GLOBAL_PROJECT);
+  const projects = filterProjects(all, project, filtered.data?.name);
+  const projectName = projects.find((p) => p.slug === project)?.name ?? null;
   const ofProject = all.filter((i) => inProject(i, project));
   const shown = ofProject.filter((i) => inGroup(i, group));
   const counts = groupCounts(ofProject);
@@ -59,6 +64,12 @@ export function NeedsMePage() {
     const next = new URLSearchParams(params);
     if (value === null) next.delete(key);
     else next.set(key, value);
+    setParams(next, { replace: true });
+  };
+  const showEveryProject = () => {
+    const next = new URLSearchParams(params);
+    next.delete('project');
+    next.delete('show');
     setParams(next, { replace: true });
   };
   const plan = acceptPlan(shown);
@@ -159,7 +170,7 @@ export function NeedsMePage() {
             </select>
           ) : null}
           {NEEDS_ME_GROUPS.map((g) =>
-            g === 'all' || counts[g] ? (
+            g === 'all' || g === group || counts[g] ? (
               <Chip
                 key={g}
                 active={group === g}
@@ -184,6 +195,26 @@ export function NeedsMePage() {
           <Link className="text-ac underline" to="/inbox">
             Open the Inbox
           </Link>
+        </EmptyState>
+      ) : null}
+      {all.length && !ofProject.length ? (
+        <EmptyState title={`Nothing waits in ${projectName ?? 'this project'}`}>
+          <p className="mb-3 [overflow-wrap:anywhere]">
+            Elsewhere {plural(all.length, 'owner action')} still {all.length === 1 ? 'waits' : 'wait'}.
+          </p>
+          <Button className="max-md:w-full" onClick={showEveryProject}>
+            Show every project
+          </Button>
+        </EmptyState>
+      ) : all.length && !shown.length ? (
+        <EmptyState title={`Nothing waits under ${NEEDS_ME_GROUP_LABELS[group]}`}>
+          <p className="mb-3 [overflow-wrap:anywhere]">
+            {plural(ofProject.length, 'owner action')} of another kind still {ofProject.length === 1 ? 'waits' : 'wait'}
+            {projectName ? ` in ${projectName}` : ''}.
+          </p>
+          <Button className="max-md:w-full" onClick={() => setParam('show', null)}>
+            Show every kind
+          </Button>
         </EmptyState>
       ) : null}
 

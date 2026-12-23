@@ -4226,7 +4226,8 @@ routing stays in Settings.
   newest. Each card names what it blocks (its open tasks, the live run or the chat session, the node, else the
   project's work for blocking and health items), the recommended answer (the asker's, else the default) and its answer
   controls in place (an inbox card's options and ReasonDialog; a chat request's own window); filters by project and
-  kind. **Accept all recommended** answers the shown items `accept_recommended` takes in bulk (questions, decisions,
+  kind; a filter whose last item was answered stays picked and says that nothing waits there, with a button back to
+  every project or kind (VM-2670). **Accept all recommended** answers the shown items `accept_recommended` takes in bulk (questions, decisions,
   assumptions with a recommended or default answer that is not a no) after one confirmation — never approvals, owner
   checks or chat requests. The Inbox and the chats stay; every card opens its item there. API `GET /needs-me`.
 - **Activity** menu: tasks done, milestones, failed tests, run results, limits, node up/down, prompt edits, config
