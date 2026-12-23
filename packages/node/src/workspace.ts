@@ -1304,6 +1304,7 @@ export class WorkspaceManager {
       '-C',
       staging,
       'log',
+      '-c', // merge commits: the files that differ from every parent
       '--raw',
       '--no-abbrev',
       '--no-renames',
@@ -1318,7 +1319,8 @@ export class WorkspaceManager {
       else if (line.startsWith(':')) {
         const tab = line.indexOf('\t');
         const path = line.slice(tab + 1);
-        const blob = line.slice(0, tab).split(' ')[3] ?? '';
+        // `:<mode> <mode> <blob> <blob> <status>`, for a merge with a mode and a blob per parent: the last is the new one.
+        const blob = line.slice(0, tab).split(' ').at(-2) ?? '';
         const core = isCoreDumpPath(path);
         if (!core && !big.has(blob)) continue;
         const bytes = Number((await this.run(['-C', staging, 'cat-file', '-s', blob]).catch(() => '0')).trim());

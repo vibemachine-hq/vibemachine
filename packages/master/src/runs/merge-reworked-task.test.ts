@@ -1,19 +1,15 @@
-// VM-2222: the end of a run's merge still acts on every task the run ever listed (`run.task_ids`), not on those it holds
-// (`claimIds`): runs/merge.ts waitForMerge, settleGate and afterHoldAnswer. A task that was rejected while the run went on,
-// and that another run reworked and merged on review meanwhile, then waits for the first run's held or conflicting branch,
-// and a failed pre-merge gate or the owner's Decline sends the rework back to ready with an attempt counted. VM-2021 moved the other places
-// (release, salvage, TaskService.waitForMerge) to claims and `superseded`; merge.ts was missed.
-// Expected: tasks/claims.ts (VM-2021) "A rejection or steer ends the claim only"; SPEC §6.5 "After per-task merges" /
-// VM-2000: a task whose work is on the merge branch stays test work and does not wait for the hold.
+// VM-2303: the end of a run's merge (held, declined, failed gate, refused) acts only on the tasks whose work the run still
+// answers for: a task rejected and then reworked and merged by a later run neither waits for the first run's branch nor
+// goes back to `ready` with it (tasks/claims.ts; SPEC §6.5 "After per-task merges").
 import type { Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/fake.js';
-import { MERGE_HOLD_GATE, MergeService } from '../../../../packages/master/src/runs/merge.js';
-import { claimIds } from '../../../../packages/master/src/tasks/claims.js';
-import { TaskService } from '../../../../packages/master/src/tasks/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { FakeGitProvider } from '../git/fake.js';
+import { MERGE_HOLD_GATE, MergeService } from './merge.js';
+import { claimIds } from '../tasks/claims.js';
+import { TaskService } from '../tasks/service.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let projectId: string;
@@ -83,17 +79,25 @@ async function world(firstDidDocs = true) {
   const first = devRun();
   if (firstDidDocs) {
     tasks.act(docs, 'start', by(first));
-    expect((await gated.integrateTask(freshRun(first), fresh(docs), [{ repo: 'workspace', sha: 'a'.repeat(40) }]))[0]?.status).toBe('merged');
+    expect(
+      (await gated.integrateTask(freshRun(first), fresh(docs), [{ repo: 'workspace', sha: 'a'.repeat(40) }]))[0]
+        ?.status,
+    ).toBe('merged');
     tasks.act(fresh(docs), 'review', by(first), 'done');
     tasks.act(fresh(docs), 'reject', { kind: 'owner', actor: 'owner' }, 'the example is wrong');
     expect(claimIds(freshRun(first))).not.toContain(docs.id);
   }
   tasks.act(shared, 'start', by(first));
-  expect((await gated.integrateTask(freshRun(first), fresh(shared), [{ repo: 'workspace', sha: 'b'.repeat(40) }]))[0]?.status).toBe('held');
+  expect(
+    (await gated.integrateTask(freshRun(first), fresh(shared), [{ repo: 'workspace', sha: 'b'.repeat(40) }]))[0]
+      ?.status,
+  ).toBe('held');
   tasks.act(fresh(shared), 'review', by(first), 'done');
   const second = devRun();
   tasks.act(fresh(docs), 'start', by(second));
-  expect((await gated.integrateTask(freshRun(second), fresh(docs), [{ repo: 'workspace', sha: 'c'.repeat(40) }]))[0]?.status).toBe('merged');
+  expect(
+    (await gated.integrateTask(freshRun(second), fresh(docs), [{ repo: 'workspace', sha: 'c'.repeat(40) }]))[0]?.status,
+  ).toBe('merged');
   tasks.act(fresh(docs), 'review', by(second), 'done');
   const ended = mdb.repos.runs.update(first.id, {
     status: 'succeeded',
@@ -109,7 +113,9 @@ it('a rejected task that another run reworked and merged does not wait for the h
   const { shared, docs, hold } = await world();
   expect(fresh(shared).depends_on).toContain(hold.id);
   expect(fresh(docs).status).toBe('review');
-  expect(fresh(docs).depends_on, 'its work is on the merge branch: a test run can verify it now').not.toContain(hold.id);
+  expect(fresh(docs).depends_on, 'its work is on the merge branch: a test run can verify it now').not.toContain(
+    hold.id,
+  );
 });
 
 it('a failed pre-merge gate does not send the other run’s merged rework back', async () => {
@@ -149,10 +155,15 @@ async function afterTheRun() {
   const shared = mk('Change packages/shared');
   const first = devRun();
   tasks.act(docs, 'start', by(first));
-  expect((await gated.integrateTask(freshRun(first), fresh(docs), [{ repo: 'workspace', sha: 'a'.repeat(40) }]))[0]?.status).toBe('merged');
+  expect(
+    (await gated.integrateTask(freshRun(first), fresh(docs), [{ repo: 'workspace', sha: 'a'.repeat(40) }]))[0]?.status,
+  ).toBe('merged');
   tasks.act(fresh(docs), 'review', by(first), 'done');
   tasks.act(fresh(shared), 'start', by(first));
-  expect((await gated.integrateTask(freshRun(first), fresh(shared), [{ repo: 'workspace', sha: 'b'.repeat(40) }]))[0]?.status).toBe('held');
+  expect(
+    (await gated.integrateTask(freshRun(first), fresh(shared), [{ repo: 'workspace', sha: 'b'.repeat(40) }]))[0]
+      ?.status,
+  ).toBe('held');
   tasks.act(fresh(shared), 'review', by(first), 'done');
   const ended = mdb.repos.runs.update(first.id, {
     status: 'succeeded',
@@ -171,11 +182,18 @@ async function afterTheRun() {
     task_ids: [docs.id],
   } as never);
   mdb.repos.runs.update(test.id, { status: 'running' } as never);
-  tasks.act(fresh(docs), 'reject', { kind: 'run', actor: `run:${test.id}`, runId: test.id, mode: 'test' }, 'the example is wrong');
+  tasks.act(
+    fresh(docs),
+    'reject',
+    { kind: 'run', actor: `run:${test.id}`, runId: test.id, mode: 'test' },
+    'the example is wrong',
+  );
   mdb.repos.runs.update(test.id, { status: 'succeeded' } as never);
   const second = devRun();
   tasks.act(fresh(docs), 'start', by(second));
-  expect((await gated.integrateTask(freshRun(second), fresh(docs), [{ repo: 'workspace', sha: 'c'.repeat(40) }]))[0]?.status).toBe('merged');
+  expect(
+    (await gated.integrateTask(freshRun(second), fresh(docs), [{ repo: 'workspace', sha: 'c'.repeat(40) }]))[0]?.status,
+  ).toBe('merged');
   tasks.act(fresh(docs), 'review', by(second), 'done');
   mdb.repos.runs.update(second.id, { status: 'succeeded' } as never);
   expect(fresh(docs)).toMatchObject({ status: 'review', merged: { workspace: { run_id: second.id } } });

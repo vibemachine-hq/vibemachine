@@ -3033,7 +3033,9 @@ dev|test|merge] [--global]`.
   only it pauses lanes (§17.35); a per-task 409 publishes `task.merge_conflict {task_id, key, run_id, repo, base,
   files}` and nothing else. A lost run's salvage (VM-528) files a merge task only for the commits after the newest
   one its reviews merged (the node lists them newest first; all of them when none is listed), and its tasks merged on
-  review neither wait for that task nor for the salvage: they are test work at once. Merge runs therefore see only
+  review neither wait for that task nor for the salvage: they are test work at once. A task that was rejected and that a
+  later run reworked and merged belongs to that run: a held, declined, refused or conflicting run-end merge of the
+  first one neither sends it back nor makes it wait (VM-2303). Merge runs therefore see only
   leftovers. Test, merge, research and design runs keep the run-end merge. The cycle measures count per-task merges
   (`task.merged` repos + `task.merge_conflict`, `waited_ms` request → result) and, beside them, fallback merge tasks
   (run-end conflicts of dev runs); both stay `null` in a window without per-task merges.
