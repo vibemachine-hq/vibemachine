@@ -3,13 +3,16 @@
  * from github.com, gitlab.com, Bitbucket Cloud or Codeberg, so per integration (`settings.events`):
  * - `webhook`: never polls (deliveries reach the master);
  * - `poll`: always polls;
- * - `auto` (default): polls each project of the integration that got no authenticated webhook delivery in the last
- *   24 h (since the master started) — a working webhook switches polling off by itself, a dead one back on.
+ * - `auto` (default): polls each repo of the integration's projects that got no authenticated webhook delivery of its
+ *   own in the last 24 h (since the master started) — a working webhook switches polling off by itself, a dead one back
+ *   on, and a repo without a hook is polled while its neighbours deliver (VM-2461).
  * Every `settings.poll_seconds` (default: global `integrations.poll_seconds`, 300; 0 = off) one pass per integration
  * looks at the repos of the projects that use it as their git provider:
  * - the branch list, with `If-None-Match` per page (a 304 costs no GitHub rate limit): heads that moved, appeared or
  *   vanished become `repo.pushed` like a push webhook — run branches, VibeMachine's own recent merges and pushes a
- *   webhook already reported are skipped; the first pass after a start only records the heads;
+ *   webhook already reported are skipped; the first pass after a start only records the heads. A list longer than
+ *   {@link MAX_PAGES} pages is cut: what it does not show is neither deleted nor new (VM-2461), `merge_to` and the
+ *   default branch are asked for by name, and the card names the repo;
  * - the most recently updated issue / pull request (conditional too): a change asks the provider sync for a pass soon,
  *   as an issue or pull request webhook does.
  * Every answer's rate-limit headers (`X-RateLimit-*`, GitLab's `RateLimit-*`, Bitbucket's `X-RateLimit-NearLimit`) are
@@ -37,8 +40,10 @@ import type { EventBus } from '../events/index.js';
 import { BITBUCKET_API } from '../git/bitbucket.js';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
 import { ownMergeShas, type RemoteHeads } from '../git/poll.js';
+import { normalizeRemote } from '../git/protect.js';
 import { latestPush, OWN_MERGE_WINDOW_MS, runBranchMatcher } from '../git/ref-events.js';
 import { reviewMoves } from '../git/ref-events.js';
+import { remotePath } from '../git/remote-path.js';
 import type { ProviderSync } from '../git/provider-sync.js';
 import { HealthItems } from '../inbox/health.js';
 
@@ -59,7 +64,7 @@ function githubApiBase(url: string | null): string {
 }
 const gitlabApiBase = (url: string | null) => `${(url || 'https://gitlab.com').replace(/\/+$/, '')}/api/v4`;
 
-/** A project counts as reached by webhooks for this long after its last authenticated delivery. */
+/** A repo counts as reached by webhooks for this long after its last authenticated delivery. */
 export const WEBHOOK_FRESH_MS = 24 * 3600_000;
 /** Under this share of the limit left the budget is low: a health item, no polls until the reset. */
 export const LOW_BUDGET_SHARE = 0.1;
@@ -67,6 +72,8 @@ export const LOW_BUDGET_SHARE = 0.1;
 const MAX_BACKOFF_MS = 3600_000;
 /** Branch list pages read per repo at most. */
 const MAX_PAGES = 10;
+/** Branches missing from a list of several pages that one pass asks for by name; the others wait for the next pass. */
+const MAX_LOOKUPS = 20;
 const TIMEOUT_MS = 20_000;
 const UA = 'VibeMachine';
 
@@ -177,6 +184,9 @@ interface ActivityWatch {
 interface WatchPlan {
   headers: Record<string, string>;
   branches: string;
+  /** One branch by name, and its head in the answer. */
+  branch(name: string): string;
+  head(body: unknown): string;
   heads(body: unknown): RemoteHeads;
   next(body: unknown, headers: Headers): string | null;
   activity: ActivityWatch[];
@@ -199,15 +209,11 @@ export function linkNext(h: Headers): string | null {
   return null;
 }
 
-/** The repo's path at the provider (`owner/name`, GitLab `group/sub/name`) from its http(s) remote. */
-export function remotePath(repo: Pick<Repo, 'remote'>): string | null {
-  try {
-    const path = new URL(repo.remote).pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '');
-    return path.includes('/') ? path : null;
-  } catch {
-    return null;
-  }
-}
+/** A field of an object field (`commit.sha`), as text. */
+const nested = (v: unknown, a: string, b: string): string =>
+  str(((v as Record<string, unknown> | undefined)?.[a] as Record<string, unknown> | undefined)?.[b]);
+/** A branch name in a URL path whose slashes stay (GitHub, Bitbucket). */
+const encPath = (name: string) => name.split('/').map(encodeURIComponent).join('/');
 
 /** The watch plan of a repo, or null when the provider cannot be polled. */
 export function watchPlan(cfg: IntegrationConfig, path: string): WatchPlan | null {
@@ -224,6 +230,8 @@ export function watchPlan(cfg: IntegrationConfig, path: string): WatchPlan | nul
           ...(secret ? { authorization: `Bearer ${secret}` } : {}),
         },
         branches: `${base}/branches?per_page=100`,
+        branch: (name) => `${base}/branches/${encPath(name)}`,
+        head: (b) => nested(b, 'commit', 'sha'),
         heads: (b) =>
           Object.fromEntries(arr(b).map((x) => [str(x.name), str((x.commit as { sha?: unknown } | undefined)?.sha)])),
         next: linkOnly,
@@ -243,6 +251,8 @@ export function watchPlan(cfg: IntegrationConfig, path: string): WatchPlan | nul
       return {
         headers: { accept: 'application/json', 'user-agent': UA, ...(secret ? { 'private-token': secret } : {}) },
         branches: `${base}/repository/branches?per_page=100`,
+        branch: (name) => `${base}/repository/branches/${encodeURIComponent(name)}`,
+        head: (b) => nested(b, 'commit', 'id'),
         heads: (b) =>
           Object.fromEntries(arr(b).map((x) => [str(x.name), str((x.commit as { id?: unknown } | undefined)?.id)])),
         next: linkOnly,
@@ -266,6 +276,8 @@ export function watchPlan(cfg: IntegrationConfig, path: string): WatchPlan | nul
       return {
         headers: { accept: 'application/json', 'user-agent': UA, ...(secret ? { authorization } : {}) },
         branches: `${base}/refs/branches?pagelen=100`,
+        branch: (name) => `${base}/refs/branches/${encPath(name)}`,
+        head: (b) => nested(b, 'target', 'hash'),
         heads: (b) =>
           Object.fromEntries(
             values(b).map((x) => [str(x.name), str((x.target as { hash?: unknown } | undefined)?.hash)]),
@@ -294,6 +306,8 @@ export function watchPlan(cfg: IntegrationConfig, path: string): WatchPlan | nul
           ...(secret ? { authorization: `token ${secret}` } : {}),
         },
         branches: `${base}/branches?limit=50`,
+        branch: (name) => `${base}/branches/${encodeURIComponent(name)}`,
+        head: (b) => nested(b, 'commit', 'id'),
         heads: (b) =>
           Object.fromEntries(arr(b).map((x) => [str(x.name), str((x.commit as { id?: unknown } | undefined)?.id)])),
         next: linkOnly,
@@ -325,6 +339,16 @@ class RateLimited extends Error {
   }
 }
 
+/** An answer that is a refusal. */
+class Refused extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /** No answer at all: the git server may be down, not only this repo. */
 class Unreachable extends Error {}
 /** This many repos in a row without an answer end the pass: each may take the whole timeout. */
@@ -353,10 +377,25 @@ interface RepoState {
   heads: RemoteHeads | undefined;
   /** When `heads` were read (ms): polling may have paused since, e.g. while webhooks arrived. */
   headsAt: number;
+  /** The branch list had more than {@link MAX_PAGES} pages at the last read. */
+  cut: boolean;
+  /** `heads` may lack branches the server has: the list was cut, or a branch could not be asked for by name. */
+  partial: boolean;
+  /** Branches the server said it does not have when asked by name. */
+  absent: Set<string>;
+  /** The repo's path when the server answered to another one than the remote and its address say (GitLab). */
+  path: string | null;
   /** Conditional request cache: URL → ETag / Last-Modified and the parsed answer it stands for. */
   pages: Map<string, { etag: string | null; modified: string | null; body: unknown; headers: Headers }>;
   sigs: Map<string, string>;
   since: Map<string, string>;
+}
+
+/** A repo's branches as one pass read them. */
+interface BranchList {
+  heads: RemoteHeads;
+  pages: number;
+  cut: boolean;
 }
 
 /** What a pass found in a project's repos. */
@@ -392,6 +431,8 @@ export class IntegrationPoller {
   private readonly repoState = new Map<string, RepoState>();
   /** Project id → last authenticated webhook delivery (ms). */
   private readonly webhooks = new Map<string, number>();
+  /** Repo id → last authenticated webhook delivery about it (ms, VM-2461): a hook is set per repo. */
+  private readonly repoWebhooks = new Map<string, number>();
   /** Project id → last webhook install through the API (ms, VM-2195). */
   private readonly installs = new Map<string, number>();
   /** Project id → deliveries refused for a bad signature or token, and the last one (VM-2195). */
@@ -420,9 +461,13 @@ export class IntegrationPoller {
     this.timer = undefined;
   }
 
-  /** An authenticated webhook delivery for a project (from the webhook routes). */
-  noteWebhook(projectId: string): void {
+  /**
+   * An authenticated webhook delivery for a project (from the webhook routes), with the repo it is about once that is
+   * known: only that repo needs no polling (VM-2461).
+   */
+  noteWebhook(projectId: string, repoId?: string): void {
     this.webhooks.set(projectId, this.now());
+    if (repoId) this.repoWebhooks.set(repoId, this.now());
   }
 
   /** A delivery refused for a bad or missing signature/token (VM-2195): counted on the integration's card. */
@@ -467,7 +512,15 @@ export class IntegrationPoller {
       .map((p) => p.id);
   }
 
-  private webhookFresh(projectId: string, now: number): boolean {
+  private repoFresh(repoId: string, now: number): boolean {
+    const at = this.repoWebhooks.get(repoId);
+    return at !== undefined && now - at < WEBHOOK_FRESH_MS;
+  }
+
+  /** Whether webhooks cover the project: every repo a pass would read had a delivery of its own (VM-2461). */
+  private covered(projectId: string, now: number): boolean {
+    const repos = this.opts.repos.repos.list(projectId).filter((r) => r.provider_access && remotePath(r));
+    if (repos.length) return repos.every((r) => this.repoFresh(r.id, now));
     const at = this.webhooks.get(projectId);
     return at !== undefined && now - at < WEBHOOK_FRESH_MS;
   }
@@ -482,7 +535,7 @@ export class IntegrationPoller {
     if (intervalS <= 0) return { active: 'off', projects: [] };
     const projects = this.projectsOf(row);
     if (mode === 'poll') return { active: 'poll', projects };
-    const quiet = projects.filter((p) => !this.webhookFresh(p, now));
+    const quiet = projects.filter((p) => !this.covered(p, now));
     if (projects.length > 0 && quiet.length === 0) return { active: 'webhook', projects: [] };
     return { active: 'poll', projects: quiet };
   }
@@ -507,13 +560,15 @@ export class IntegrationPoller {
       }
       const repos = new Set(this.opts.repos.repos.listAll().map((r) => r.id));
       for (const id of this.repoState.keys()) if (!repos.has(id)) this.repoState.delete(id);
+      for (const id of this.repoWebhooks.keys()) if (!repos.has(id)) this.repoWebhooks.delete(id);
       for (const row of rows) {
         this.webhookHealth(row, now);
         const st = this.stateOf(row.id);
         if (st.busy || now < st.nextAt) continue;
         const { projects } = this.polledProjects(row, now);
         if (!projects.length) continue;
-        await this.pollIntegration(row, projects);
+        const auto = eventSettings(row.settings, this.defaultSeconds()).mode === 'auto';
+        await this.pollIntegration(row, projects, auto ? (repo) => this.repoFresh(repo.id, now) : undefined);
       }
     })().finally(() => (this.ticking = undefined));
     this.ticking = run;
@@ -529,8 +584,11 @@ export class IntegrationPoller {
     return st;
   }
 
-  /** One pass now over the given projects' repos (tests and `tick`); returns the `repo.pushed` events published. */
-  async pollIntegration(row: IntegrationRow, projectIds?: string[]): Promise<number> {
+  /**
+   * One pass now over the given projects' repos (tests and `tick`) without those `skip` names (webhooks cover them);
+   * returns the `repo.pushed` events published.
+   */
+  async pollIntegration(row: IntegrationRow, projectIds?: string[], skip?: (repo: Repo) => boolean): Promise<number> {
     const st = this.stateOf(row.id);
     if (st.busy) return 0;
     const start = this.now();
@@ -555,13 +613,13 @@ export class IntegrationPoller {
         const seen: Seen = { published: 0, activity: false };
         try {
           for (const repo of this.opts.repos.repos.list(projectId)) {
-            if (!repo.provider_access) continue;
-            const path = remotePath(repo);
+            if (!repo.provider_access || skip?.(repo)) continue;
+            const path = this.repoStateOf(repo).path ?? remotePath(repo, cfg);
             const plan = path ? watchPlan(cfg, path) : null;
             if (!plan) continue;
             // One repo that cannot be read (deleted, renamed, no access) does not stop the others (VM-2290).
             const errors: unknown[] = [];
-            if (await this.pollRepo(row, st, repo, plan, seen, errors)) read++;
+            if (await this.pollRepo(row, cfg, st, repo, plan, seen, errors)) read++;
             if (errors.length) {
               const slug = this.opts.repos.projects.get(projectId)?.slug ?? projectId;
               failed.push(
@@ -617,7 +675,18 @@ export class IntegrationPoller {
   private repoStateOf(repo: Repo): RepoState {
     let rs = this.repoState.get(repo.id);
     if (!rs || rs.remote !== repo.remote) {
-      rs = { remote: repo.remote, heads: undefined, headsAt: 0, pages: new Map(), sigs: new Map(), since: new Map() };
+      rs = {
+        remote: repo.remote,
+        heads: undefined,
+        headsAt: 0,
+        cut: false,
+        partial: false,
+        absent: new Set(),
+        path: null,
+        pages: new Map(),
+        sigs: new Map(),
+        since: new Map(),
+      };
       this.repoState.set(repo.id, rs);
     }
     return rs;
@@ -629,34 +698,90 @@ export class IntegrationPoller {
    */
   private async pollRepo(
     row: IntegrationRow,
+    cfg: IntegrationConfig,
     st: PollState,
     repo: Repo,
-    plan: WatchPlan,
+    initial: WatchPlan,
     seen: Seen,
     errors: unknown[],
   ): Promise<boolean> {
     const rs = this.repoStateOf(repo);
     const at = this.now();
-    // Branch heads, page by page, each page conditional.
-    const heads: RemoteHeads = {};
+    let plan = initial;
+    let list: BranchList;
     try {
-      let url: string | null = plan.branches;
-      for (let page = 0; url && page < MAX_PAGES; page++) {
-        const ans = await this.get(row, st, rs, url, plan.headers);
-        Object.assign(heads, plan.heads(ans.body));
-        url = plan.next(ans.body, ans.headers);
+      try {
+        list = await this.branchList(row, st, rs, plan);
+      } catch (err) {
+        if (!(err instanceof Refused && err.status === 404)) throw err;
+        const path = await this.gitlabPath(row, cfg, st, rs, repo);
+        const other = path ? watchPlan(cfg, path) : null;
+        if (!other) throw err;
+        plan = other;
+        list = await this.branchList(row, st, rs, plan);
+        rs.path = path;
       }
     } catch (err) {
       if (err instanceof RateLimited) throw err;
       errors.push(err);
       return false;
     }
-    for (const k of Object.keys(heads)) if (!heads[k]) delete heads[k];
+    const { heads, cut } = list;
     const before = at - rs.headsAt <= HEADS_MAX_AGE_MS ? rs.heads : undefined;
     const beforeAt = rs.headsAt;
+    const wasPartial = rs.partial;
+    const wasAbsent = rs.absent;
+    let partial = cut;
+    const absent = new Set<string>();
+    if (list.pages > 1) {
+      // Not all of the server's branches, or read page by page while they changed: a branch the list lacks is asked for
+      // by name before it counts as deleted; one that was not asked for keeps its old head (VM-2461).
+      const watched = new Set([repo.merge_to, repo.default_branch].filter(Boolean));
+      const isRun = runBranchMatcher(this.opts.repos, repo);
+      const gone = Object.keys(before ?? {}).filter((b) => !heads[b] && !watched.has(b));
+      let lookups = MAX_LOOKUPS;
+      for (const branch of [...watched, ...gone]) {
+        if (heads[branch]) continue;
+        const old = before?.[branch];
+        if (!watched.has(branch)) {
+          if (!cut && isRun(branch)) continue; // never reported
+          if (cut || lookups <= 0) {
+            if (old) heads[branch] = old;
+            continue;
+          }
+        }
+        let found: string | null | undefined;
+        if (!st.rate?.low) {
+          lookups--;
+          try {
+            const ans = await this.get(row, st, rs, plan.branch(branch), plan.headers, watched.has(branch));
+            found = plan.head(ans.body) || undefined;
+          } catch (err) {
+            if (err instanceof RateLimited) throw err;
+            // 301: GitHub's answer for a renamed branch (a renamed repo would have failed the list).
+            if (err instanceof Refused && (err.status === 404 || err.status === 301)) found = null;
+            else {
+              errors.push(err);
+              if (err instanceof Unreachable) lookups = 0;
+            }
+          }
+        }
+        if (found) heads[branch] = found;
+        else if (found === null) absent.add(branch);
+        else if (old) heads[branch] = old;
+        else partial = true;
+      }
+    }
     rs.heads = heads;
     rs.headsAt = at;
-    if (before) seen.published += this.report(repo, before, heads, beforeAt);
+    rs.cut = cut;
+    rs.partial = partial;
+    rs.absent = absent;
+    if (before) {
+      // A branch seen for the first time is new only when the read before would have shown it.
+      const isNew = (branch: string) => (!cut && !wasPartial) || wasAbsent.has(branch);
+      seen.published += this.report(repo, before, heads, beforeAt, isNew);
+    }
     // Activity: issues and pull requests.
     for (const w of plan.activity) {
       if (st.rate?.low) break;
@@ -685,6 +810,50 @@ export class IntegrationPoller {
       rs.sigs.set(w.key, sig);
     }
     return true;
+  }
+
+  /** Branch heads, page by page, each page conditional; `cut` = the server has more pages than are read. */
+  private async branchList(row: IntegrationRow, st: PollState, rs: RepoState, plan: WatchPlan): Promise<BranchList> {
+    const heads: RemoteHeads = {};
+    let url: string | null = plan.branches;
+    let pages = 0;
+    for (; url && pages < MAX_PAGES; pages++) {
+      const ans = await this.get(row, st, rs, url, plan.headers);
+      Object.assign(heads, plan.heads(ans.body));
+      url = plan.next(ans.body, ans.headers);
+    }
+    for (const k of Object.keys(heads)) if (!heads[k]) delete heads[k];
+    return { heads, pages, cut: url !== null };
+  }
+
+  /**
+   * GitLab below a path whose integration has an address without it (an internal one): the project whose clone URL has
+   * the remote's path, looked for without the remote's first segments. Null when there is none.
+   */
+  private async gitlabPath(
+    row: IntegrationRow,
+    cfg: IntegrationConfig,
+    st: PollState,
+    rs: RepoState,
+    repo: Repo,
+  ): Promise<string | null> {
+    if (cfg.provider !== 'gitlab') return null;
+    const want = normalizeRemote(repo.remote)?.path;
+    const segments = (remotePath(repo, cfg) ?? '').split('/');
+    for (let i = 1; i <= segments.length - 2; i++) {
+      const path = segments.slice(i).join('/');
+      const plan = watchPlan(cfg, path);
+      if (!plan) return null;
+      const url = `${gitlabApiBase(cfg.url)}/projects/${encodeURIComponent(path)}`;
+      try {
+        const { body } = await this.get(row, st, rs, url, plan.headers, false);
+        const clone = str((body as { http_url_to_repo?: unknown } | undefined)?.http_url_to_repo);
+        if (want && normalizeRemote(clone)?.path === want) return path;
+      } catch (err) {
+        if (!(err instanceof Refused)) throw err;
+      }
+    }
+    return null;
   }
 
   /** One GET, conditional when the URL was read before; a 304 answers the cached body. Rate limits are recorded. */
@@ -725,7 +894,7 @@ export class IntegrationPoller {
       throw new RateLimited(Math.max(until, now + 1000));
     }
     const text = await res.text();
-    if (!res.ok) throw new Error(`${row.provider} answered ${res.status} on GET ${where}`);
+    if (!res.ok) throw new Refused(res.status, `${row.provider} answered ${res.status} on GET ${where}`);
     let body: unknown;
     try {
       body = text ? JSON.parse(text) : undefined;
@@ -846,9 +1015,15 @@ export class IntegrationPoller {
   /**
    * Publishes `repo.pushed` for heads that changed since `beforeAt` (as the push webhook does); returns how many. Own
    * merges and pushes already reported are looked up as far back as the old heads go: polling may have paused for days
-   * while webhooks arrived (VM-2290).
+   * while webhooks arrived (VM-2290). `isNew` says whether a branch without an old head is a new one.
    */
-  private report(repo: Repo, before: RemoteHeads, after: RemoteHeads, beforeAt: number): number {
+  private report(
+    repo: Repo,
+    before: RemoteHeads,
+    after: RemoteHeads,
+    beforeAt: number,
+    isNew: (branch: string) => boolean,
+  ): number {
     const now = this.now();
     const from = Math.min(now - OWN_MERGE_WINDOW_MS, beforeAt - HEADS_SLACK_MS);
     const own = ownMergeShas(this.opts.repos, repo, now, from);
@@ -857,7 +1032,7 @@ export class IntegrationPoller {
     for (const branch of new Set([...Object.keys(before), ...Object.keys(after)])) {
       const was = before[branch] ?? null;
       const is = after[branch] ?? null;
-      if (was === is) continue;
+      if (was === is || (was === null && !isNew(branch))) continue;
       if (isRun(branch)) continue;
       if (is && own.has(is)) continue;
       // A webhook's or an earlier pass's event already says the branch is there.
@@ -891,7 +1066,13 @@ export class IntegrationPoller {
     let rejected = 0;
     let lastRejected: number | null = null;
     let undelivered = false;
+    const cut: string[] = [];
     for (const p of this.projectsOf(row)) {
+      for (const r of active === 'poll' ? this.opts.repos.repos.list(p) : []) {
+        if (mode === 'auto' && this.repoFresh(r.id, now)) continue; // its pushes are delivered
+        if (r.provider_access && this.repoState.get(r.id)?.cut)
+          cut.push(`${this.opts.repos.projects.get(p)?.slug ?? p}/${r.name}`);
+      }
       const at = this.webhooks.get(p);
       if (at !== undefined && (lastWebhook === null || at > lastWebhook)) lastWebhook = at;
       const inst = this.installs.get(p);
@@ -926,6 +1107,7 @@ export class IntegrationPoller {
       webhooks_rejected: rejected,
       last_rejected_at: iso(lastRejected),
       last_error: st?.lastError ?? null,
+      branch_lists_cut: cut,
       failures: st?.failures ?? 0,
       rate_limit: rate,
     };

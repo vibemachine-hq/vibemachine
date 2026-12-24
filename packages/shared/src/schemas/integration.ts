@@ -754,6 +754,8 @@ export const IntegrationEvents = named(
     webhooks_rejected: z.int().min(0).optional(),
     last_rejected_at: z.string().nullable().optional(),
     last_error: z.string().nullable(),
+    /** Polled repos (`<project>/<repo>`) with more branches than a pass reads (VM-2461): the rest is not watched. */
+    branch_lists_cut: z.array(z.string()).optional(),
     /** Failed polls in a row (the interval doubles with each, at most 1 h). */
     failures: z.int().min(0),
     rate_limit: IntegrationRateLimit.nullable(),

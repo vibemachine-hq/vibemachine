@@ -1011,6 +1011,14 @@ export function eventsText(e: IntegrationEvents): string {
   return e.failures > 0 ? `${base} · backing off after ${e.failures} failed` : base;
 }
 
+/** Which polled repos have more branches than a pass reads (VM-2461); null when none. */
+export function branchListsText(e: Pick<IntegrationEvents, 'branch_lists_cut'>): string | null {
+  const cut = e.branch_lists_cut ?? [];
+  if (!cut.length) return null;
+  const names = `${cut.slice(0, 3).join(', ')}${cut.length > 3 ? ` and ${cut.length - 3} more` : ''}`;
+  return `too many branches in ${names}: only the first 10 pages, the merge and the default branch are watched`;
+}
+
 /**
  * The card's webhook line (VM-2195): the last delivery, or that none came since the install (red), and the deliveries
  * refused for a bad signature (yellow); null when there is nothing to say. `agoOf` formats a time as "5 min ago".
