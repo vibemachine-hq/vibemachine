@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../lib/api.js';
+import { masterNow } from '../lib/masterClock.js';
 import { copyText } from '../ui/clipboard.js';
 import { fullTime } from '../ui/format.js';
 import { countdown } from './AccountLogins.js';
@@ -151,7 +152,7 @@ export function SetupTokenLogin({
   const qc = useQueryClient();
   const hasNode = useHasReadyNode();
   const [code, setCode] = useState('');
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => masterNow());
   // The login still waiting on the node: cancelled when the step goes away (dialog closed, Back) or restarts.
   const pending = useRef<string | null>(null);
   const alive = useRef(true);
@@ -169,7 +170,7 @@ export function SetupTokenLogin({
       // Closed while the node was starting: nobody will finish this login.
       if (!alive.current) return cancelLogin(p.login_id);
       pending.current = p.login_id;
-      setNow(Date.now());
+      setNow(masterNow());
     },
   });
   const finish = useMutation({
@@ -189,7 +190,7 @@ export function SetupTokenLogin({
   const expired = prompt ? Date.parse(prompt.expires_at) <= now : false;
   useEffect(() => {
     if (!prompt || expired) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => setNow(masterNow()), 1000);
     return () => clearInterval(t);
   }, [prompt, expired]);
 

@@ -3,8 +3,18 @@
  * so no schemas end up in the bundle. Types come from `@vibem/shared` (type-only imports).
  */
 import { ApiError, createClient, type FetchLike } from '@vibem/shared/light';
+import { noteMasterTime } from './masterClock.js';
 
-export const api = createClient({ baseUrl: '', credentials: 'same-origin', idempotencyKeys: 'auto' });
+export const api = createClient({
+  baseUrl: '',
+  credentials: 'same-origin',
+  idempotencyKeys: 'auto',
+  fetch: async (url, init) => {
+    const res = await globalThis.fetch(url, init);
+    noteMasterTime(init.method, res.headers?.get('date'));
+    return res;
+  },
+});
 
 /** The browser refuses keepalive requests whose bodies are together above 64 KiB; some room for what it counts too. */
 export const KEEPALIVE_MAX_BYTES = 60 * 1024;

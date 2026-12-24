@@ -75,6 +75,7 @@ import { useBackScroll } from '../ui/backScroll.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
+import { shortcutKey } from '../ui/shortcutKey.js';
 import { ErrorBoundary } from '../ui/ErrorBoundary.js';
 import { PreferenceError } from '../ui/PreferenceError.js';
 import { projectSlugOf } from './projectSlug.js';
@@ -177,7 +178,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [searchText, setSearchText] = useState('');
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && shortcutKey(e) === 'k') {
         e.preventDefault();
         setPalette(true);
       }
