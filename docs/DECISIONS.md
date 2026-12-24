@@ -7027,3 +7027,10 @@ A recurring point is always pending, so its focus stayed after it fired and a re
 tasks. The option says "until then": the focus now applies only while the condition does not hold, worked out from the
 task states each time. The point stays listed as pending with its focus option, and the focus is back when the condition
 stops holding (a new or reopened task).
+
+### 2026-12-24 — Deleting a milestone removes its pending pause points (VM-2386)
+
+A point whose milestone is gone can never fire, and with focus it held back all work. Its pending points are now deleted
+with the milestone, also when the creation of the milestone is undone, and the delete dialog says so. Points left by an
+earlier delete stay listed until they are removed, but their focus holds nothing. An existing milestone without tasks
+still never fires (VM-95).

@@ -236,6 +236,39 @@ describe('pause points (task VM-95)', () => {
     expect(focus()!.has(b.id)).toBe(false);
   });
 
+  it.each(['delete', 'undo'])('a milestone that goes (%s) takes its pending points with it (VM-2386)', async (how) => {
+    // Another actor's: the undo takes back only what the controller did.
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    const m = (await call<{ id: string; key: string }>('POST', '/projects/pause/milestones', { title: 'MVP' }, ctl))
+      .body;
+    const other = (await call<{ key: string }>('POST', '/projects/pause/milestones', { title: 'Next' })).body;
+    await create('other ready work');
+    await call('POST', '/projects/pause/pause-points', { after_milestone: m.key, focus: true });
+    await call('POST', '/projects/pause/pause-points', { after_milestone: m.key, focus: true, recurring: true });
+    await call('POST', '/projects/pause/pause-points', { after_milestone: other.key });
+    const mode = async () => (await call<NextModeView>('GET', '/projects/pause/next-mode')).body.mode;
+    expect(await mode()).toBeNull();
+    if (how === 'delete') await call('DELETE', `/projects/pause/milestones/${m.key}`);
+    else {
+      const { actor, at: since } = mdb.repos.history.list('milestone', m.id)[0]!;
+      const undone = await call('POST', '/history/undo', { actor, since, dry_run: false });
+      expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    }
+    expect(mdb.repos.milestones.get(m.id)).toBeUndefined();
+    expect(mdb.repos.pausePoints.list(project.id).map((p) => p.label)).toEqual([`after milestone ${other.key} (Next)`]);
+    expect(await mode()).toBe('dev');
+    expect(status()).toBe('active');
+  });
+
+  it('a focused point left by an earlier milestone delete holds nothing (VM-2386)', async () => {
+    const m = (await call<{ id: string; key: string }>('POST', '/projects/pause/milestones', { title: 'MVP' })).body;
+    await call('POST', '/projects/pause/pause-points', { after_milestone: m.key, focus: true });
+    expect(pauseFocus(mdb.repos, project.id, 'dev')).toEqual(new Set());
+    mdb.repos.milestones.delete(m.id); // no event: as an older version left it
+    expect(mdb.repos.pausePoints.list(project.id)).toHaveLength(1);
+    expect(pauseFocus(mdb.repos, project.id, 'dev')).toBeNull();
+  });
+
   it('next-mode names pending points and, once fired, the point that paused the project (task VM-175)', async () => {
     const [a, b] = [await create('A'), await create('B')];
     const none = await call<NextModeView>('GET', '/projects/pause/next-mode');

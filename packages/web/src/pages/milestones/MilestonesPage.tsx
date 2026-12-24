@@ -14,7 +14,7 @@ import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
 import { EmptyState, ErrorLine, faultProps, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
-import { PauseAfter } from '../pause-points/PausePoints.js';
+import { isPending, PauseAfter, usePausePoints } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { useBoardTasks, useMilestones } from '../board/BoardPage.js';
 import { etaText, forecastMilestone, paceText, type MilestoneForecast } from './forecast.js';
@@ -533,6 +533,9 @@ function DrawerBody({
 function DeleteMilestone({ m, onDeleted }: { m: MilestoneView; onDeleted: () => void }) {
   const client = useQueryClient();
   const [confirm, setConfirm] = useState(false);
+  const points = (usePausePoints(m.project_id).data ?? []).filter(
+    (p) => p.trigger.kind === 'milestone' && p.trigger.milestone_id === m.id && isPending(p),
+  ).length;
   const del = useMutation({
     mutationFn: () => deleteMilestone(m),
     onSuccess: () => {
@@ -563,6 +566,11 @@ function DeleteMilestone({ m, onDeleted }: { m: MilestoneView; onDeleted: () => 
           }
         >
           {`Its ${m.progress.total} task${m.progress.total === 1 ? '' : 's'} keep existing without a milestone.`}
+          {points === 0
+            ? null
+            : points === 1
+              ? ' The pause point that waits for it is removed.'
+              : ` The ${points} pause points that wait for it are removed.`}
           {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
