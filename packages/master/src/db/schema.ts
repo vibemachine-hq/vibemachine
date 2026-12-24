@@ -1679,6 +1679,23 @@ export const pipelineRunLogs = sqliteTable(
   (t) => [primaryKey({ columns: [t.run_id, t.step] })],
 );
 
+/**
+ * What a pipeline run's deploy steps replaced, for its rollback steps (VM-2264, §17.45.2): per target (`scope`) the first
+ * version of each object; `value` is sealed with the vault's key. A row with an empty name marks the scope as recorded.
+ */
+export const pipelineRunReplaced = sqliteTable(
+  'pipeline_run_replaced',
+  {
+    run_id: text('run_id')
+      .notNull()
+      .references(() => pipelineRuns.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull(),
+    name: text('name').notNull(),
+    value: text('value').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.run_id, t.scope, t.name] })],
+);
+
 /** SPEC §17.3 outbox consumers: the last event `seq` each durable consumer has handled (survives restarts). */
 export const outboxCursors = sqliteTable('outbox_cursors', {
   consumer: text('consumer').primaryKey(),

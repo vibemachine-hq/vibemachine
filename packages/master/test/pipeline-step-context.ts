@@ -1,6 +1,21 @@
 /** A {@link PipelineStepContext} for target unit tests (task VM-848): log collected, secrets from a map. */
 import type { PipelineRun, PipelineStep } from '@vibem/shared';
-import type { PipelineStepContext } from '../src/pipelines/targets.js';
+import { onTestFinished } from 'vitest';
+import type { PipelineStepContext, ReplacedRecords } from '../src/pipelines/targets.js';
+
+/** What the runs of the current test replaced, by run and scope (the executor keeps it in the database). */
+const replaced = new Map<string, Map<string, string>>();
+function replacedOf(runId: string): ReplacedRecords {
+  onTestFinished(() => replaced.clear());
+  return {
+    get: (scope) => replaced.get(`${runId}|${scope}`),
+    keep: (scope, values) => {
+      const kept = replaced.get(`${runId}|${scope}`) ?? new Map<string, string>();
+      for (const [name, value] of values) if (!kept.has(name)) kept.set(name, value);
+      replaced.set(`${runId}|${scope}`, kept);
+    },
+  };
+}
 
 export interface TestStepContext extends PipelineStepContext {
   /** Everything the target logged. */
@@ -63,6 +78,7 @@ export function stepContext(
     env: opts.env ?? {},
     outputs: opts.outputs ?? {},
     recordCommits: (commits) => void (run.commits = { ...commits, ...run.commits }),
+    replaced: replacedOf(run.id),
     secret: (name) => {
       asked.push(name);
       const v = opts.secrets?.[name];

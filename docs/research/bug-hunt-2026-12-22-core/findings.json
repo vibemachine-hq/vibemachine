@@ -765,7 +765,7 @@
   "priority": "3",
   "where": "packages/master/src/pipelines/targets/docker.ts:206 (`previous`), targets/kubernetes.ts:177 (`recorded`), targets/portainer.ts:134 (`recorded`): the replaced version is kept by run id in the master's memory only; packages/master/src/pipelines/executor.ts:727 (recover) goes on with the stored step outputs, which do not hold it",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-restart-loses-rollback-point.test.ts"
+   "packages/master/src/pipelines/replaced-after-restart.test.ts"
   ],
   "fail": "AssertionError: expected 'web=app:v2\\n' to be 'web=app:v1\\n' after a restart during the health check. The same run without the restart is rolled back to v1 (control).",
   "reach": "1. A pipeline deploys with a docker, kubernetes or portainer step, then runs a health check marked 'resume after a restart' with on_failure: rollback. 2. The master restarts while the check runs. The run goes on with the check on the new master. 3. The check fails and the rollback steps start. The master no longer knows which version the deploy replaced. A rerun from the check step has the same gap, because it is a new run.",

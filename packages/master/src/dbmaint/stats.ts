@@ -91,6 +91,11 @@ export const UNBOUNDED_TABLES: readonly UnboundedSpec[] = [
   { table: 'task_notes', label: 'task notes', retention: none() },
   { table: 'automation_executions', label: 'automation executions', retention: none() },
   { table: 'pipeline_run_logs', label: 'pipeline step logs', retention: none('kept with the pipeline run') },
+  {
+    table: 'pipeline_run_replaced',
+    label: 'pipeline rollback points',
+    retention: none('kept with the pipeline run'),
+  },
   { table: 'telegram_messages', label: 'Telegram messages', retention: none() },
   { table: 'node_samples', label: 'node resource history', retention: fixed(HISTORY_BUCKETS) },
   { table: 'master_samples', label: 'master memory history', retention: fixed(HISTORY_BUCKETS) },

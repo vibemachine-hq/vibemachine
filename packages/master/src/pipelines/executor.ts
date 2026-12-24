@@ -49,8 +49,10 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import type { JobContext, JobService } from '../jobs/index.js';
+import type { PipelineReplacedCipher } from '../secrets/vault.js';
 import { closedProject, inWindows } from './rules.js';
 import { summary, type PipelineCaller, type PipelineService } from './service.js';
+import { ReplacedVersions } from './replaced.js';
 import type { PipelineTargets } from './targets.js';
 
 export const PIPELINE_RUN_JOB = 'pipeline_run';
@@ -90,6 +92,8 @@ export interface PipelineRunServiceDeps {
      * for its backend (`projectId` null = a global pipeline: the integration must serve every project).
      */
     resolve?(name: string, opts: { projectId?: string | null }): Promise<string>;
+    /** Seals the versions a run replaced (VM-2264). */
+    readonly pipelineReplaced?: Pick<PipelineReplacedCipher, 'seal' | 'open'>;
   };
   /**
    * The credential refs (`auth.secret`, `auth.extra.*`) of an integration a step names, for the run to read its
@@ -332,10 +336,12 @@ export class PipelineRunService {
   private readonly minuteMs: number;
   private readonly graceMs: number;
   private readonly health: HealthItems;
+  private readonly replaced: ReplacedVersions;
   /** Runs that stopped a running one to take its place: they start, also when the window closes meanwhile. */
   private readonly turns = new Set<string>();
 
   constructor(private readonly deps: PipelineRunServiceDeps) {
+    this.replaced = new ReplacedVersions(deps.repos.pipelineRuns, deps.secrets?.pipelineReplaced);
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? defaultSleep;
     this.minuteMs = deps.minuteMs ?? 60_000;
@@ -1019,6 +1025,11 @@ export class PipelineRunService {
     let error: string | null;
     try {
       ex = await this.prepare(run, ctx.signal);
+      if (!this.replaced.copyToRerun(run)) {
+        ctx.log(
+          `another run of the pipeline started after run ${run.rerun_of}: what that run replaced is not taken over for a rollback`,
+        );
+      }
       const outcome = await this.runSteps(ex, ctx);
       status = outcome.status;
       error = outcome.error;
@@ -1250,7 +1261,7 @@ export class PipelineRunService {
         try {
           const res = await Promise.race([
             target.run({
-              run: ex.run,
+              run: { ...ex.run, steps: ex.steps },
               pipeline: ex.def,
               step,
               phase: rec.phase,
@@ -1261,6 +1272,7 @@ export class PipelineRunService {
                 ex.run = { ...ex.run, commits: { ...commits, ...ex.run.commits } };
                 this.runs.update(ex.run.id, { commits: ex.run.commits });
               },
+              replaced: this.replaced.of(ex.run.id),
               secret: (name) => this.reveal(ex.def, name, ex.redactor, ex.external),
               signal: ac.signal,
               untimed: async (wait) => {

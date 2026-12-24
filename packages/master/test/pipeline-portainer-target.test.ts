@@ -210,9 +210,11 @@ describe('portainer target (VM-850)', () => {
     expect(rb.logged()).toContain('rolling back stack shop to the version before this run');
     expect(stacks[0]).toMatchObject({ file: 'v1 file\n', Env: [{ name: 'A', value: '1' }] });
 
-    // Another run has nothing recorded: its rollback step deploys its file; cleanup forgets the run.
-    await t.cleanup('01JRUN00000000000000000000');
-    const other = ctxFor(step({ file: 'stack.yml', endpoint: 'local' }), 'rollback');
+    // Another run has nothing recorded: its rollback step deploys its file.
+    const other = {
+      ...ctxFor(step({ file: 'stack.yml', endpoint: 'local' }), 'rollback'),
+      replaced: { get: () => undefined, keep: () => {} },
+    };
     expect((await t.run(other)).exit_code).toBe(0);
     expect(stacks[0]!.file).toBe('v3 file\n');
   });

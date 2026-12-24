@@ -5175,7 +5175,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   transcript is kept, and the message that opened a chat, its title, as long as the chat (VM-2695); a WebSocket resume whose `since_seq` lies behind
   the oldest kept event closes with `4410` like one too far behind; outbox consumers just continue after it), `jobs`,
   `job_logs`, `usage_buckets`, `run_usage`, `inbox_items`, `task_notes`, `automation_executions`, `telegram_messages`
-  (none), `run_log` and `pipeline_run_logs` (kept with their run), `entity_history` (`history.retention_days`, per
+  (none), `run_log`, `pipeline_run_logs` and `pipeline_run_replaced` (kept with their run), `entity_history` (`history.retention_days`, per
   entity), the node/master/database histories (1m 24 h, 15m 30 days), `node_log_lines` (500 lines / 24 h per node),
   `idempotency_keys` (until expiry). `GET /system/db?range=24h|7d|30d` and `vibem admin db stats [--range] [--json]`;
   capability `system.db_stats` (both controllers by default; the owner always), unlike the `/admin/db/*` repairs. The
@@ -9153,7 +9153,8 @@ integration must exist, be enabled, allowed for the project and of provider `por
 (`prune`, its env kept, `pullImage: false`), else created (standalone compose). The target keeps the version the
 first step of the run replaced (the previous stack file, or "created"); a portainer step that runs as a rollback step
 for the same integration, environment and stack puts it back (redeploys the previous file, or removes the stack the
-run created); without a recorded version a rollback step deploys its file. Outputs `stack_id`, `endpoint_id`. A stack
+run created); without a recorded version a rollback step deploys its file, or fails when a main step of the run
+deployed that stack (VM-2264). Outputs `stack_id`, `endpoint_id`. A stack
 from a git reference (Portainer's git stacks) is not supported yet. **kubernetes** (VM-851,
 `targets/kubernetes.ts`): runs like a node step with the project's tools (`kubectl`, `helm` for charts; protocol 40).
 The integration (provider `kubernetes`, enabled, allowed for the project) has a kubeconfig as `auth.secret`, or a
@@ -9166,13 +9167,17 @@ changing anything the step records each workload's current revision and the rele
 "created" (only on a real NotFound: `kubectl get --ignore-not-found` empty, helm `release: not found`; on another
 error a workload's revision comes from its history, else the step fails before it changes anything, VM-1287); the target keeps the first record per object for the run, and a kubernetes step that runs as a rollback
 step in the same namespace puts them back (`kubectl rollout undo --to-revision`, `helm rollback --wait`, deletes or
-uninstalls what the run created; manifests steps restore workloads, helm steps their release). Other objects keep
+uninstalls what the run created; manifests steps restore workloads, helm steps their release; it fails when the run
+deployed there and what it replaced is not known, VM-2264). Other objects keep
 what the deploy applied. Outputs: `applied` (the manifests' objects) or `revision`. *Timeouts (VM-1286):* the
 kubernetes, portainer and docker targets record their rollback point on the step's log stream before they change
 anything (a `<VIBEM_RECORD marker> key=value` line the target keeps out of the log), so it reaches the master also when
 the node kills the step at its timeout; portainer's API calls end within the step (`curl --max-time`: the step's
 timeout less 20 s). A docker step killed before its epilogue compared the containers keeps the image every container
-had before it (all of them count as replaced for `VIBEM_PREVIOUS_IMAGE_*`/`VIBEM_REPLACED_IMAGES`). **http**: `fetch` with `redirect: manual`, the query left out of the log line, a
+had before it (all of them count as replaced for `VIBEM_PREVIOUS_IMAGE_*`/`VIBEM_REPLACED_IMAGES`). *Kept with the
+run (VM-2264):* what the docker, portainer and kubernetes steps replaced is stored in `pipeline_run_replaced`, sealed
+with the master key (a stack file may hold credentials), so a run that goes on after a master restart rolls back to it.
+**http**: `fetch` with `redirect: manual`, the query left out of the log line, a
 header value with a line break fails the step, a body object is sent as JSON (`content-type` default
 `application/json`), outputs `status=<code>`.
 
@@ -9261,7 +9266,9 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
   same pipeline version with the same trigger, commits and vars, copying earlier steps' outputs. From whichever step it
   starts, it takes the commits the old run checked out (VM-2476), not the branch as it is now: that is a new run. A
   commit of a repo the project no longer has is left out; a run from before the commits were recorded takes the branch
-  and says so in the step's log.
+  and says so in the step's log. A rerun from a later step also takes over what the old run's deploy steps replaced
+  (VM-2264), so its rollback steps go back to the version before the old run; not when another run of the pipeline
+  outside this chain of reruns started since (the job log says so), because that version is then not the previous one.
 - **Dry-run** (`vibem pipeline test <name> [--event <seq>|--var k=v]`, the editor's Test): resolves the trigger
   (a sample or a given event), conditions, windows, approval, targets (integration exists and is healthy, a node with
   the deploy target is ready, an SSH host's key compared to the pin by a key-exchange-only connection), secrets (by
@@ -9283,7 +9290,7 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
 - **Resume after a restart** (VM-1025): a run that a master shutdown or crash interrupts in a step marked
   `resume_after_restart` (a wait or a check, safe to repeat), with every earlier main step succeeded or skipped and no
   rollback started, goes back to `queued` at that step (event `pipeline.resumed`) and continues on the restarted
-  master with the earlier results and outputs; any other step still fails the run. Before it fails, a lost run is
+  master with the earlier results, outputs and rollback point (VM-2264); any other step still fails the run. Before it fails, a lost run is
   offered to its step targets' `reconcile` (VM-1395): a target that knows from outside the database where the run
   really is (a self-update rollback restored the run's own backup, rewinding its record) names a
   `resume_after_restart` step to continue at and the outputs of the earlier steps, which are then marked `succeeded`
