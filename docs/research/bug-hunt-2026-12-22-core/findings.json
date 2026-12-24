@@ -1715,7 +1715,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/service.ts:2104 (doDelete: no call of steerHolders; setStatus, handBackOnTypeChange and doAct have one); route packages/master/src/api/tasks.ts:291 (deleteTask)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-delete-held-task-no-steer.test.ts"
+   "packages/master/src/tasks/owner-action-steer.test.ts"
   ],
   "fail": "AssertionError: the run goes on building the deleted task: expected [] to deeply equal [ <run id> ] (runs steered)\nAssertionError: expected [ <deleted task id> ] to deeply equal [] (task_ids of the queued run)\nControl passes: a cancel steers the running run ('Stop working on it') and takes the task from the queued one.",
   "reach": "The owner or a controller deletes a task (task page, board, `vibem task rm`) while a run works on it. The delete dialog and the route ask nothing about runs: the route goes straight to TaskService.delete. The only listener of `task.deleted` is the watcher of chat follow-ups.",

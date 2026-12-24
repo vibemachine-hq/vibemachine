@@ -957,8 +957,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   recorded in the task history and Activity as "controller set status X → Y: <reason>". A run holding the task is
   never orphaned: a running one is steered off it (or told to check it, when set to `in_progress`), one that has not
   started yet loses it from its `task_ids`. Their actions that move a task off `in_progress` or `ready` (cancel, block,
-  reopen, unready, release) steer its holders the same way (VM-2023); moves off `review` do not (its listers may be
-  stale). Runs keep the action rules above. Deleting a task stays unconfirmed
+  reopen, unready, release) and deleting such a task (VM-2306) steer its holders the same way (VM-2023); moves off
+  `review` do not (its listers may be stale). Runs keep the action rules above. Deleting a task stays unconfirmed
   (decision 2026-11-27); cancelling needs no approval.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
 - **Run edits are scoped** (task VM-886, §12.1): a run changes title, description, acceptance, type, labels and
