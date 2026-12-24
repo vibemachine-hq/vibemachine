@@ -22,6 +22,7 @@ import {
   defaultRerunStep,
   durationText,
   isActiveRun,
+  PIPELINE_DISABLED,
   pipelineRemoved,
   rerunnableSteps,
   runStatusTone,
@@ -202,6 +203,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   const active = isActiveRun(run);
   const allowed = removed ? new Set<string>() : rerunnableSteps(run);
   const firstFailed = removed ? null : defaultRerunStep(run);
+  const rerunWhy = pipeline.data?.enabled === false ? PIPELINE_DISABLED : undefined;
   const main = run.steps.filter((s) => s.phase === 'main');
   const rollback = run.steps.filter((s) => s.phase === 'rollback');
   const error = cancel.error ?? rerun.error;
@@ -231,7 +233,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
               <Square size={12} aria-hidden="true" /> Cancel
             </Button>
           ) : firstFailed ? (
-            <Button onClick={() => setRerunFrom(firstFailed)}>
+            <Button disabled={!!rerunWhy} title={rerunWhy} onClick={() => setRerunFrom(firstFailed)}>
               <RotateCcw size={13} aria-hidden="true" /> Rerun from {firstFailed}
             </Button>
           ) : null}
@@ -251,6 +253,13 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
               </EntityLink>{' '}
               was deleted — this run stays as a record and cannot be rerun
             </dd>
+          </>
+        ) : null}
+        {/* In words too: a phone shows no tooltip on the greyed-out Rerun. */}
+        {!removed && !active && rerunWhy ? (
+          <>
+            <dt className="text-tx3">Pipeline</dt>
+            <dd className="min-w-0 break-words text-tx2">disabled: enable it to rerun</dd>
           </>
         ) : null}
         {run.project_id && !base.startsWith('/projects/') ? (
@@ -340,6 +349,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
         active={active}
         rerunnable={allowed}
         onRerun={(s) => setRerunFrom(s)}
+        rerunWhy={rerunWhy}
         entities={entities}
       />
       {rollback.length ? (
@@ -381,6 +391,7 @@ function StepList({
   active,
   rerunnable,
   onRerun,
+  rerunWhy,
   entities,
 }: {
   title: string;
@@ -389,6 +400,8 @@ function StepList({
   active: boolean;
   rerunnable: Set<string>;
   onRerun?: (step: string) => void;
+  /** Why Rerun is greyed out; absent = it works. */
+  rerunWhy?: string | undefined;
   /** `<phase>-<step>` → the node or integration its target names (VM-2162). */
   entities: ReadonlyMap<string, TargetEntity>;
 }) {
@@ -449,7 +462,12 @@ function StepList({
                   <StepCode step={s} />
                   <StepTime step={s} />
                   {onRerun && rerunnable.has(s.name) ? (
-                    <Button onClick={() => onRerun(s.name)} label={`Rerun from ${s.name}`}>
+                    <Button
+                      disabled={!!rerunWhy}
+                      title={rerunWhy}
+                      onClick={() => onRerun(s.name)}
+                      label={`Rerun from ${s.name}`}
+                    >
                       <RotateCcw size={12} aria-hidden="true" /> Rerun from here
                     </Button>
                   ) : null}

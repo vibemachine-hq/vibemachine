@@ -32,6 +32,7 @@ import {
   linesProblem,
   parseDraftJson,
   parseKv,
+  PIPELINE_DISABLED,
   pipelinesBase,
   problemList,
   type Problem,
@@ -212,7 +213,7 @@ function PipelineRow({
             className={ROW_BUTTON}
             onClick={() => setDialog('run')}
             disabled={!p.enabled}
-            title={p.enabled ? undefined : 'The pipeline is disabled'}
+            title={p.enabled ? undefined : PIPELINE_DISABLED}
             aria-label={`Run ${p.name}…`}
           >
             <Play size={12} aria-hidden="true" />
@@ -444,6 +445,8 @@ function PipelineScreen({
         ? `Not saved: ${problems?.length ? problems[0]!.text : saveErrorText(save.error)}`
         : null;
   const disabledWhy = !pipeline ? 'Save it first' : dirty ? 'Save the changes first' : undefined;
+  // A disabled pipeline starts no run; one being switched on needs the save first.
+  const runWhy = pipeline && !pipeline.enabled && !draft.enabled ? PIPELINE_DISABLED : disabledWhy;
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={`Pipeline ${title}`}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -460,7 +463,7 @@ function PipelineScreen({
               <FlaskConical size={13} aria-hidden="true" /> Test
             </Button>
           )}
-          <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('run')}>
+          <Button disabled={!!runWhy} title={runWhy} onClick={() => setDialog('run')}>
             <Play size={13} aria-hidden="true" /> Run
           </Button>
           {pipeline && !onRuns ? (

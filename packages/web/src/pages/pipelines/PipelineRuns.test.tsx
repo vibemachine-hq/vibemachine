@@ -7,7 +7,9 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
+import { draftOf } from './model.js';
 import { PipelineRunView, PipelineRunsList, StepCode, ownStartApproved, runKey, runsKey } from './PipelineRuns.js';
+import { PipelinesPage } from './PipelinesPage.js';
 
 describe('pipeline run page (VM-1252)', () => {
   it('http steps show HTTP <status> (or nothing when it failed: the error names it); commands show exit N', () => {
@@ -129,6 +131,31 @@ describe('pipeline runs link their entities (VM-2162)', () => {
     expect(out).toContain('href="/integrations/deploy"');
     // Inside its project the project row is not repeated.
     expect(out).not.toContain('>Project</dt>');
+  });
+
+  it('a disabled pipeline starts no run: Run and Rerun are off and say why (VM-2583)', () => {
+    const page = (enabled: boolean, sub: string) => {
+      const c = new QueryClient();
+      const p = { ...draftOf(pipeline), ...pipeline, enabled, triggers: [], rules: {}, vars: {}, secrets: [] };
+      c.setQueryData(PROJECTS_KEY, [project]);
+      c.setQueryData(['pipelines', 'one', P, 'deploy'], p);
+      c.setQueryData(runKey(run.id), { ...run, status: 'failed', steps: [{ ...run.steps[0], status: 'failed' }] });
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location={`${base}/${sub}`}>
+            <PipelinesPage project={project} sub={sub} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    const off = (html: string) => html.split('title="The pipeline is disabled"').length - 1;
+    expect(off(page(false, 'deploy'))).toBe(1);
+    expect(page(false, 'deploy')).toContain('no trigger, no Run, no Rerun');
+    // Rerun in the header and on the failed step.
+    expect(off(page(false, `deploy/runs/${run.id}`))).toBe(2);
+    expect(page(false, `deploy/runs/${run.id}`)).toContain('disabled: enable it to rerun');
+    expect(off(page(true, 'deploy'))).toBe(0);
+    expect(off(page(true, `deploy/runs/${run.id}`))).toBe(0);
   });
 
   it('a node the pickers do not know is plain text, not a broken link', () => {
