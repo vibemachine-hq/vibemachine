@@ -372,6 +372,18 @@ export function ImportGitFields({
   );
 }
 
+/** A dry run's result with what it was checked for. */
+export interface CheckedArchive {
+  archive: ProjectArchive;
+  key: string;
+  result: ProjectImportResult;
+}
+
+/** The plan to show: a dry run holds only for the archive and the choices (`key`) it was made with (VM-2677). */
+export function planFor(checked: CheckedArchive | null, archive: ProjectArchive | undefined, key: string) {
+  return checked && checked.archive === archive && checked.key === key ? checked.result : null;
+}
+
 /** A plan that appears below the fields is brought into sight (phones). */
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
 
@@ -387,7 +399,7 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const [provider, setProvider] = useState('');
   const [remotes, setRemotes] = useState<Record<string, string>>({});
   const providers = useGitProviders();
-  const [checked, setChecked] = useState<{ key: string; result: ProjectImportResult } | null>(null);
+  const [checked, setChecked] = useState<CheckedArchive | null>(null);
   // Into an existing project (VM-1487): its slug, and how the archived config meets its own.
   const [into, setInto] = useState('');
   const [settings, setSettings] = useState<'merge' | 'replace'>('merge');
@@ -402,13 +414,15 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
     ...(internal || into ? {} : importGit(provider, remotes)),
   };
   const body = (dry: boolean) => ({ archive: file!.archive, ...options, ...(dry ? { dry_run: true } : {}) });
-  // A plan holds for the choices it was checked with: after a change the archive is checked again.
   const key = JSON.stringify(options);
-  const plan = checked?.key === key ? checked.result : null;
+  const plan = planFor(checked, file?.archive, key); // after a change the archive is checked again
   const check = useMutation({
+    // What an earlier import failed with says nothing about this check (VM-2677).
+    onMutate: () => run.reset(),
     mutationFn: async () => {
+      const { archive } = file!;
       const result = (await api.ops.importProject({ body: body(true) as never })) as ProjectImportResult;
-      return { key, result };
+      return { archive, key, result };
     },
     onSuccess: setChecked,
   });
@@ -425,6 +439,11 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
     const f = e.target.files?.[0];
     setFile(null);
     setChecked(null);
+    // Another archive starts from its own values: nothing chosen for the one before stays (VM-2677).
+    setName('');
+    setPrefix('');
+    setInto('');
+    setSettings('merge');
     setProvider('');
     setRemotes({});
     setFileError(null);
@@ -444,7 +463,8 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
     }
   };
   const busy = check.isPending || run.isPending;
-  const error = check.error ?? run.error;
+  // With a plan on screen its check passed: only the import itself can have failed.
+  const error = plan ? run.error : (check.error ?? run.error);
   const source = file?.archive.source;
   return (
     <Dialog

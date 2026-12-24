@@ -15,6 +15,7 @@ import {
   countsText,
   exportFileName,
   importGit,
+  planFor,
   readArchiveFile,
 } from './ProjectArchive.js';
 
@@ -76,6 +77,19 @@ describe('project archive in the web UI (VM-773)', () => {
     expect(html).toContain('new repo on this master’s git provider with its history');
     expect(html).toContain('secret NPM_TOKEN, MCP server search');
     expect(html).toContain('2 in-progress tasks reset to ready');
+  });
+
+  it('a plan holds only for the archive and the choices it was checked with (VM-2677)', () => {
+    const a = archive as unknown as ProjectArchive;
+    const other = { ...archive } as unknown as ProjectArchive;
+    const result = { dry_run: true } as unknown as ProjectImportResult;
+    const checked = { archive: a, key: '{}', result };
+    expect(planFor(checked, a, '{}')).toBe(result);
+    expect(planFor(checked, a, '{"key_prefix":"ALF"}')).toBeNull();
+    // The same choices for another file: a check that answers late is not its plan.
+    expect(planFor(checked, other, '{}')).toBeNull();
+    expect(planFor(checked, undefined, '{}')).toBeNull();
+    expect(planFor(null, a, '{}')).toBeNull();
   });
 
   it('import: a provider and an address per repo; only what was filled in is sent (VM-2832)', () => {
