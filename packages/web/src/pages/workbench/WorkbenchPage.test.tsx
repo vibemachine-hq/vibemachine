@@ -308,7 +308,7 @@ describe('workbench terminal (task 483)', () => {
     ...o,
   });
 
-  it('tabs with read-only state, the read-only banner, the status bar and the New terminal card', () => {
+  it('tabs with read-only state, the read-only banner, the status bar; the form folds into New terminal (VM-2809)', () => {
     const html = render('/projects/shop/workbench/terminal', (c) =>
       c.setQueryData(terminalsKey(P), [
         term({}),
@@ -325,14 +325,31 @@ describe('workbench terminal (task 483)', () => {
     expect(html).toContain('env-shop-db · pi5-master');
     expect(html).toContain('Read-only — the run is still working');
     expect(html).toContain('120×32');
-    expect(html).toContain('New terminal');
-    expect(html).toContain('Open terminal');
+    expect(html).toContain('aria-label="New terminal"');
+    expect(html).not.toContain('Open terminal');
+    // The status bar is dark in both themes, so its pill takes the dark theme's green.
+    expect(html).toMatch(/class="vm-dark [^"]*border-t/);
     expect(html).toContain('aria-label="Extra keys"');
+  });
+
+  it('a link from a run shows its terminal, or the form for it when there is none (VM-2809)', () => {
+    const open = (run: string) =>
+      render(`/projects/shop/workbench/terminal?run=${run}`, (c) =>
+        c.setQueryData(terminalsKey(P), [
+          term({ id: '01JTERM000000000000000000B', kind: 'container', run_id: null, container: 'vibem-env-shop-db' }),
+          term({}),
+        ]),
+      );
+    const own = open('01run00000000000000000live');
+    expect(own).toMatch(/aria-selected="true"[^>]*title="run 0000live/);
+    expect(own).not.toContain('role="dialog"');
+    expect(open('01run00000000000000000othr')).toContain('role="dialog"');
   });
 
   it('empty state without terminals', () => {
     const html = render('/projects/shop/workbench/terminal', (c) => c.setQueryData(terminalsKey(P), []));
     expect(html).toContain('No terminal open');
+    expect(html).toContain('Open terminal');
     expect(html).not.toContain('(coming soon)');
   });
 });

@@ -5,7 +5,17 @@ import type { Project, Run, RunMonitor } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { deadlineText, elapsed, limitSource, nextTimeLimit, processTree, runLimits, timeLimit } from './model.js';
+import {
+  deadlineText,
+  elapsed,
+  limitSource,
+  memoryUse,
+  nextTimeLimit,
+  processTree,
+  runLimits,
+  timeLimit,
+} from './model.js';
+import { PREFERENCES_KEY } from '../../ui/pins.js';
 import type { Block } from '../../transcript/model.js';
 import { lastSteer, latestTodos, monitorKey, monitorProblem, RunLive, TodoCard } from './RunLive.js';
 import { ApiError } from '../../lib/api.js';
@@ -100,7 +110,17 @@ describe('live monitor model (task 185)', () => {
     expect(runLimits(run)).toEqual({ cpus: 2, memory_mb: 4096 });
     expect(elapsed(3900)).toBe('1h 05m');
   });
+
+  it('memory reads in GB like the rest of the UI (VM-2807)', () => {
+    expect(memoryUse(3710, 4096)).toBe('3.6 of 4 GB');
+    expect(memoryUse(100, 512)).toBe('100 of 512 MB');
+    expect(memoryUse(null, 8064)).toBe('– of 7.9 GB');
+    expect(memoryUse(2048, null)).toBe('2.0 of – GB');
+  });
 });
+
+/** The titles of the monitor column's cards, in order. */
+const cards = (html: string) => [...html.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]);
 
 describe('RunLive (task 185)', () => {
   it('renders the control bar and the monitor column', () => {
@@ -118,8 +138,8 @@ describe('RunLive (task 185)', () => {
     // Its visible label says "run", never a bare "Pause" next to the project header's Pause (VM-618).
     expect(html).toMatch(/aria-label="Pause run"[^>]*>.*?<\/svg> Pause run<\/button>/);
     expect(html).toContain('120 min');
-    expect(html).toContain('2 CPU · 4096 MB');
-    expect(html).toContain('1024 / 4096 MB');
+    expect(html).toContain('2 CPU · 4.0 GB');
+    expect(html).toContain('1.0 of 4 GB');
     expect(html).toContain('aria-label="Kill process 30"');
     expect(html).not.toContain('aria-label="Kill process 1"');
     expect(html).toContain('Background jobs');
@@ -134,10 +154,33 @@ describe('RunLive (task 185)', () => {
     expect(html).toMatch(/Child containers<\/h2><div[^>]*><span class="font-mono">2<\/span>/);
     // The tool name in mono, the time relative with the absolute one on hover, like Last event (VM-623).
     expect(html).toMatch(/<span class="font-mono">Bash<\/span> · <span title="[^"]+">just now<\/span>/);
-    // An empty card is left out on phones (VM-623); the full ones stay.
-    expect(html).toMatch(/max-md:hidden"><header[^>]*><h2[^>]*>Browser session/);
-    expect(html).not.toMatch(/max-md:hidden"><header[^>]*><h2[^>]*>Ports/);
+    // Now first, then Resources; the empty Browser session card stays away (VM-2807).
+    expect(cards(html)).toEqual(['Now', 'Resources', 'Processes', 'Background jobs', 'Ports', 'Child containers']);
+    // The command, then its number small behind it, in one line.
+    expect(html).toMatch(/title="pnpm vitest run"><span[^>]*>└ <\/span>pnpm vitest run<\/span><span[^>]*>30<\/span>/);
     expect(html).toContain('steer-box');
+  });
+
+  it('a card without content stays away; simple mode shows Now, Resources and the previews only (VM-2807)', () => {
+    const show = (m: RunMonitor, ui_mode: 'simple' | 'expert') => {
+      const c = new QueryClient();
+      c.setQueryData(monitorKey(R), m);
+      c.setQueryData(PREFERENCES_KEY, { ui_mode });
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location="/">
+            <RunLive run={run} project={project} steer={null} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    const idle = { ...monitor, processes: monitor.processes.slice(0, 2), ports: [], children: [], previews: [] };
+    expect(cards(show(idle, 'expert'))).toEqual(['Now', 'Resources', 'Processes']);
+    const simple = show(monitor, 'simple');
+    expect(cards(simple)).toEqual(['Now', 'Resources', 'Previews']);
+    expect(simple).toContain('href="/preview-open/x/5173"');
+    expect(simple).not.toContain('no preview');
+    expect(cards(show(idle, 'simple'))).toEqual(['Now', 'Resources']);
   });
 
   it('an ended run shows a note instead', () => {
@@ -215,14 +258,14 @@ describe('a disconnected node (VM-373)', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('– / 4 CPU (node)');
-    expect(html).toContain('– / 8064 MB (node)');
+    expect(html).toContain('– of 7.9 GB (node)');
     expect(html).not.toMatch(/\b0% \/ /);
     // The notice is a framed card inside the monitor column, before the Resources card.
     const column = html.slice(html.indexOf('aria-label="Run monitor"'));
     expect(column).toMatch(new RegExp(`role="status" class="[^"]*border[^"]*"><div[^>]*><p[^>]*>${text}</p>`));
     expect(column.indexOf(text)).toBeLessThan(column.indexOf('>Resources</h2>'));
     expect(html).not.toContain('role="alert"');
-    expect(html).toContain('Not available: no live data from the node.');
+    expect(cards(html)).toEqual(['Now', 'Resources']);
     // No measured-looking zero for subagent calls either (VM-1238).
     expect(html).toMatch(/Subagent calls<\/dt><dd class="font-mono">—<\/dd>/);
   });
@@ -270,13 +313,10 @@ describe('a failed monitor request (VM-617)', () => {
     expect(html).toContain('Connect ENOENT /tmp/audit/no-docker.sock.');
     expect(html).toContain('aria-label="Retry the monitor"');
     expect(html).not.toContain('Monitor unavailable');
-    // Every card stays, with '–' for live values and the limits the run knows.
-    for (const card of ['Resources', 'Processes', 'Background jobs', 'Ports', 'Child containers', 'Now']) {
-      expect(html).toContain(`>${card}</h2>`);
-    }
+    // Now and Resources stay, with '–' for live values and the limits the run knows; empty cards stay away (VM-2807).
+    expect(cards(html)).toEqual(['Now', 'Resources']);
     expect(html).toContain('– / 2 CPU');
-    expect(html).toContain('– / 4096 MB');
-    expect(html).toContain('Not available: no live data from the node.');
+    expect(html).toContain('– of 4 GB');
     expect(html).toContain('steer-box');
   });
 

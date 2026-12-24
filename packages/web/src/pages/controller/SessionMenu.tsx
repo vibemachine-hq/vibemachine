@@ -19,10 +19,15 @@ export interface SessionMenuItem {
 export function SessionMenu({
   items,
   footer = null,
+  label = 'Session actions',
+  icon = <MoreHorizontal size={16} aria-hidden="true" />,
 }: {
   items: SessionMenuItem[];
   /** Read-only facts under the actions (model, context, stats). */
   footer?: ReactNode;
+  /** The button's and the menu's name (the Workbench browser uses it too, VM-2809). */
+  label?: string;
+  icon?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -47,19 +52,19 @@ export function SessionMenu({
     <div ref={box} className="relative shrink-0">
       <button
         type="button"
-        aria-label="Session actions"
-        title="Session actions"
+        aria-label={label}
+        title={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className="inline-flex size-11 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 md:size-8"
       >
-        <MoreHorizontal size={16} aria-hidden="true" />
+        {icon}
       </button>
       {open ? (
         <div
           role="menu"
-          aria-label="Session actions"
+          aria-label={label}
           className="absolute right-0 z-30 mt-1 max-h-[70dvh] w-64 max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-bd bg-s1 py-1 text-start shadow-xl"
         >
           {items.map((it) => (

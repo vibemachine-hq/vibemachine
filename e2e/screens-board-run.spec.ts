@@ -860,7 +860,9 @@ test(
         await expect(header.getByRole('link', { name: 'Terminal' })).toBeVisible();
         await expect(header.getByRole('button', { name: 'Take over' })).toBeVisible();
         await expect(header.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
-        await expect(page.getByRole('button', { name: 'Kill' })).toBeVisible();
+        await expect(
+          page.getByRole('toolbar', { name: 'Run control' }).getByRole('button', { name: 'Stop…' }),
+        ).toBeVisible();
         await check(page, w, info, 'run-live-takeover');
 
         // No session yet: no Take over, in the header or in the banner.
