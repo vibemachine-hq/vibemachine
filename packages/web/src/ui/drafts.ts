@@ -143,6 +143,17 @@ export async function swapDrafts(
   for (const c of composers) c.reload([a, b], 'attachments');
 }
 
+/**
+ * What stays in a box once the message `sent` from it arrived (VM-2584): `next` when it still holds just that message,
+ * only the new part when the owner typed on behind it, and any other text as it is.
+ */
+export function afterSend(now: string, sent: string, next = ''): string {
+  const message = sent.trim();
+  const text = now.trimStart();
+  if (!message || !text.startsWith(message)) return now.trim() === message ? next : now;
+  return text.slice(message.length).trimStart() || next;
+}
+
 const sentFiles = new Set<string>();
 /** An attachment draft that went out with a message: a composer that was still loading must not show it again. */
 export const isSentFile = (id: string): boolean => sentFiles.has(id);
@@ -150,7 +161,7 @@ export const isSentFile = (id: string): boolean => sentFiles.has(id);
 /**
  * The server took the message of `target` (VM-2637). Call it from the request itself (`mutationFn`), not from a callback
  * of `mutate()`: those are not called once the page is left. Clears the open composer, also one opened since the send,
- * and the stored draft; text changed since and files added since stay. Never rejects.
+ * and the stored draft; text typed since and files added since stay ({@link afterSend}). Never rejects.
  */
 export async function draftSent(
   target: string,
@@ -162,7 +173,9 @@ export async function draftSent(
   for (const id of message.files) sentFiles.add(id);
   for (const c of composers) c.flush();
   for (const c of composers) c.sent(target, message, next);
-  if (readDraft(target, kv).trim() === message.text.trim()) writeDraft(target, next, Date.now(), kv);
+  const stored = readDraft(target, kv);
+  const left = afterSend(stored, message.text, next);
+  if (left !== stored) writeDraft(target, left, Date.now(), kv);
   if (!message.files.length) return;
   try {
     await store?.remove(message.files);
@@ -468,7 +481,7 @@ export function useDraft(target: string | null): [string, (text: string) => void
           if (part === 'text' && target && targets.includes(target)) setState({ target, text: readDraft(target) });
         },
         sent: (to, message, next) => {
-          if (to === target && shown.current.trim() === message.text.trim()) setState({ target, text: next });
+          if (to === target) setState({ target, text: afterSend(shown.current, message.text, next) });
         },
       }),
     [target, flush],

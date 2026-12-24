@@ -2,6 +2,7 @@
 // on sign-out, and the matching behind the "draft" dots. The hook's browser behaviour is covered by e2e.
 import { describe, expect, it } from 'vitest';
 import {
+  afterSend,
   clearDrafts,
   DRAFT_MAX_AGE_MS,
   DRAFT_PREFIX,
@@ -136,6 +137,24 @@ describe('composer drafts (VM-83)', () => {
     await swapDrafts(main, side, s, broken);
     expect(draftTargets(s)).toEqual([side]);
     expect(log).toHaveLength(3);
+  });
+
+  it('what was typed behind a message while it was sent stays, without the message (VM-2584)', async () => {
+    expect(afterSend('First', 'First')).toBe('');
+    expect(afterSend(' First\n', 'First')).toBe('');
+    expect(afterSend('First and a second', 'First')).toBe('and a second');
+    expect(afterSend('First\n\nSecond\nline', 'First ')).toBe('Second\nline');
+    expect(afterSend('Something else', 'First')).toBe('Something else');
+    expect(afterSend('', 'First')).toBe('');
+    // Files only: the text is not part of the message.
+    expect(afterSend('typed since', '')).toBe('typed since');
+    // An edited message gives the box back to the text it replaced, unless there is something newer.
+    expect(afterSend('First', 'First', 'before')).toBe('before');
+    expect(afterSend('First more', 'First', 'before')).toBe('more');
+    const s = kv();
+    writeDraft('steer:R9', 'First note and a second one', 1, s);
+    await draftSent('steer:R9', { text: 'First note', files: [] }, '', s, null);
+    expect(readDraft('steer:R9', s)).toBe('and a second one');
   });
 
   it('a sent message leaves the stored draft and the open composers; what changed since stays (VM-2637)', async () => {
