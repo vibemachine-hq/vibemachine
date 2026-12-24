@@ -105,7 +105,7 @@ describe('run view deciders per mode (VM-2201)', () => {
   });
 
   it('parts: expert keeps everything, simple drops lane, Terminal, Take over, Branches and the limit source', () => {
-    expect(Object.values(runViewParts('expert')).filter(Boolean)).toHaveLength(5);
+    expect(Object.values(runViewParts('expert')).filter(Boolean)).toHaveLength(6);
     expect(runViewParts('expert')).toMatchObject({ leanTranscript: false });
     expect(runViewParts('simple')).toEqual({
       lane: false,
@@ -114,6 +114,7 @@ describe('run view deciders per mode (VM-2201)', () => {
       branches: false,
       limitSource: false,
       leanTranscript: true,
+      manage: false,
     });
   });
 

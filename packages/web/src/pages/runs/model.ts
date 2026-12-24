@@ -451,6 +451,8 @@ export interface RunViewParts {
   limitSource: boolean;
   /** The transcript without session, usage and tool-debugging controls. */
   leanTranscript: boolean;
+  /** The ⋮ menu with "Push the branch now" and the Test machines card (VM-2829). */
+  manage: boolean;
 }
 
 export function runViewParts(mode: UiMode): RunViewParts {
@@ -462,6 +464,7 @@ export function runViewParts(mode: UiMode): RunViewParts {
     branches: expert,
     limitSource: expert,
     leanTranscript: !expert,
+    manage: expert,
   };
 }
 

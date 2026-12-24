@@ -804,7 +804,7 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   tool/nix/mcp), category groups, rows (name, ★, description, source tag, size, preinstall `Switch`); "Installed on
   nodes" table (tool × node versions — outdated in yellow, missing as —, policy select per tool, pin source) and a
   notify-policy update card (Install / Skip); footnote on session version stability and rollback.
-- **New → Workshop** (`NewWorkshop`): "+ New ▾" menu (Product / Workshop / Import folder…) over the Projects list
+- **New → Workshop** (`NewWorkshop`): "+ New ▾" menu (Project / Workshop / Import a folder / Import an archive) over the Projects list
   (kind pill product blue / workshop teal, dormant pill); dialog: one-sentence textarea (accent border), derived name
   line, attached repos rows (URL, target path, ref, ✕, + Add repo), device hint, Create & start chat.
 - **Workshop page** (`Workshop`): header with workshop + dormant pills, last visit/device/node meta, Promote to

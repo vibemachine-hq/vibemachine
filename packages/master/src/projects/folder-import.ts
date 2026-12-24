@@ -187,7 +187,13 @@ export class FolderImporter {
         else done(null, chunk);
       },
     });
-    await pipeline(upload.data, counter, createWriteStream(file, { flags: 'wx', mode: 0o600 }));
+    await pipeline(upload.data, counter, createWriteStream(file, { flags: 'wx', mode: 0o600 })).catch(
+      (err: unknown) => {
+        // The browser cancelled the upload or lost its connection: no fault of the master, nobody reads the answer.
+        if ((err as { code?: unknown }).code === 'ECONNRESET') throw HttpError.badRequest('the upload was cut off');
+        throw err;
+      },
+    );
     if (size === 0) throw HttpError.badRequest('the request has no archive: send the .zip or .tar.gz as the body');
   }
 }

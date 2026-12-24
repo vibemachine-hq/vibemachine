@@ -204,38 +204,55 @@ export class TestMachines {
     return { ...tm, node_id: node.id, node: node.name, probe_id: this.deps.probeOf?.(tm) ?? null };
   }
 
+  /** The machines one node reports, of `run` or of every run; a failed answer goes in `errors`. */
+  private async ask(node: Node, run: Run | null): Promise<TestMachineList> {
+    const failed = (message: string): TestMachineList => ({ items: [], errors: [{ node: node.name, message }] });
+    try {
+      const res = await this.deps.nodes.testMachineRequest(node.id, SHORT_TIMEOUT_MS, (request_id) => ({
+        type: 'test_machine.list',
+        request_id,
+        ...(run ? { run_id: run.id } : {}),
+      }));
+      if (!res.ok) {
+        return res.error?.code === 'unsupported' ? { items: [], errors: [] } : failed(res.error?.message ?? '?');
+      }
+      const parsed = NodeTestMachine.array().safeParse((res.result as { items?: unknown } | undefined)?.items);
+      if (!parsed.success) return failed('invalid answer');
+      const own = parsed.data.filter((tm) => !run || tm.run_id === run.id);
+      return { items: own.map((tm) => this.toApi(tm, node)), errors: [] };
+    } catch (err) {
+      return failed(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   /** The run's machines on every connected node of protocol 37 (failed answers in `errors`). */
   async list(run: Run): Promise<TestMachineList> {
-    const items: TestMachine[] = [];
-    const errors: TestMachineList['errors'] = [];
-    await Promise.all(
-      this.deps.nodes.connectedNodeIds(TEST_MACHINE_PROTOCOL).map(async (nodeId) => {
+    const answers = await Promise.all(
+      this.deps.nodes.connectedNodeIds(TEST_MACHINE_PROTOCOL).map((nodeId) => {
         let node: Node;
         try {
           node = this.deps.nodes.load(nodeId);
         } catch {
-          return;
+          return { items: [], errors: [] };
         }
-        try {
-          const res = await this.deps.nodes.testMachineRequest(nodeId, SHORT_TIMEOUT_MS, (request_id) => ({
-            type: 'test_machine.list',
-            request_id,
-            run_id: run.id,
-          }));
-          if (!res.ok) {
-            if (res.error?.code !== 'unsupported') errors.push({ node: node.name, message: res.error?.message ?? '?' });
-            return;
-          }
-          const parsed = NodeTestMachine.array().safeParse((res.result as { items?: unknown } | undefined)?.items);
-          if (!parsed.success) errors.push({ node: node.name, message: 'invalid answer' });
-          else for (const tm of parsed.data) if (tm.run_id === run.id) items.push(this.toApi(tm, node));
-        } catch (err) {
-          errors.push({ node: node.name, message: err instanceof Error ? err.message : String(err) });
-        }
+        return this.ask(node, run);
       }),
     );
-    items.sort((a, b) => a.id.localeCompare(b.id));
-    return { items, errors };
+    return {
+      items: answers.flatMap((a) => a.items).sort((a, b) => a.id.localeCompare(b.id)),
+      errors: answers.flatMap((a) => a.errors),
+    };
+  }
+
+  /** The machines of every run on one node (VM-2829); a node that is not connected is an entry in `errors`. */
+  async listOnNode(nodeId: string): Promise<TestMachineList> {
+    const node = this.deps.nodes.load(nodeId);
+    const protocol = this.deps.nodes.protocolOf(node.id);
+    if (protocol === null) return { items: [], errors: [{ node: node.name, message: 'the node is not connected' }] };
+    // An older node has no test machines at all.
+    if (protocol < TEST_MACHINE_PROTOCOL) return { items: [], errors: [] };
+    const { items, errors } = await this.ask(node, null);
+    return { items: items.sort((a, b) => a.id.localeCompare(b.id)), errors };
   }
 
   /** One machine of the run (404 when no connected node has it). */

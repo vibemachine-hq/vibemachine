@@ -177,6 +177,7 @@ import {
   DbBackupList,
   DbBackupRequest,
   DbIntegrity,
+  DbMaintenanceLast,
   DbMigrations,
   DbNodeStatusRequest,
   DbRepairResult,
@@ -4478,6 +4479,14 @@ const coreRoutes = defineRoutes({
     response: DbBackup,
     status: 201,
   },
+  getDbMaintenanceLast: {
+    method: 'GET',
+    path: '/admin/db/last',
+    summary: 'What each maintenance action last did since the master started: when, how long, its result or error',
+    tags: ['database'],
+    scopes: [O],
+    response: DbMaintenanceLast,
+  },
   getDbIntegrity: {
     method: 'GET',
     path: '/admin/db/integrity',
@@ -5149,6 +5158,17 @@ const nodeRoutes = defineRoutes({
     tags: ['runs'],
     scopes: [O, R],
     params: IdParams,
+    response: TestMachineList,
+  },
+  getNodeTestMachines: {
+    method: 'GET',
+    path: '/nodes/:id/test-machines',
+    summary:
+      'The test machines on a node, of every run (VM-2829); a node that is not connected or could not answer is in ' +
+      '`errors`. Remove one through its run: DELETE /runs/:run_id/test-machines/:tm',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
     response: TestMachineList,
   },
   createTestMachine: {

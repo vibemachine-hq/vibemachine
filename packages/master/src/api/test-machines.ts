@@ -1,6 +1,7 @@
 /**
  * Test machine routes (task VM-534, SPEC §17.43): `/runs/:id/test-machines` — create, list, exec (a job), follow a
- * script and remove. Owner and run tokens; a run token only for its own run.
+ * script and remove. Owner and run tokens; a run token only for its own run. `/nodes/:id/test-machines` lists a node's
+ * machines of every run (owner and global controller, VM-2829).
  */
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
@@ -23,6 +24,7 @@ export function registerTestMachineRoutes(api: FastifyInstance, deps: RegisterDe
     ownRun(principal, params.id);
     return tms.list(tms.run(params.id));
   });
+  registerRoute(api, routes.getNodeTestMachines, deps, ({ params }) => tms.listOnNode(params.id));
   registerRoute(api, routes.createTestMachine, deps, ({ params, body, principal }) => {
     ownRun(principal, params.id);
     return tms.create(tms.run(params.id), body, actorOf(principal));

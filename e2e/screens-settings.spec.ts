@@ -1261,6 +1261,34 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await check(page, w, info, 'vm1132-whats-new-smoke-failed');
     },
   );
+
+  await step(
+    page,
+    'settings diagnostics: check the database and see the result, also after a reload (VM-2835)',
+    async () => {
+      const w = watch(page);
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        await page.goto(`${base()}/settings?section=diagnostics`);
+        await settle(page);
+        const integrity = page.getByRole('region', { name: 'Integrity', exact: true });
+        const button = integrity.getByRole('button', { name: 'Check integrity' });
+        await button.scrollIntoViewIfNeeded();
+        if (width === 390) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        const answered = page.waitForResponse((r) => r.url().endsWith('/admin/db/integrity'));
+        await button.click();
+        expect((await answered).ok()).toBe(true);
+        await expect(integrity.getByText('No problems found.')).toBeVisible();
+        await expect(button).toBeEnabled();
+        await page.reload();
+        await settle(page);
+        await expect(integrity.getByText('No problems found.')).toBeVisible();
+        await integrity.scrollIntoViewIfNeeded();
+        await check(page, w, info, `diagnostics-database-${width}`);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+    },
+  );
 });
 
 test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {

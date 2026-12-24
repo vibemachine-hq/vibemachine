@@ -15,6 +15,8 @@ import { Button } from '../controls.js';
 import { CheckAction, CheckActionDialog, checkAgain, DOCTOR_KEY, type DialogAction } from './CheckAction.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
 import { CodeText } from '../../ui/CodeText.js';
+import { ExpertOnly } from '../../ui/simple.js';
+import { DatabaseMaintenanceCard } from './DatabaseMaintenanceCard.js';
 import { GitProxyCard } from './GitProxyCard.js';
 import { MASTER_LOG_ID, MasterLogCard } from './MasterLogCard.js';
 
@@ -146,11 +148,14 @@ function RunButton({ run, running }: { run: ReturnType<typeof useRunDoctor>; run
   );
 }
 
-/** The self-test report, then the master's log: it shows also when the self-test cannot be read. */
+/** The self-test report, database maintenance (expert mode, VM-2835), the master's log: they show also when the self-test cannot be read. */
 export function DiagnosticsSettings() {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <SelfTestReport />
+      <ExpertOnly>
+        <DatabaseMaintenanceCard />
+      </ExpertOnly>
       <MasterLogCard />
     </div>
   );
