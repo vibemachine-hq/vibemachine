@@ -1088,7 +1088,8 @@ export function mcpInstallRunner(mcp: Pick<McpService, 'install'>): JobRunner {
     const node = typeof params.node === 'string' ? params.node : undefined;
     const result = await mcp.install(String(params.name), node ? { node } : {}, log);
     if (!Object.values(result.nodes).some((r) => r.ok === true)) {
-      throw new Error(`installing ${result.name} failed on every node: ${JSON.stringify(result.nodes).slice(0, 1000)}`);
+      const why = Object.entries(result.nodes).map(([node, r]) => `${node}: ${String(r.error ?? 'the check failed')}`);
+      throw new Error(`installing ${result.name} failed on every node: ${why.join('; ').slice(0, 1000)}`);
     }
     return result as unknown as JsonObject;
   };

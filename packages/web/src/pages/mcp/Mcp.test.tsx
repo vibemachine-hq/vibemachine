@@ -1,13 +1,14 @@
 // MCP pages polish (task 347): code textareas without spellcheck, labelled phone meta, fixed switch slot, full package.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { McpServer } from '@vibem/shared';
+import type { Job, McpServer } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { McpDrawer } from './McpDrawer.js';
+import { McpDrawer, McpInstallNote } from './McpDrawer.js';
 import { McpImport } from './McpImport.js';
 import { McpSettings } from './McpSettings.js';
+import { jobKey } from '../JobsPage.js';
 import { MCP_KEY, mcpChecksKey } from './model.js';
 
 const context7 = {
@@ -94,14 +95,44 @@ describe('Check now without a connected node (VM-2098)', () => {
       [context7],
       [{ connected_at: null }],
     );
-    expect(none).toContain('No node is connected: a check runs on a connected node.');
+    expect(none).toContain('No node is connected: installs and checks run on a connected node.');
     expect(none).toMatch(/<button[^>]*disabled=""[^>]*>Check now<\/button>/);
+    expect(none).toMatch(/<button[^>]*disabled=""[^>]*>Install on nodes<\/button>/);
     const one = render(
       <McpDrawer server={context7} onClose={() => undefined} />,
       [context7],
       [{ connected_at: '2026-12-15T10:00:00Z' }],
     );
     expect(one).not.toContain('No node is connected');
+    expect(one).toMatch(/<button(?![^>]*disabled="")[^>]*>Install on nodes<\/button>/);
+  });
+});
+
+describe('Install on nodes says what became of it (VM-2726)', () => {
+  const note = (job: Partial<Job>) => {
+    const c = new QueryClient();
+    c.setQueryData(jobKey('J1'), { id: 'J1', error: null, result: null, ...job });
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/integrations/mcp">
+          <McpInstallNote jobId="J1" />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('running, failed with the reason, and done with the nodes that failed; always with the job', () => {
+    expect(note({ status: 'running' })).toContain('Install running…');
+    const failed = note({ status: 'failed', error: 'no node is connected' });
+    expect(failed).toContain('Install failed: no node is connected');
+    expect(failed).toContain('href="/activity/jobs?job=J1"');
+    const partly = note({
+      status: 'succeeded',
+      result: { nodes: { pi5: { ok: true }, deck: { ok: false, error: 'uv: no space left' } } },
+    });
+    expect(partly).toContain('Install done.');
+    expect(partly).toContain('deck: uv: no space left');
+    expect(partly).not.toContain('pi5');
   });
 });
 
