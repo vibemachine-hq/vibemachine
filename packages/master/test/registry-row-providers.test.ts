@@ -181,11 +181,11 @@ describe('registry role on the registry providers of SPEC §17.44.5', () => {
     expect(access()).toBeNull();
   });
 
-  it('the role refuses a row that lacks what the registry needs, naming the setting', async () => {
+  it('the role refuses a row that lacks what the registry needs, naming the dialog field and the setting', async () => {
     const role = await assign({ provider: 'ghcr', auth: { method: 'token', secret: { value: TOKEN } } });
     expect(role.statusCode).toBe(400);
     expect(role.json().error).toMatchObject({
-      message: expect.stringContaining('reg has no namespace for the images: set settings.owner') as string,
+      message: expect.stringContaining('reg has no namespace for the images: set "Owner" (settings.owner)') as string,
       details: { reason: 'incomplete' },
     });
   });

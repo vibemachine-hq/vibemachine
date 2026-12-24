@@ -7,7 +7,14 @@
  * → pull of a tiny image through a node, with its result.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Integration, Node, RegistryTestResult, RegistryUsage } from '@vibem/shared';
+import {
+  registryNamespaceField,
+  settingField,
+  type Integration,
+  type Node,
+  type RegistryTestResult,
+  type RegistryUsage,
+} from '@vibem/shared';
 import { CircleCheck, CircleMinus, CircleX, LoaderCircle, PlugZap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -64,6 +71,41 @@ export function registryUrlOf(i: Pick<Integration, 'provider' | 'url' | 'setting
     }
     default:
       return i.url;
+  }
+}
+
+/**
+ * Where the images of a row go under, by the registry service's rules (`registry/of-row.ts`, VM-2970). Null = nothing
+ * names it, and the master refuses the row; a git provider's Gitea has a default of its own.
+ */
+export function registryNamespaceOf(
+  i: Pick<Integration, 'provider' | 'settings' | 'auth' | 'migrated_from'>,
+): string | null {
+  const s = (key: string) => {
+    const v = i.settings[key];
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  };
+  const path = (v: string | null) => v?.replace(/^\/+|\/+$/g, '').toLowerCase() || null;
+  const user = i.auth.username?.trim() || null;
+  switch (i.provider) {
+    case 'gitlab': {
+      const group = path(s('owner'));
+      return path(s('registry_namespace')) ?? (group ? `${group}/vibemachine-images` : null);
+    }
+    case 'ghcr':
+    case 'github':
+      return (s('owner') ?? s('namespace') ?? user)?.toLowerCase() ?? null;
+    case 'dockerhub':
+      return (s('namespace') ?? user)?.toLowerCase() ?? null;
+    case 'harbor':
+      return s('project') ?? s('namespace');
+    case 'gitea':
+    case 'forgejo': {
+      const own = i.provider === 'gitea' && (i.migrated_from?.table === 'git_providers' || s('git_provider'));
+      return s('registry_namespace') ?? s('namespace') ?? s('owner') ?? (own ? 'default' : null);
+    }
+    default:
+      return s('namespace');
   }
 }
 
@@ -240,11 +282,17 @@ function inheritedName(row: ConfigRow | undefined): string | null {
 
 /** Address, namespace and login of the picked row (read-only here; edited on its integration). */
 function RowSummary({ i }: { i: Integration }) {
-  const ns = i.settings.registry_namespace ?? i.settings.namespace ?? i.settings.owner ?? i.settings.project;
+  const url = registryUrlOf(i);
+  const ns = registryNamespaceOf(i);
   const parts: [string, string][] = [
-    ['URL', registryUrlOf(i) ?? '—'],
-    ['Namespace', typeof ns === 'string' && ns ? ns : 'default'],
+    ['URL', url ?? '—'],
+    ['Namespace', ns ?? '—'],
     ['Login', i.auth.username ?? 'from the token'],
+  ];
+  // What the master refuses the row for, by the names of the dialog's fields (VM-2970).
+  const missing = [
+    ...(!url && i.provider === 'gitlab' ? [settingField(i.provider, 'registry_url', 'Registry URL').label] : []),
+    ...(ns ? [] : [registryNamespaceField(i.provider).label]),
   ];
   return (
     <div className="flex flex-col gap-1 text-[12px]" data-testid="registry-row">
@@ -256,6 +304,11 @@ function RowSummary({ i }: { i: Integration }) {
           </div>
         ))}
       </dl>
+      {missing.length ? (
+        <p className="max-w-[72ch] text-yellow" role="note" data-testid="registry-row-missing">
+          {`${i.name} cannot be the registry yet. Fill in ${missing.map((m) => `“${m}”`).join(' and ')} on its integration first.`}
+        </p>
+      ) : null}
       <Link to="/integrations/registry" className="text-blue hover:underline">
         {`Edit ${i.name} on Integrations › Registry`}
       </Link>

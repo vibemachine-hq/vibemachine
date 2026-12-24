@@ -10,6 +10,7 @@ import {
   httpRegistryHost,
   REGISTRY_ROLE,
   registryKindOf,
+  registryNamespaceOf,
   RegistrySettings,
   registryUrlOf,
   VERDICT,
@@ -45,6 +46,8 @@ const ROWS = [
   }),
   integration('hub', 'dockerhub', { settings: { namespace: 'acme' } }),
   integration('lab', 'oci', { url: 'http://10.0.1.5:3000' }),
+  integration('gl', 'gitlab', { kinds: ['git', 'registry'], url: 'https://gitlab.com' }),
+  integration('gl-own', 'gitlab', { kinds: ['git', 'registry'], url: 'https://gitlab.example.com' }),
   integration('shop-only', 'oci', { url: 'https://reg.example.com', allowed_projects: ['p1'] }),
   integration('off', 'oci', { url: 'https://off.example.com', enabled: false }),
   integration('git-only', 'github', { kinds: ['git'] }),
@@ -139,6 +142,39 @@ describe('Settings › Registry: the registry role picks a row (VM-206, Settings
     const own = { registry_url: 'https://registry.example.com' };
     expect(of('gitlab', 'https://gitlab.example.com', own)).toBe('https://registry.example.com');
     expect(of('harbor', 'https://harbor.example.com')).toBe('https://harbor.example.com');
+  });
+
+  it('a row without a namespace says which field to fill in, not "default" (VM-2970)', () => {
+    const missing = (name: string) =>
+      /data-testid="registry-row-missing">([^<]*)</.exec(render([row(name, 'global')]))?.[1];
+    expect(missing('gl')).toBe('gl cannot be the registry yet. Fill in “Registry project” on its integration first.');
+    expect(missing('gl-own')).toContain('Fill in “Container registry URL” and “Registry project”');
+    expect(missing('lab')).toContain('“Namespace”');
+    expect(missing('ghcr')).toBeUndefined();
+    expect(render([row('gl', 'global')])).not.toContain('>default<');
+  });
+
+  it('the namespace is the one the registry service uses (VM-2970)', () => {
+    const of = (
+      provider: string,
+      settings: Integration['settings'] = {},
+      username: string | null = null,
+      migrated_from: Integration['migrated_from'] = null,
+    ) =>
+      registryNamespaceOf({
+        provider,
+        settings,
+        auth: { method: 'token', secret: null, username, extra: {} },
+        migrated_from,
+      });
+    expect(of('gitlab', { registry_namespace: '/Team/Images/' })).toBe('team/images');
+    expect(of('gitlab', { owner: 'Team' })).toBe('team/vibemachine-images');
+    expect(of('ghcr', {}, 'Ann')).toBe('ann');
+    expect(of('dockerhub', {}, 'ann')).toBe('ann');
+    expect(of('harbor', { project: 'team' })).toBe('team');
+    expect(of('forgejo', { owner: 'team' })).toBe('team');
+    expect(of('gitea', {}, null, { table: 'git_providers', key: 'home' })).toBe('default');
+    for (const p of ['gitlab', 'ghcr', 'dockerhub', 'harbor', 'forgejo', 'gitea', 'oci']) expect(of(p), p).toBeNull();
   });
 
   it('an unsaved pick: unsaved, and Test waits for the save', () => {

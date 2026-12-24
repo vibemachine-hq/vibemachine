@@ -22,7 +22,7 @@
  * - anything else (no registry kind, no URL, a GitLab without a known registry) → undefined: not a registry
  *   ({@link registryRowProblem} says why).
  */
-import type { RegistryKind } from '@vibem/shared';
+import { registryNamespaceField, settingField, type RegistryKind } from '@vibem/shared';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { gitlabRegistryNamespace, gitlabRegistryOrigin } from '../git/gitlab-registry.js';
 import { DOCKERHUB_REGISTRY, dockerhubNamespace } from './dockerhub-adapter.js';
@@ -70,6 +70,9 @@ function isGithubCom(url: string | null): boolean {
   }
 }
 
+/** What to set, as the dialog names it and as the API does. */
+const setField = (f: { key: string; label: string }) => `set "${f.label}" (settings.${f.key})`;
+
 /** Why a row with the registry kind cannot be a registry, naming what to set; null = it can. */
 export function registryRowProblem(row: RegistryRow): string | null {
   const r = registryOfRow(row);
@@ -79,25 +82,16 @@ export function registryRowProblem(row: RegistryRow): string | null {
     }
     if (row.provider === 'github')
       return 'is no github.com: only github.com has a registry VibeMachine knows (ghcr.io)';
-    if (row.provider === 'gitlab') return 'has no registry address: set settings.registry_url';
+    if (row.provider === 'gitlab') {
+      return `has no registry address: ${setField(settingField('gitlab', 'registry_url', 'Registry URL'))}`;
+    }
     return 'is no container registry with an address';
   }
   if (r.kind !== 'external') return null;
-  if (!r.namespace)
-    return `has no namespace for the images: set settings.${NAMESPACE_SETTING[row.provider] ?? 'namespace'}`;
+  if (!r.namespace) return `has no namespace for the images: ${setField(registryNamespaceField(row.provider))}`;
   if (!r.username) return 'has no username for the login';
   return null;
 }
-
-/** The setting that names where a provider's images live. */
-const NAMESPACE_SETTING: Readonly<Record<string, string>> = {
-  github: 'owner',
-  ghcr: 'owner',
-  harbor: 'project',
-  gitlab: 'registry_namespace',
-  gitea: 'registry_namespace',
-  forgejo: 'registry_namespace',
-};
 
 export function registryOfRow(row: RegistryRow | null): RegistrySetting | undefined {
   if (row === null) return NO_REGISTRY;

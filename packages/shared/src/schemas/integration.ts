@@ -238,11 +238,11 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
     {
       key: 'namespace',
       label: 'Namespace',
-      help: 'Path prefix of the images in the registry; empty = none.',
+      help: 'Path prefix of the images; the container registry needs one.',
       placeholder: 'team/apps',
     },
   ],
-  ghcr: [{ key: 'owner', label: 'Owner', help: "User or organization of the packages; empty = the token's own user." }],
+  ghcr: [{ key: 'owner', label: 'Owner', help: 'User or organization the images go under; empty = the username.' }],
   dockerhub: [
     { key: 'namespace', label: 'Namespace', help: 'Docker Hub user or organization; empty = the sign-in user.' },
   ],
@@ -321,6 +321,27 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
     },
   ],
 };
+
+/** The setting that names where a provider's images live, when it is not `namespace`. */
+const REGISTRY_NAMESPACE_KEYS: Readonly<Record<string, string>> = {
+  github: 'owner',
+  ghcr: 'owner',
+  harbor: 'project',
+  gitlab: 'registry_namespace',
+  gitea: 'registry_namespace',
+  forgejo: 'owner',
+};
+
+/** The dialog field where a provider's images namespace is set (VM-2970): its key and its label. */
+export function registryNamespaceField(provider: string): { key: string; label: string } {
+  return settingField(provider, REGISTRY_NAMESPACE_KEYS[provider] ?? 'namespace', 'Namespace');
+}
+
+/** A setting's key with the label its dialog field has; `fallback` for a provider without that field. */
+export function settingField(provider: string, key: string, fallback: string): { key: string; label: string } {
+  const label = INTEGRATION_SETTING_FIELDS[provider]?.find((f) => f.key === key)?.label ?? fallback;
+  return { key, label };
+}
 
 /**
  * Settings with their own controls in the dialog, never offered as plain fields (VM-859, VM-1176); `account_kind` is
