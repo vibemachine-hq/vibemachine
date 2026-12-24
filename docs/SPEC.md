@@ -304,7 +304,11 @@ one project.
   macOS native install; the run dir and read-write mounts are handed to it) by a root node (a LaunchDaemon), as the
   node's own user by one that is not (a LaunchAgent). macOS has no mount namespaces: container paths of mounts and
   files are mapped to their host paths in argv, env and the working directory (whole path components, longest first),
-  mounts under the run's home are symlinks there. Secrets go into the child's environment only. `network: none` (the
+  mounts under the run's home are symlinks there. A session ends with its main process: what is left in its group is
+  killed then, and output still held by a program that left the group is closed after 3 s (VM-2419). After a node
+  restart a leftover group is killed only when its leader is still the session's process (same boot session and start
+  time, kept in the state file); otherwise only the file is removed, as the number may belong to a foreign program.
+  Secrets go into the child's environment only. `network: none` (the
   node's own commit jobs) runs under `sandbox-exec` with the network denied except loopback and Unix sockets; agent
   sessions are not sandboxed (Xcode and SwiftPM sandbox themselves, which cannot nest). Full machine access gets the
   sudoers drop-in as on Linux (root nodes only); restricted egress is refused. What macOS cannot enforce is listed,

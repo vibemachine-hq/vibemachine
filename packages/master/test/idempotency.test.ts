@@ -9,6 +9,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import { createMasterDatabase, type MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
+import { listenOnTestPort } from './ports.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -122,6 +123,41 @@ describe('Idempotency-Key', () => {
     const b = await post<Project>('/projects', { name: 'Music App' }, 'proj-1');
     expect(b.body.id).toBe(a.body.id);
     expect(mdb.repos.projects.list().filter((p) => p.name === 'Music App')).toHaveLength(1);
+  });
+
+  it('a streamed body is not fingerprinted: the header changes nothing (VM-2412)', async () => {
+    const project = mdb.repos.projects.getBySlug('sync-music')!;
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const bearer = tokens.create({ scope: `run:${run.id}` }).secret;
+    // Over real HTTP: only a socket's request object refers to itself, `inject()` hides the endless recursion.
+    const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
+    const send = async (method: 'POST' | 'PUT', url: string, key?: string) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1${url}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${bearer}`,
+          'content-type': 'application/x-tar',
+          connection: 'close',
+          ...(key ? { 'idempotency-key': key } : {}),
+        },
+        body: 'a file',
+      });
+      const body = (await res.json()) as { error?: { code: string } };
+      return { status: res.status, code: body.error?.code };
+    };
+    const copy = `/runs/${run.id}/test-machines/abcdef-1/files?path=/tmp`;
+    const plain = await send('PUT', copy);
+    expect(plain.status).toBe(404); // no such machine: the handler was reached
+    expect(await send('PUT', copy, 's-1')).toEqual(plain);
+    expect((await send('POST', '/uploads?name=a.txt', 's-2')).status).toBe(201);
+    expect((await send('POST', `/runs/${run.id}/artifacts?name=a.txt&kind=log`, 's-3')).status).toBe(201);
   });
 
   it('typed client: retries with idempotencyKeys auto reuse one key per call', async () => {

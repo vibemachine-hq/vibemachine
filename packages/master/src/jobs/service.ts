@@ -106,6 +106,8 @@ interface Active {
   done: Promise<void>;
   /** Started by {@link JobService.startNow}: outside the concurrency limit, never queued again (task VM-347). */
   immediate?: boolean;
+  /** A {@link JobService.stop} aborted it and gave it its grace time; a second stop does not wait for it again. */
+  stopped?: boolean;
 }
 
 export class JobService {
@@ -366,8 +368,12 @@ export class JobService {
     this.started = false;
     if (this.timer !== undefined) this.timers.clear(this.timer);
     this.timer = undefined;
-    const running = [...this.active.values()];
-    for (const a of running) a.controller.abort('shutdown');
+    const running = [...this.active.values()].filter((a) => !a.stopped);
+    if (!running.length) return;
+    for (const a of running) {
+      a.stopped = true;
+      a.controller.abort('shutdown');
+    }
     await Promise.race([
       Promise.allSettled(running.map((a) => a.done)),
       new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS).unref()),

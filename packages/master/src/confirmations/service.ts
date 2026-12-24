@@ -144,6 +144,8 @@ export class ConfirmationService {
   private readonly replayGrants = new WeakSet<Grant>();
   /** Waiters of `GET /confirmations/:id?wait=`, by item id. */
   private readonly waiters = new Map<string, Set<() => void>>();
+  /** The master is closing: nobody waits here any more (VM-2415). */
+  private closing = false;
   /** Set late by the app (it needs the Fastify instance): replays a stored request. */
   executor: ConfirmationExecutor | null = null;
 
@@ -554,6 +556,16 @@ export class ConfirmationService {
   }
 
   /**
+   * The master's stop: executions in flight get at most `drainMs` to end (their waiters read the outcome), then every
+   * waiting read answers with the state it has. A wait of up to 60 s must not hold the shutdown (VM-2415).
+   */
+  async close(drainMs: number): Promise<void> {
+    await this.drain(drainMs);
+    this.closing = true;
+    for (const id of [...this.waiters.keys()]) this.wake(id);
+  }
+
+  /**
    * Executes an approved confirmation's stored request once and returns the row afterwards; a second call (another
    * approve, a repeat, the event and the answer route both) waits for the same execution or finds it done.
    */
@@ -744,7 +756,7 @@ export class ConfirmationService {
     };
     let row = fresh();
     const deadline = Date.now() + waitS * 1000;
-    while (!CONFIRMATION_FINAL.has(row.state) && Date.now() < deadline) {
+    while (!this.closing && !CONFIRMATION_FINAL.has(row.state) && Date.now() < deadline) {
       const expiresIn = row.request ? Date.parse(row.request.expires_at) - this.now() + 1 : Infinity;
       await this.waitFor(id, Math.max(0, Math.min(deadline - Date.now(), expiresIn)));
       row = fresh();
