@@ -6966,3 +6966,11 @@ cell is plain text until a click or Enter makes it a select. This replaces the m
 Ours: the diff is editable, else opening on it would cost a click more for every change; kept unsaved edits open the
 matrix, because the diff shows saved values only; a project's value that equals the shipped default but not the global
 value stays a select, because it is the owner's change; the view is chosen once, so a save never switches it.
+
+### 2026-12-24 — The native uninstall stops the host-runtime sessions (VM-2922)
+
+`vibem-run-*` units outlive the services on purpose (a restarted node takes them over), so the uninstaller stops them
+itself, also without `--purge`: nothing would watch them any more. It goes by the state files in the install's node
+data, not by the unit name pattern, because another install on the machine may have sessions of its own. Without
+`--purge` the state files stay, so the node of a reinstall reports how the sessions ended. A session that survives
+SIGKILL is named and makes the uninstall exit 1.
