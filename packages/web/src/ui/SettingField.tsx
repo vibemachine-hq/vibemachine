@@ -812,6 +812,12 @@ function TimeRange({
 }
 
 /**
+ * Whether a blurred field was left within the page: a list field then adds the typed entry, also right before a click on
+ * Save (VM-2714). Another window or browser tab coming to the front blurs it too, but it stays the active element.
+ */
+export const leftField = (field: Element): boolean => field.ownerDocument.activeElement !== field;
+
+/**
  * Checkboxes with a description per option (VM-870: the gates). Values the options lack (custom gates, a newer
  * master's) are listed as custom and stay listed once unchecked; new custom values are added below.
  */
@@ -884,6 +890,7 @@ function CheckList({
           value={draft}
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
+          onBlur={(e) => leftField(e.currentTarget) && add()}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !isImeKey(e)) {
               e.preventDefault();
@@ -999,6 +1006,7 @@ function ChipsInput({
           value={draft}
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
+          onBlur={(e) => leftField(e.currentTarget) && add()}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !isImeKey(e)) {
               e.preventDefault();

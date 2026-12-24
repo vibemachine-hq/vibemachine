@@ -198,7 +198,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await expect(pushPublic).toBeChecked();
         await pushPublic.uncheck();
         await gates.getByLabel('Add a custom value to Gated actions').fill('send_email');
-        await gates.getByRole('button', { name: 'Add', exact: true }).click();
+        // Not added with its button: Save takes the typed entry along (VM-2714).
         await page.getByTestId('save-bar').getByRole('button', { name: 'Save' }).click();
         await expect(page.getByTestId('save-bar')).toHaveCount(0);
         expect(await gatesOf()).toEqual(['publish', 'delete_data', 'hardware_write', 'send_email']);
