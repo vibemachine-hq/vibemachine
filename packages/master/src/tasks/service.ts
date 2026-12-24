@@ -3310,7 +3310,13 @@ export class TaskService {
     this.checkClaim(task, who, 'wait_owner');
     // Never ask the owner to answer an item that is answered already (VM-1074): the run gets the answer instead.
     if (who.kind !== 'owner') {
-      refuseAnsweredAsk(`${input.steps}\n${input.verified ?? ''}`, task.project_id, inboxRefLookup(this.repos));
+      const confined = who.actor !== 'controller:global' && who.actor !== SYSTEM.actor;
+      refuseAnsweredAsk(
+        `${input.steps}\n${input.verified ?? ''}`,
+        task.project_id,
+        inboxRefLookup(this.repos),
+        confined,
+      );
     }
     const from = task.status;
     const dropped = this.droppedCriteria(task);

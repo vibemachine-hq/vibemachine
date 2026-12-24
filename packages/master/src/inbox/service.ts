@@ -569,7 +569,12 @@ export class InboxService {
     if (input.type === 'approval' && input.gate !== undefined) this.checkGate(input.gate, projectId);
     // Never ask the owner to answer what is answered already (VM-1074): runs and controllers get the answer instead.
     if (kind !== 'owner') {
-      refuseAnsweredAsk(`${input.title}\n${input.context ?? ''}`, projectId, inboxRefLookup(this.repos));
+      refuseAnsweredAsk(
+        `${input.title}\n${input.context ?? ''}`,
+        projectId,
+        inboxRefLookup(this.repos),
+        own !== null || kind === 'run',
+      );
     }
     const options = input.options ?? [];
     if (new Set(options.map((o) => o.key)).size !== options.length) {

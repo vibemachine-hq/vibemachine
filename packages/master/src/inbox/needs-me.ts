@@ -72,7 +72,7 @@ export function needsMe(deps: NeedsMeDeps): NeedsMeList {
   };
 
   const items: NeedsMeItem[] = [];
-  const context = inboxContext(repos);
+  const context = inboxContext(repos, null);
   for (const raw of deps.openInbox()) {
     if (!inboxNeedsMe(raw, now)) continue;
     const item = context(raw);

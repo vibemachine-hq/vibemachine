@@ -32,10 +32,10 @@ export function registerInboxRoutes(
       sort: (i) => [i.created_at, i.id],
       order: 'desc',
     });
-    return { ...page, items: page.items.map(inboxContext(deps.repos)) };
+    return { ...page, items: page.items.map(inboxContext(deps.repos, grantOf(principal))) };
   });
   registerRoute(api, routes.getInboxItem, deps, ({ params, principal }) =>
-    inboxContext(deps.repos)(inbox.load(params.id, grantOf(principal))),
+    inboxContext(deps.repos, grantOf(principal))(inbox.load(params.id, grantOf(principal))),
   );
   // The pending call of a confirmation item and its result once executed on approval (task VM-1035).
   if (confirmations) {
