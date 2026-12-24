@@ -64,6 +64,7 @@ import {
   type TaskForm,
 } from './model.js';
 import { isImeKey } from '../../ui/ime.js';
+import { CRITERIA_HINT } from '../../ui/criteria.js';
 
 const input =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
@@ -570,7 +571,7 @@ export function TaskFormDialog({
               className={textarea}
             />
           </Row>
-          <Row label={plainTerm('Acceptance', mode)} htmlFor={f('acc')} hint="One criterion per line.">
+          <Row label={plainTerm('Acceptance', mode)} htmlFor={f('acc')} hint={CRITERIA_HINT}>
             <textarea
               id={f('acc')}
               value={form.acceptance}

@@ -33,6 +33,7 @@ import {
   type RunProfileForm,
 } from '../../ui/runProfileModel.js';
 import { plainTerm } from '../../ui/simple.js';
+import { criteriaText, parseCriteria, sameCriteria } from '../../ui/criteria.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -664,7 +665,7 @@ export function allLabels(tasks: Task[]): string[] {
 export interface TaskForm {
   title: string;
   description: string;
-  /** One criterion per line. */
+  /** One criterion per line, its further lines indented (`criteriaText`). */
   acceptance: string;
   type: TaskType;
   priority: number;
@@ -888,7 +889,7 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
   return {
     title: t.title,
     description: t.description,
-    acceptance: t.acceptance.join('\n'),
+    acceptance: criteriaText(t.acceptance),
     type: t.type,
     priority: t.priority,
     size: t.size ?? 'M',
@@ -951,7 +952,7 @@ export function createBody(f: TaskForm): TaskCreate {
     owner_review: f.owner_review,
   };
   if (f.description.trim()) body.description = f.description;
-  const acc = lines(f.acceptance);
+  const acc = parseCriteria(f.acceptance);
   if (acc.length) body.acceptance = acc;
   if (f.milestone_id) body.milestone_id = f.milestone_id;
   const labels = labelList(f.labels);
@@ -986,7 +987,7 @@ export const REQUEST_ASKING: ReadonlySet<TaskStatus> = new Set(['backlog', 'read
 
 /** The body of a request to another project (VM-2827). */
 export function requestBody(f: TaskForm) {
-  const acceptance = lines(f.acceptance);
+  const acceptance = parseCriteria(f.acceptance);
   return {
     to_project: f.to_project,
     title: f.title.trim(),
@@ -1010,8 +1011,8 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   const p: TaskPatch = {};
   if (after.title.trim() !== before.title.trim()) p.title = after.title.trim();
   if (after.description !== before.description) p.description = after.description;
-  const acc = lines(after.acceptance);
-  if (acc.join('\n') !== lines(before.acceptance).join('\n')) p.acceptance = acc;
+  const acc = parseCriteria(after.acceptance);
+  if (!sameCriteria(acc, parseCriteria(before.acceptance))) p.acceptance = acc;
   if (after.type !== before.type) p.type = after.type;
   if (after.priority !== before.priority) p.priority = after.priority;
   if (after.size !== before.size) p.size = after.size;
