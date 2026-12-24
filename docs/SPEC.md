@@ -7535,7 +7535,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   registration) wins over an older state, and the bootstrap line itself stops an earlier probe and removes its state;
   when the master rejects the saved secret the probe registers again with a token, or exits 78 saying a new bootstrap
   line is needed. It never ends by itself while it waits: failed connections are retried with back-off and logged
-  (code, reason, error; the same text at most once a minute) — task VM-176. It holds `WS /probes/ws` over the pinned
+  (code, reason, error; the same text at most once a minute) — task VM-176. Probe and master ping each other every
+  30 s; the side that hears nothing for three pings ends the connection, so one that died without a close is opened
+  again and does not show as connected (VM-2434). It holds `WS /probes/ws` over the pinned
   CA, reports an inventory (OS,
   kernel, CPU/RAM/swap, filesystems, block devices, GPUs + NVIDIA driver, KVM, desktop (display manager), SSH,
   Docker/Podman/Nix, network) and runs commands as root (argv or `sh -c` script, own process group, killed at the

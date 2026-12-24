@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaultWebSocketFactory, ProbeClient, type ProbeRunFn } from '@vibem/node';
+import { ProbeClient, type ProbeRunFn } from '@vibem/node';
 import type { Probe, ProbeExecResult, ProvisionSession, ProvisionSessionDetail } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -17,6 +17,7 @@ import { loadEnv } from '../src/env.js';
 import { provisionAgentMessage } from '../src/nodes/provision-agent.js';
 import { provisionAgentState } from '../src/nodes/provision-sessions.js';
 import { NodeTls } from '../src/tls/node-tls.js';
+import { probeWebSocket } from './probe-ws.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
 
@@ -94,7 +95,7 @@ function client(token: string, run: ProbeRunFn) {
       networkInterfaces: () => ({}),
       now: () => Date.now(),
     },
-    connect: defaultWebSocketFactory,
+    connect: probeWebSocket,
     // Plain HTTP here (the real probe pins the CA over HTTPS: bootstrap.it / task 504).
     register: async (master, body) => {
       const res = await fetch(`${master}/api/v1/probes/register`, {
