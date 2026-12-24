@@ -17,6 +17,7 @@ import {
   repoHosting,
   syncReportText,
   type MirrorPushResult,
+  withRemote,
 } from './model.js';
 
 const repo = {
@@ -55,6 +56,20 @@ describe('repo form (task 339)', () => {
     });
     expect(repoBody({ ...repoForm(repo), credentialInput: { value: 'new' } }, repo)).toEqual({
       credential: { value: 'new' },
+    });
+  });
+
+  it('a new credential goes when the remote turns from http(s) to ssh or back; the stored one stays (VM-2624)', () => {
+    const https = { ...repoForm(null), name: 'lib', remote: 'https://git.example.com/me/lib.git' };
+    const token = { ...https, credentialInput: { value: 'tok' } };
+    expect(withRemote(token, 'https://git.example.com/me/lib2.git').credentialInput).toEqual({ value: 'tok' });
+    const ssh = withRemote(token, 'git@git.example.com:me/lib.git');
+    expect(repoBody(ssh, null)).toEqual({ name: 'lib', role: 'code', remote: 'git@git.example.com:me/lib.git' });
+    expect(withRemote({ ...ssh, credentialInput: { secret: 'LIB_SSH' } }, https.remote).credentialInput).toBeNull();
+    const stored = { ...repoForm(repo), credentialInput: { value: 'new' } };
+    expect(withRemote(stored, 'ssh://git@git.example.com/me/x.git')).toMatchObject({
+      credential: stored.credential,
+      credentialInput: null,
     });
   });
 
