@@ -8311,7 +8311,8 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 - `name`: unique across all integrations (case-insensitive), 1–64 characters without `/` (the UI suggests a slug),
   renameable with the usual alias (the old name resolves through the newest `integration.renamed` event, like git
   providers VM-46 and accounts). The roles of every config layer that name it, and the Gitea a project's own registry
-  login names (`settings.git_provider`), follow the rename (VM-2454), so another integration may take the old name.
+  login names (`settings.git_provider`), follow the rename (VM-2454), and so do the pipeline steps that name it (a new
+  pipeline version, VM-2953), so another integration may take the old name.
   Names of migrated records are kept (`gitea`, `builtin`, `webpush`, `ntfy`,
   `telegram`, account names), so config values naming them stay valid; a clash between two migrated records (an
   account named like a git provider) gives the later one a `-2` suffix, recorded as a rename so its old API keeps
