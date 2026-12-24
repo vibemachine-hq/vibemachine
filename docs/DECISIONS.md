@@ -7228,3 +7228,10 @@ refuses a plist without `LimitLoadToSessionType`, or with `Aqua`, with error 5, 
 install.sh writes `Background` when the job goes into `user/<uid>`. Not both types: a login could then load a second
 copy into `gui/<uid>`, which would fight over the port and the data. Updates and rollbacks keep a loaded job in its
 domain. `scripts/native-macos-it.sh` step 5 covers the install, a rolled-back update, an update and the removal.
+
+### 2026-12-24 — A fire does not bump the version of its schedule or runbook (VM-2578)
+
+Same rule as VM-2571: `last_run_at`, `last_status`, `last_error` and `next_run_at` of a schedule and `last_run_id` /
+`last_run_at` of a runbook record what happened and are no edits. A schedule firing every few minutes could hardly be
+edited. A runbook's `updated_at` also stays: it is the time of the last edit. Two edits at once still conflict; the
+dialogs then say so, and Save again replaces the other version knowingly.

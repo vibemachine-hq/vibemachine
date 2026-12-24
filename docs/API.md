@@ -123,8 +123,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   `controller:<project id|slug>` (stored as the ULID), `run:<id>` (dies when the run ends), `node:<id>`, `join`. `GET tasks/next` returns `{task | null, answers}`.
 - Scope letters map to `owner` (O), `controller` / `global_controller` (C), `run` (R), `node` (N), `public` (any).
 - Optimistic concurrency (SPEC §17.1): every mutable entity has an integer `version` (1 on create, +1 on every
-  change, also when a change is a side effect, e.g. a deleted dependency; telemetry such as heartbeats and an
-  account's usage counters keeps it, SPEC §17.1). Single-entity responses carry
+  change, also when a change is a side effect, e.g. a deleted dependency; telemetry such as heartbeats, an
+  account's usage counters and the last run of a schedule or runbook keeps it, SPEC §17.1). Single-entity responses carry
   `ETag: "<version>"` (lists don't; their items have `version`). PATCH/PUT, state actions, handoff/assumptions,
   DELETE and secret replace accept `If-Match` (`"3"`, `W/"3"`, `3`, a comma list, or `*` = no check; malformed → 400):
   a stale version → **409 `version_conflict`** with `error.details.current` = the current entity and its `ETag`.

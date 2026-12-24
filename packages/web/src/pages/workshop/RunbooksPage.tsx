@@ -11,6 +11,7 @@ import { BookOpen, Play, Plus, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { REOPEN_WAY, saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, faultProps, LoadError, Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
@@ -463,6 +464,7 @@ function RunbookDialog({
   const [device, setDevice] = useState(runbook?.trigger?.device ?? '');
   const problem = runbookFormProblem(name, steps, rows) ?? runbookTriggerProblem(device, rows);
   const errId = `${useId()}-err`;
+  const base = useBaseVersion(runbook?.version, true);
   const save = useMutation({
     mutationFn: async () => {
       const body = {
@@ -488,12 +490,16 @@ function RunbookDialog({
             : {}),
       };
       return runbook
-        ? api.ops.patchRunbook({ params: { id: runbook.id }, body }, { ifVersion: runbook.version })
+        ? api.ops.patchRunbook({ params: { id: runbook.id }, body }, { ifVersion: base.version })
         : api.ops.createRunbook({ params: { id: project.id }, body });
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
       onClose();
+    },
+    onError: (err) => {
+      base.failed(err);
+      void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
     },
   });
   const setRow = (i: number, patch: Partial<InputRow>) =>
@@ -622,7 +628,7 @@ function RunbookDialog({
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
-          <ErrorLine id={errId}>{errorMessage(save.error)}</ErrorLine>
+          <ErrorLine id={errId}>{saveErrorText(save.error, REOPEN_WAY)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>

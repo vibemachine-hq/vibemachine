@@ -11,12 +11,15 @@ export function nextBase(base: number | undefined, loaded: number | undefined, d
   return dirty && base !== undefined ? base : loaded;
 }
 
+/** The other way on in a dialog, which has Cancel instead of Discard (VM-2578). */
+export const REOPEN_WAY = 'Cancel and open Edit again to see that version';
+
 /** A failed save in words: a conflict says what the two ways on do. */
-export function saveErrorText(err: unknown): string {
+export function saveErrorText(err: unknown, way = 'Discard shows that version'): string {
   const now = conflictVersion(err);
   return now === null
     ? errorMessage(err)
-    : `Not saved: changed elsewhere to v${now} while you edited. Discard shows that version, Save again replaces it.`;
+    : `Not saved: changed elsewhere to v${now} while you edited. ${way}, Save again replaces it.`;
 }
 
 /** `kept`: the base of edits that come back from a draft (VM-2685). */
