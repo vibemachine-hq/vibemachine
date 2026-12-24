@@ -506,6 +506,8 @@ export class RunService {
   /** The controller queue's delivery timer (task VM-645); only armed once {@link startPendingDelivery} ran. */
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingArmed = false;
+  /** Deliveries of held messages on their way to the node (VM-2361), by project and chat; settle, never reject. */
+  private readonly heldInFlight = new Map<string, Promise<void>>();
   /** The running delivery pass ({@link deliverPending}); the next one waits for it. */
   private delivering: Promise<unknown> = Promise.resolve();
   /** Stops listening for accounts that become usable (VM-1418), set while the delivery is armed. */
@@ -2931,6 +2933,36 @@ export class RunService {
       return { run: await this.controllerSayNow(project, text, actor, attachments, opts.meta, chat), queued: null };
     }
     const fresh: TurnMessage[] = text === null ? [] : [this.turnMessage(text, actor, attachments, opts)];
+    // Held messages leave the store only when the node took them. A send that would read them meanwhile waits and looks
+    // again, so they go in once and before this one (VM-2361). No `await` between {@link sendWithHeld}'s last look and its claim.
+    const key = `${project.id}:${chat ?? ''}`;
+    for (;;) {
+      const inFlight = this.heldInFlight.get(key);
+      if (inFlight) await inFlight;
+      const out = await this.sendWithHeld(project, text, actor, attachments, opts, { store, fresh, chat, key });
+      if (out) return out;
+    }
+  }
+
+  /** One try of {@link controllerSend}; null = a delivery of the held messages began meanwhile: wait and try again. */
+  private async sendWithHeld(
+    project: Project,
+    text: string | null,
+    actor: string,
+    attachments: AttachmentInput[],
+    opts: Parameters<RunService['controllerSend']>[4] & object,
+    {
+      store,
+      fresh,
+      chat,
+      key,
+    }: {
+      store: NonNullable<RunServiceOptions['repos']['controllerPending']>;
+      fresh: TurnMessage[];
+      chat: string | null;
+      key: string;
+    },
+  ): Promise<ControllerDelivery | null> {
     let current = this.controllerOf(project, chat);
     // A session whose refresh the node has not confirmed yet is over: the message starts the fresh one (VM-1418).
     if (current && refreshPending(current)) current = null;
@@ -2941,8 +2973,9 @@ export class RunService {
     // whatever the session's state (asleep, idle or mid-turn); only with none the messages wait for the reset.
     if (limit && current && (await this.moveController(project, current, limit, text ?? 'held messages'))) limit = null;
     if (limit && opts.skip_if_limited) return { run: current, queued: null, skipped: limit };
-    const held = store.list(project.id, chat);
     if (limit) return this.holdForLimit(project, fresh, limit, current, false, chat);
+    if (this.heldInFlight.has(key)) return null;
+    const held = store.list(project.id, chat);
     if (held.length === 0 && fresh.length === 0) return { run: null, queued: null };
     const turn: TurnMessage[] = [
       ...held.map((m) => ({
@@ -2955,9 +2988,10 @@ export class RunService {
       ...fresh,
     ];
     const message = pendingMessage(held, text === null ? null : { text, actor });
-    let run: Run;
+    let landed: (() => void) | undefined;
+    if (held.length) this.heldInFlight.set(key, new Promise((resolve) => (landed = resolve)));
     try {
-      run = await this.controllerSayNow(
+      const run = await this.controllerSayNow(
         project,
         message,
         held.length ? 'system' : actor,
@@ -2966,6 +3000,8 @@ export class RunService {
         chat,
         turn,
       );
+      if (held.length) this.pendingDelivered(project, held, run);
+      return { run, queued: null };
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (!refused) {
@@ -2983,9 +3019,12 @@ export class RunService {
         return { run: current, queued: null, skipped: refused };
       }
       return this.holdForLimit(project, fresh, refused, current, false, chat);
+    } finally {
+      if (landed) {
+        this.heldInFlight.delete(key);
+        landed();
+      }
     }
-    if (held.length) this.pendingDelivered(project, held, run);
-    return { run, queued: null };
   }
 
   /** `GET /projects/:id/controller/pending` (task VM-645): the messages held for the controller's limit. */
