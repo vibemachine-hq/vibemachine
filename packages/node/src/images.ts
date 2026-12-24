@@ -401,9 +401,9 @@ function cli(
       ...(opts.signal ? { signal: opts.signal } : {}),
     });
     let out = '';
-    const keep = (c: Buffer) => (out = (out + c.toString()).slice(-8000));
-    child.stdout.on('data', keep);
-    child.stderr.on('data', keep);
+    const keep = (c: string) => (out = (out + c).slice(-8000));
+    child.stdout.setEncoding('utf8').on('data', keep);
+    child.stderr.setEncoding('utf8').on('data', keep);
     child.on('error', (err) =>
       resolve({ code: 1, out: (err as NodeJS.ErrnoException).code === 'ABORT_ERR' ? 'aborted' : String(err) }),
     );
@@ -423,8 +423,7 @@ function run(
     const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...(signal ? { signal } : {}) });
     let stdout = '';
     let partial = '';
-    const lines = (chunk: Buffer, keep: boolean) => {
-      const text = chunk.toString();
+    const lines = (text: string, keep: boolean) => {
       if (keep) stdout += text;
       if (!onLine) return;
       partial += text;
@@ -432,8 +431,8 @@ function run(
       partial = parts.pop() ?? '';
       for (const l of parts) onLine(l);
     };
-    child.stdout.on('data', (c: Buffer) => lines(c, true));
-    child.stderr.on('data', (c: Buffer) => lines(c, false));
+    child.stdout.setEncoding('utf8').on('data', (c: string) => lines(c, true));
+    child.stderr.setEncoding('utf8').on('data', (c: string) => lines(c, false));
     child.on('error', (err) => {
       if ((err as NodeJS.ErrnoException).code === 'ABORT_ERR') return;
       reject(err);

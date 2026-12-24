@@ -31,9 +31,13 @@ describe('MCP for agents proxy (VM-821)', () => {
   let ops: IntegrationOpsService;
   let proxy: IntegrationMcpProxy;
   let projectId: string;
-  let seen: { headers: Record<string, string>; body: { method?: string; params?: { name?: string } } }[];
+  let seen: {
+    headers: Record<string, string>;
+    body: { method?: string; params?: { name?: string; cursor?: string } };
+  }[];
   let sse: boolean;
   let rate: number;
+  let fakeFetch: typeof fetch;
 
   beforeEach(() => {
     mdb = memoryDb();
@@ -57,7 +61,7 @@ describe('MCP for agents proxy (VM-821)', () => {
       events,
       ratePerMinute: () => rate,
     });
-    const fakeFetch = (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    fakeFetch = (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const body = JSON.parse(String(init?.body)) as { id?: number; method?: string; params?: { name?: string } };
       seen.push({ headers: init?.headers as Record<string, string>, body });
       if (body.id === undefined) return Promise.resolve(new Response(null, { status: 202 }));
@@ -82,7 +86,7 @@ describe('MCP for agents proxy (VM-821)', () => {
       }
       return Promise.resolve(Response.json(answer, { headers: { 'mcp-session-id': 'sess-1' } }));
     };
-    proxy = new IntegrationMcpProxy({ integrations: service, ops, repos: mdb.repos, fetch: fakeFetch as typeof fetch });
+    proxy = new IntegrationMcpProxy({ integrations: service, ops, repos: mdb.repos, fetch: fakeFetch });
     service.create(
       {
         name: 'hub',
@@ -244,6 +248,94 @@ describe('MCP for agents proxy (VM-821)', () => {
     expect(toolNames(await rpc(ctl, 'tools/list'))).toEqual(['get_file', 'create_issue']);
     const outside = await rpc(ctl, 'tools/call', { name: 'search_issues' });
     expect(outside.body).toMatchObject({ error: { code: -32602 } });
+  });
+
+  describe('after a master restart (VM-2324): the session goes on, its client does not list the tools again', () => {
+    const restart = (answer: typeof fetch = fakeFetch) => {
+      seen = [];
+      proxy = new IntegrationMcpProxy({ integrations: service, ops, repos: mdb.repos, fetch: answer });
+    };
+    const methods = () => seen.map((s) => s.body.method);
+
+    it('a read-only tool stays usable; the list is asked for once, with the session of the caller', async () => {
+      const run = runGrant();
+      await rpc(run, 'tools/list');
+      restart();
+      expect(JSON.stringify((await rpc(run, 'tools/call', { name: 'search_issues' })).body)).toContain(
+        'called search_issues',
+      );
+      expect(seen[0]!.headers['mcp-session-id']).toBe('sess-1');
+      // A write tool stays refused, without asking again.
+      expect((await rpc(run, 'tools/call', { name: 'delete_repo' })).body).toMatchObject({ error: { code: -32602 } });
+      expect(methods()).toEqual(['tools/list', 'tools/call']);
+      expect(audit()).toEqual([
+        ['mcp:search_issues', 'ok'],
+        ['mcp:delete_repo', 'refused'],
+      ]);
+    });
+
+    it('a write tool called first is refused; a tool outside the allowlist does not ask the server', async () => {
+      const run = runGrant();
+      restart();
+      expect((await rpc(run, 'tools/call', { name: 'create_issue' })).body).toMatchObject({ error: { code: -32602 } });
+      expect(methods()).toEqual(['tools/list']);
+      service.patch('hub', { mcp: { enabled: true, tool_allowlist: ['get_file'] } }, undefined, 'owner');
+      restart();
+      expect((await rpc(run, 'tools/call', { name: 'search_issues' })).body).toMatchObject({ error: { code: -32602 } });
+      expect(methods()).toEqual([]);
+    });
+
+    it('reads every page of the list, also when a client has listed only the first one', async () => {
+      const pages = ((_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { id: number; method: string; params?: { cursor?: string } };
+        seen.push({ headers: {}, body });
+        const result =
+          body.method !== 'tools/list'
+            ? { content: [] }
+            : body.params?.cursor === 'p2'
+              ? { tools: [TOOLS[1]] }
+              : { tools: [TOOLS[0]], nextCursor: 'p2' };
+        return Promise.resolve(Response.json({ jsonrpc: '2.0', id: body.id, result }));
+      }) as typeof fetch;
+      restart(pages);
+      await rpc(runGrant(), 'tools/list');
+      expect((await rpc(runGrant(), 'tools/call', { name: 'get_file' })).body).toMatchObject({ result: {} });
+      expect(methods()).toEqual(['tools/list', 'tools/list', 'tools/list', 'tools/call']);
+    });
+
+    it('a server that does not list its tools is an error of the server, not a missing tool; the next call asks again', async () => {
+      const run = runGrant();
+      restart(((_url: string, init?: RequestInit) => {
+        const { id } = JSON.parse(String(init?.body)) as { id: number };
+        return Promise.resolve(Response.json({ jsonrpc: '2.0', id, error: { code: -32000, message: 'starting' } }));
+      }) as typeof fetch);
+      await expect(rpc(run, 'tools/call', { name: 'search_issues' })).rejects.toMatchObject({ statusCode: 502 });
+      expect(audit()).toEqual([['mcp:search_issues', '502 unavailable']]);
+      restart();
+      expect((await rpc(run, 'tools/call', { name: 'search_issues' })).body).toMatchObject({ result: {} });
+    });
+
+    it('another server behind the integration starts from nothing', async () => {
+      const run = runGrant();
+      await rpc(run, 'tools/list');
+      service.patch(
+        'hub',
+        { mcp: { enabled: true, server: { transport: 'http', url: 'https://mcp2.hub.example.com/mcp' } } },
+        undefined,
+        'owner',
+      );
+      seen = [];
+      await rpc(run, 'tools/call', { name: 'search_issues' });
+      expect(methods()).toEqual(['tools/list', 'tools/call']);
+    });
+
+    it('counts against the rate limit once', async () => {
+      rate = 1;
+      const run = runGrant();
+      restart();
+      expect((await rpc(run, 'tools/call', { name: 'search_issues' })).body).toMatchObject({ result: {} });
+      await expect(rpc(run, 'tools/call', { name: 'search_issues' })).rejects.toMatchObject({ statusCode: 429 });
+    });
   });
 
   it('reads an SSE answer up to the response', async () => {

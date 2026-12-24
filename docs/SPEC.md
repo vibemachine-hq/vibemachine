@@ -8756,7 +8756,9 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   container) and exposes it to runs at `/integrations/:id/mcp` (Streamable HTTP, run-token auth), filtering tools by
   the allowlist and the run's permissions and auditing each call like an op. Every message that can bring the server's
   text is such a call (`resources/read`, `prompts/get`, methods the proxy does not know; not connecting, pings,
-  notifications and lists); with a tool allowlist only its tools are served. The integration appears in the MCP
+  notifications and lists); with a tool allowlist only its tools are served. Which tools are read-only the proxy learns
+  from the server's tool list; for a call before it has seen the list (sessions go on over a master restart) it asks the
+  server itself, and a server that does not answer is a 502, not a refused tool (VM-2324). The integration appears in the MCP
   catalog as a generated read-only entry (`source: integration:<name>`) that `mcp.<mode>` selects like any other;
   turning the toggle off removes it from new runs. **Exception**: a server that must run inside the container with the
   token gets a short-lived per-run token minted from the integration (GitHub App installation token, GitLab project

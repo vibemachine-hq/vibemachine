@@ -18,6 +18,7 @@
  */
 import { execFileSync, spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { userInfo } from 'node:os';
+import { StringDecoder } from 'node:string_decoder';
 import type { NodeExecAs, NodeExecResult } from '@vibem/shared';
 import { NODE_EXEC_MEMORY_MAX_MB, NODE_EXEC_OUTPUT_MAX, VIBEM_LABELS } from '@vibem/shared/node';
 import { AllocationFailure, EXEC_MEMORY_POLL_MS, ExecMemoryWatch, execDataCapMb } from './node-exec-memory.js';
@@ -146,8 +147,15 @@ export function hostHelperBody(image: string, input: NodeExecInput, nodeId?: str
   };
 }
 
-/** Splits a byte stream into lines, caps it, redacts and hands complete lines on (flushed every 200 ms). */
+/** The first `LINE_MAX` characters of `s`, one less where that would cut an emoji (a surrogate pair) in two. */
+function firstPiece(s: string): string {
+  const last = s.length > LINE_MAX ? s.charCodeAt(LINE_MAX - 1) : 0;
+  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? LINE_MAX - 1 : LINE_MAX);
+}
+
+/** Splits a byte stream into lines (UTF-8 characters split across chunks are decoded whole, VM-2326), caps it, redacts and hands complete lines on (flushed every 200 ms). */
 export class LineSink {
+  private readonly decoder = new StringDecoder('utf8');
   private partial = '';
   private pending: string[] = [];
   private timer: NodeJS.Timeout | undefined;
@@ -172,21 +180,26 @@ export class LineSink {
     const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
     if (part.length < chunk.length) this.truncated = true;
     this.kept += part.length;
-    this.partial += part.toString('utf8');
+    this.partial += this.decoder.write(part);
     const lines = this.partial.split('\n');
     this.partial = lines.pop() ?? '';
     for (const line of lines) this.push(line);
     while (this.partial.length > LINE_MAX) {
-      this.push(this.partial.slice(0, LINE_MAX));
-      this.partial = this.partial.slice(LINE_MAX);
+      const piece = firstPiece(this.partial);
+      this.push(piece);
+      this.partial = this.partial.slice(piece.length);
     }
     if (this.pending.length >= FLUSH_LINES) this.flush();
     else this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
   }
 
   private push(line: string): void {
-    const clean = this.redact(line.replace(/\r$/, ''));
-    for (let i = 0; i < clean.length || i === 0; i += LINE_MAX) this.pending.push(clean.slice(i, i + LINE_MAX));
+    let rest = this.redact(line.replace(/\r$/, ''));
+    do {
+      const piece = firstPiece(rest);
+      this.pending.push(piece);
+      rest = rest.slice(piece.length);
+    } while (rest);
   }
 
   flush(): void {
@@ -196,6 +209,8 @@ export class LineSink {
   }
 
   end(): void {
+    // What is left of a character is the command's own, unless the output was cut in it.
+    if (!this.truncated) this.partial += this.decoder.end();
     if (this.partial) this.push(this.partial);
     this.partial = '';
     if (this.truncated) this.pending.push(`… output cut at ${this.max} bytes`);

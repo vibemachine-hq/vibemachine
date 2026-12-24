@@ -91,8 +91,8 @@ export function darwinCommands(): DarwinCommands {
         const child = spawnChild(argv[0]!, argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
-        child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
-        child.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
+        child.stdout.setEncoding('utf8').on('data', (d: string) => (stdout += d));
+        child.stderr.setEncoding('utf8').on('data', (d: string) => (stderr += d));
         child.on('error', (err) => resolve({ code: 127, stdout, stderr: stderr + err.message }));
         child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
       });
@@ -429,8 +429,8 @@ export class DarwinHostRuntime implements Runtime {
     child.stdin?.end();
     let out = '';
     let err = '';
-    child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
-    child.stderr?.on('data', (d: Buffer) => (err += d.toString()));
+    child.stdout?.setEncoding('utf8').on('data', (d: string) => (out += d));
+    child.stderr?.setEncoding('utf8').on('data', (d: string) => (err += d));
     const code = await new Promise<number>((resolve) => {
       child.on('close', (c) => resolve(c ?? 1));
       child.on('error', () => resolve(127));

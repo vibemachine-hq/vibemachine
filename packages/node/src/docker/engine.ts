@@ -278,8 +278,8 @@ export class DockerEngine {
       }
     };
     await new Promise<void>((resolve, reject) => {
-      res.on('data', (c: Buffer) => {
-        partial += c.toString('utf8');
+      res.setEncoding('utf8').on('data', (c: string) => {
+        partial += c;
         const lines = partial.split('\n');
         partial = lines.pop() ?? '';
         for (const l of lines) handle(l);
