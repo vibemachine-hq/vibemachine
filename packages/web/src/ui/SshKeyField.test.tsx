@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AccessResult } from '../pages/repos/RepoAccess.js';
-import { SshKeyField, SshPublicKey } from './SshKeyField.js';
+import { SshKeyField, SshPublicKey, usesKey } from './SshKeyField.js';
 
 const html = (node: ReactNode) =>
   renderToString(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>)
@@ -44,6 +44,14 @@ describe('SshKeyField (VM-2176)', () => {
     );
     expect(out).toContain('Stored in vault as');
     expect(out).not.toContain('ssh-key-missing');
+  });
+
+  it('a generated key counts only while the form uses it, not after "Remove key" (VM-2556)', () => {
+    expect(usesKey('SHOP_APP_SSH', 'SHOP_APP_SSH', null)).toBe(true); // repo dialog
+    expect(usesKey('SHOP_APP_SSH', undefined, { secret: 'SHOP_APP_SSH' })).toBe(true); // New project
+    expect(usesKey('SHOP_APP_SSH', null, null)).toBe(false);
+    expect(usesKey('SHOP_APP_SSH', 'OTHER', null)).toBe(false);
+    expect(usesKey('SHOP_APP_SSH', 'SHOP_APP_SSH', { value: 'pasted' })).toBe(false);
   });
 
   it('the public key comes with Copy and the provider deploy-key page', () => {

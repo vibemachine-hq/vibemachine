@@ -70,6 +70,12 @@ export function SshPublicKey({ value, remote, intro }: { value: string; remote: 
   );
 }
 
+/** The form uses the vault secret `name` as its key: the repo's key, or the value picked now. */
+export function usesKey(name: string, current: string | null | undefined, value: SecretInput | null): boolean {
+  if (value === null) return current === name;
+  return typeof value === 'string' ? value === name : 'secret' in value && value.secret === name;
+}
+
 export function SshKeyField({
   remote,
   keyName,
@@ -100,6 +106,9 @@ export function SshKeyField({
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
     },
   });
+  // "Remove key" (the form's own button) drops a generated key: back to the start, else the owner would add a public key
+  // on the remote that the repo does not use (VM-2556). Other modes keep it for the way back to "Generate".
+  if (mode === 'generate' && generated && !usesKey(generated.name, current, value)) setGenerated(null);
   const none = !current && value === null;
   return (
     <div className="flex min-w-0 flex-col gap-1.5" data-testid="ssh-key-field">
@@ -148,7 +157,7 @@ export function SshKeyField({
           ),
         }}
       />
-      {none && !(mode === 'generate' && generated) ? (
+      {none ? (
         <p className="flex min-w-0 items-start gap-1.5 text-[12px] text-yellow" data-testid="ssh-key-missing">
           <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0">{`No SSH key: ${withoutKey}`}</span>
