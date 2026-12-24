@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_PROJECTS_LIMIT, allSidebarProjects, sidebarView } from './SidebarProjects.js';
+import { ALL_PROJECTS_LIMIT, allSidebarProjects, linkAfterMove, sidebarView } from './SidebarProjects.js';
 
 const project = (i: number, status = 'active', created = '2026-12-01T00:00:00Z') => ({
   id: `P${i}`,
@@ -52,5 +52,17 @@ describe('sidebarView', () => {
       meta: 'test',
     });
     expect(sidebarView({ ...p, status: 'paused' as 'active' }, [])).toMatchObject({ dot: 'yellow', meta: 'paused' });
+  });
+});
+
+describe('linkAfterMove (VM-2734)', () => {
+  const links = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('is the project itself wherever its row went, else the link now in its place', () => {
+    expect(linkAfterMove(links, { id: 'c', index: 0 })?.id).toBe('c');
+    expect(linkAfterMove(links, { id: 'gone', index: 1 })?.id).toBe('b');
+    expect(linkAfterMove(links, { id: 'gone', index: 3 })?.id).toBe('c');
+    expect(linkAfterMove(links, { id: 'gone', index: -1 })?.id).toBe('a');
+    expect(linkAfterMove([], { id: 'gone', index: 0 })).toBeUndefined();
   });
 });
