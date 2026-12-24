@@ -25,6 +25,7 @@ import { Button, Dialog, Toggle } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import {
   attachUrl,
+  chosenTarget,
   EXTRA_KEYS,
   finalClose,
   inputFrame,
@@ -347,9 +348,11 @@ function NewTerminal({
   }, [runs.data, containers.data, nodes.data, project.id]);
   const asked = askedTarget(params);
   const wanted = asked && ('run' in asked ? `run:${asked.run}` : `container:${asked.node}:${asked.container}`);
-  const [choice, setChoice] = useState<string | null>(null);
-  const value = choice ?? (wanted && options.some((o) => o.value === wanted) ? wanted : (options[0]?.value ?? ''));
-  const selected = options.find((o) => o.value === value) ?? null;
+  const [choice, setChoice] = useState<{ value: string; label: string } | null>(null);
+  // The run or container the page was linked with counts as chosen once it is in the list.
+  const linked = choice === null && wanted ? options.find((o) => o.value === wanted) : undefined;
+  if (linked) setChoice(linked);
+  const { selected, gone } = chosenTarget(options, linked ?? choice);
   const workspace = selected?.target.kind === 'workspace';
   const noNode = nodes.data !== undefined && nodes.data.length === 0;
   // Workspace terminals (task 497): an optional provider account (locked while open) and a root shell.
@@ -382,8 +385,8 @@ function NewTerminal({
         <span className="text-tx2">Where</span>
         <select
           aria-label="Terminal target"
-          value={value}
-          onChange={(e) => setChoice(e.target.value)}
+          value={selected?.value ?? ''}
+          onChange={(e) => setChoice(options.find((o) => o.value === e.target.value) ?? null)}
           disabled={options.length === 0}
           className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] max-md:h-11"
         >
@@ -395,6 +398,11 @@ function NewTerminal({
           ))}
         </select>
       </label>
+      {gone ? (
+        <p role="status" className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+          {gone}
+        </p>
+      ) : null}
       {workspace ? (
         <>
           <label className="flex flex-col gap-1 text-[12px]">
