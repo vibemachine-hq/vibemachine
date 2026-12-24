@@ -1,4 +1,4 @@
-// VM-2222: a database copy that fails half-way (damaged file, full disk) stays in the backups directory under its
+// VM-2466 (found by VM-2222): a database copy that fails half-way (damaged file, full disk) stays in the backups directory under its
 // normal name: GET /admin/db/backups lists it like a good copy, and the next copy that works prunes a good one for it.
 // Expected: SPEC §15 "Database maintenance": "the newest 10 kept" are copies; a repair "takes a copy first", which the
 // owner restores from. A failed attempt leaves no copy. The copy before migrations at the start (db/database.ts) has the
@@ -20,9 +20,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Redactor } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { createMasterDatabase, type MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { DbMaintenance } from '../../../../packages/master/src/dbmaint/service.js';
+import { memoryDb } from '../../test/db.js';
+import { MIGRATIONS_DIR } from '../db/database.js';
+import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
+import { DbMaintenance } from './service.js';
 
 let dir: string;
 let mdb: MasterDatabase;
@@ -67,6 +68,7 @@ it('a copy of a damaged database fails and is not listed as a copy', () => {
   const db = service(mdb.sqlite);
   expect(() => db.backup('owner')).toThrow(/malformed/);
   expect(db.backups().items).toEqual([]);
+  expect(readdirSync(join(dir, 'backups'))).toEqual([]);
 });
 
 it('a failed copy does not push a good one out', () => {
@@ -111,7 +113,7 @@ it('a start that fails at the copy before its migrations leaves no file among th
   const file = damagedDatabase();
   // A newer build: one more migration.
   const migrationsDir = join(dir, 'drizzle');
-  cpSync('packages/master/drizzle', migrationsDir, { recursive: true });
+  cpSync(MIGRATIONS_DIR, migrationsDir, { recursive: true });
   const path = join(migrationsDir, 'meta', '_journal.json');
   const journal = JSON.parse(readFileSync(path, 'utf8')) as { entries: { idx: number; when: number; tag: string }[] };
   const last = journal.entries.at(-1)!;
@@ -121,4 +123,14 @@ it('a start that fails at the copy before its migrations leaves no file among th
   const backupDir = join(dir, 'backups');
   expect(() => createMasterDatabase({ path: file, migrationsDir, backupDir })).toThrow(/malformed/);
   expect(existsSync(backupDir) ? readdirSync(backupDir) : []).toEqual([]);
+});
+
+it('what a killed master left of a copy goes with the next one', () => {
+  mdb = memoryDb();
+  const db = service(mdb.sqlite);
+  const kept = db.backup('owner').name;
+  writeFileSync(join(dir, 'backups', '.dbcopy-vibemachine.db.bak-1'), 'half');
+  writeFileSync(join(dir, 'backups', '.dbcopy-vibemachine.db.bak-1-journal'), '');
+  const next = db.backup('owner').name;
+  expect(readdirSync(join(dir, 'backups')).sort()).toEqual([kept, next].sort());
 });
