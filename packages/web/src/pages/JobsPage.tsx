@@ -29,6 +29,7 @@ import { useNodeList } from './NodesPage.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { EntityLink, actorEntity } from '../ui/EntityLink.js';
+import { latestError } from '../lib/latestError.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
 export const jobsListKey = (status: JobStatusFilter, kind: string | null) => [...JOBS_KEY, status, kind] as const;
@@ -461,7 +462,7 @@ function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | 
   const cancel = useMutation({ mutationFn: () => api.ops.cancelJob({ params: { id: job.id } }), onSuccess: refresh });
   const retry = useMutation({ mutationFn: () => api.ops.retryJob({ params: { id: job.id } }), onSuccess: refresh });
   const live = !JOB_TERMINAL.includes(job.status);
-  const error = cancel.error ?? retry.error;
+  const error = latestError(cancel, retry);
   return (
     <div className="flex flex-wrap items-center gap-2 px-3 pb-3" aria-label={`Actions of ${job.kind}`} role="group">
       <Button onClick={onLogs}>Logs</Button>
@@ -722,8 +723,8 @@ function JobDrawer({
             </pre>
           )}
         </section>
-        {cancel.error || retry.error ? (
-          <ErrorLine className="text-[12px]">{errorMessage(cancel.error ?? retry.error)}</ErrorLine>
+        {latestError(cancel, retry) ? (
+          <ErrorLine className="text-[12px]">{errorMessage(latestError(cancel, retry))}</ErrorLine>
         ) : null}
       </div>
       <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-3">
