@@ -1,15 +1,14 @@
-// VM-2222: git credentials with a backslash (a domain login `CORP\alice`, a generated password) reach the remote
-// changed: the inline credential helpers print them with `echo`, and Debian's /bin/sh (dash, in our images) turns
-// `\a`, `\n`, `\t`, `\\`, `\c` … into other characters. Expected: the credential as stored (SPEC §17.33: "each repo
-// with its own credential (`git ls-remote` with that credential)"). `printf '%s\n'` keeps it.
+// VM-2400 (found by bug hunt VM-2222): git credentials with a backslash (a domain login `CORP\alice`, a generated
+// password) reached the remote changed: the credential helpers printed them with `echo`, which dash (/bin/sh in our
+// images) interprets. They must arrive as stored (SPEC §17.33).
 import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import { credentialArgs } from '../../../../packages/master/src/git/mirrors.js';
-import { gitLsRemote } from '../../../../packages/master/src/git/poll.js';
-import { parseCredential } from '../../../../packages/master/src/git/remote-creds.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
-import { nodeCredentials } from '../../../../packages/node/src/workspace.js';
+import { credentialArgs } from './mirrors.js';
+import { gitLsRemote } from './poll.js';
+import { parseCredential } from './remote-creds.js';
+import { listenOnTestPort } from '../../test/ports.js';
+import { credentialHelperScript, nodeCredentials } from '../../../node/src/workspace.js';
 
 const CASES = {
   'control: no backslash': parseCredential('alice:fake-pass-not-real'), // secret-scan: allow (fake)
@@ -72,6 +71,15 @@ describe('git credentials reach the remote as they are stored', () => {
         origin: 'https://git.example.com',
       } as never);
       expect(filled(args, env)).toBe(want);
+    });
+    it(`the session's helper script: ${name}`, () => {
+      const script = credentialHelperScript(['https://git.example.com/a/b.git'], 'https://git.example.com');
+      const out = execFileSync('sh', ['-c', script, 'git-credential-vibem', 'get'], {
+        input: 'protocol=https\nhost=git.example.com\npath=a/b.git\n\n',
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, VIBEM_GIT_USER: c.username, VIBEM_GIT_TOKEN: c.password },
+      });
+      expect(out).toBe(`username=${c.username}\npassword=${c.password}\n`);
     });
   }
 });

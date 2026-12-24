@@ -42,6 +42,7 @@ import {
   type Repo,
   type RepoMirror,
 } from '@vibem/shared';
+import { envCredentialHelper } from '@vibem/shared/node';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { HealthItems } from '../inbox/health.js';
@@ -188,10 +189,7 @@ async function step<T>(what: string, branch: string, fn: () => Promise<T>): Prom
 export function credentialArgs(creds: Creds): { args: string[]; env: Record<string, string> } {
   const args = ['-c', 'credential.helper='];
   if (!creds) return { args, env: {} };
-  args.push(
-    '-c',
-    'credential.helper=!f() { test "$1" = get || exit 0; echo "username=$VIBEM_GIT_USER"; echo "password=$VIBEM_GIT_PASS"; }; f',
-  );
+  args.push('-c', `credential.helper=${envCredentialHelper('VIBEM_GIT_USER', 'VIBEM_GIT_PASS')}`);
   return { args, env: { VIBEM_GIT_USER: creds.username, VIBEM_GIT_PASS: creds.password } };
 }
 
