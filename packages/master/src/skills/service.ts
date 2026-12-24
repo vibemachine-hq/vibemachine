@@ -290,8 +290,8 @@ export class SkillService {
     return this.deps.transaction ? this.deps.transaction(fn) : fn();
   }
 
-  delete(id: string, grant: Grant | null, actor: string): { ok: true } {
-    const row = this.writable(id, grant);
+  delete(id: string, grant: Grant | null, actor: string, ifMatch?: number[]): { ok: true } {
+    const row = checkVersion(this.writable(id, grant), ifMatch);
     return this.atomic(() => {
       this.repos.skills.delete(id);
       const config = this.clearFromConfig(row);

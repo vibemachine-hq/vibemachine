@@ -77,11 +77,11 @@ export function registerIntegrationRoutes(
     }
     return integrations.patch(params.ref, body, ifMatch, actorOf(principal));
   });
-  registerRoute(api, routes.deleteIntegration, deps, ({ params, query, principal, request }) => {
+  registerRoute(api, routes.deleteIntegration, deps, ({ params, query, ifMatch, principal, request }) => {
     if (principal?.grant.kind !== 'owner' && query.delete_secret === true) {
       ownerOnlyFields(query, ['delete_secret'], permissionOpens(request, 'secrets.write'));
     }
-    return integrations.delete(params.ref, actorOf(principal), { deleteSecret: query.delete_secret === true });
+    return integrations.delete(params.ref, actorOf(principal), { deleteSecret: query.delete_secret === true, ifMatch });
   });
   registerRoute(api, routes.testIntegration, deps, ({ params, principal }) =>
     integrations.test(params.ref, actorOf(principal)),

@@ -40,8 +40,8 @@ export function registerPipelineRoutes(
   registerRoute(api, routes.patchPipeline, deps, ({ params, query, body, ifMatch, principal }) =>
     pipelines.withNeeds(pipelines.patch(params.id, body, ifMatch, query.project, callerOf(principal))),
   );
-  registerRoute(api, routes.deletePipeline, deps, ({ params, query, principal }) =>
-    pipelines.delete(params.id, query.project, callerOf(principal)),
+  registerRoute(api, routes.deletePipeline, deps, ({ params, query, ifMatch, principal }) =>
+    pipelines.delete(params.id, query.project, callerOf(principal), ifMatch),
   );
   registerRoute(api, routes.testPipeline, deps, ({ params, query, body, principal }) =>
     pipelines.test(params.id, body, query.project, callerOf(principal)),

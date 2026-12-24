@@ -466,6 +466,8 @@ export const followups = sqliteTable(
     kind: text('kind').$type<FollowupKind>().notNull(),
     ref_id: text('ref_id').notNull(),
     env: text('env'),
+    /** The pipeline `env` named at creation (VM-2376); no foreign key: a deleted one must stay recognizable. */
+    pipeline_id: text('pipeline_id'),
     for: text('for').$type<FollowupFor>().notNull(),
     status: text('status').$type<FollowupStatus>().notNull(),
     when: text('when').notNull(),

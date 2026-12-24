@@ -22,7 +22,7 @@ export { describeGpuRequest, type DeviceShortage } from '@vibem/shared';
 
 export type RunDevice = NonNullable<NodeRunStartMessage['run']['devices']>[number];
 import type { Repositories } from '../db/index.js';
-import { HttpError } from '../errors.js';
+import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 
 export interface DeviceServiceOptions {
@@ -257,9 +257,9 @@ export class DeviceService {
   }
 
   /** `PATCH /nodes/:id/devices/:dev` (owner): label, expose, exclusive, protect, the projects that may use it. */
-  patch(nodeRef: string, devId: string, body: DevicePatch, actor: string): Device {
+  patch(nodeRef: string, devId: string, body: DevicePatch, actor: string, ifMatch?: number[]): Device {
     const node = this.node(nodeRef);
-    const d = this.resolve(node.id, devId);
+    const d = checkVersion(this.resolve(node.id, devId), ifMatch);
     const label = body.label?.trim();
     if (label !== undefined && label.length > 100) throw HttpError.badRequest('label: at most 100 characters');
     if ((body.share !== undefined || body.max_shared_runs !== undefined) && d.kind !== 'gpu') {

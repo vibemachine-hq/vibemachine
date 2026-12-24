@@ -79,12 +79,15 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     }
     return git.providers.patch(params.name, body, ifMatch, actorOf(principal));
   });
-  registerRoute(api, routes.deleteGitProvider, deps, ({ params, query, principal, request }) => {
+  registerRoute(api, routes.deleteGitProvider, deps, ({ params, query, ifMatch, principal, request }) => {
     if (!git.providers) throw fixed();
     if (principal?.grant.kind !== 'owner' && query.delete_secret === true) {
       ownerOnlyFields(query, ['delete_secret'], permissionOpens(request, 'secrets.write'));
     }
-    return git.providers.delete(params.name, actorOf(principal), { deleteSecret: query.delete_secret === true });
+    return git.providers.delete(params.name, actorOf(principal), {
+      deleteSecret: query.delete_secret === true,
+      ifMatch,
+    });
   });
   registerRoute(api, routes.setDefaultGitProvider, deps, ({ params, principal }) => {
     if (!git.providers) throw fixed();

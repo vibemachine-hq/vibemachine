@@ -162,6 +162,15 @@ describe('node devices (task 518)', () => {
     expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { label: 'stick' }, ctl)).status).toBe(200);
     expect((await list())[0]!.label).toBe('stick');
     expect(events('device.updated').at(-1)?.actor).toBe('controller:global');
+    // A stale If-Match changes nothing (VM-2366).
+    const stale = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/nodes/pi/devices/${stick!.id}`,
+      headers: { authorization: `Bearer ${owner}`, 'if-match': '"99"' },
+      payload: { label: 'old' },
+    });
+    expect(stale.json()).toMatchObject({ error: { code: 'version_conflict' } });
+    expect((await list())[0]!.label).toBe('stick');
   });
 
   it('runs get the exposed devices their task requires; exclusive ones are locked until the run ends (task 519)', async () => {

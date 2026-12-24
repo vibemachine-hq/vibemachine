@@ -5012,7 +5012,7 @@ export async function buildApp({
           });
         }
         // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
-        runService?.setControllerNotes((actor) => confirmations.takeNotes(actor));
+        runService?.setControllerNotes((actor, chat) => confirmations.takeNotes(actor, chat));
         // The 'Needs me' queue (VM-1752): open owner actions of every project, chat requests included.
         registerNeedsMeRoutes(api, { repos: db.repos }, () =>
           needsMe({

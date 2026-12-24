@@ -157,7 +157,7 @@ async function seed(): Promise<{ project: Project; tasks: Task[]; memory: Memory
     run_mode: 'dev',
     text: 'a note that must survive',
   });
-  src.db.repos.pipelines.create({
+  const deployWeb = src.db.repos.pipelines.create({
     project_id: project.id,
     name: 'deploy-web',
     description: 'Roll out',
@@ -183,6 +183,17 @@ async function seed(): Promise<{ project: Project; tasks: Task[]; memory: Memory
     env: null,
     for: 'dev',
     when: `merged:${parent.key}`,
+    created_by: 'owner',
+  });
+  src.db.repos.followups.create({
+    project_id: project.id,
+    task_id: child.id,
+    kind: 'deployed',
+    ref_id: parent.id,
+    env: 'deploy-web',
+    pipeline_id: deployWeb.id,
+    for: 'dev',
+    when: `deployed:${parent.key}@deploy-web`,
     created_by: 'owner',
   });
   src.db.repos.followups.create({
@@ -237,7 +248,7 @@ describe('project export / import', () => {
       artifacts: 0,
       task_notes: 1,
       pipelines: 1,
-      followups: 2,
+      followups: 3,
       git_links: 0,
     });
     expect(archive.counts.history).toBeGreaterThan(0);
@@ -253,7 +264,7 @@ describe('project export / import', () => {
     });
     expect(dry.body.missing_secret_uses).toEqual(archive.secrets);
     // The answered follow-up waits for an inbox item of the source: not imported.
-    expect(dry.body.counts).toMatchObject({ task_notes: 1, pipelines: 1, followups: 1 });
+    expect(dry.body.counts).toMatchObject({ task_notes: 1, pipelines: 1, followups: 2 });
     expect(dst.db.repos.projects.list().filter((p) => !p.internal)).toHaveLength(0);
 
     const imp = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive });
@@ -275,7 +286,7 @@ describe('project export / import', () => {
     const back = (await dst.call<ProjectArchive>('GET', '/projects/sync-music/export?transcripts=1')).body;
     for (const [entity, n] of Object.entries(archive.counts)) {
       if (entity === 'history') expect(back.counts[entity]).toBeGreaterThanOrEqual(n);
-      else if (entity === 'followups') expect(back.counts[entity]).toBe(1);
+      else if (entity === 'followups') expect(back.counts[entity]).toBe(2);
       else expect(back.counts[entity], entity).toBe(n);
     }
 
@@ -329,6 +340,11 @@ describe('project export / import', () => {
         ref_id: p2.id,
         when: `merged:${p2.key}`,
         status: 'waiting',
+      }),
+      // On the pipeline created here (VM-2376).
+      expect.objectContaining({
+        when: `deployed:${p2.key}@deploy-web`,
+        pipeline_id: dst.db.repos.pipelines.getByName(target.id, 'deploy-web')!.id,
       }),
     ]);
     expect(result.notes.join('\n')).toContain('1 follow-up(s) dropped');

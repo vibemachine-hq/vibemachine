@@ -1012,7 +1012,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   node) — it is held the same way and goes in once a controller session runs (`run.started`), a node connects or at the
   queue's next retry (VM-2018; also a chat follow-up's instruction, VM-1002, and a progress card's outcome). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
-  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
+  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer, the named
+  pipeline was deleted (VM-2376; a renamed one is still the same: follow-ups, a chat's too, keep its id) (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill). `GET /projects/:id/followups` (VM-2827,
@@ -3718,7 +3719,8 @@ event's `data.placement`.
   CLI `--confirm`) runs once (API.md "Owner confirmation"). Since task VM-1035 the owner's Approve executes the stored
   call at once (the master replays it as the caller, once, unchanged, within 30 min) and puts the result on the card;
   the controller is not woken: its waiting CLI call (`--approval-wait`, default 120 s) prints the result, otherwise it
-  gets the outcome as context with the owner's next message (`GET /confirmations/:id`). Destructive: archive project, remove repo/volume, applied
+  gets the outcome as context with the owner's next message (`GET /confirmations/:id`), in the global controller chat
+  whose session made the call (the main chat when that one is closed, VM-2362). Destructive: archive project, remove repo/volume, applied
   prune/disk GC, MCP catalog changes. The global controller also manages the MCP catalog and node tools, prune and
   disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
   automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58)
@@ -4088,7 +4090,8 @@ event's `data.placement`.
   current session gets it. A controller that cannot take it now gets it from its queue (§4.3); a chat has no queue, so
   what did not reach an open chat is sent again every 30 s until it does (`delivered_to` set, VM-2226). A condition that can no longer hold (the task cancelled, the run ended without a push, the
   run, item or job gone) fires with `met: false` (`cannot happen`). Nobody answers one (409 `not_answerable`); it
-  expires after 7 days by default, or an hour after its time (at most 30 days), and an expired one tells the session
+  expires after 7 days by default, or an hour after its time (at most 30 days) — one whose time came or whose event
+  happened while the master was down still fires after that (VM-2377) — and an expired one tells the session
   (`[follow-up <id> expired] …`). The session records what it did with `vibem chat follow-up result <id> "<line>"
   [--failed|--skipped]` (the results route, item `result`, the newest wins), shown on the card. The chat shows a card:
   the condition, the instruction and **Cancel follow-up** while it waits (the session is told), then what fired and
@@ -6067,6 +6070,8 @@ pausing it (VM-1951; the hold is then settled as `end` by `system`). The run har
 `guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
+`tasks_created` counts tasks, bulk creates, cross-project requests and follow-ups; `inbox_items` counts questions and
+other items, notices, controller requests and assumptions that open a card (VM-2367).
 **Soft stops (VM-1656, owner decision 2026-12-12):** every stop that is not the owner's — a guard trip, a budget stop
 (task 55), a controller's or another run's `POST /runs/:id/stop`, a pipeline step, a dormant workshop — first
 steers "stop now: commit, write the handoff and the run summary, end" into the running session and stamps the run

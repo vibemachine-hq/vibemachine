@@ -515,7 +515,13 @@ describe('follow-ups: deployed in another project (VM-1112)', () => {
     const prod = pipeline(project.id, 'prod');
     const deploy = pipeline(null, 'prod-deploy');
     const named = followUp(svc, ctl, { on: 'deployed', pipeline: 'prod', project: 'follow' });
-    expect(when(named)).toEqual({ on: 'deployed', pipeline: 'prod', project: 'follow', project_id: project.id });
+    expect(when(named)).toEqual({
+      on: 'deployed',
+      pipeline: 'prod',
+      pipeline_id: prod.id,
+      project: 'follow',
+      project_id: project.id,
+    });
     const global = followUp(svc, ctl, { on: 'deployed', pipeline: 'prod-deploy' });
     expect(when(global).project_id).toBeNull();
     clock += 60_000;
@@ -546,6 +552,28 @@ describe('follow-ups: deployed in another project (VM-1112)', () => {
     expect(when(followUp(svc, chat, { on: 'deployed', project: 'follow' })).project_id).toBe(project.id);
     // Without a project: the session's own, stored as sent.
     expect(when(followUp(svc, chat, { on: 'deployed' }))).toEqual({ on: 'deployed' });
+  });
+
+  it('a renamed pipeline is still the one named, a deleted one ends it (VM-2376)', async () => {
+    const svc = service();
+    const chat = session('chat');
+    const [prod, stage] = [pipeline(project.id, 'prod'), pipeline(project.id, 'stage')];
+    const renamed = followUp(svc, chat, { on: 'deployed', pipeline: 'prod' });
+    // An id from the caller is not taken over.
+    const deleted = followUp(svc, chat, { on: 'deployed', pipeline: 'stage', pipeline_id: prod.id });
+    expect(when(deleted).pipeline_id).toBe(stage.id);
+    mdb.repos.pipelines.update(prod.id, { name: 'release-prod' });
+    mdb.repos.pipelines.delete(stage.id);
+    await svc.sweepFollowUps();
+    expect(svc.get(renamed.id, undefined).state).toBe('pending');
+    expect(svc.get(deleted.id, undefined)).toMatchObject({
+      state: 'answered',
+      answer: { met: false, note: 'pipeline stage is gone' },
+    });
+    clock += 60_000;
+    succeeded({ ...prod, name: 'release-prod' });
+    await svc.sweepFollowUps();
+    expect(svc.get(renamed.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
   });
 
   // The bug hunt's repro (VM-1298): "tell me when the running deploy is done".
@@ -581,6 +609,49 @@ describe('follow-ups: deployed in another project (VM-1112)', () => {
     await svc.sweepFollowUps();
     expect(svc.get(req.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
     expect(delivered.map((d) => d.text)).toEqual([expect.stringContaining(`succeeded (run ${deploy.id})`)]);
+  });
+});
+
+describe('follow-ups past their expiry when the master starts again (VM-2377)', () => {
+  const at = '2026-12-21T03:00:00.000Z';
+
+  it.each([
+    ['the check comes first', false],
+    ['the open chat page reads the requests first', true],
+  ])('a time two weeks ahead that passed hours ago fires: %s', async (_what, readFirst) => {
+    const chat = session();
+    const req = followUp(service(), chat, { on: 'time', at }, 'Renew the domain.');
+    clock = Date.parse('2026-12-21T07:30:00.000Z');
+    expect(Date.parse(req.expires_at)).toBeLessThan(clock);
+    const restarted = service();
+    if (readFirst) expect(restarted.get(req.id, undefined).state).toBe('pending');
+    await restarted.sweepFollowUps();
+    await restarted.sweepFollowUps();
+    expect(restarted.get(req.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+    expect(delivered.map((d) => d.text)).toEqual([expect.stringContaining(`[follow-up ${req.id} fired]`)]);
+  });
+
+  it('an event that happened fires it; one that did not, or a time after the expiry asked for, expires', async () => {
+    const svc = service();
+    const chat = session();
+    const [done, open] = [task(), task()];
+    const held = followUp(svc, chat, { on: 'task_done', task: done.key });
+    const lapsed = followUp(svc, chat, { on: 'task_done', task: open.key });
+    const short = svc.create(
+      chat.id,
+      { kind: 'follow_up', spec: { when: { on: 'time', at }, instruction: 'x' }, expires_in_s: 3600 },
+      grantOf(chat),
+      `run:${chat.id}`,
+    );
+    mdb.repos.tasks.update(done.id, { status: 'done' } as never);
+    clock = Date.parse('2026-12-22T00:00:00.000Z');
+    const restarted = service();
+    await restarted.sweepFollowUps();
+    expect([held, lapsed, short].map((r) => restarted.get(r.id, undefined).state)).toEqual([
+      'answered',
+      'expired',
+      'expired',
+    ]);
   });
 });
 

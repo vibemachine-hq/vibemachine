@@ -194,6 +194,14 @@ describe('GitProviderService (task 411)', () => {
     expect(providers.resolve('nope')).toBe('nope');
   });
 
+  it('delete honours If-Match (VM-2366)', () => {
+    setup();
+    const { version } = providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'owner');
+    const changed = providers.patch('g2', { owner: 'me' }, undefined, 'owner');
+    expect(() => providers.delete('g2', 'owner', { ifMatch: [version] })).toThrow(/stale version/);
+    expect(providers.delete('g2', 'owner', { ifMatch: [changed.version] })).toMatchObject({ ok: true });
+  });
+
   it('guards: env providers are not edited or removed; the default and used providers are not removed', async () => {
     setup();
     const projects = new ProjectService({ db, git: builtin, gitFor: providers });
