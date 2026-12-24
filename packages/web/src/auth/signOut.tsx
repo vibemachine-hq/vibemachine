@@ -6,6 +6,7 @@ import type { AuthMe } from '@vibem/shared';
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert, X } from 'lucide-react';
 import { api, errorMessage } from '../lib/api.js';
+import { forgetNewTokens } from '../lib/newTokens.js';
 import { clearDrafts } from '../ui/drafts.js';
 import { ME_KEY, noteSignOut } from './AuthGate.js';
 
@@ -32,6 +33,7 @@ export function useSignOut() {
     onSuccess: () => {
       noteSignOut();
       clearDrafts();
+      forgetNewTokens();
       void client.invalidateQueries({ queryKey: ME_KEY });
     },
   });
