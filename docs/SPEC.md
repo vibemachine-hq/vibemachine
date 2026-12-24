@@ -6068,6 +6068,8 @@ pausing it (VM-1951; the hold is then settled as `end` by `system`). The run har
 `guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
+`tasks_created` counts tasks, bulk creates, cross-project requests and follow-ups; `inbox_items` counts questions and
+other items, notices, controller requests and assumptions that open a card (VM-2367).
 **Soft stops (VM-1656, owner decision 2026-12-12):** every stop that is not the owner's — a guard trip, a budget stop
 (task 55), a controller's or another run's `POST /runs/:id/stop`, a pipeline step, a dormant workshop — first
 steers "stop now: commit, write the handoff and the run summary, end" into the running session and stamps the run

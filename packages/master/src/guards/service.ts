@@ -44,14 +44,22 @@ export type CreatingGuard = Exclude<GuardKind, 'api_calls'>;
 export const guardNoticeKey = (runId: string, guard: GuardKind) => `guard-limit:${runId}:${guard}`;
 
 /** Which operations count against which guard (besides `api_calls`, which counts every request). */
-const COUNTED: Record<string, (body: unknown) => Partial<Record<GuardKind, number>>> = {
+const COUNTED: Record<string, (body: unknown, guards: GuardConfig) => Partial<Record<GuardKind, number>>> = {
   createTask: () => ({ tasks_created: 1 }),
   createRequest: () => ({ tasks_created: 1 }),
+  addFollowup: () => ({ tasks_created: 1 }),
   bulkTasks: (body) => ({
     tasks_created: ((body as { ops?: { op?: string }[] } | undefined)?.ops ?? []).filter((o) => o?.op === 'create')
       .length,
   }),
   createInboxItem: () => ({ inbox_items: 1 }),
+  addNotice: () => ({ inbox_items: 1 }),
+  requestController: () => ({ inbox_items: 1 }),
+  // Only an assumption that opens a card (`InboxService.recordAssumption`); recording one on the task stays free.
+  addAssumption: (body, { assumption_cards }) => {
+    const risky = (body as { risky?: unknown } | undefined)?.risky === true;
+    return assumption_cards === 'all' || (assumption_cards === 'risky_only' && risky) ? { inbox_items: 1 } : {};
+  },
   createMemory: () => ({ memory_entries: 1 }),
   putPrompt: () => ({ prompt_edits: 1 }),
   putGlobalPrompt: () => ({ prompt_edits: 1 }),
@@ -119,8 +127,16 @@ export interface GuardServiceOptions {
 /** How often idle buckets are swept (VM-688). */
 const BUCKET_SWEEP_MS = 60_000;
 
-/** The guard config of a project: `guards` and the task types' guards (VM-1840). */
-type GuardConfig = Config['guards'] & { task_types: Config['task_types'] };
+/** The guard config of a project: `guards`, the task types' guards (VM-1840) and which assumptions open a card. */
+type GuardConfig = Config['guards'] & {
+  task_types: Config['task_types'];
+  assumption_cards: Config['inbox']['assumption_cards'];
+};
+const guardConfig = (c: Config): GuardConfig => ({
+  ...c.guards,
+  task_types: c.task_types,
+  assumption_cards: c.inbox.assumption_cards,
+});
 type RunGuardLimits = Config['guards']['run']['dev'];
 
 export class GuardService {
@@ -204,10 +220,10 @@ export class GuardService {
         ...(global ? { global } : {}),
         ...(project ? { project: project as JsonObject } : {}),
       }).config;
-      guards = { ...config.guards, task_types: config.task_types };
+      guards = guardConfig(config);
     } catch {
       // An invalid stored layer must not open the floodgates nor lock everyone out: fall back to the defaults.
-      guards = { ...DEFAULT_CONFIG.guards, task_types: DEFAULT_CONFIG.task_types };
+      guards = guardConfig(DEFAULT_CONFIG);
     }
     if (this.resolved.size > 1000) this.resolved.clear();
     this.resolved.set(projectId ?? '', { key, guards });
@@ -290,7 +306,7 @@ export class GuardService {
     }
     const add: Partial<Record<GuardKind, number>> = {
       api_calls: 1,
-      ...(replay ? {} : (COUNTED[operationId]?.(body) ?? {})),
+      ...(replay ? {} : (COUNTED[operationId]?.(body, guards) ?? {})),
     };
     c.samples.push(`${new Date(this.now()).toISOString()} ${sample}`);
     if (c.samples.length > SAMPLES) c.samples.shift();

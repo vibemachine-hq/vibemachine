@@ -256,3 +256,41 @@ describe('guards and idempotent replays (task 188)', () => {
     expect(app.guards?.counts(run.id)?.tasks_created).toBe(1);
   });
 });
+
+describe('every call of a run that opens a task or an inbox item counts (VM-2367)', () => {
+  const guarded = [true, true, 429, 429];
+  async function attempts(url: (runId: string, taskId: string) => string, body: object, inbox: object = {}) {
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { guards: { run: { dev: { tasks_created: 2, inbox_items: 2 } } }, inbox },
+    } as never);
+    const { run, secret } = devRun();
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Release 1.0', created_by: 'owner' });
+    const out: (number | true)[] = [];
+    for (let n = 1; n <= 4; n++) {
+      const text = Object.fromEntries(
+        Object.entries(body).map(([k, v]) => [
+          k,
+          v === '#' ? `Number ${n}` : v === 'merged:#' ? `merged:${task.key}` : v,
+        ]),
+      );
+      const { status } = await call('POST', url(run.id, task.id), secret, text);
+      out.push(status === 200 || status === 201 ? true : status);
+    }
+    return out;
+  }
+
+  it('follow-ups, notices and controller requests', async () => {
+    expect(await attempts(() => '/projects/sync-music/followups', { title: '#', when: 'merged:#' })).toEqual(guarded);
+    expect(await attempts(() => '/projects/sync-music/notices', { text: '#' })).toEqual(guarded);
+    expect(await attempts((run) => `/runs/${run}/controller-request`, { summary: '#' })).toEqual(guarded);
+  });
+
+  it('assumptions only when they open a card', async () => {
+    const url = (_run: string, task: string) => `/tasks/${task}/assumptions`;
+    const free = [true, true, true, true];
+    expect(await attempts(url, { text: '#', risky: true })).toEqual(guarded);
+    expect(await attempts(url, { text: '#' })).toEqual(free);
+    expect(await attempts(url, { text: '#' }, { assumption_cards: 'all' })).toEqual(guarded);
+    expect(await attempts(url, { text: '#', risky: true }, { assumption_cards: 'off' })).toEqual(free);
+  });
+});
