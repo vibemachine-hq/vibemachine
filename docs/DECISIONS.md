@@ -7214,3 +7214,9 @@ would otherwise block the mirror for good. The job's log names them.
 Contents up to `mirrors.max_blob_mb` go through gitleaks before a mirror gets them. Larger files are what LFS is for, so
 they are no finding; blocking them would block every such mirror. The approval card and the job say how many were not
 scanned. The files are downloaded once for the scan and again for the copy, at most 256 MiB on the master's disk at a time.
+
+### 2026-12-24 — A lane's preferred node is a preference, not a pin (VM-2539)
+
+A run of the lane goes to the preferred node when that node can take it, else to any node placement chooses; before, a
+node that was misspelled, removed, cordoned or full held the lane. Work that needs a certain node says so with the
+task's requirement labels or a run profile's account. An unknown node is refused when the lane is written.

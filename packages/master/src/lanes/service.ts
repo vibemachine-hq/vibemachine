@@ -44,7 +44,7 @@ export interface LaneScope {
 export interface LaneServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
     repos: Pick<Repositories, 'lanes' | 'tasks' | 'milestones' | 'memory'> &
-      Partial<Pick<Repositories, 'runs' | 'accounts'>>;
+      Partial<Pick<Repositories, 'runs' | 'accounts' | 'nodes'>>;
   };
   events?: EventBus;
   /** The project's effective config (`workflow.max_dev_runs`, VM-1723). */
@@ -103,6 +103,19 @@ export class LaneService {
   private checkRunProfile(input: LaneCreate['run_profile']): Lane['run_profile'] {
     const accounts = this.repos.accounts;
     return checkRunProfile(input, { getByName: (name) => accounts?.getByName(name) });
+  }
+
+  /**
+   * The preferred node to store, by name; 400 on a node that does not exist (VM-2539). The stored one passes unchecked:
+   * its node may have been renamed or removed since, and the lane can still be edited.
+   */
+  private checkNode(ref: string | null, stored: string | null = null): string | null {
+    const nodes = this.repos.nodes;
+    if (ref === null || ref === stored || !nodes) return ref;
+    const node = nodes.getByName(ref) ?? nodes.get(ref);
+    if (node) return node.name;
+    const message = `no node named ${ref}`;
+    throw new HttpError(400, 'validation_failed', `invalid node: ${message}`, [{ path: 'body.node', message }]);
   }
 
   private publish(type: string, lane: Lane, actor: string, summary: string, data: Record<string, unknown>): void {
@@ -501,7 +514,7 @@ export class LaneService {
         ...candidate,
         name: input.name,
         model: input.model ?? null,
-        node: input.node ?? null,
+        node: this.checkNode(input.node ?? null),
         run_profile,
         ordered: input.ordered ?? false,
         order_policy: input.order_policy ?? 'stop',
@@ -549,7 +562,7 @@ export class LaneService {
         ...(patch.filter !== undefined ? { filter: next.filter } : {}),
         ...(patch.owned_paths !== undefined ? { owned_paths: next.owned_paths } : {}),
         ...(patch.model !== undefined ? { model: patch.model } : {}),
-        ...(patch.node !== undefined ? { node: patch.node } : {}),
+        ...(patch.node !== undefined ? { node: this.checkNode(patch.node, lane.node) } : {}),
         ...(patch.run_profile !== undefined ? { run_profile: this.checkRunProfile(patch.run_profile) } : {}),
         ...(patch.ordered !== undefined && patch.ordered !== lane.ordered ? { ordered: patch.ordered } : {}),
         ...(patch.order_policy !== undefined && patch.order_policy !== lane.order_policy

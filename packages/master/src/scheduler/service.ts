@@ -1693,13 +1693,16 @@ export function streakMs(
 /** A node refused a run for its run limit (placement): `capacity.max_runs` or `max_runs_per_mode` (VM-184). */
 const RUN_LIMIT = /run limit \((capacity\.max_runs|max_runs_per_mode)/;
 
-/** What decides whether a start can be placed (VM-2301): starts equal in it are refused alike. */
+/**
+ * What decides whether a start can be placed (VM-2301): starts equal in it are refused alike. Not the lane's preferred
+ * node, which refuses nothing (VM-2539).
+ */
 function placementOf(mode: string, st: PlannedStart): string {
   const m = st.body.mode ?? mode;
   const lane = m === 'dev' ? st.lane : null;
   return JSON.stringify([
     m,
-    st.body.node ?? lane?.node ?? null,
+    st.body.node ?? null,
     st.body.task ?? null,
     lane?.model ?? null,
     lane?.run_profile ?? null,

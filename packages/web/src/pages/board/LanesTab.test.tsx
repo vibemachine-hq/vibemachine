@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
 import { lanesKey } from './Lanes.js';
-import { ClosedLanes, LaneDrawer, laneForm, LanesTab, rebaseForm, settingsPatch } from './LanesTab.js';
+import { ClosedLanes, LaneDrawer, laneForm, LanesTab, nodeProblem, rebaseForm, settingsPatch } from './LanesTab.js';
 import { boardKey } from './model.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -200,6 +200,24 @@ describe('rebaseForm: the lane changed elsewhere (VM-2614)', () => {
     expect(settingsPatch(now, r.form)).toEqual({ name: 'Front' });
     // The same edit on both sides is no difference.
     expect(rebaseForm({ ...laneForm(before), name: 'Web UI' }, before, now).newer).toEqual({});
+  });
+});
+
+describe('the preferred node of a lane (VM-2539)', () => {
+  it('a saved node that is gone says so under the field; an existing one and an empty field say nothing', () => {
+    const drawer = (node: string | null) =>
+      render(<LaneDrawer project={project} laneKey="A" onClose={() => {}} />, [lane('A', 'Web', { node })]);
+    expect(drawer('pi5-mastr')).toContain('No node is named pi5-mastr: runs of this lane start on any node.');
+    expect(drawer('pi')).not.toContain('No node is named');
+    expect(drawer(null)).not.toContain('No node is named');
+  });
+
+  it('a refused name is an error until it is changed; typing and an unknown node list say nothing', () => {
+    const nodes = [{ name: 'pi' }];
+    const refused = { node: 'pj', message: 'no node named pj' };
+    expect(nodeProblem(' pj ', { node: 'pi' }, nodes, refused)).toEqual({ text: 'no node named pj', error: true });
+    expect(nodeProblem('p', { node: 'pi' }, nodes, refused)).toBeNull();
+    expect(nodeProblem('gone', { node: 'gone' }, [])).toBeNull();
   });
 });
 

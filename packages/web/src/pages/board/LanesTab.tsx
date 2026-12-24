@@ -11,7 +11,7 @@ import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task } fro
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { Link } from 'react-router';
-import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
 import { Note, Pill } from '../../ui/kit.js';
@@ -98,6 +98,22 @@ const useNodeNames = () =>
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
     staleTime: 60_000,
   });
+
+/**
+ * What is wrong with the preferred node, under its field (VM-2539): the master's refusal of the name in the field, or
+ * that the saved one names no node (renamed or removed since). `refused` = the node the refused save sent.
+ */
+export function nodeProblem(
+  value: string,
+  lane: Pick<LaneView, 'node'>,
+  nodes: readonly Pick<Node, 'name'>[],
+  refused?: { node: string | null | undefined; message: string } | null,
+): { text: string; error: boolean } | null {
+  const name = value.trim();
+  if (refused && refused.node === name) return { text: refused.message, error: true };
+  if (!name || name !== lane.node || !nodes.length || nodes.some((n) => n.name === name)) return null;
+  return { text: `No node is named ${name}: runs of this lane start on any node.`, error: false };
+}
 
 export function LanesTab({ project }: { project: Project }) {
   const lanes = useLanes(project.id);
@@ -349,6 +365,13 @@ function LaneSettings({
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
   const nodeList = `lane-nodes-${lane.key}`;
+  const refusedNode = errorField(save.error) === 'node';
+  const nodeNote = nodeProblem(
+    form.node,
+    lane,
+    nodes,
+    refusedNode ? { node: save.variables?.node, message: `No node is named ${save.variables?.node ?? ''}.` } : null,
+  );
   return (
     <article
       aria-label={`Lane ${lane.key} settings`}
@@ -427,7 +450,16 @@ function LaneSettings({
               list={nodeList}
               placeholder="any node"
               aria-label={`Lane ${lane.key} preferred node`}
+              aria-invalid={nodeNote?.error || undefined}
             />
+            {nodeNote ? (
+              <span
+                role={nodeNote.error ? 'alert' : 'status'}
+                className={`text-[12px] [overflow-wrap:anywhere] ${nodeNote.error ? 'text-red' : 'text-yellow'}`}
+              >
+                {nodeNote.text}
+              </span>
+            ) : null}
             {newerNote('node')}
             <datalist id={nodeList}>
               {nodes.map((n) => (
@@ -462,7 +494,7 @@ function LaneSettings({
               Discard
             </Button>
           ) : null}
-          {save.error ? (
+          {save.error && !refusedNode ? (
             <span role="alert" className="min-w-0 text-[12px] break-words text-red">
               {isConflict(save.error)
                 ? 'Not saved: the lane was changed elsewhere. Check the values and save again.'
