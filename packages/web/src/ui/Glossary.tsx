@@ -193,20 +193,26 @@ export function GlossaryTerm({ term, children }: { term: GlossaryKey; children?:
   );
 }
 
+const TERMS = (Object.keys(glossary) as GlossaryKey[]).sort((a, b) => b.length - a.length);
+const TERM_PATTERN = new RegExp(
+  `\\b(${TERMS.map((term) => `${escapeRegex(term)}${term.endsWith('s') ? '' : 's?'}`).join('|')})\\b`,
+  'gi',
+);
+
+/** Whether {@link GlossaryText} puts a term button into this text: such text must not be `aria-hidden` (VM-2693). */
+export function hasGlossaryTerm(text: string): boolean {
+  return text.search(TERM_PATTERN) !== -1;
+}
+
 /** Add hints to ordinary UI copy without changing the source text or its punctuation. */
 export function GlossaryText({ children }: { children: string }) {
-  const terms = (Object.keys(glossary) as GlossaryKey[]).sort((a, b) => b.length - a.length);
-  const pattern = new RegExp(
-    `\\b(${terms.map((term) => `${escapeRegex(term)}${term.endsWith('s') ? '' : 's?'}`).join('|')})\\b`,
-    'gi',
-  );
   const out: ReactNode[] = [];
   let end = 0;
-  for (const match of children.matchAll(pattern)) {
+  for (const match of children.matchAll(TERM_PATTERN)) {
     const index = match.index ?? 0;
     const text = match[0];
     const normalized = text.toLowerCase().replace(/s$/, '');
-    const key = terms.find((term) => term.toLowerCase() === normalized);
+    const key = TERMS.find((term) => term.toLowerCase() === normalized);
     if (!key) continue;
     if (index > end) out.push(children.slice(end, index));
     out.push(
@@ -227,11 +233,9 @@ function escapeRegex(text: string): string {
 
 export function GlossaryPage() {
   return (
-    <main className="mx-auto flex max-w-3xl flex-col gap-5">
-      <header>
-        <h1 className="text-xl font-semibold">VibeMachine glossary</h1>
-        <p className="mt-1 text-sm text-tx2">Plain-language explanations of terms used across the workspace.</p>
-      </header>
+    // The top bar has the page's h1 and the shell its main region (VM-2693).
+    <div className="mx-auto flex max-w-3xl flex-col gap-5">
+      <p className="text-sm text-tx2">Plain-language explanations of terms used across the workspace.</p>
       <dl className="flex flex-col divide-y divide-bd rounded-lg border border-bd bg-s1 px-4">
         {(Object.keys(glossary) as GlossaryKey[]).map((term) => (
           <div id={term.replaceAll(' ', '-')} key={term} className="py-3">
@@ -240,6 +244,6 @@ export function GlossaryPage() {
           </div>
         ))}
       </dl>
-    </main>
+    </div>
   );
 }

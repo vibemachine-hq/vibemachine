@@ -147,6 +147,7 @@ ${STEP}`);
   });
 
   it('milestone_done, merge (run.merged and repo.pushed on the merge branch), tag', () => {
+    db.repos.milestones.create({ project_id: shopId, key: 'M19', title: 'Launch' });
     const ms = add(`
 name: on-milestone
 triggers: [{type: milestone_done, milestone: M19}]

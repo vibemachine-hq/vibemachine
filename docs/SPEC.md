@@ -9370,7 +9370,9 @@ log like automations (§17.11; the consumer starts at the newest event, never re
 - `task {to: verified|done, labels?, type?, milestone?}` — a task reaches the status (`task.updated` with `data.to`,
   `task.done`). Only tasks with `owner_review` stop at `verified`, the others go straight to `done`: the editor offers
   `done` first and says so at `verified` (VM-2603).
-- `milestone_done {milestone?}` — `milestone.done`.
+- `milestone_done {milestone?}` — `milestone.done`. Here and in `task`, `milestone` is a key or title (any case) or an
+  id. Saving refuses a milestone the project does not have (a global pipeline: one no project has; likewise its
+  `repo`), unless the saved triggers already name it, so a deleted milestone does not block other changes (VM-2702).
 - `merge {repo?, branch?}` — once per pipeline at `run.integrated` for real moves during review or run end
   (VM-1998). In trigger order, the first matching moved repo satisfying the conditions supplies the new head
   (`VIBEM_TRIGGER_SHA`). Standalone terminal merges use `run.merged`. External pushes use `repo.pushed` on
