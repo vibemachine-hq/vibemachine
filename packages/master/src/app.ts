@@ -56,6 +56,7 @@ import {
   runProfileKey,
   healthEpisode,
   withHealthEpisode,
+  RUN_STATUSES,
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
 import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
@@ -5404,6 +5405,11 @@ export async function buildApp({
                   return runService.start(project, { mode }, 'pipeline', { pipelineStep: step });
                 },
                 get: (id) => db.repos.runs.get(id),
+                active: () =>
+                  RUN_STATUSES.filter((status) => !ENDED_RUN_STATUSES.has(status))
+                    .flatMap((status) => db.repos.runs.list({ status }))
+                    // A stop on its way (a shutdown while the node was away, VM-2014) keeps its reason.
+                    .filter((r) => r.pipeline_step && !r.stamps?.stop_pending),
                 stop: async (id, why) => {
                   const run = db.repos.runs.get(id);
                   if (run) await runService.softStop(run, 'system', 'pipeline', why);

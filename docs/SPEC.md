@@ -9493,7 +9493,8 @@ the mode, and a test summary's "go on" nudge never applies. The run reports `vib
 {result, message, at}`, a later one replaces it; event `run.verdict`). The target polls the run until it ends and
 passes on `pass` only: `fail`, no verdict and a stopped or failed run fail the step. The step log gets the run id, how
 it ended, its summary (`vibem summary` or the generated one) and the verdict; outputs `run_id` and `verdict`
-(`pass|fail|none`). Timeout, cancel and shutdown stop the run. Scenario:
+(`pass|fail|none`). Timeout, cancel and shutdown stop the run; after a master crash the next start stops the runs its
+agent steps left behind, once their node is back (VM-2440). Scenario:
 `packages/master/test/scenarios-pipeline-agent.e2e.test.ts`.
 
 *Token cap (VM-1191).* Before the start the step is **skipped** with a note (step status `skipped`, the note as its
