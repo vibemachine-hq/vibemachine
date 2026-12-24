@@ -26,6 +26,7 @@ import {
   firstValue,
   labelKey,
   resolveSetting,
+  secretBeforePaste,
   SettingField,
   contextLimitText,
   parseContextLimit,
@@ -586,5 +587,20 @@ describe('typing in a number field (VM-2522)', () => {
 
   it('stages nothing when the field is emptied at once', () => {
     expect(typeNumber(null, '', 90)).toEqual({ draft: { text: '', before: 90, staged: false }, emit: null });
+  });
+});
+
+describe('a pasted secret taken back (VM-2611)', () => {
+  it('gives the secret chosen before back, never none', () => {
+    // Nothing typed: the value is still the chosen secret.
+    expect(secretBeforePaste('GIT_TOKEN', undefined, 'GIT_TOKEN')).toBe('GIT_TOKEN');
+    // Typed over: the last choice, also one not saved yet.
+    expect(secretBeforePaste({ value: 'x' }, 'OTHER', 'GIT_TOKEN')).toBe('OTHER');
+    expect(secretBeforePaste({ value: 'x' }, null, 'GIT_TOKEN')).toBeNull();
+    // An unsaved value kept from an earlier visit: the stored secret.
+    expect(secretBeforePaste({ value: 'x' }, undefined, 'GIT_TOKEN')).toBe('GIT_TOKEN');
+    expect(secretBeforePaste({ value: 'x' }, undefined, null)).toBeNull();
+    // None chosen in the list stays none.
+    expect(secretBeforePaste(null, 'GIT_TOKEN', 'GIT_TOKEN')).toBeNull();
   });
 });

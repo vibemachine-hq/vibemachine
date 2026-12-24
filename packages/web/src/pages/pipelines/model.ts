@@ -13,6 +13,7 @@ import type {
 } from '@vibem/shared';
 import type { EntityRef } from '../../ui/EntityLink.js';
 import { describeCron } from '../../ui/SettingField.js';
+import { conditionValuesText, parseConditionValues } from '../../ui/conditionValues.js';
 import { INTEGRATION_TABS } from '../integrations/model.js';
 
 export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'git', 'agent'] as const;
@@ -544,34 +545,23 @@ export function headersText(h: Record<string, string | { secret: string }> | und
 }
 
 /**
- * Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. A number
- * that would not read back as typed (`2.10`, `0042`: versions, hashes) stays text (VM-2617).
+ * Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. Values as in
+ * `ui/conditionValues.ts`.
  */
 export function parseConditions(text: string): Record<string, unknown> {
-  const scalar = (s: string): unknown =>
-    s === 'true'
-      ? true
-      : s === 'false'
-        ? false
-        : s === 'null'
-          ? null
-          : /^-?\d+(\.\d+)?$/.test(s) && String(Number(s)) === s
-            ? Number(s)
-            : s;
   return parseLines<Record<string, unknown>>(text, {}, (line, out) => {
     const m = /^\s*([^\s=]+)\s*=(.*)$/.exec(line);
     if (!m) return 'write path = value (e.g. data.branch = main)';
-    const parts = m[2]!.split(',').map((s) => s.trim());
-    if (parts.includes('')) return `${m[1]} needs a value (e.g. ${m[1]} = main)`;
-    out[m[1]!] = parts.length > 1 ? parts.map(scalar) : scalar(parts[0]!);
+    const values = parseConditionValues(m[2]!);
+    if (!values) return `${m[1]} needs a value (e.g. ${m[1]} = main)`;
+    out[m[1]!] = values.length > 1 ? values : values[0]!;
     return null;
   });
 }
 
 export function conditionsText(rec: Record<string, unknown> | undefined): string {
-  const show = (v: unknown) => (v === null ? 'null' : String(v));
   return Object.entries(rec ?? {})
-    .map(([k, v]) => `${k} = ${Array.isArray(v) ? v.map(show).join(', ') : show(v)}`)
+    .map(([k, v]) => `${k} = ${conditionValuesText(v)}`)
     .join('\n');
 }
 

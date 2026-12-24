@@ -2,6 +2,7 @@
  * Automations UI model (task 357): conditions as editable text, one-line summaries of actions and results, templates.
  */
 import type { Automation, AutomationAction, AutomationExecution, AutomationWhen } from '@vibem/shared';
+import { conditionValuesText, parseConditionValues, type ConditionValue } from '../../ui/conditionValues.js';
 
 export type ActionKind = AutomationAction['kind'];
 
@@ -12,23 +13,14 @@ export const ACTION_LABELS: Record<ActionKind, string> = {
   webhook: 'Call a webhook',
 };
 
-type Scalar = string | number | boolean | null;
+type Scalar = ConditionValue;
 type Conditions = NonNullable<AutomationWhen['if']>;
-
-function scalar(text: string): Scalar {
-  const t = text.trim();
-  if (t === 'null') return null;
-  if (t === 'true') return true;
-  if (t === 'false') return false;
-  if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
-  return t.replace(/^"(.*)"$/, '$1');
-}
 
 function show(v: Scalar): string {
   return v === null ? 'null' : String(v);
 }
 
-/** `path = value` or `path = a, b` per line → the `if` record; errors name the line. */
+/** `path = value` or `path = a, b` per line → the `if` record (texts may be quoted); errors name the line. */
 export function parseConditions(text: string): { value: Conditions | undefined; error: string | null } {
   const out: Conditions = {};
   const lines = text
@@ -42,11 +34,10 @@ export function parseConditions(text: string): { value: Conditions | undefined; 
     if (!/^(type|actor|project_id|run_id|task_id|node_id|data(\.[A-Za-z0-9_]+)*)$/.test(path)) {
       return { value: undefined, error: `Line ${i + 1}: ${path} is not an event path (type, actor, data.…)` };
     }
-    const raw = m[2]!.split(',').map((v) => v.trim());
-    if (raw.some((v) => v === '')) {
+    const values = parseConditionValues(m[2]!);
+    if (!values) {
       return { value: undefined, error: `Line ${i + 1}: ${path} needs a value (e.g. ${path} = dev)` };
     }
-    const values = raw.map(scalar);
     out[path] = values.length > 1 ? values : values[0]!;
   }
   return { value: lines.length ? out : undefined, error: null };
@@ -54,7 +45,7 @@ export function parseConditions(text: string): { value: Conditions | undefined; 
 
 export function formatConditions(cond: Conditions | undefined): string {
   return Object.entries(cond ?? {})
-    .map(([k, v]) => `${k} = ${Array.isArray(v) ? v.map(show).join(', ') : show(v)}`)
+    .map(([k, v]) => `${k} = ${conditionValuesText(v)}`)
     .join('\n');
 }
 

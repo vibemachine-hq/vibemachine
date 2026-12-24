@@ -19,6 +19,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { shortRun } from '../runs/model.js';
 import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { copyText } from '../../ui/clipboard.js';
 import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
@@ -566,7 +567,7 @@ function TerminalView({
           }
           if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
             const sel = term.getSelection();
-            if (sel) void navigator.clipboard?.writeText(sel).catch(() => undefined);
+            if (sel) void copyText(sel);
             return false;
           }
           return true;
