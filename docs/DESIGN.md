@@ -282,6 +282,15 @@ No emoji in UI.
     divider) and keeps focus. Every card has a ⋮ "Move to…" menu listing only the legal destinations (any status,
     e.g. verified, blocked with the note prompt, cancelled). Dropping backlog cards above the divider reopens them
     (ready); there is no owner action back to the backlog, so dropping a ready card below it is refused.
+  - **List: several tasks at once** (VM-2825, `TaskBulkBar`): a check box per row, Shift for a range, and one in the
+    header for all shown tasks (the filter applies). A bar at the bottom of the list has the count, "Select all N
+    shown", Status, Priority, Milestone and Cancel tasks…, in expert mode also Lane, Labels… and Delete…. Status offers
+    what a selected task can move to, without Blocked (each needs its own note). Cancel and Delete ask first and name the
+    number. Afterwards the bar says how many changed and lists the refused tasks by reason; those stay selected. Undo
+    sets priority, milestone, labels and status back for tasks nobody changed since; deleted tasks, lanes and a status
+    only a run gives have none. A lane takes all its new tasks or none of them. A changed filter keeps what is still visible and says how many left. Esc clears the
+    selection. Phones: a long press starts it, then a tap ticks a row; the bar sits above the tab bar, the menus are
+    sheets. Without the right to change tasks the actions are off with the reason.
   - The whole card opens the drawer (click, Enter/Space); the ⋮ menu and other nested controls keep their own
     behaviour and never start a drag. Lanes (task 114) stay a swimlane view of their own.
 - **Run** (`Run`): heading = the first task's key and title (a link to it, at most two lines), "+N more", the run id
