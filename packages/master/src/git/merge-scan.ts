@@ -175,7 +175,10 @@ export class MergeSecretScan {
     }
     if (!scan || failure !== null) {
       // One line: it stands in bold in the item.
-      const why = cutMiddle(`secret scan could not run: ${(failure ?? 'unknown error').trim().replace(/\s+/g, ' ')}`, 500);
+      const why = cutMiddle(
+        `secret scan could not run: ${(failure ?? 'unknown error').trim().replace(/\s+/g, ' ')}`,
+        500,
+      );
       this.opts.log?.(`${repo.name} ${branch}: ${why}`);
       if (!block) return { merge: true, note: why };
       if (allow.includes(notScannedFingerprint(run.id, repo.name))) {
