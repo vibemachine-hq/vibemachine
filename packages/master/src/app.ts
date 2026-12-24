@@ -10,6 +10,7 @@ import {
   DEFAULT_CONFIG,
   MASTER_LOG_KEEP_LINES,
   PROTOCOL_VERSION,
+  accountLimitedUntil,
   buildIdent,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
@@ -3549,6 +3550,10 @@ export async function buildApp({
             },
           }
         : {}),
+      limitedUntil: (run) => {
+        const account = run.account_id ? db.repos.accounts.get(run.account_id) : undefined;
+        return account ? accountLimitedUntil(account, now()) : null;
+      },
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
       ...(accountService ? { pacing: (project: Project) => accountService.pacing(project.id)?.reason ?? null } : {}),

@@ -1,15 +1,13 @@
-// VM-2222 (core bug hunt, plcx): a dev run kept on a usage limit resumes on a node that has no memory left for it, or
-// that is at its limit of runs of that mode. While it waits it holds nothing on the node (VM-2035), so other runs take
-// its room; RunService.resumeRoom then asks only for the number of runs (cluster and capacity.max_runs).
-// Expected: SPEC §4.7.1 "a run only if sum(requests of runs on node) + new request ≤ allocatable" and
-// `max_runs_per_mode.<mode>` "active runs of a mode": it waits, as a new run on that node does (the control).
+// VM-2491 (found by bug hunt VM-2222): a work run kept on a usage limit holds nothing on its node while it waits
+// (VM-2035), so other runs take its room. It resumes only where a new run would be placed: SPEC §4.7.1 "sum(requests of
+// runs on the node) + new request ≤ allocatable" and the node setting `max_runs_per_mode.<mode>`.
 import type { Node, Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { RunService, type RunDispatcher } from '../../../../packages/master/src/runs/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { RunService, type RunDispatcher } from './index.js';
+import { memoryDb } from '../../test/db.js';
 
 const REQUEST_MB = 3072;
 let mdb: MasterDatabase;
@@ -39,11 +37,11 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
-function devRun(status: 'running' | 'idle'): Run {
+function devRun(status: 'running' | 'idle', mode: Run['mode'] = 'dev', memoryMb = REQUEST_MB): Run {
   const task = mdb.repos.tasks.create({ project_id: project.id, title: `Work of the ${status} run` } as never);
   const run = mdb.repos.runs.create({
     project_id: project.id,
-    mode: 'dev',
+    mode,
     provider: 'claude',
     model: 'm',
     effort: 'low',
@@ -51,18 +49,22 @@ function devRun(status: 'running' | 'idle'): Run {
     node_id: node.id,
     task_ids: [task.id],
     resources: {
-      requests: { cpus: 1, memory_mb: REQUEST_MB, disk_gb: 0, pids: 512 },
-      limits: { cpus: 1, memory_mb: REQUEST_MB, disk_gb: null, pids: 512 },
+      requests: { cpus: 1, memory_mb: memoryMb, disk_gb: 0, pids: 512 },
+      limits: { cpus: 1, memory_mb: memoryMb, disk_gb: null, pids: 512 },
     },
     ...(status === 'idle' ? { reason: 'usage limit (five_hour): the session is kept' } : {}),
   } as never) as Run;
   return mdb.repos.runs.update(run.id, { session_ref: `S-${status}` } as never) as Run;
 }
 
+/** Another project: the kept run's own project rules (direct phases) play no part. */
+let n = 0;
+const other = () => mdb.repos.projects.create({ slug: `beta-${++n}`, name: 'Beta' });
+
 /** The kept run and a new one, both wanted on the node while another dev run works there. */
 async function wanted() {
   const kept = devRun('idle');
-  devRun('running');
+  const busy = devRun('running');
   const start = await runs.start(project, { mode: 'dev', node: node.id } as never, 'owner').then(
     () => 'started',
     (err: Error) => err.message,
@@ -71,7 +73,10 @@ async function wanted() {
     () => 'resumed',
     (err: Error) => err.message,
   );
-  return { start, resume };
+  // It says before it is tried what the resume says, and goes on once the other run ended.
+  const held = runs.resumeHold(kept);
+  mdb.repos.runs.update(busy.id, { status: 'succeeded' } as never);
+  return { start, resume, held, after: runs.resumeHold(kept) };
 }
 
 it('control: with nothing else on the node the kept run resumes', async () => {
@@ -86,9 +91,11 @@ it('memory: the node has room for one of the two runs', async () => {
     capacity: { ...node.capacity, max_runs: 5 },
     resources: { allocatable: { cpus: 8, memory_mb: 4096 } },
   } as never);
-  const { start, resume } = await wanted();
+  const { start, resume, held, after } = await wanted();
   expect(start).toMatch(/not enough allocatable resources \(memory/);
-  expect(resume).not.toBe('resumed');
+  expect(resume).toMatch(/^node pi: not enough allocatable resources \(memory/);
+  expect(held).toBe(resume);
+  expect(after).toBeNull();
 });
 
 it('max_runs_per_mode.dev 1: the node takes one dev run at a time', async () => {
@@ -97,7 +104,34 @@ it('max_runs_per_mode.dev 1: the node takes one dev run at a time', async () => 
     resources: { allocatable: { cpus: 8, memory_mb: 16384 } },
     settings: { 'max_runs_per_mode.dev': 1 },
   } as never);
-  const { start, resume } = await wanted();
+  const { start, resume, held, after } = await wanted();
   expect(start).toMatch(/at its dev run limit \(max_runs_per_mode\.dev 1\)/);
-  expect(resume).not.toBe('resumed');
+  expect(resume).toMatch(/^node pi is at its dev run limit \(max_runs_per_mode\.dev 1\)/);
+  expect(held).toBe(resume);
+  expect(after).toBeNull();
+});
+
+it('memory: a chat on the node counts, a run of another mode does not count for the mode limit', () => {
+  mdb.repos.nodes.update(node.id, {
+    capacity: { ...node.capacity, max_runs: 5 },
+    resources: { allocatable: { cpus: 8, memory_mb: 8192 } },
+    settings: { 'max_runs_per_mode.dev': 1 },
+  } as never);
+  const kept = devRun('idle');
+  devRun('running', 'test');
+  expect(runs.resumeHold({ ...kept, project_id: other().id })).toBeNull();
+  devRun('running', 'chat');
+  expect(runs.resumeHold({ ...kept, project_id: other().id })).toMatch(/6144 MB requested by 2 active runs/);
+});
+
+it('a run that requests more than the whole node resumes once no other work run is there', () => {
+  mdb.repos.nodes.update(node.id, {
+    capacity: { ...node.capacity, max_runs: 5 },
+    resources: { allocatable: { cpus: 8, memory_mb: 4096 } },
+  } as never);
+  const kept = devRun('idle', 'dev', 6144);
+  const small = devRun('running', 'dev', 512);
+  expect(runs.resumeHold(kept)).toMatch(/not enough allocatable resources/);
+  mdb.repos.runs.update(small.id, { status: 'succeeded' } as never);
+  expect(runs.resumeHold(kept)).toBeNull();
 });

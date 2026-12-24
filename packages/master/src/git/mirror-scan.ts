@@ -225,6 +225,49 @@ function logFields(out: string): { commit: string; fields: string[] }[] {
 // eslint-disable-next-line no-control-regex
 const shownPath = (path: string) => (/[\u0000-\u001f\u007f-\u009f]/.test(path) ? JSON.stringify(path) : path);
 
+/** Blobs looked up with one `git log` call. */
+const BLOBS_PER_LOG = 500;
+
+/** The newest commit of the range that touches each blob, and the blob's path there (its id when no path shows). */
+async function blobPlaces(
+  exec: GitExec,
+  repoDir: string,
+  revs: readonly string[],
+  blobs: readonly string[],
+): Promise<Map<string, { commit: string; file: string }>> {
+  const places = new Map<string, { commit: string; file: string }>();
+  const log = async (oids: readonly string[]) =>
+    logFields(
+      await exec([
+        '-C',
+        repoDir,
+        'log',
+        '-z',
+        '-c',
+        '--no-renames',
+        '--raw',
+        '--no-abbrev',
+        '--format=%x01%H',
+        ...oids.map((oid) => `--find-object=${oid}`),
+        ...revs,
+      ]),
+    );
+  for (let i = 0; i < blobs.length; i += BLOBS_PER_LOG) {
+    const wanted = new Set(blobs.slice(i, i + BLOBS_PER_LOG));
+    for (const { commit, fields } of await log([...wanted])) {
+      // `:<modes and ids> <status>`, then the path.
+      for (let f = 0; f + 1 < fields.length; f += 2) {
+        for (const oid of fields[f]!.split(' ')) {
+          if (wanted.delete(oid)) places.set(oid, { commit, file: shownPath(fields[f + 1]!) || oid });
+        }
+      }
+    }
+    // Shown without a path: its oldest commit.
+    for (const oid of wanted) places.set(oid, { commit: (await log([oid])).at(-1)?.commit ?? '', file: oid });
+  }
+  return places;
+}
+
 /** Scans the commits `tip --not exclude` (see the module comment). */
 export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
   const started = Date.now();
@@ -291,39 +334,19 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
       .filter((l) => l.startsWith('~'))
       .map((l) => l.slice(1).trim())
       .filter((oid) => HEX.test(oid));
-    for (const oid of big.slice(0, 50)) {
+    // Every one gets a finding: what is accepted later is exactly what was named.
+    const places = await blobPlaces(exec, repoDir, revs, big);
+    for (const oid of big) {
       const size = Number((await exec(['-C', repoDir, 'cat-file', '-s', oid])).trim());
-      const raw = await exec([
-        '-C',
-        repoDir,
-        'log',
-        '-z',
-        '-c',
-        '--no-renames',
-        '--raw',
-        '--no-abbrev',
-        '--format=%x01%H',
-        `--find-object=${oid}`,
-        ...revs,
-      ]);
-      let commit = '';
-      let file = '';
-      for (const entry of logFields(raw)) {
-        commit = entry.commit;
-        // `:<modes and ids> <status>`, then the path.
-        const at = entry.fields.findIndex((f, i) => i % 2 === 0 && f.includes(oid));
-        if (at < 0) continue;
-        file = shownPath(entry.fields[at + 1] ?? '');
-        break;
-      }
+      const { commit, file } = places.get(oid) ?? { commit: '', file: oid };
       findings.push({
         kind: 'size',
         rule: RULE_BLOB_SIZE,
         commit,
-        file: file || oid,
+        file,
         line: null,
         match: `${(size / 1024 / 1024).toFixed(1)} MiB (limit ${Math.round(opts.maxBlobBytes / 1024 / 1024)} MiB)`,
-        fingerprint: `${commit}:${file || oid}:${RULE_BLOB_SIZE}`,
+        fingerprint: `${commit}:${file}:${RULE_BLOB_SIZE}`,
       });
     }
 

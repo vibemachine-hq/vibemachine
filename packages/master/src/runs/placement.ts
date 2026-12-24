@@ -125,6 +125,17 @@ export function throttledNow(throttling: string | null | undefined): boolean {
 /** A node without Docker refuses a container run (VM-2705); the scheduler and the web UI know the text. */
 export const NO_DOCKER_HERE = 'has no Docker (it takes host runtime runs only)';
 
+/** Why the node takes no further run of this mode (node setting `max_runs_per_mode.<mode>`), or null. */
+export function modeLimitRefusal(
+  node: Pick<Node, 'settings'>,
+  mode: NonNullable<PlacementInput<unknown>['mode']>,
+  active: readonly Pick<Run, 'mode'>[],
+): string | null {
+  const cap = nodeSetting(node.settings, `max_runs_per_mode.${mode}`);
+  if (cap === null || active.filter((r) => r.mode === mode).length < cap) return null;
+  return `at its ${mode} run limit (max_runs_per_mode.${mode} ${cap})`;
+}
+
 export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
   const candidates: PlacementCandidate[] = [];
   const accounts = new Map<string, A | null>();
@@ -187,10 +198,9 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
         refuse(`${input.mode} runs not allowed (node setting runtime.allowed_modes)`);
         continue;
       }
-      const cap = nodeSetting(node.settings, `max_runs_per_mode.${input.mode}`);
-      const same = active.filter((r) => r.mode === input.mode).length;
-      if (cap !== null && same >= cap) {
-        refuse(`at its ${input.mode} run limit (max_runs_per_mode.${input.mode} ${cap})`);
+      const full = modeLimitRefusal(node, input.mode, active);
+      if (full !== null) {
+        refuse(full);
         continue;
       }
     }
