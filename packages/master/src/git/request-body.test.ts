@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readBody } from './request-body.js';
+import { dropRest, readBody } from './request-body.js';
 
 const MiB = 1 << 20;
 const data = randomBytes(5 * MiB + 123);
@@ -46,7 +46,8 @@ describe('readBody (VM-2867)', () => {
   it('stops over the limit with the first bytes, and takes a body of exactly the limit', async () => {
     const over = await readBody(stream(data), 2 * MiB + 5);
     expect(over.over).toBe(true);
-    expect(over.body.equals(data.subarray(0, 2 * MiB + 5))).toBe(true);
+    expect(over.body.equals(data.subarray(0, MiB))).toBe(true);
+    expect(over.body.buffer.byteLength).toBeLessThanOrEqual(MiB); // the large buffer is let go
     expect(over.size).toBeLessThan(3 * MiB);
     expect(await readBody(stream(data), data.length)).toMatchObject({ over: false, size: data.length });
   });
@@ -79,6 +80,20 @@ describe('readBody (VM-2867)', () => {
     const read = await readBody(stream(data), 8 * MiB, { keep: 1000 });
     expect(read).toMatchObject({ size: data.length, over: false });
     expect(read.body.equals(data.subarray(0, 1000))).toBe(true);
+  });
+
+  it('leaves the rest of a body over the limit in the stream, to be dropped up to a bound (VM-2958)', async () => {
+    for (const gzip of [false, true]) {
+      const body = gzip ? gzipSync(data) : data;
+      const all = stream(body);
+      expect((await readBody(all, MiB, { gzip })).over).toBe(true);
+      expect(all.destroyed).toBe(false);
+      expect(await dropRest(all, 8 * MiB)).toBe(true);
+      expect(all.readableEnded).toBe(true);
+      const more = stream(body);
+      await readBody(more, MiB, { gzip });
+      expect(await dropRest(more, MiB)).toBe(false);
+    }
   });
 
   it('no stream is an empty body', async () => {
