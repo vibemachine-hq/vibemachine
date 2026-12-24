@@ -18,7 +18,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { formatSize } from '../../ui/attachmentsModel.js';
-import { plural } from '../../ui/format.js';
+import { fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine } from '../../ui/kit.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { useKitMode } from '../../ui/simple.js';
@@ -377,7 +377,7 @@ export function ImportSettingsView(p: ImportSettingsViewProps) {
         {p.fileError ? <ErrorLine className="[overflow-wrap:anywhere]">{p.fileError}</ErrorLine> : null}
         {p.file && source && !done ? (
           <p className="text-[12px] text-tx3">
-            {`Exported ${new Date(p.file.archive.exported_at).toLocaleString()} from VibeMachine ${source.version}`}
+            {`Exported ${fullTime(p.file.archive.exported_at)} from VibeMachine ${source.version}`}
           </p>
         ) : null}
         {p.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(p.error)}</ErrorLine> : null}

@@ -46,7 +46,7 @@ interface RowDrag {
 /** What a row shows besides the milestone itself. */
 export interface RowInfo {
   breakdown: Breakdown | undefined;
-  /** "Done by" cell: "≈ Dec 10", "—". Undefined while the tasks load. */
+  /** "Done by" cell: "≈ 10 Dec", "—". Undefined while the tasks load. */
   eta: string | undefined;
   /** Own pace, "21/day", when the milestone finished tasks lately. */
   pace: string | undefined;

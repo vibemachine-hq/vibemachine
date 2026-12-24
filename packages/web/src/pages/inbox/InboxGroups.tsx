@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { StatusPill, toneVar } from '../../ui/kit.js';
 import { useKitMode } from '../../ui/simple.js';
 import { inText, TO_ANSWER_HINT, type ProjectGroup, type TaskGroup } from './grouping.js';
+import { fullTime } from '../../ui/format.js';
 
 function Chevron({ open }: { open: boolean }) {
   return open ? (
@@ -140,7 +141,7 @@ export function ProjectGroupView({
         </UrgencyBadge>
       ) : null}
       {group.autoAt ? (
-        <span className={soon ? 'font-bold' : ''} title={new Date(group.autoAt).toLocaleString()}>
+        <span className={soon ? 'font-bold' : ''} title={fullTime(group.autoAt)}>
           <UrgencyBadge tone="yellow" icon={<Clock size={11} aria-hidden />}>
             {`auto-answer in ${inText(group.autoAt)}`}
           </UrgencyBadge>

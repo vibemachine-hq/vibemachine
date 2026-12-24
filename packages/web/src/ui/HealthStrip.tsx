@@ -6,7 +6,7 @@
 import { healthEpisode, type InboxItem } from '@vibem/shared';
 import { HeartPulse } from 'lucide-react';
 import { ENTITY_HIT, EntityLink } from './EntityLink.js';
-import { ago } from './format.js';
+import { ago, shortDay } from './format.js';
 import { ROW, RowLink, rowProps } from './rowlink.js';
 
 export interface HealthStatus {
@@ -45,12 +45,12 @@ export function healthStatuses(items: readonly InboxItem[]): HealthStatus[] {
     .sort((a, b) => URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency] || a.since.localeCompare(b.since));
 }
 
-/** "since 2 h · 3× since Dec 12 · seen 4 min ago" (the parts that say something). */
+/** "since 2 h · 3× since 12 Dec · seen 4 min ago" (the parts that say something). */
 export function statusFacts(s: HealthStatus, now = Date.now()): string {
   const since = ago(s.since, now).replace(/ ago$/, '');
   return [
     since === 'just now' ? 'just now' : `for ${since}`,
-    s.count > 1 ? `${s.count}× since ${new Date(s.first_seen).toLocaleDateString()}` : '',
+    s.count > 1 ? `${s.count}× since ${shortDay(s.first_seen, now)}` : '',
     s.last_seen !== s.since ? `seen ${ago(s.last_seen, now)}` : '',
   ]
     .filter(Boolean)

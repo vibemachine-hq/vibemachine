@@ -18,6 +18,7 @@ import { api } from '../../lib/api.js';
 import { nextCursor, pageItems, type ListPage } from '../../ui/LoadOlder.js';
 import { useKitMode } from '../../ui/simple.js';
 import { ChatRequestCard, useChatRequests } from '../../transcript/ChatRequestCard.js';
+import { fullTime } from '../../ui/format.js';
 
 /** Run statuses after which a controller session is over (master `ENDED_RUN_STATUSES`). */
 const ENDED: ReadonlySet<string> = new Set(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
@@ -108,9 +109,6 @@ export function useEarlierSessions(projectId: string | null, currentId: string |
   return { sessions: earlierSessions(pageItems(runs.data), currentId, chat), runs };
 }
 
-const when = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' }) : '';
-
 export function EarlierSessions({
   projectId,
   currentId,
@@ -170,7 +168,11 @@ export function EarlierSessions({
         </div>
       ) : null}
       {visible.map((r, i) => (
-        <section key={r.id} ref={i === 0 ? revealed : undefined} aria-label={`Earlier session ${when(r.started_at)}`}>
+        <section
+          key={r.id}
+          ref={i === 0 ? revealed : undefined}
+          aria-label={`Earlier session ${fullTime(r.started_at)}`}
+        >
           <Transcript run={r} />
           <SessionDivider run={r} projectId={projectId} />
         </section>
@@ -236,7 +238,7 @@ function SessionDivider({ run, projectId }: { run: Run; projectId: string }) {
         {/^refreshed\b/i.test(run.reason ?? '') ? (
           <span className="text-tx3">— the next session starts from its summary</span>
         ) : null}
-        <span className="text-tx3">{when(run.ended_at)}</span>
+        <span className="text-tx3">{fullTime(run.ended_at)}</span>
         {summary.data && project.data ? (
           <Link
             className="text-ac hover:underline"

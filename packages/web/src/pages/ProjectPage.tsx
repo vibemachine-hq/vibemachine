@@ -698,6 +698,14 @@ function ProjectHeader({
     void client.invalidateQueries({ queryKey: projectKey(project.slug) });
   });
   const error = latestError(pause, run, afterCycle);
+  // A refusal belongs to the page it was given on: another tab of the project starts without it (VM-2697).
+  const actionsNow = useRef([pause, run, afterCycle]);
+  useEffect(() => {
+    actionsNow.current = [pause, run, afterCycle];
+  });
+  useEffect(() => {
+    for (const a of actionsNow.current) if (a.isError) a.reset();
+  }, [current.key]);
   // A run refused only for taken resources (task VM-177): Start anyway.
   const forceRun = forceableOf(error);
   const renameForm = <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />;

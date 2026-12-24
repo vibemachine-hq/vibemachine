@@ -37,7 +37,7 @@ import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
 import { ApiError, api, conflictVersion, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
-import { tokens } from '../ui/format.js';
+import { clock, tokens } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, RefreshError, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
@@ -157,7 +157,7 @@ export function moveName(names: string[], name: string, dir: -1 | 1): string[] {
 export function resetLabel(iso: string | null, now = Date.now()): string {
   if (!iso) return '—';
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const time = clock(iso);
   return d.toDateString() === new Date(now).toDateString()
     ? time
     : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`;

@@ -1453,7 +1453,7 @@ function NodeFacts({ node: n }: { node: Node }) {
           )}
         </span>
       ) : null}
-      <span className="text-tx3" title={hb?.at ? new Date(hb.at).toLocaleString() : undefined}>
+      <span className="text-tx3" title={fullTime(hb?.at) || undefined}>
         heartbeat {ago(hb?.at)}
       </span>
     </div>

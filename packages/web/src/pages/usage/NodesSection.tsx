@@ -137,7 +137,7 @@ export function linePaths(values: readonly (number | null)[], max: number): stri
 /** Time label of a bucket. */
 function atLabel(ms: number, stepS: number): string {
   const d = new Date(ms);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return stepS < 3600
     ? `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`
     : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
