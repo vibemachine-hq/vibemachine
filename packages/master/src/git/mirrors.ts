@@ -655,10 +655,11 @@ export class MirrorTriggers {
     }
   }
 
-  private openItem(projectId: string, title: string): boolean {
+  /** Whether the master's own card `title` of `gate` is open: anyone may file an item under the same title. */
+  private openItem(projectId: string, gate: string, title: string): boolean {
     return this.opts.repos.inbox
       .list({ status: 'open', type: 'approval' })
-      .some((i) => i.project_id === projectId && i.title === title);
+      .some((i) => i.project_id === projectId && i.title === title && i.gate === gate && i.created_by === 'system');
   }
 
   private afterRunMerge(projectId: string, payload: unknown): void {
@@ -701,7 +702,7 @@ export class MirrorTriggers {
         continue;
       }
       // An open approval already pushes the branch as it is when approved; the scan runs again then.
-      if (this.openItem(repo.project_id, mirrorTitle(repo.name, branch, mirror.name))) continue;
+      if (this.openItem(repo.project_id, MIRROR_GATE, mirrorTitle(repo.name, branch, mirror.name))) continue;
       enqueueMirrorPush(this.opts.jobs, repo, mirror, branch, 'system', { await_approval: true });
     }
   }
@@ -713,7 +714,7 @@ export class MirrorTriggers {
     if (!repo || !mirror) return;
     const branch = String(job.params.branch || repo.merge_to);
     const title = mirrorTitle(repo.name, branch, mirror.name);
-    if (this.openItem(repo.project_id, title)) return;
+    if (this.openItem(repo.project_id, MIRROR_GATE, title)) return;
     const scan = result.scan;
     this.opts.ask({
       project_id: repo.project_id,
@@ -736,7 +737,7 @@ export class MirrorTriggers {
     const mirror = String(job.params.mirror);
     const branch = String(job.params.branch || repo.merge_to);
     const title = scanTitle(repo.name, branch, mirror);
-    if (this.openItem(repo.project_id, title)) return;
+    if (this.openItem(repo.project_id, MIRROR_SCAN_GATE, title)) return;
     const scan = result.scan;
     // A list, not a table: long paths and matches stay readable on a phone.
     const rows = scan.findings
@@ -766,7 +767,8 @@ export class MirrorTriggers {
     if (item.type !== 'approval' || typeof item.project_id !== 'string') return;
     if (item.gate === MIRROR_SCAN_GATE) return this.afterScanAnswer(item);
     if (item.gate === MIRROR_RESET_GATE) return this.afterResetAnswer(item);
-    if (item.gate !== MIRROR_GATE) return;
+    // Runs may file approvals of this gate too: only the master's own card pushes.
+    if (item.gate !== MIRROR_GATE || item.created_by !== 'system') return;
     if (item.answer?.option !== 'approve' || item.answer.by !== 'owner') return;
     const m = MIRROR_TITLE.exec(item.title ?? '');
     if (!m) return;
@@ -789,7 +791,7 @@ export class MirrorTriggers {
     const mirror = String(job.params.mirror);
     const branch = String(job.params.branch || repo.merge_to);
     const title = resetTitle(repo.name, branch, mirror);
-    if (this.openItem(repo.project_id, title)) return;
+    if (this.openItem(repo.project_id, MIRROR_RESET_GATE, title)) return;
     const dropped = result.dropped ?? [];
     const count = result.dropped_count ?? dropped.length;
     const url = repo.mirrors.find((m) => m.name === mirror)?.url ?? '';

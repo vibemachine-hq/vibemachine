@@ -504,6 +504,81 @@ describe('MirrorTriggers (task 335)', () => {
     expect(refLabel('main')).toBe('main');
   });
 
+  describe('only the cards the master made count (VM-2348)', () => {
+    const PUSH = 'Push code main to mirror gh';
+    const file = (title: string, gate: string) =>
+      mdb.repos.inbox.create({
+        project_id: projectId,
+        type: 'approval',
+        title,
+        gate,
+        context: 'x',
+        created_by: 'run:01MAAAAAAAAAAAAAAAAAAAAAAA',
+      } as never);
+    const finished = (triggers: MirrorTriggers, repoId: string, status: string, result: object) =>
+      triggers.onEvent({
+        type: 'job.finished',
+        data: {
+          job: {
+            id: '01JOBAAAAAAAAAAAAAAAAAAAAA',
+            kind: MIRROR_PUSH_JOB,
+            status,
+            params: { repo_id: repoId, mirror: 'gh', branch: 'main' },
+            result: { sha: 'a'.repeat(40), ...result },
+          },
+        },
+      } as never);
+
+    it.each(['publish', 'push_public'])('an open %s approval of a run stops neither the push nor its card', (gate) => {
+      const { queued, asked, triggers, repo, merged } = setup();
+      file(PUSH, gate);
+      merged();
+      expect(queued).toHaveLength(1);
+      finished(triggers, repo.id, 'succeeded', { status: 'awaiting_approval' });
+      expect(asked.map((a) => a.title)).toEqual([PUSH]);
+      merged(); // the master's own card is open now
+      expect(queued).toHaveLength(1);
+    });
+
+    it('the cards of blocked and diverged pushes are opened next to those of a run', () => {
+      const cards: string[] = [];
+      const card = (gate: string) => (i: { project_id: string; title: string; context: string }) => {
+        cards.push(i.title);
+        mdb.repos.inbox.create({ ...i, type: 'approval', gate, created_by: 'system' } as never);
+      };
+      const { repo } = setup();
+      const triggers = new MirrorTriggers({
+        repos: mdb.repos,
+        jobs: { enqueue: () => ({ job: { id: 'J' } as never, created: true }) },
+        ask: () => undefined,
+        block: card(MIRROR_SCAN_GATE),
+        askReset: card(MIRROR_RESET_GATE),
+      });
+      const titles = ['Mirror push blocked: code main to gh', 'Mirror diverged: code main on gh'];
+      for (const t of titles) file(t, 'publish');
+      const scan = { status: 'findings', commits: 1, gitleaks: 'v8', findings: [], duration_ms: 1 };
+      for (let i = 0; i < 2; i++) {
+        finished(triggers, repo.id, 'failed', { status: 'blocked', scan });
+        finished(triggers, repo.id, 'failed', { status: 'diverged', mirror_sha: 'c'.repeat(40) });
+      }
+      expect(cards).toEqual(titles); // once each
+    });
+
+    it('approving an item of a run pushes nothing', () => {
+      const { queued, triggers } = setup();
+      const item = file(PUSH, 'push_public');
+      const approve = (data: object) =>
+        triggers.onEvent({
+          type: 'inbox.answered',
+          data: { ...data, answer: { option: 'approve', by: 'owner', text: null, at: '2026-12-09T10:00:00Z' } },
+        } as never);
+      approve(item);
+      expect(queued).toEqual([]);
+      approve({ ...item, created_by: 'system' });
+      expect(queued).toHaveLength(1);
+    });
+  });
+
   it('without the gate: auto mirrors are pushed after every merge', () => {
     mdb.repos.config.put({ gates: ['deploy'] });
     const { queued, asked, repo, merged } = setup();

@@ -200,6 +200,23 @@ describe('KnownHosts (task 323)', () => {
       accept({ ...open()[0]!, created_by: 'run:01MAAAAAAAAAAAAAAAAAAAAAAA' });
       expect(pinned()).toEqual([k1]);
     });
+
+    it("an open item of a run under the same title does not keep the master's away (VM-2348)", async () => {
+      const filed = mdb.repos.inbox.create({
+        type: 'question',
+        title: 'SSH host key of git.example.com changed',
+        context: 'x',
+        created_by: 'run:01MAAAAAAAAAAAAAAAAAAAAAAA',
+      } as never);
+      expect(await offer(k2)).toBe('changed');
+      const own = open().filter((i) => i.id !== filed.id);
+      expect(own).toHaveLength(1);
+      expect(own[0]!.context).toContain(lineFingerprint(k2));
+      accept(filed);
+      expect(pinned()).toEqual([k1]);
+      accept(own[0]!);
+      expect(pinned()).toEqual([k2]);
+    });
   });
 
   it('a failed scan pins nothing and is logged', async () => {
