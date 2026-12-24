@@ -24,6 +24,7 @@ import type {
 import { INTEGRATION_EVENT_MODES, POLLED_PROVIDERS, type IntegrationEventMode } from '@vibem/shared';
 import { Pencil, PlugZap, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useActiveInView } from '../../ui/scroll.js';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -252,24 +253,21 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
 export const EXPERT_TABS: ReadonlySet<string> = new Set(['registry', 'trackers', 'deploy', 'mcp']);
 
 function IntegrationTabs({ tab, counts }: { tab: IntegrationTab; counts: Record<string, number> | null }) {
-  // On a phone the strip scrolls: keep the open tab in view.
-  const active = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    const el = active.current;
-    const strip = el?.parentElement;
-    if (!el || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    strip.scrollLeft = Math.max(0, el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2);
-  }, [tab]);
+  // On a phone the strip scrolls: keep the open tab in view, also when the counts arrive and widen it (VM-2785).
+  const row = useActiveInView<HTMLElement>(tab.path);
   const simple = useKitMode() === 'simple';
   return (
-    <nav aria-label="Integration kinds" className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}>
+    <nav
+      ref={row}
+      aria-label="Integration kinds"
+      className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}
+    >
       {INTEGRATION_TABS.filter((t) => !simple || !EXPERT_TABS.has(t.path) || t.path === tab.path).map((t) => {
         const on = t.path === tab.path;
         const c = counts?.[t.path];
         return (
           <Link
             key={t.path}
-            ref={on ? active : undefined}
             to={`/integrations/${t.path}`}
             aria-current={on ? 'page' : undefined}
             className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:py-3 ${
