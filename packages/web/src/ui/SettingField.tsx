@@ -24,6 +24,7 @@ import {
   settingScope,
   settingNullable,
   shareText,
+  SECRET_VALUE_MAX,
   validateSetting,
   valueAtPath,
   type Account,
@@ -1055,6 +1056,18 @@ export function TimeRanges({
   );
 }
 
+/**
+ * Why a typed value cannot be saved, or null. A pasted secret (`{"value"}`) is no secret name yet: the master stores it
+ * and puts the name in its place before it checks the setting (VM-2989).
+ */
+export function settingProblem(path: string, kind: SettingControl['kind'], v: unknown): string | null {
+  if (kind === 'secret' && typeof v === 'object' && v !== null && 'value' in v) {
+    const text = String(v.value).trim();
+    return !text ? 'paste a value' : text.length > SECRET_VALUE_MAX ? 'the value is too long' : null;
+  }
+  return validateSetting(path, v);
+}
+
 /** The secret a row had before a value was typed over it: the last one chosen, else (an edit kept from before) the stored one. */
 export function secretBeforePaste(value: unknown, last: string | null | undefined, saved: unknown): string | null {
   if (typeof value === 'string') return value;
@@ -1090,6 +1103,12 @@ function SecretPicker({
   useEffect(() => {
     last.current = before;
   }, [before]);
+  // Saved or undone: the row shows the secret it names, not an empty box. An emptied box stays for the next value.
+  const typed = useRef(false);
+  useEffect(() => {
+    if (typed.current && pasted === null) setPasting(false);
+    typed.current = pasted !== null;
+  }, [pasted]);
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
     queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
@@ -1108,7 +1127,10 @@ function SecretPicker({
           placeholder="Paste value (stored in the vault)"
           value={pasted ?? ''}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value ? { value: e.target.value } : before)}
+          onChange={(e) => {
+            if (!e.target.value) typed.current = false;
+            onChange(e.target.value ? { value: e.target.value } : before);
+          }}
           className={`${FIELD} max-w-[320px] font-mono text-[12px]`}
         />
       ) : (
@@ -1913,7 +1935,7 @@ export function SettingField({
   const readOnly = isReadOnly(row.path);
   const dflt = valueAtPath(DEFAULT_CONFIG, row.path);
   const change = (v: unknown) => {
-    const err = validateSetting(row.path, v);
+    const err = settingProblem(row.path, meta.control.kind, v);
     // In plain words with the unit (VM-2096): "at most 100 MB", not "Too big: expected number to be <=100".
     if (err) onEdit({ kind: 'set', value: v, invalid: configIssueText(row.path, err) });
     else if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
