@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../lib/api.js';
-import { PROJECTS_KEY } from '../ui/projects.js';
+import { PROJECTS_KEY, projectKey } from '../ui/projects.js';
 import { sortRows } from '../ui/sort.js';
 import { boardKey } from './board/model.js';
 import {
@@ -151,6 +151,46 @@ describe('task picker over every task (VM-698)', () => {
     expect(html).toContain('SHO-999 (not found)');
     expect(html).not.toContain('task · SHO-1 ');
     expect(html).not.toContain('Revert');
+  });
+});
+
+describe('a linked project the list does not have (VM-2544)', () => {
+  const shop = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
+  const render = (query: string, linked?: Project | null) => {
+    const c = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    c.setQueryData(PROJECTS_KEY, [shop]);
+    if (linked !== undefined) c.setQueryData(projectKey('gone'), linked);
+    for (const id of ['P1', 'P9']) {
+      c.setQueryData(versionsKey('project', id), pages([entry(2, { name: 'b' }), entry(1, { name: 'a' }, 'create')]));
+    }
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location={`/activity/history?${query}`}>
+          <HistoryPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+  const gone = { id: 'P9', slug: 'gone', name: 'Hunt gone', status: 'deleted' } as Project;
+
+  it('says it is in the trash or not found, for every kind of a project, without a Revert', () => {
+    for (const kind of ['project', 'task', 'milestone']) {
+      const trashed = render(`entity=${kind}&project=gone&id=HG-1`, gone);
+      expect(trashed).toContain('Project Hunt gone is in the trash');
+      expect(trashed).toContain('href="/projects?status=trash"');
+      const unknown = render(`entity=${kind}&project=gone`, null);
+      expect(unknown).toContain('Project gone not found');
+      for (const html of [trashed, unknown, render(`entity=${kind}&project=gone`)]) {
+        expect(html).not.toMatch(/Revert to|project · Shop|Shop has no/);
+      }
+    }
+  });
+
+  it('shows the internal project; without a project in the link, the first one', () => {
+    const internal = { ...gone, name: 'Global controller', status: 'active' } as Project;
+    expect(render('entity=project&project=gone', internal)).toContain('project · Global controller');
+    expect(render('entity=project')).toContain('project · Shop');
+    expect(render('entity=config&project=gone')).not.toContain('not found');
   });
 });
 

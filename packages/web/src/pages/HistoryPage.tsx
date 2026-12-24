@@ -18,11 +18,12 @@ import type {
   Task,
 } from '@vibem/shared';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, type Tone } from '../ui/kit.js';
 import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../ui/LoadOlder.js';
-import { useProjects } from '../ui/projects.js';
+import { useProjectByRef, useProjects } from '../ui/projects.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
@@ -194,8 +195,20 @@ export function HistoryPage() {
   const kind = historyKind(params.get('entity'));
   const projects = useProjects();
   const projectRef = params.get('project');
-  const project =
-    (projects.data ?? []).find((p) => p.slug === projectRef || p.id === projectRef) ?? projects.data?.[0] ?? null;
+  const byProject = kind === 'project' || kind === 'task' || kind === 'milestone';
+  const listed = (projects.data ?? []).find((p) => p.slug === projectRef || p.id === projectRef);
+  // A linked project the list does not have (VM-2544): in the trash, unknown, or the internal one — never silently the
+  // first project, whose Revert the owner did not ask for.
+  const unlisted = byProject && !!projectRef && !!projects.data && !listed;
+  const linked = useProjectByRef(projectRef ?? '', unlisted);
+  const gone = !unlisted
+    ? null
+    : linked.data === null
+      ? 'not found'
+      : linked.data?.status === 'deleted'
+        ? 'in the trash'
+        : null;
+  const project = (projectRef ? (listed ?? (unlisted && !gone ? linked.data : null)) : projects.data?.[0]) ?? null;
   const itemRef = params.get('id');
   const set = (patch: Record<string, string | null>) =>
     setParams(
@@ -249,7 +262,6 @@ export function HistoryPage() {
         : scopedItems(scoped, projects.data ?? []);
   const picked = pickItem(items, itemRef);
   const itemName = kind ? ITEM_NAMES[kind] : undefined;
-  const byProject = kind === 'project' || kind === 'task' || kind === 'milestone';
   const list = { task: tasks, milestone: milestones, skill: skills, pipeline: pipelines }[kind as string];
   const missing = !!list?.isSuccess && picked.missing;
   const entityId = kind === 'config' ? 'global' : kind === 'project' ? (project?.id ?? null) : picked.id;
@@ -299,7 +311,8 @@ export function HistoryPage() {
               set({ project: e.target.value, id: null, v: null });
             }}
           >
-            {(projects.data ?? []).map((p) => (
+            {gone ? <option value="">{`${linked.data?.name ?? projectRef} (${gone})`}</option> : null}
+            {[...(projects.data ?? []), ...(unlisted && project ? [project] : [])].map((p) => (
               <option key={p.id} value={p.slug}>
                 {p.name}
               </option>
@@ -340,6 +353,24 @@ export function HistoryPage() {
         <EmptyState title={`No history of "${params.get('entity')}"`}>
           The link names a type this page does not know. Pick one above.
         </EmptyState>
+      ) : gone ? (
+        <EmptyState
+          title={`Project ${linked.data?.name ?? projectRef} ${gone === 'in the trash' ? 'is in the trash' : 'not found'}`}
+        >
+          {gone === 'in the trash' ? (
+            <>
+              {'Its history is back once you restore it from the '}
+              <Link className="text-blue hover:underline" to="/projects?status=trash">
+                trash
+              </Link>
+              . Or pick another project above.
+            </>
+          ) : (
+            'It was deleted or the link is wrong. Pick another project above.'
+          )}
+        </EmptyState>
+      ) : unlisted && linked.error && !linked.data ? (
+        <Note tone="red">{`Could not load the project: ${errorMessage(linked.error)}`}</Note>
       ) : list?.error && !list.data ? (
         <Note tone="red">{`Could not load the ${kind}s: ${errorMessage(list.error)}`}</Note>
       ) : missing ? (
@@ -363,7 +394,7 @@ export function HistoryPage() {
           selected={params.get('v')}
           onSelect={(v) => set({ v })}
         />
-      ) : projects.isPending || list?.isFetching ? (
+      ) : projects.isPending || list?.isFetching || (unlisted && linked.isPending) ? (
         <Note>Loading…</Note>
       ) : (
         <EmptyState title="Nothing to show">
