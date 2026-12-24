@@ -5396,7 +5396,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   master looks again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at
   most) and
   sends every pending message of the controller together, oldest first, as one message (its session resumed, or a
-  fresh one); a new message after the reset carries the pending ones in front of it. This covers controller requests,
+  fresh one); a new message after the reset carries the pending ones in front of it. One delivery at a time per chat: a
+  message sent while held ones are on their way to the node waits for that answer and goes in after them, or takes them
+  along when it failed (VM-2361). This covers controller requests,
   routed inbox items (design reviews, Discuss) and owner chat messages (their files are not kept while they wait, only
   their names). A controller request answers `routed_to: controller_queued` with the note as `reason` and
   `queued_until`; its item gets the note ("Controller is at its usage limit until 17:00 Z; queued."), a later
@@ -7412,7 +7414,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). Another
   conflict involving an already paused lane adds its merge task instead (`paused.task_ids`, VM-2042): the lane resumes
   only when every merge task it waits for landed or finished (only a merge run's own re-conflict replaces the merge
-  tasks it worked on). A paused
+  tasks it worked on). A merge task the run claimed but left open (blocked for a decision, released to `ready` at its
+  end, waiting on another task) did not land with its branch: the lane stays paused on it (VM-2365). A paused
   lane whose merge task no active run holds while it is in `review`, `blocked`, `waiting` or `backlog` is **stuck**
   (VM-632: no merge run picks such a task up): the lane view's `stuck` says why ("its run was lost (VM-628 in
   review)", "its run failed …"), shown by `vibem lane ls/show` and on the Board (red dot, "paused (stuck)", the reason
