@@ -41,6 +41,7 @@ import { isGateHookKey } from './gateHooksModel.js';
 import { GuardLimits } from './GuardLimits.js';
 import { isGuardLimitKey } from './guardLimitsModel.js';
 import { ContextLimitsTable } from './ContextLimits.js';
+import { MasterOnlyNote, MasterOnlyTarget, masterOnlyKey, storedMasterOnly } from './MasterOnlyNote.js';
 import { RunAccessLadder } from './RunAccessLadder.js';
 import { useStorageUseHints } from './StorageUse.js';
 import { runLengthHint } from './WorkCycle.js';
@@ -205,12 +206,15 @@ export function SettingsGroups({
   subgroupLeads = {},
   advancedByDefault = false,
   layer = 'global',
+  wholeMaster = layer === 'global',
   sectionHref = (section: string) => `/settings/${section}`,
   dangerHref,
   inheritHref,
 }: {
   /** The layer this page edits (task 550: project settings use the same groups). */
   layer?: 'global' | 'project';
+  /** Whether the layer may hold the keys that work only for the whole master (VM-2840): not an ordinary project's. */
+  wholeMaster?: boolean;
   /** Link to a dedicated settings section (MCP, Skills, Prompt builder) of this page. */
   sectionHref?: (section: string) => string;
   dangerHref?: string;
@@ -242,6 +246,8 @@ export function SettingsGroups({
   const targetMeta = target ? settingMeta(target) : undefined;
   // A key edited on the Integrations page (VM-1757): a note links there instead of a row.
   const targetHome = target ? settingHome(target) : null;
+  // A whole-master key (VM-2840) has no row in a project: a stored one is in the note, another gets a link.
+  const targetMaster = !!target && !wholeMaster && masterOnlyKey(target) !== null;
   const unknownTarget =
     !!target &&
     rows.length > 0 &&
@@ -250,11 +256,16 @@ export function SettingsGroups({
     !rows.some((r) => r.path === target);
   // A key of the Advanced section opens that section, not the Advanced view (VM-1731).
   const targetCollapsed =
-    !!target && !unknownTarget && !targetHome && (targetMeta?.group ?? groupOfKey(target)) === COLLAPSED_GROUP;
+    !!target &&
+    !unknownTarget &&
+    !targetHome &&
+    !targetMaster &&
+    (targetMeta?.group ?? groupOfKey(target)) === COLLAPSED_GROUP;
   const targetHidden =
     !!target &&
     !unknownTarget &&
     !targetHome &&
+    !targetMaster &&
     !targetCollapsed &&
     !(targetMeta?.basic ?? settingsIndex().some((e) => e.path === target && e.meta.basic));
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
@@ -307,6 +318,7 @@ export function SettingsGroups({
     rows.filter(
       (r) =>
         !replaced.includes(r.path) &&
+        (wholeMaster || masterOnlyKey(r.path) === null) &&
         !(ladder && isRunAccessKey(r.path)) &&
         // Edited by their own blocks in the Safety group (VM-2824).
         !isGateHookKey(r.path) &&
@@ -487,6 +499,10 @@ export function SettingsGroups({
             ))}
         </nav>
       ) : null}
+      {wholeMaster || simple ? null : <MasterOnlyNote rows={rows} editing={editing} />}
+      {targetMaster && rows.length > 0 && !storedMasterOnly(rows).some((s) => s.key === masterOnlyKey(target)) ? (
+        <MasterOnlyTarget path={target} />
+      ) : null}
       {targetHome ? (
         <p role="status" className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2">
           {`${targetMeta?.label ?? target} is edited `}
@@ -648,7 +664,7 @@ export function SettingsGroups({
                   notes={subgroupNotes}
                   leads={advanced ? subgroupLeads : {}}
                   table={(id, part) =>
-                    id === 'context' ? <ContextLimitsTable rows={rows} editing={editing} layer={layer} /> : table(part)
+                    id === 'context' ? <ContextLimitsTable rows={part} editing={editing} layer={layer} /> : table(part)
                   }
                   plain={simple}
                 />

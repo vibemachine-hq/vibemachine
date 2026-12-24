@@ -54,7 +54,6 @@ import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { DormantPill } from '../workshop/WorkshopSummary.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
-import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
 import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
@@ -434,6 +433,8 @@ function General({
           rows={rows}
           editing={editing}
           layer="project"
+          // The internal project is the Controller's own: its layer may hold the Controller's keys (VM-2840).
+          wholeMaster={project.internal === true}
           advancedByDefault={advancedByDefault}
           sectionHref={(s) => `${base}?section=${s}`}
           dangerHref={`${base}?section=danger`}
@@ -467,10 +468,8 @@ function General({
           subgroupLeads={{ models: modelTable(true) }}
           extras={{
             agents: (advanced) => (advanced ? null : modelTable(false)),
-            // The event x channel table (VM-1734), as on the platform page (VM-1758).
-            notifications: <NotificationTableCard rows={rows} editing={editing} />,
           }}
-          replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
+          replaced={[...MODEL_TABLE_KEYS]}
         />
       ) : null}
       {/* Used once or never: after the settings (VM-2778); simple mode folds them into one line (VM-2206). */}

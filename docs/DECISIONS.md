@@ -6940,3 +6940,12 @@ because it pushes later.
 `POST /secrets/cleanup` deleted whatever was unused at that moment, which can be more than the preview showed. It takes
 `names` now, and Settings › Secrets sends the names of its question. The master still checks each one: a secret in use
 again or made by hand stays. "Clean up now" asks nothing, because the same job runs every day with the same limits.
+
+### 2026-12-24 — Which settings a project may override follows what the code reads (VM-2840)
+
+A key is marked `master` only when no code resolves it with a project's layer. The audit VM-2225 took more keys for
+whole-master ones (`placement.memory_*`, `git.push_max_*`, `mirrors.*`, `terminal.merge`, `config_sync.*`,
+`vibem_mcp.tools.<mode>`); they do work per project and keep their rows. The notification table and the approval flags do
+not: the project page showed them, but notifications are sent by the global table only, so they left that page and a
+project's `notify` role no longer writes a table nobody reads. Stored values are not migrated away: the owner removes
+them from the note.
