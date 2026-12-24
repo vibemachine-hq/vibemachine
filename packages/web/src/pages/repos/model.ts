@@ -1,6 +1,8 @@
 /**
  * Repo form model (task 339): form state from a repo, and the create body / the patch of changed fields. Empty
- * optional fields are left out so the master applies its defaults (path, branches, provider-hosted remote).
+ * optional fields of a new repo are left out so the master applies its defaults (path, branches, provider-hosted
+ * remote); in an edit an emptied field stores the default its placeholder names, and an emptied remote is refused
+ * (VM-2555).
  */
 import type { Repo, RepoMirror, RepoRole } from '@vibem/shared';
 import {
@@ -55,6 +57,32 @@ export function repoForm(r: Repo | null): RepoForm {
   };
 }
 
+/** What an empty path or branch field stands for: the master's defaults for a new repo, stored by an edit (VM-2555). */
+export function repoDefaults(f: RepoForm): Pick<RepoForm, 'path' | 'default_branch' | 'merge_to'> {
+  return {
+    path: f.role === 'workspace' ? '.' : f.name.trim(),
+    default_branch: 'main',
+    merge_to: f.default_branch.trim() || 'main',
+  };
+}
+
+const REMOTE_FORMS = 'http(s) or ssh URL, or gitea:owner/repo.';
+
+/** The hint of the Remote field: what an empty one means here (VM-2555). `hosts`: the git provider creates repos. */
+export function remoteHint(f: RepoForm, r: Repo | null, hosts: boolean): string {
+  if (f.role === 'reference') return `Required for a reference repo. ${REMOTE_FORMS}`;
+  if (r?.remote) return REMOTE_FORMS;
+  return r || !hosts
+    ? `Empty = no remote: runs cannot start until it has one. ${REMOTE_FORMS}`
+    : `Empty = a repo hosted by the git provider. ${REMOTE_FORMS}`;
+}
+
+/** Why the remote cannot be saved empty, or null (VM-2555): only a new repo gets one from the git provider. */
+export function remoteProblem(f: RepoForm, r: Repo | null): string | null {
+  if (f.remote.trim() || !(r?.remote || f.role === 'reference')) return null;
+  return r?.remote ? `A remote is required. It was ${r.remote}` : 'A reference repo needs a remote.';
+}
+
 /** Create body (new repo) or the changed fields (edit; a cleared credential is `null`). */
 export function repoBody(f: RepoForm, r: Repo | null): Record<string, unknown> {
   if (!r) {
@@ -68,8 +96,11 @@ export function repoBody(f: RepoForm, r: Repo | null): Record<string, unknown> {
     return out;
   }
   const out: Record<string, unknown> = {};
-  for (const k of ['remote', 'path', 'default_branch', 'merge_to'] as const) {
-    if (f[k].trim() && f[k].trim() !== r[k]) out[k] = f[k].trim();
+  if (f.remote.trim() && f.remote.trim() !== r.remote) out['remote'] = f.remote.trim();
+  const defaults = repoDefaults(f);
+  for (const k of ['path', 'default_branch', 'merge_to'] as const) {
+    const value = f[k].trim() || defaults[k];
+    if (value !== r[k]) out[k] = value;
   }
   if (f.credentialValue) out['credential'] = { value: f.credentialValue };
   else if ((f.credential || null) !== r.credential) out['credential'] = f.credential || null;
