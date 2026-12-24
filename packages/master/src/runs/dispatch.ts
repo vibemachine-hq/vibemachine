@@ -24,6 +24,7 @@ import {
   type Redactor,
   type InboxItem,
   type Run,
+  type RunResourcesUsed,
   type Project,
   type Repo,
   type Task,
@@ -244,6 +245,31 @@ export const runGitTokenNames = (runId: string) => {
 export const SECRET_RETIRE_MS = 60 * 60_000;
 
 const standaloneCipher = new RunGitCipher();
+
+/** The higher of two measurements; one that was not taken does not count. */
+const highest = (a: number | null | undefined, b: number | null | undefined) =>
+  a === null || a === undefined ? b : b === null || b === undefined ? a : Math.max(a, b);
+
+/**
+ * What a run used, with the part that ended now. A session of several parts (idle → resumed, a usage limit, a take-over)
+ * reports each one on its own exit, measured from zero: the run keeps its highest peaks and any OOM (VM-974, work runs
+ * VM-2436). Taken as maximum, a repeated report changes nothing.
+ */
+function usedSoFar(run: Run, msg: NodeRunExitMessage): RunResourcesUsed {
+  const prev = run.resources_used;
+  const pids_peak = highest(prev?.pids_peak, msg.pids_peak);
+  const pids_limit = msg.pids_limit ?? prev?.pids_limit ?? msg.pids_limit;
+  const pids_refused = highest(prev?.pids_refused, msg.pids_refused) ?? undefined;
+  return {
+    peak_memory_mb: highest(prev?.peak_memory_mb, msg.peak_memory_mb) ?? null,
+    limit_mb: msg.limit_mb ?? run.resources?.limits.memory_mb ?? null,
+    oom: msg.oom || (prev?.oom ?? false),
+    // Processes/threads (VM-758): nodes before it send none.
+    ...(pids_peak !== undefined ? { pids_peak } : {}),
+    ...(pids_limit !== undefined ? { pids_limit } : {}),
+    ...(pids_refused !== undefined ? { pids_refused } : {}),
+  };
+}
 
 export class NodeRunDispatcher implements RunDispatcher {
   /** The changed paths of the last `run.exit` per run (task VM-170), taken by {@link takeChangedPaths}. */
@@ -770,26 +796,10 @@ export class NodeRunDispatcher implements RunDispatcher {
                 : msg.outcome === 'stopped'
                   ? 'stopped on its node'
                   : msg.reason);
-    // What the run used (task VM-441): nodes before it send no peak, the run keeps null. A controller/chat session
-    // reports each segment (idle → resumed) on its own exit: it keeps its highest peak and any OOM (task VM-974).
-    const prev = run.mode === 'controller' || run.mode === 'chat' ? run.resources_used : null;
-    const peakMb = msg.peak_memory_mb ?? null;
+    // What the run used (task VM-441): nodes before it send no peak, the run keeps null.
     const used =
       msg.peak_memory_mb !== undefined || msg.limit_mb !== undefined || msg.pids_peak !== undefined
-        ? {
-            resources_used: {
-              peak_memory_mb:
-                prev?.peak_memory_mb !== null && prev?.peak_memory_mb !== undefined
-                  ? Math.max(prev.peak_memory_mb, peakMb ?? 0)
-                  : peakMb,
-              limit_mb: msg.limit_mb ?? run.resources?.limits.memory_mb ?? null,
-              oom: msg.oom || (prev?.oom ?? false),
-              // Processes/threads (VM-758): nodes before it send none.
-              ...(msg.pids_peak !== undefined ? { pids_peak: msg.pids_peak } : {}),
-              ...(msg.pids_limit !== undefined ? { pids_limit: msg.pids_limit } : {}),
-              ...(msg.pids_refused !== undefined ? { pids_refused: msg.pids_refused } : {}),
-            },
-          }
+        ? { resources_used: usedSoFar(run, msg) }
         : {};
     if (msg.branches || msg.commits || used.resources_used) {
       this.opts.repos.runs.update(run.id, {
