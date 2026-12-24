@@ -25,17 +25,21 @@ import {
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 
-// launchd with one domain ($STUB/domain, default gui/501): a job is loaded or not; every start sets $STUB/started. The
-// first bootstrap of the release in $STUB/bootstrap-fails-once-for is refused, as launchd does after a bootout (VM-2173).
+// launchd with one domain ($STUB/domain, default gui/501; $STUB/gui-session names a login session next to it): a job is loaded or not; every start sets $STUB/started. The
+// first bootstrap of the release in $STUB/bootstrap-fails-once-for is refused, as launchd does after a bootout (VM-2173);
+// a plist for the other session type always (Aqua without LimitLoadToSessionType: gui/<uid> only, VM-2951).
 const LAUNCHCTL = `#!/bin/sh
 echo "launchctl $*" >>"$STUB/calls"
 d="$(cat "$STUB/domain")"
 start() { cat "$STUB/clock" >"$STUB/started"; readlink "$(readlink "$STUB/current")" >"$STUB/runs"; }
 case "$1" in
-  print) case "$2" in "$d") exit 0 ;; "$d"/*) [ -e "$STUB/loaded" ] && exit 0 ;; esac; exit 113 ;;
+  print) [ "$2" != "$(cat "$STUB/gui-session" 2>/dev/null)" ] || exit 0
+    case "$2" in "$d") exit 0 ;; "$d"/*) [ -e "$STUB/loaded" ] && exit 0 ;; esac; exit 113 ;;
   bootout) case "$2" in "$d"/*) [ -e "$STUB/loaded" ] || exit 3; rm -f "$STUB/loaded" "$STUB/runs"; exit 0 ;; esac; echo "Boot-out failed: 125: Domain does not support specified action" >&2; exit 125 ;;
   kickstart) case "$3" in "$d"/*) [ -e "$STUB/loaded" ] || exit 113; start; exit 0 ;; esac; exit 113 ;;
   bootstrap) [ "$2" = "$d" ] || { echo "Bootstrap failed: 125: Domain does not support specified action" >&2; exit 125; }
+    t=Aqua; grep -q '<key>LimitLoadToSessionType</key><string>Background</string>' "$3" && t=Background
+    case "$2/$t" in gui/*/Background | user/*/Aqua) echo "Bootstrap failed: 5: Input/output error" >&2; exit 5 ;; esac
     if [ "$(cat "$STUB/bootstrap-fails-once-for" 2>/dev/null)" = "$(basename "$(readlink "$(readlink "$STUB/current")")")" ]; then rm -f "$STUB/bootstrap-fails-once-for"; echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
     : >"$STUB/loaded"; start; exit 0 ;;
 esac

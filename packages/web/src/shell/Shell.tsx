@@ -75,6 +75,7 @@ import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
 import { ErrorBoundary } from '../ui/ErrorBoundary.js';
+import { PreferenceError } from '../ui/PreferenceError.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
 export { sidebarLimit, sidebarMetaLabel, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
@@ -311,6 +312,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
         <BottomTabs counts={counts} pathname={pathname} hidden={keyboard} />
         <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={searchText} />
+        <PreferenceError />
       </div>
     </UiModeProvider>
   );
