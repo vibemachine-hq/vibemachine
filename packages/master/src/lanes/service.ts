@@ -251,8 +251,10 @@ export class LaneService {
 
   /** The open lane whose task set holds the task (at most one — sets are disjoint). */
   laneOfTask(task: Task): Lane | undefined {
+    const lanes = this.openLanes(task.project_id);
+    if (lanes.length === 0) return undefined;
     const all = this.repos.tasks.list(task.project_id);
-    return this.openLanes(task.project_id).find((l) => this.tasksOf(l, all).some((t) => t.id === task.id));
+    return lanes.find((l) => this.tasksOf(l, all).some((t) => t.id === task.id));
   }
 
   /**
@@ -261,8 +263,11 @@ export class LaneService {
    * their parent's lane ({@link tasksOf}), in an ordered lane right after it ({@link orderOf}).
    */
   placement(task: Pick<Task, 'id' | 'project_id'>, all?: readonly Task[]): TaskLane | null {
+    // The lanes first: without an open one the project's tasks need not be read (VM-2940).
+    const lanes = this.openLanes(task.project_id);
+    if (lanes.length === 0) return null;
     const tasks = all ?? this.repos.tasks.list(task.project_id);
-    for (const lane of this.openLanes(task.project_id)) {
+    for (const lane of lanes) {
       const set = lane.ordered ? this.orderOf(lane, tasks) : this.tasksOf(lane, tasks);
       const i = set.findIndex((t) => t.id === task.id);
       if (i < 0) continue;
