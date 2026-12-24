@@ -75,7 +75,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getGitAccount: { operationId: 'getGitAccount', method: 'GET', path: '/projects/:id/git-account', body: false },
   reissueGitAccount: { operationId: 'reissueGitAccount', method: 'POST', path: '/projects/:id/git-account/reissue', body: false },
   listKnownHosts: { operationId: 'listKnownHosts', method: 'GET', path: '/known-hosts', body: false },
-  acceptKnownHost: { operationId: 'acceptKnownHost', method: 'POST', path: '/known-hosts/:host/accept', body: false },
+  acceptKnownHost: { operationId: 'acceptKnownHost', method: 'POST', path: '/known-hosts/:host/accept', body: true },
   deleteKnownHost: { operationId: 'deleteKnownHost', method: 'DELETE', path: '/known-hosts/:host', body: false },
   getGitProvider: { operationId: 'getGitProvider', method: 'GET', path: '/git/provider', body: false, deprecated: {"since_version":"0.4.0","since_date":"2026-12-06","removal_version":"0.6.0","removal_date":"2027-02-04","use":"GET /projects/:id/integrations","successor":"/integrations?kind=git"} },
   listGitProviders: { operationId: 'listGitProviders', method: 'GET', path: '/git/providers', body: false, deprecated: {"since_version":"0.4.0","since_date":"2026-12-06","removal_version":"0.6.0","removal_date":"2027-02-04","use":"GET /integrations?kind=git","successor":"/integrations?kind=git"} },
