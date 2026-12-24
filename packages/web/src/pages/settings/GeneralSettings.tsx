@@ -13,6 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { Button } from '../controls.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
+import { CleanUpCard } from './CleanUpCard.js';
 import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
@@ -189,6 +190,13 @@ export function GeneralSettings({
               {advanced ? <AccountPriority /> : null}
             </>
           ),
+          // The clean-up those limits feed (VM-2836).
+          retention: (advanced) =>
+            advanced ? (
+              <ExpertOnly>
+                <CleanUpCard />
+              </ExpertOnly>
+            ) : null,
           // The event x channel table (VM-1734) is the one editor of the routes and approval flags (VM-1758).
           notifications: <NotificationTableCard rows={rows} editing={editing} />,
         }}

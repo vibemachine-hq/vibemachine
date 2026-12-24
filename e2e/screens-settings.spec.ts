@@ -855,6 +855,25 @@ test('settings: about, updates and backups', async ({ page }, info) => {
     },
   );
 
+  await step(page, 'storage: clean up now shows the running job, then its result (VM-2836)', async () => {
+    const w = watch(page);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/settings?advanced=1&group=retention`);
+      const card = page.getByRole('region', { name: 'Clean up now' });
+      const before = (await api<{ items: { id: string }[] }>(page, '/jobs?kind=gc&limit=100')).items.length;
+      await card.getByRole('button', { name: 'Clean up now' }).click();
+      await expect
+        .poll(async () => (await api<{ items: { id: string }[] }>(page, '/jobs?kind=gc&limit=100')).items.length)
+        .toBe(before + 1);
+      await expect(card.getByRole('button', { name: 'Clean up now' })).toBeEnabled({ timeout: loadMs(30_000) });
+      await expect(card).toContainText(/Removed .*:|nothing was past its limit/);
+      await expect(card.getByRole('link', { name: 'Open job' })).toBeVisible();
+      await check(page, w, info, `settings-clean-up-${width}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+
   await step(page, 'diagnostics: the master log shows its lines, the errors filter works (VM-2821)', async () => {
     const w = watch(page);
     const at = new Date().toISOString();

@@ -14,7 +14,9 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { SecretsTransferButtons } from './SecretsTransfer.js';
+import { UnusedSecretsButton } from './UnusedSecrets.js';
 
 export const SECRETS_KEY = ['secrets', 'list'] as const;
 export const TOKENS_KEY = ['tokens', 'list'] as const;
@@ -136,6 +138,9 @@ export function Secrets({
             database.
           </p>
           <SecretsTransferButtons />
+          <ExpertOnly>
+            <UnusedSecretsButton />
+          </ExpertOnly>
         </div>
       )}
       <Card>

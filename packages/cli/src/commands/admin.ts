@@ -2005,9 +2005,13 @@ export const adminCommands: Command[] = [
     path: ['secret', 'cleanup'],
     summary: 'delete auto-created secrets (from pasted values) that nothing uses any more',
     write: true,
+    args: [{ name: 'name', rest: true }],
     options: { 'dry-run': { type: 'boolean', description: 'only list them' } },
     async run(ctx) {
-      const r = await ctx.call('cleanupSecrets', { body: ctx.flag('dry-run') ? { dry_run: true } : {} });
+      const names = (ctx.args.name as string[] | undefined) ?? [];
+      const r = await ctx.call('cleanupSecrets', {
+        body: { ...(ctx.flag('dry-run') ? { dry_run: true } : {}), ...(names.length ? { names } : {}) },
+      });
       ctx.print(r, () =>
         ctx.flag('dry-run')
           ? r.unused_secrets.length

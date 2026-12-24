@@ -145,7 +145,14 @@ export const UnusedSecrets = named(
 export type UnusedSecrets = z.infer<typeof UnusedSecrets>;
 
 /** `POST /secrets/cleanup`: deletes auto-created secrets nothing references (`dry_run` only lists them). */
-export const SecretCleanup = named('SecretCleanup', z.object({ dry_run: z.boolean().optional() }));
+export const SecretCleanup = named(
+  'SecretCleanup',
+  z.object({
+    dry_run: z.boolean().optional(),
+    /** Only these (VM-2836): the names a preview listed. One that is in use, made by hand or gone is left out. */
+    names: z.array(SecretName).min(1).max(5000).optional(),
+  }),
+);
 export type SecretCleanup = z.infer<typeof SecretCleanup>;
 
 /*
