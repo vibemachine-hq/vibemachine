@@ -120,7 +120,11 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   // Simple mode (VM-2201): essentials first; the Log tab is expert only, so a failed run opens on its transcript.
   const mode = useSimple() ? 'simple' : 'expert';
   const parts = runViewParts(mode);
-  const fallback: RunTab = mode === 'expert' && failedLike && (log.data?.items.length ?? 0) > 0 ? 'log' : 'transcript';
+  // A log that could not be read opens too: it says so, with Retry (VM-2628).
+  // Fetched, not `isError`: the Log tab's own refetch is pending again, and leaving the tab for it would loop.
+  const logFailed = log.isFetched && !log.data;
+  const fallback: RunTab =
+    mode === 'expert' && failedLike && (logFailed || (log.data?.items.length ?? 0) > 0) ? 'log' : 'transcript';
   // `live` is a tab of active runs only: an ended run's `?tab=live` (an old link) shows the default tab (VM-374).
   const liveTab = raw === 'live' && !!q.data && LIVE_STATUSES.has(q.data.status);
   const tab: RunTab =
@@ -159,7 +163,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       </EmptyState>
     );
   }
-  if (!q.data || (failedLike && !raw && log.isPending)) return <Note>Loading…</Note>;
+  if (!q.data || (failedLike && !raw && !log.isFetched)) return <Note>Loading…</Note>;
   const run = q.data;
   const live = LIVE_STATUSES.has(run.status);
   // An active run whose node stopped reporting (VM-608/683, VM-1233): red marks in the header, no pulsing "live".
@@ -1347,7 +1351,12 @@ export function TaskChip({ id, board }: { id: string; board: string }) {
     staleTime: 60_000,
   });
   const t = q.data;
-  if (!t) return <span className={`text-tx3 ${mono}`}>{q.error ? `${id} (not found)` : id}</span>;
+  if (!t)
+    return (
+      <span className={`text-tx3 ${mono}`} title={q.error ? errorMessage(q.error) : undefined}>
+        {!q.error ? id : isNotFound(q.error) ? `${id} (not found)` : `${id} (not loaded)`}
+      </span>
+    );
   return (
     <Link
       to={`${board}?task=${encodeURIComponent(t.key)}`}

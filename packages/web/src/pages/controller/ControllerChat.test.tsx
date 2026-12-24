@@ -25,6 +25,9 @@ describe('controller chat (task 406)', () => {
     expect(sessionHint(null)).toMatch(/first message starts/);
     expect(sessionHint(null, null, true)).toBe('Your next message starts a new session.');
     expect(sessionHint(run({ status: 'starting' }))).toMatch(/starting/);
+    // Whether the node is connected is not read (VM-2628): no promise about the next message.
+    expect(sessionHint(run({ status: 'idle' }), null, false, 'failed')).toContain('Could not read whether');
+    expect(sessionHint(run({ status: 'running' }), null, false, 'loading')).toBe('Loading the session…');
     expect(sessionHint(run({ status: 'running' }))).toMatch(/straight into the session/);
     expect(sessionHint(run({ status: 'idle', session_ref: 'S1' }))).toMatch(
       /^Sleeping — it wakes on your next message/,

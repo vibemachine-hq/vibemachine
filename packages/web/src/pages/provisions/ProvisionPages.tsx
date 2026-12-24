@@ -28,7 +28,7 @@ import { Composer } from '../../ui/Composer.js';
 import { draftSent, useDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
-import { Card, CardHeader, ErrorLine, Note, Pill, RefreshError, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, LoadError, Note, Pill, RefreshError, type Tone } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, ConfirmDialog, Dialog } from '../controls.js';
 
@@ -228,6 +228,14 @@ export function ProvisionsCard() {
             }
           />
           {probes.error ? <Note tone="red">{`Could not refresh: ${errorMessage(probes.error)}`}</Note> : null}
+          {sessions.error && !sessions.data ? (
+            <LoadError
+              what="the provisioning sessions"
+              error={sessions.error}
+              retrying={sessions.isFetching}
+              onRetry={() => void sessions.refetch()}
+            />
+          ) : null}
           {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
           {clearing ? (
             <ConfirmDialog
@@ -277,7 +285,8 @@ export function ProvisionsCard() {
                     </RowLink>
                   ) : null}
                   <span className="ml-auto flex flex-wrap items-center gap-2">
-                    {!active ? (
+                    {/* Sessions not read (VM-2628): there may be one already, so none is offered. */}
+                    {!active && sessions.data ? (
                       <Button
                         kind={s ? 'secondary' : 'primary'}
                         disabled={start.isPending || p.status !== 'connected'}

@@ -5,7 +5,7 @@
  * never a value) and rules (conditions, concurrency, windows, loop guard), the last two folded to one line (VM-2783);
  * or the whole definition as YAML. The draft is held by the caller; this component only edits it.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import {
   CI_CONCLUSIONS,
   type Integration,
@@ -33,7 +33,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { describeCron } from '../../ui/SettingField.js';
 import { EntityLink } from '../../ui/EntityLink.js';
-import { Pill } from '../../ui/kit.js';
+import { LoadError, Pill } from '../../ui/kit.js';
 import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
 import {
   COMMAND_KINDS,
@@ -93,6 +93,12 @@ function useInvalid(): (path: string) => true | undefined {
 const NARROW = INPUT.replace('w-full ', '');
 
 /** Pickers' data: nodes, integrations and vault secrets (names only). */
+type PickerRead = Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isFetching' | 'refetch'>;
+
+/** The help under a picker whose list could not be read; undefined when it was, or is still loading. */
+const unreadHelp = (what: string, read: PickerRead) =>
+  read.error && read.data === undefined ? `Could not load ${what}: ${errorMessage(read.error)}` : undefined;
+
 export function usePickers() {
   const nodes = useQuery({
     queryKey: ['pipelines', 'pickers', 'nodes'],
@@ -109,7 +115,13 @@ export function usePickers() {
     queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
     staleTime: 30_000,
   });
-  return { nodes: nodes.data ?? [], integrations: integrations.data ?? [], secrets: secrets.data ?? [] };
+  return {
+    nodes: nodes.data ?? [],
+    integrations: integrations.data ?? [],
+    secrets: secrets.data ?? [],
+    /** Behind each list: an empty one that is not read does not say there is none (VM-2628). */
+    reads: { nodes, integrations, secrets } satisfies Record<string, PickerRead>,
+  };
 }
 type Pickers = ReturnType<typeof usePickers>;
 
@@ -355,6 +367,7 @@ export function PipelineEditor({
                   onChange={(s) => set('secrets', s)}
                   listId={listId}
                   empty={secretList.length === 0}
+                  read={pickers.reads.secrets}
                 />
               </Row>
             </FoldSection>
@@ -538,11 +551,13 @@ function SecretRefs({
   onChange,
   listId,
   empty,
+  read,
 }: {
   refs: Draft['secrets'];
   onChange: (r: Draft['secrets']) => void;
   listId: string;
   empty: boolean;
+  read: PickerRead;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -577,12 +592,20 @@ function SecretRefs({
         <Button label="Add secret" onClick={() => onChange([...refs, { env: '', secret: '' }])}>
           <Plus size={13} aria-hidden="true" /> Secret
         </Button>
-        {empty ? (
+        {empty && read.data !== undefined ? (
           <span className="text-[12px] text-tx3">
             No secret is usable here yet (<EntityLink to={{ kind: 'secret' }}>Settings › Secrets</EntityLink>).
           </span>
         ) : null}
       </div>
+      {read.error && read.data === undefined ? (
+        <LoadError
+          what="the vault secrets"
+          error={read.error}
+          retrying={read.isFetching}
+          onRetry={() => void read.refetch()}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1322,7 +1345,13 @@ function TargetFields({
     return (
       <Row
         label="Integration"
-        help={list.length ? undefined : `No ${provider} integration yet (Integrations › Deploy).`}
+        help={
+          pickers.reads.integrations.data === undefined
+            ? unreadHelp('the integrations', pickers.reads.integrations)
+            : list.length
+              ? undefined
+              : `No ${provider} integration yet (Integrations › Deploy).`
+        }
       >
         <select
           aria-label="Integration"
@@ -1353,7 +1382,7 @@ function TargetFields({
       ];
       return (
         <>
-          <Row label="Node">
+          <Row label="Node" help={unreadHelp('the nodes', pickers.reads.nodes)}>
             <select
               aria-label="Node"
               value={String(t.node ?? '')}

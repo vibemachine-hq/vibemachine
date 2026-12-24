@@ -14,7 +14,7 @@ import { Link } from 'react-router';
 import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
-import { Note, Pill } from '../../ui/kit.js';
+import { LoadError, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { allPages } from './TaskAttachments.js';
 import { LaneOrder } from './LaneOrder.js';
@@ -33,7 +33,7 @@ import {
   pausedTaskKey,
   pausedText,
   useLanes,
-  useMaxLanes,
+  useMaxLanesQuery,
   useProjectRuns,
 } from './Lanes.js';
 import { useBoardTasks, useMilestones } from './BoardPage.js';
@@ -118,14 +118,14 @@ export function nodeProblem(
 
 export function LanesTab({ project }: { project: Project }) {
   const lanes = useLanes(project.id);
-  const maxLanes = useMaxLanes(project.id);
+  const { q: limit, maxLanes } = useMaxLanesQuery(project.id);
   const tasks = useBoardTasks(project.id);
   const milestones = useMilestones(project.id);
   const [opening, setOpening] = useState(false);
   const open = lanes.data ?? [];
   const allTasks = (tasks.data ?? []) as Task[];
   const ms = [...((milestones.data ?? []) as MilestoneView[])].sort((a, b) => a.order - b.order);
-  const full = open.length >= maxLanes;
+  const full = typeof maxLanes === 'number' && open.length >= maxLanes;
   const chip = lanesChipStyle(maxLanes);
   return (
     <div className="flex min-w-0 flex-col gap-3" aria-label="Lane controls" role="region">
@@ -146,7 +146,8 @@ export function LanesTab({ project }: { project: Project }) {
         </span>
         <span className="grow" />
         {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. */}
-        {maxLanes > 1 ? (
+        {/* A limit that is not read says neither (VM-2628): the master refuses a lane too many. */}
+        {maxLanes === undefined ? null : maxLanes === null || maxLanes > 1 ? (
           <Button onClick={() => setOpening(true)} disabled={full}>
             {full ? '+ Lane (limit reached)' : '+ Lane'}
           </Button>
@@ -159,14 +160,24 @@ export function LanesTab({ project }: { project: Project }) {
           </Link>
         )}
       </div>
+      {maxLanes === null ? (
+        <LoadError
+          what="the lane limit"
+          error={limit.error}
+          retrying={limit.isFetching}
+          onRetry={() => void limit.refetch()}
+        />
+      ) : null}
       {lanes.isPending ? (
         <Note>Loading lanes…</Note>
       ) : open.length === 0 ? (
         <Note>
           No lanes open: the project works in one stream.{' '}
-          {maxLanes > 1
-            ? `Its controller (or you) may open up to ${maxLanes} lanes for independent work.`
-            : 'Raise workflow.max_dev_runs above 1 in Settings to allow lanes.'}
+          {maxLanes == null
+            ? ''
+            : maxLanes > 1
+              ? `Its controller (or you) may open up to ${maxLanes} lanes for independent work.`
+              : 'Raise workflow.max_dev_runs above 1 in Settings to allow lanes.'}
         </Note>
       ) : null}
       {opening ? (

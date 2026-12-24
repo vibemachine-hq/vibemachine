@@ -86,9 +86,12 @@ export function useLanesById(projectId: string, enabled = true): ReadonlyMap<str
   return useMemo(() => new Map((q.data ?? []).map((l) => [l.id, l])), [q.data]);
 }
 
-/** The project's effective `workflow.max_dev_runs` (owner-set, VM-1723; 1 = one stream). */
-export function useMaxLanes(projectId: string): number {
-  const config = useQuery({
+/** How many lanes may be open: undefined while that is loading, null when it could not be read (VM-2628). */
+export type MaxLanes = number | null | undefined;
+
+/** The project's effective `workflow.max_dev_runs` (owner-set, VM-1723; 1 = one stream), with the query behind it. */
+export function useMaxLanesQuery(projectId: string) {
+  const q = useQuery({
     queryKey: ['config', 'project', projectId, 'effective'],
     queryFn: async () =>
       (
@@ -98,8 +101,12 @@ export function useMaxLanes(projectId: string): number {
       ).effective ?? null,
     staleTime: 60_000,
   });
-  return (config.data as { workflow?: { max_dev_runs?: number } } | null)?.workflow?.max_dev_runs ?? 1;
+  const maxLanes: MaxLanes =
+    q.data !== undefined ? (q.data?.workflow?.max_dev_runs ?? 1) : q.isError ? null : undefined;
+  return { q, maxLanes };
 }
+
+export const useMaxLanes = (projectId: string): MaxLanes => useMaxLanesQuery(projectId).maxLanes;
 
 /** Recent runs of a project (lane grouping and live run pills). */
 export function useProjectRuns(projectId: string) {
@@ -236,9 +243,17 @@ export function pausedTaskKey(lane: Pick<LaneView, 'paused'>, tasks: readonly Pi
 /**
  * The lane counter chip (VM-1259): `N of M parallel lanes` in the accent while lanes are allowed; with
  * `workflow.max_dev_runs` ≤ 1 the master opens no lane at all (`lanes_disabled`), so it reads "lanes off" in a neutral
- * style instead of suggesting one lane is free.
+ * style instead of suggesting one lane is free. A limit that is not known is no "lanes off" (VM-2628).
  */
-export function LanesChip({ open, maxLanes }: { open: number; maxLanes: number }) {
+export function LanesChip({ open, maxLanes }: { open: number; maxLanes: MaxLanes }) {
+  if (maxLanes == null) {
+    return (
+      <>
+        <b className="text-tx2">{`${open} open`}</b>{' '}
+        <span className="text-tx3">{maxLanes === null ? '(limit unknown)' : '(limit …)'}</span>
+      </>
+    );
+  }
   if (maxLanes <= 1) {
     return (
       <>
@@ -255,8 +270,8 @@ export function LanesChip({ open, maxLanes }: { open: number; maxLanes: number }
 }
 
 /** The chip's frame: the accent only while lanes are allowed (VM-1259). */
-export function lanesChipStyle(maxLanes: number): { className: string; style?: { background: string } } {
-  return maxLanes <= 1
+export function lanesChipStyle(maxLanes: MaxLanes): { className: string; style?: { background: string } } {
+  return maxLanes == null || maxLanes <= 1
     ? { className: 'border-bd bg-s2' }
     : { className: 'border-ac', style: { background: 'color-mix(in srgb, var(--ac) 10%, transparent)' } };
 }
@@ -291,7 +306,7 @@ export function LanesPanel({
   lanes: readonly LaneView[];
   /** The lanes loaded: else the chip names no count (VM-2087). */
   known?: boolean;
-  maxLanes: number;
+  maxLanes: MaxLanes;
   runs: readonly Run[];
   tasks: readonly Task[];
   milestones: readonly MilestoneView[];
@@ -316,10 +331,10 @@ export function LanesPanel({
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [selectedKey]);
-  if (maxLanes <= 1 && lanes.length === 0) {
+  if (maxLanes !== null && (maxLanes ?? 1) <= 1 && lanes.length === 0) {
     return chips ? <div className="flex flex-wrap items-center gap-2">{chips}</div> : null;
   }
-  const full = lanes.length >= maxLanes;
+  const full = typeof maxLanes === 'number' && lanes.length >= maxLanes;
   const chip = lanesChipStyle(maxLanes);
   const live = (lane: LaneView) => runs.find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
   const selected = lanes.find((l) => l.key === selectedKey) ?? null;
@@ -382,7 +397,8 @@ export function LanesPanel({
               Change max dev runs…
             </Link>
             {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none, so no + Lane; Change max dev runs… is the way. */}
-            {maxLanes > 1 ? (
+            {/* Limit not read (VM-2628): the master refuses a lane too many. */}
+            {maxLanes === null || (maxLanes ?? 1) > 1 ? (
               <Button onClick={() => setOpening(true)} disabled={full}>
                 {full ? '+ Lane (limit reached)' : '+ Lane'}
               </Button>
@@ -390,8 +406,8 @@ export function LanesPanel({
           </div>
           {lanes.length === 0 ? (
             <Note>
-              No lanes open: the project works in one stream. Its controller (or you) may open up to {maxLanes} lanes
-              for independent work.
+              No lanes open: the project works in one stream. Its controller (or you) may open{' '}
+              {maxLanes == null ? 'lanes' : `up to ${maxLanes} lanes`} for independent work.
             </Note>
           ) : (
             <ul className="flex flex-wrap gap-1.5" aria-label="Open lanes">
