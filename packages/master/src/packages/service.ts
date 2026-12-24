@@ -742,7 +742,10 @@ export class PackageService {
     const inbox = this.opts.repos.inbox;
     if (approvalId && inbox) {
       const item = inbox.get(approvalId);
-      if (!item || item.gate !== PACKAGE_GATE) throw HttpError.notFound('package request not found');
+      const own = who.kind === 'owner' ? null : who.project;
+      if (!item || item.gate !== PACKAGE_GATE || (own && item.project_id !== own)) {
+        throw HttpError.notFound('package request not found');
+      }
       if (item.status === 'open') return { state: 'pending_approval', missing: [...attrs], error: null };
       if (item.answer?.option !== 'approve') {
         return { state: 'rejected', missing: [...attrs], error: item.answer?.text ?? null };
