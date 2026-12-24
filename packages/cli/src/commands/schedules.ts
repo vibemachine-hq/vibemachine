@@ -273,6 +273,7 @@ export const scheduleCommands: Command[] = [
     path: ['schedule', 'rm'],
     summary: 'remove a schedule',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const res = await ctx.call('deleteSchedule', { params: { id: await idOrName(ctx, 'schedule') } });
       ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);

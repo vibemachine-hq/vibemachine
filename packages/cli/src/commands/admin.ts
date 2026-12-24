@@ -1980,6 +1980,7 @@ export const adminCommands: Command[] = [
     path: ['token', 'rm'],
     summary: 'revoke a token',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const res = await ctx.call('deleteToken', { params: { id: ctx.arg('id') as string } });
       ctx.print(res, () => [`revoked ${ctx.arg('id') as string}`]);
@@ -2041,6 +2042,7 @@ export const adminCommands: Command[] = [
     path: ['secret', 'set'],
     summary: 'create or replace a secret; the value is read from stdin (or --file), never from the command line',
     args: [{ name: 'name', required: true }],
+    write: true,
     options: {
       file: { type: 'string', value: '<path>', description: 'read the value from a file' },
       projects: {
