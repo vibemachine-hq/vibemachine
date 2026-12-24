@@ -252,8 +252,10 @@ describe('vibem chat follow-up ls|rm (VM-1413)', () => {
       env,
     );
     expect(merged.code, merged.err.join('\n')).toBe(0);
+    // Two weeks ahead: past the week every follow-up lives at least, before the 30 days it may wait at most.
+    const day = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const timed = await vibem(
-      ['chat', 'follow-up', '--when', 'at:2026-12-31T03:00Z', 'Check the nightly.', '--title', 'Nightly'],
+      ['chat', 'follow-up', '--when', `at:${day}T03:00Z`, 'Check the nightly.', '--title', 'Nightly'],
       env,
     );
     expect(timed.code, timed.err.join('\n')).toBe(0);
@@ -269,9 +271,9 @@ describe('vibem chat follow-up ls|rm (VM-1413)', () => {
     expect(ls.out[1]).toMatch(
       /^ {2}then: Verify it on main\. … {2}· created \d{4}-\d\d-\d\d \d\d:\d\d UTC {2}· expires \d{4}-\d\d-\d\d \d\d:\d\d UTC$/,
     );
-    expect(ls.out[2]).toBe(`${timedId}  at 2026-12-31 03:00 UTC  Nightly`);
+    expect(ls.out[2]).toBe(`${timedId}  at ${day} 03:00 UTC  Nightly`);
     expect(ls.out[3]).toContain('then: Check the nightly.');
-    expect(ls.out[3]).toContain('· expires 2026-12-31 04:00 UTC');
+    expect(ls.out[3]).toContain(`· expires ${day} 04:00 UTC`);
 
     // --all: the global controller sees both projects' controllers, with project and session.
     const all = await vibem(['chat', 'follow-up', 'ls', '--all'], envG);

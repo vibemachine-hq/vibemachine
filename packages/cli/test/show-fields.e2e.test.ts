@@ -85,31 +85,32 @@ describe('show commands: --fields and --field (task VM-808)', () => {
   it('config get: --field value / --raw print the bare value of the path; dotted --field paths', async () => {
     expect((await vibem(['project', 'new', 'Fields Config'])).code).toBe(0);
     const p = ['-p', 'fields-config'];
-    expect((await vibem(['config', 'set', 'controllers.danger_host_rules', 'docs/"HOST" RULES.md', ...p])).code).toBe(
-      0,
-    );
-    expect((await vibem(['config', 'set', 'cluster.max_parallel_runs', '2', ...p])).code).toBe(0);
+    // Free text with quotes: a key of the whole master (a project may not set it, VM-2840).
+    const g = ['--global'];
+    const set = await vibem(['config', 'set', 'controllers.danger_host_rules', 'docs/"HOST" RULES.md', ...g]);
+    expect(set.code, set.err.join('\n')).toBe(0);
+    expect((await vibem(['config', 'set', 'workflow.max_dev_runs', '2', ...p])).code).toBe(0);
 
-    const raw = await vibem(['config', 'get', 'controllers.danger_host_rules', '--field', 'value', ...p]);
+    const raw = await vibem(['config', 'get', 'controllers.danger_host_rules', '--field', 'value', ...g]);
     expect(raw.code, raw.err.join('\n')).toBe(0);
     expect(raw.out).toEqual(['docs/"HOST" RULES.md']);
-    expect((await vibem(['config', 'get', 'controllers.danger_host_rules', '--raw', ...p])).out).toEqual([
+    expect((await vibem(['config', 'get', 'controllers.danger_host_rules', '--raw', ...g])).out).toEqual([
       'docs/"HOST" RULES.md',
     ]);
-    expect((await vibem(['config', 'get', 'cluster.max_parallel_runs', '--raw', ...p])).out).toEqual(['2']);
+    expect((await vibem(['config', 'get', 'workflow.max_dev_runs', '--raw', ...p])).out).toEqual(['2']);
     // An object path: JSON.
-    expect(JSON.parse((await vibem(['config', 'get', 'cluster', '--raw', ...p])).out.join('\n'))).toEqual({
-      max_parallel_runs: 2,
+    expect(JSON.parse((await vibem(['config', 'get', 'workflow', '--raw', ...p])).out.join('\n'))).toEqual({
+      max_dev_runs: 2,
     });
     // The same through a dotted --field into the document; --fields mixes document fields and the value.
-    expect((await vibem(['config', 'get', '--field', 'data.controllers.danger_host_rules', ...p])).out).toEqual([
+    expect((await vibem(['config', 'get', '--field', 'data.controllers.danger_host_rules', ...g])).out).toEqual([
       'docs/"HOST" RULES.md',
     ]);
-    expect((await vibem(['config', 'get', 'cluster.max_parallel_runs', '--fields', 'layer,value', ...p])).out).toEqual([
+    expect((await vibem(['config', 'get', 'workflow.max_dev_runs', '--fields', 'layer,value', ...p])).out).toEqual([
       'project  2',
     ]);
     // --effective: the merged value, also of a key only the defaults set.
-    const eff = await vibem(['config', 'get', 'cluster.max_parallel_runs', '--effective', '--raw', ...p]);
+    const eff = await vibem(['config', 'get', 'workflow.max_dev_runs', '--effective', '--raw', ...p]);
     expect(eff.out).toEqual(['2']);
     // Not set in this layer: an empty line and a note on stderr.
     const unset = await vibem(['config', 'get', 'schedule.quiet_hours', '--raw', ...p]);
@@ -118,10 +119,10 @@ describe('show commands: --fields and --field (task VM-808)', () => {
     expect(unset.err.join('\n')).toMatch(/schedule\.quiet_hours is not set in the project layer \(--effective/);
     // Usage errors: --raw without a path, a dotted path that stops early.
     expect((await vibem(['config', 'get', '--raw', ...p])).code).toBe(2);
-    const deep = await vibem(['config', 'get', '--field', 'data.cluster.nope', ...p]);
+    const deep = await vibem(['config', 'get', '--field', 'data.workflow.nope', ...p]);
     expect(deep.code).toBe(2);
     expect(deep.err.join('\n')).toMatch(
-      /unknown field data\.cluster\.nope .*valid fields: data\.cluster\.max_parallel_runs/,
+      /unknown field data\.workflow\.nope .*valid fields: data\.workflow\.max_dev_runs/,
     );
   });
 });
