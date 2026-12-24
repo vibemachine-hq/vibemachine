@@ -6,6 +6,7 @@
  * and the chats stay; each card opens its item there.
  */
 import { needsMeKindLabel, type InboxItem, type NeedsMeItem } from '@vibem/shared';
+import { hideMarkers } from '@vibem/shared/light';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, CircleCheck, Sparkles } from 'lucide-react';
 import { useState } from 'react';
@@ -335,7 +336,7 @@ function InboxAnswer({ item, onDone, onOpen }: { item: InboxItem; onDone: () => 
     mutationFn: () => api.ops.acknowledgeInboxItems({ body: { ids: [item.id] } }),
     onSuccess: onDone,
   });
-  const context = item.context.trim();
+  const context = hideMarkers(item.context);
   return (
     <>
       {context ? (

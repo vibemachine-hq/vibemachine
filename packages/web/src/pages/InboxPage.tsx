@@ -24,6 +24,7 @@ import type {
 import {
   CONTROLLER_REQUEST_CAUSE_LABELS,
   CONTROLLER_REQUEST_CAUSES,
+  hideMarkers,
   type ControllerRequestCause,
 } from '@vibem/shared/light';
 import {
@@ -2629,8 +2630,10 @@ function DetailCard({
   const dangerMode = danger.data?.active.some((a) => a.switch === 'danger_mode') ?? false;
   const busy = answer.isPending || resolve.isPending;
   const canAnswer = (option !== null || text.trim() !== '') && !(needsText(item, option) && !text.trim());
+  // The master's machine markers are not for people (VM-2608).
+  const context = hideMarkers(item.context);
   // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
-  const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(item.context) : null;
+  const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(context) : null;
 
   const submit = (key: string | null) => {
     const t = text.trim();
@@ -2830,27 +2833,27 @@ function DetailCard({
         // A variants review (VM-504): markdown built by the master (a section per variant).
         <Section label="Context">
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
-            <Markdown text={item.context} breaks />
+            <Markdown text={context} breaks />
           </div>
         </Section>
       ) : item.type === 'report' ? (
         // The weekly project report (task VM-1778): markdown built by code, the week's UI screenshots as thumbnails.
         <Section label="Report">
-          <ReportBody context={item.context} />
+          <ReportBody context={context} />
         </Section>
       ) : item.type === 'digest' ? (
         // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.
         <Section label="Summary">
           <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px]" data-testid="digest-body">
-            <Markdown text={item.context} breaks />
+            <Markdown text={context} breaks />
           </div>
         </Section>
-      ) : item.context.trim() ? (
+      ) : context ? (
         <Section label="Context">
           {/* Contexts are Markdown (bold, code, links, lists; VM-572); a design review's screenshot links are left
               out, the gallery below shows them. */}
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
-            <Markdown text={isDesignReview(item) ? withoutScreenshotLinks(item.context) : item.context} breaks />
+            <Markdown text={isDesignReview(item) ? withoutScreenshotLinks(context) : context} breaks />
           </div>
         </Section>
       ) : null}
