@@ -9,6 +9,7 @@ import { CAPABILITIES } from '@vibem/shared/light';
 import { CONFIG_DRAFT_PREFIX } from '../../ui/drafts.js';
 import {
   openingMode,
+  pendingAfterSave,
   pendingFromDraft,
   pendingPatch,
   pendingToDraft,
@@ -203,5 +204,21 @@ describe('unsaved permission changes outlive the section (VM-2588)', () => {
     for (const bad of [null, '{oops', '{}', '[1,["dev no.such","deny"],["nobody tasks.cancel","deny"]]'])
       expect(pendingFromDraft(bad).size).toBe(0);
     expect(pendingFromDraft('[["dev tasks.cancel","maybe"]]').size).toBe(0);
+  });
+});
+
+describe('cells changed while a save runs (VM-2597)', () => {
+  it('stay pending; the saved ones do not', () => {
+    const sent = new Map([
+      ['dev tasks.note', 'deny'],
+      ['dev tasks.priority', 'deny'],
+      ['dev memory.write', null],
+    ] as const);
+    const now = new Map([...sent, ['dev tasks.priority', 'allow'], ['test tasks.note', 'ask']] as const);
+    expect([...pendingAfterSave(now, sent)]).toEqual([
+      ['dev tasks.priority', 'allow'],
+      ['test tasks.note', 'ask'],
+    ]);
+    expect(pendingAfterSave(sent, sent).size).toBe(0);
   });
 });

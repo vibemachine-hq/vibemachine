@@ -115,6 +115,11 @@ export function pendingFromDraft(text: string | null): Pending {
   return out;
 }
 
+/** The cells still pending after a save of `sent` (VM-2597): those added or changed while it ran. */
+export function pendingAfterSave(pending: Pending, sent: Pending): Pending {
+  return new Map([...pending].filter(([k, value]) => !sent.has(k) || sent.get(k) !== value));
+}
+
 /** The merge patch of pending cells (setting a value without an expiry drops an old one; inherit drops both). */
 export function pendingPatch(
   pending: Pending,
@@ -235,26 +240,26 @@ export function PermissionsSettings({
   const caps = CAPABILITIES.filter((c) => !q || c.id.toLowerCase().includes(q) || c.label.toLowerCase().includes(q));
 
   const save = useMutation({
-    mutationFn: ({ confirm, until }: { confirm: boolean; until: Map<string, string> }) => {
-      const body = pendingPatch(pending, until) as never;
+    mutationFn: ({ cells, confirm, until }: { cells: Pending; confirm: boolean; until: Map<string, string> }) => {
+      const body = pendingPatch(cells, until) as never;
       const query = confirm ? { query: { confirm_danger: true } as never } : {};
       const options = { ifVersion: doc!.version };
       return project
         ? api.ops.patchProjectConfig({ params: { id: project.id }, body, ...query }, options)
         : api.ops.patchConfig({ body, ...query }, options);
     },
-    onSuccess: () => {
-      writeTabDraft(draftScope, null); // also when the owner has left the section meanwhile
-      setPending(new Map());
+    onSuccess: (_doc, { cells }) => {
+      // Also when the owner has left the section meanwhile.
+      writeTabDraft(draftScope, pendingToDraft(pendingAfterSave(pendingFromDraft(readTabDraft(draftScope)), cells)));
+      setPending((p) => pendingAfterSave(p, cells));
       setDanger(null);
     },
     onError: (err) => {
       if (isDangerousGrant(err)) setDanger((err.details as { grants?: DangerGrant[] }).grants ?? []);
     },
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['permissions'] });
-      void qc.invalidateQueries({ queryKey: configKey });
-    },
+    // Awaited: Save waits for the new version, so saving what was added meanwhile never sends the old one.
+    onSettled: () =>
+      Promise.all([qc.invalidateQueries({ queryKey: ['permissions'] }), qc.invalidateQueries({ queryKey: configKey })]),
   });
   const blockingError = save.error && !danger ? save.error : null;
 
@@ -263,9 +268,9 @@ export function PermissionsSettings({
     const value = next === 'inherit' ? null : (next as PermissionValue);
     setPending((p) => {
       const out = new Map(p);
-      // Back to what is saved: nothing pending.
+      // Back to what is saved: nothing pending. While a save runs that is about to change, so the choice is kept.
       const same = value === null ? !ownExact(e, layer) : ownExact(e, layer) && e.value === value;
-      if (same) out.delete(k);
+      if (same && !save.isPending) out.delete(k);
       else out.set(k, value);
       return out;
     });
@@ -386,7 +391,7 @@ export function PermissionsSettings({
           </Button>
           <Button
             kind="primary"
-            onClick={() => save.mutate({ confirm: false, until: new Map() })}
+            onClick={() => save.mutate({ cells: pending, confirm: false, until: new Map() })}
             disabled={save.isPending || !doc}
           >
             Save
@@ -413,7 +418,7 @@ export function PermissionsSettings({
                 if (pending.get(k) === 'allow') until.set(k, at);
               }
             }
-            save.mutate({ confirm: true, until });
+            save.mutate({ cells: pending, confirm: true, until });
           }}
         />
       ) : null}

@@ -11,6 +11,7 @@ import {
   cleanStep,
   conditionsText,
   defaultRerunStep,
+  draftAfterSave,
   draftFromDoc,
   draftJson,
   draftOf,
@@ -38,7 +39,10 @@ import {
   saveBody,
   stepSummary,
   targetKind,
+  mergeNewer,
   newTrigger,
+  openClashes,
+  rebaseDraft,
   triggerText,
   viewOf,
   withTargetKind,
@@ -545,5 +549,50 @@ describe('what changed, and the folded sections in one line (VM-2783)', () => {
     );
     expect(varsText({ vars: {}, secrets: [] })).toBe('none');
     expect(varsText({ vars: { A: '1', B: '2' }, secrets: [{ env: 'K', secret: 'k' }] })).toBe('2 variables, 1 secret');
+  });
+});
+
+describe('the pipeline changed elsewhere while it is edited (VM-2596)', () => {
+  const was: Draft = { ...blankDraft(true), name: 'deploy', description: 'first' };
+  const steps = [{ ...was.steps[0]!, run: 'echo two' }];
+
+  it('a field without an edit takes the stored value, an edited one stays', () => {
+    const r = rebaseDraft({ ...was, description: 'mine' }, was, { ...was, steps });
+    expect(r.draft).toEqual({ ...was, description: 'mine', steps });
+    expect(r.newer).toEqual({ taken: ['steps'], clash: [] });
+  });
+
+  it('a field changed on both sides keeps the edit and is named, until it is the stored value', () => {
+    const is = { ...was, description: 'theirs', steps };
+    const r = rebaseDraft({ ...was, description: 'mine' }, was, is);
+    expect(r.draft.description).toBe('mine');
+    expect(r.newer).toEqual({ taken: ['steps'], clash: ['description'] });
+    expect(openClashes(r.newer, r.draft, is)).toEqual(['description']);
+    expect(openClashes(r.newer, { ...r.draft, description: 'theirs' }, is)).toEqual([]);
+    expect(rebaseDraft({ ...was, description: 'theirs' }, was, is).newer.clash).toEqual([]);
+  });
+
+  it('a line that cannot be read is an edit and stays', () => {
+    const vars = parseKv('broken line');
+    const r = rebaseDraft({ ...was, vars }, was, { ...was, vars: { A: '1' } });
+    expect(r.draft.vars).toBe(vars);
+    expect(r.newer.clash).toEqual(['vars']);
+  });
+
+  it('after a save, what was edited while it ran stays; the rest is what is stored (VM-2597)', () => {
+    const sent = { ...was, name: ' deploy ', description: 'mine' };
+    const stored = { ...was, description: 'mine' };
+    expect(draftAfterSave(sent, sent, stored)).toBe(stored);
+    expect(draftAfterSave({ ...sent, steps }, sent, stored)).toMatchObject({ description: 'mine', steps });
+    // Typed on in the field that was sent, or changed back.
+    expect(draftAfterSave({ ...sent, description: 'mine too' }, sent, stored).description).toBe('mine too');
+    expect(draftAfterSave({ ...sent, description: 'first' }, sent, stored).description).toBe('first');
+  });
+
+  it('two changes elsewhere add up', () => {
+    expect(mergeNewer({ taken: ['steps'], clash: [] }, { taken: ['vars'], clash: ['steps'] })).toEqual({
+      taken: ['vars'],
+      clash: ['steps'],
+    });
   });
 });
