@@ -86,7 +86,7 @@ describe('kept edits (VM-2685)', () => {
 
   it('the Prompt builder shows its unsaved options', () => {
     const doc = { version: 1, data: {}, effective: {}, explain: [] } as unknown as ConfigDocument;
-    const page = () => render(<PromptBuilder project={null} doc={doc} configKey={['config']} />, ['none'], null);
+    const page = () => render(<PromptBuilder project={null} doc={doc} />, ['none'], null);
     keep({ 'prompt-builder:global': { draft: { dev: { max_tasks: 3 } }, base: {} } });
     expect(page()).toContain('1 change unsaved');
     keep({});
