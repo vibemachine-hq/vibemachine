@@ -854,6 +854,7 @@ export class ProjectImporter {
           ...m,
           project_id: project.id,
           superseded_by: known(m.superseded_by),
+          superseded_at: known(m.superseded_by) ? (m.superseded_at ?? null) : null,
           // VM-1595 links (older archives have none).
           lane_id: known(m.lane_id),
           until_task_id: known(m.until_task_id),

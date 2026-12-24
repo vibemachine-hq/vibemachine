@@ -764,6 +764,8 @@ export const memories = sqliteTable(
     superseded_by: text('superseded_by').references((): AnySQLiteColumn => memories.id, {
       onDelete: 'set null',
     }),
+    /** VM-2387: since when `superseded_by` is set (the retention of a superseded entry counts from here). */
+    superseded_at: text('superseded_at'),
     /** VM-1595: stale (out of prompts, still searchable), why, never auto-stale, expiry and the lane it is about. */
     stale_at: text('stale_at'),
     stale_reason: text('stale_reason'),

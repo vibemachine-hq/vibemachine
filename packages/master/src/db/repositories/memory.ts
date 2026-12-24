@@ -65,6 +65,7 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
           source: input.source,
           created_at: now(),
           superseded_by: null,
+          superseded_at: null,
           stale_at: null,
           stale_reason: null,
           keep: input.keep ?? false,
@@ -135,9 +136,20 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
     update(id: string, patch: MemoryUpdate): Memory | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
+      // Every way to supersede an entry comes through here (VM-2387). Another replacement keeps the date; the date of a
+      // replacement that was deleted (the foreign key clears only `superseded_by`) does not count for the next one.
+      const superseded =
+        patch.superseded_by === undefined
+          ? {}
+          : {
+              superseded_at:
+                patch.superseded_by === null
+                  ? null
+                  : sql<string>`CASE WHEN ${memories.superseded_by} IS NULL THEN ${now()} ELSE coalesce(${memories.superseded_at}, ${now()}) END`,
+            };
       return db
         .update(memories)
-        .set({ ...values, ...bump() })
+        .set({ ...values, ...superseded, ...bump() })
         .where(eq(memories.id, id))
         .returning()
         .get();

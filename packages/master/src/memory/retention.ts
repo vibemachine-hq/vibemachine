@@ -3,7 +3,7 @@
  * - only the newest `memory.controller_summaries` controller session summaries of a project stay current; older ones
  *   go stale (`older than the newest N controller summaries`), so they leave prompts and default lists;
  * - retired entries (superseded or stale) are deleted `memory.retired_delete_days` after they were retired (stale:
- *   `stale_at`; superseded: when the entry that replaced it was written), by the daily `gc` job;
+ *   `stale_at`; superseded: `superseded_at`, VM-2387), by the daily `gc` job;
  * - `prune` is the one-shot cleanup behind `POST /projects/:id/memory/prune` (`vibem memory prune`).
  * Every deletion is one `memory.pruned` event per project in the activity log (counts by kind, the ids and titles).
  */
@@ -93,12 +93,16 @@ export function retireControllerSummaries(
   return changed;
 }
 
-/** When an entry was retired (ms): stale since `stale_at`, superseded since its replacement was written; else null. */
+/**
+ * When an entry was retired (ms): stale since `stale_at`, superseded since `superseded_at`; else null. A superseded entry
+ * without that date (imported from an export before VM-2387): when the younger of the two entries was written.
+ */
 export function retiredAt(m: Memory, get: (id: string) => Memory | undefined): number | null {
   if (m.stale_at !== null) return Date.parse(m.stale_at);
   if (m.superseded_by === null) return null;
+  if (m.superseded_at !== null) return Date.parse(m.superseded_at);
   const by = get(m.superseded_by);
-  return Date.parse(by?.created_at ?? m.created_at);
+  return Math.max(Date.parse(m.created_at), by ? Date.parse(by.created_at) : 0);
 }
 
 /** Selection of a one-shot prune (`POST /projects/:id/memory/prune`). */

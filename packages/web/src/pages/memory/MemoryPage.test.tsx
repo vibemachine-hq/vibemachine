@@ -24,6 +24,7 @@ const entries = [
     source: 'agent',
     created_at: now,
     superseded_by: null,
+    superseded_at: null,
   },
   {
     id: 'M0',
@@ -37,6 +38,7 @@ const entries = [
     source: 'owner',
     created_at: now,
     superseded_by: 'M1',
+    superseded_at: null,
   },
 ] as unknown as Memory[];
 
