@@ -16,7 +16,7 @@ import { AlarmClock, ArrowDownToLine, ListChecks } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
-import { useNow } from '../ui/activity.js';
+import { useNow } from '../lib/pageClock.js';
 import { fullTime, messageFullTime, messageTime } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';

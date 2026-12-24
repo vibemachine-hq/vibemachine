@@ -15,7 +15,7 @@ import { Activity, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
-import { useNow } from '../ui/activity.js';
+import { useNow } from '../lib/pageClock.js';
 import { messageFullTime, messageTime } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { chatRequestsKey, ChatRequestDone, RequestShell } from './chatRequestParts.js';

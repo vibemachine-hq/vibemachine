@@ -36,7 +36,7 @@ import {
   resolveToolOffers,
   toolUpdateJob,
 } from '../tools/updates.js';
-import { toolCatalog } from '../tools/preinstall.js';
+import { preinstallFailures, toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
 import { nodeProblems } from '../nodes/problems.js';
@@ -51,7 +51,7 @@ import { permissionOpens } from './owner-only.js';
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs' | 'events'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs' | 'events' | 'jobs'> },
   nodes: NodeService,
   events?: EventBus,
   jobs?: JobService,
@@ -290,7 +290,11 @@ export function registerNodeRoutes(
   });
   registerRoute(api, routes.wipeNodeAccounts, deps, ({ params }) => nodes.wipeAccounts(params.id));
   registerRoute(api, routes.nodeDiskGc, deps, ({ params, body }) => nodes.diskGc(params.id, body));
-  registerRoute(api, routes.getNodeTools, deps, ({ params }) => nodes.tools(params.id));
+  registerRoute(api, routes.getNodeTools, deps, async ({ params }) => {
+    const list = await nodes.tools(params.id);
+    const failures = preinstallFailures(deps.repos, { id: list.node_id, name: list.node_name }, list.tools);
+    return failures.length ? { ...list, failures } : list;
+  });
   registerRoute(api, routes.getToolCatalog, deps, () => toolCatalog(deps.repos));
   registerRoute(api, routes.checkNodeTools, deps, ({ params, principal }) => {
     if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');

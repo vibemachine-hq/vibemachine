@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { loadEnv } from '../env.js';
 import { JobDeferred } from '../jobs/index.js';
-import { PREINSTALL_DEFER_MS, preinstallList, ToolPreinstallTrigger } from './preinstall.js';
+import {
+  PREINSTALL_DEFER_MS,
+  preinstallFailures,
+  preinstallList,
+  toolPreinstallJob,
+  ToolPreinstallTrigger,
+} from './preinstall.js';
 
 describe('tool preinstall list (task 266)', () => {
   it('resolves setup choices: recommended, none, lists; unknown tools are refused', () => {
@@ -133,6 +139,50 @@ describe('seed catalog in the preinstall job (task 296)', () => {
         .sort(),
     ).toEqual(['Installing mcp-gitea failed on pi', 'Tool preinstall failed: mcp-gitea on pi']);
     expect(db.repos.inbox.get(firstUse.id)?.context).toMatch(/Recovered after .*: the preinstall installed mcp-gitea/);
+    db.close();
+  });
+});
+
+describe('failures of the last pass for GET /nodes/:id/tools (VM-2709)', () => {
+  it('names what failed with its reason; nothing while a pass waits or runs, nor what is there by now', async () => {
+    const { memoryDb } = await import('../../test/db.js');
+    const db = memoryDb();
+    db.repos.config.put({
+      tools: { preinstall: ['claude', 'codex', 'ripgrep', 'mcp-gitea'], exclude: { pi: ['codex'] } },
+    });
+    const created = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const node = { id: created.id, name: 'pi' };
+    const failures = (installed: Parameters<typeof preinstallFailures>[2] = []) =>
+      preinstallFailures(db.repos, node, installed).map((f) => [f.name, f.error]);
+    expect(failures()).toEqual([]);
+
+    const first = db.repos.jobs.create(toolPreinstallJob(node.id, 'system'));
+    expect(failures()).toEqual([]);
+    const tools = {
+      claude: { outcome: 'failed', version: null, error: 'no Docker' },
+      codex: { outcome: 'failed', version: null, error: 'no Docker' },
+      ripgrep: { outcome: 'packages', version: null },
+      'mcp-gitea': { outcome: 'failed', version: null, error: 'checksum mismatch' },
+    };
+    db.repos.jobs.update(first.id, { status: 'succeeded', result: { node_id: node.id, tools } });
+    // Not codex, which this node skips.
+    expect(failures()).toEqual([
+      ['claude', 'no Docker'],
+      ['mcp-gitea', 'checksum mismatch'],
+    ]);
+    expect(failures([{ name: 'claude', package: null, current: '2.1.3', versions: ['2.1.3'] }])).toEqual([
+      ['mcp-gitea', 'checksum mismatch'],
+    ]);
+
+    const second = db.repos.jobs.create(toolPreinstallJob(node.id, 'system'));
+    db.repos.jobs.update(second.id, { status: 'running' });
+    expect(failures()).toEqual([]);
+    // It ended without a result: every listed tool the node lacks, but not the Nix entry of package_sync.
+    db.repos.jobs.update(second.id, { status: 'failed', error: 'node disconnected' });
+    expect(failures()).toEqual([
+      ['claude', 'node disconnected'],
+      ['mcp-gitea', 'node disconnected'],
+    ]);
     db.close();
   });
 });

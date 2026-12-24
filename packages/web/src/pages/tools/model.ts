@@ -141,6 +141,9 @@ export function nodeCells(
     const names = tool.source === 'mcp' ? [tool.name, `mcp-${tool.name}`, tool.package] : [tool.name];
     const hit = t.tools.find((x) => names.includes(x.name));
     if (hit?.current) return { ...base, state: 'installed', version: hit.current, versions: hit.versions };
+    // The node's last install pass failed on it (VM-2709): nothing is installing it until the next pass.
+    const failure = wanted ? t.failures?.find((f) => f.name === tool.name) : undefined;
+    if (failure) return { ...base, state: 'failed', error: failure.error };
     return { ...base, state: wanted ? 'installing' : 'missing' };
   });
 }

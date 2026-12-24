@@ -7,6 +7,7 @@ import type { InboxItem, Job, Node, NodeTools, PackagesOverview, Project, ToolCa
 import { Check, ChevronDown, Plus, Search, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { useEventListener } from '../../lib/events.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { Card, CardHeader, ErrorLine, Pill, toneVar } from '../../ui/kit.js';
 import { Button, INPUT } from '../controls.js';
@@ -64,8 +65,19 @@ export function useToolsRefresh() {
   };
 }
 
+/** Reads the nodes' tools again when an install pass of the every-node list is queued or ends (VM-2709). */
+export function useInstallPasses(): void {
+  const qc = useQueryClient();
+  useEventListener((e) => {
+    if (e.type !== 'job.created' && e.type !== 'job.finished') return;
+    const kind = (e.data as { job?: { kind?: unknown } } | undefined)?.job?.kind;
+    if (kind === 'tool_preinstall') void qc.invalidateQueries({ queryKey: ['tools', 'node'] });
+  });
+}
+
 /** The nodes and each ready node's tool dir; unreachable nodes have no entry (unknown). */
 export function useNodeStates() {
+  useInstallPasses();
   const nodes = useQuery({
     queryKey: NODES_KEYS.list,
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],

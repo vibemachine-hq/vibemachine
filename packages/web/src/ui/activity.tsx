@@ -10,6 +10,7 @@ import type { RunActivityView, RunBackgroundTask } from '@vibem/shared';
 import { AlarmClock, Layers } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
+import { useNow } from '../lib/pageClock.js';
 import { clock } from './format.js';
 import { Pill, type Tone } from './kit.js';
 import { useBackCloses } from './backClose.js';
@@ -112,16 +113,6 @@ const STATUS_TONE: Record<RunBackgroundTask['status'], Tone> = {
   failed: 'red',
   killed: 'gray',
 };
-
-/** Re-renders every `ms` so running times and "in N min" move on. */
-export function useNow(ms = 15_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), ms);
-    return () => window.clearInterval(t);
-  }, [ms]);
-  return now;
-}
 
 /** "Waiting · wakes at 18:05 (in 12 min) — reason" with an alarm clock; nothing while the session works. */
 export function WaitingLine({ activity, now }: { activity: RunActivityView | undefined; now?: number }) {

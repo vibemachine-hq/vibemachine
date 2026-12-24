@@ -595,7 +595,8 @@ palette still jumps to Activity, Jobs and History by name.
   page with a quiet dotted underline that firms up on hover; a deleted or unknown one is plain text. Inside a clickable
   row the link keeps its own click (the row forwards only clicks on its empty space). A guard test counts bare entity
   names per file (`ui/entity-links-baseline.json`, only goes down).
-- Relative times ("12 min") with absolute time in `title`.
+- Relative times ("12 min") with absolute time in `title`. They go on while a page stays open: `AppRoutes` renders again
+  every 30 s and when the tab is shown again (VM-2704), so a query key never holds the bare time.
 - Destructive actions (Stop run, Drain, Delete) confirm in a dialog naming the object.
 - **Test connection** (VM-2186, research VM-2178): every setup that connects to something outside (integrations of all
   tabs, accounts, repos and New project, MCP servers; pipeline targets next) follows the same three steps with the
