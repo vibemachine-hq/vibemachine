@@ -223,6 +223,11 @@ describe('pipelines page model (VM-990)', () => {
     expect(kvText({ A: '"a"' })).toBe('A="a"');
   });
 
+  it('an edit of one condition keeps the texts of the others (VM-2616)', () => {
+    const cond = { 'data.title': 'done, but slow', 'data.key': '42', 'data.error': '' };
+    expect(parseConditions(`${conditionsText(cond)}\ndata.n = 3`)).toEqual({ ...cond, 'data.n': 3 });
+  });
+
   it('keeps a condition value as typed when a number would change it (VM-2617)', () => {
     expect(parseConditions('data.v = 2.05\ndata.w = 2.10\ndata.n = 0042\ndata.sha = 0042ab, 7')).toEqual({
       'data.v': 2.05,

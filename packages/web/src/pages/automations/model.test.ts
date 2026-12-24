@@ -32,6 +32,14 @@ describe('automations UI (task 357)', () => {
     expect(parseConditions('data.run.mode = dev,').error).toMatch(/needs a value/);
   });
 
+  it('an edit elsewhere keeps texts with commas, digits or nothing in them (VM-2616)', () => {
+    const cond = { 'data.run.summary': 'done, but slow', 'data.task.key': '42', 'data.run.error': '' };
+    expect(formatConditions(cond)).toBe(
+      'data.run.summary = "done, but slow"\ndata.task.key = "42"\ndata.run.error = ""',
+    );
+    expect(parseConditions(formatConditions(cond))).toEqual({ value: cond, error: null });
+  });
+
   it('summarises actions and execution results', () => {
     expect(actionSummary({ kind: 'start_run', mode: 'test' })).toBe('start a test run');
     expect(actionSummary({ kind: 'start_run' })).toMatch(/scheduler picks/);

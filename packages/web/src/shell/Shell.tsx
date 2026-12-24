@@ -71,6 +71,7 @@ import { UiModeProvider } from '../ui/simple.js';
 import { useSetUiMode, useUiMode } from '../ui/uiMode.js';
 import { PHONE_BAR_ROW, PhoneBarSlot, TitleSlot } from './phoneBar.js';
 import { useBackCloses } from '../ui/backClose.js';
+import { useBackScroll } from '../ui/backScroll.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
@@ -150,6 +151,7 @@ export function useDocumentTitle(title: string | null): void {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
+  useBackScroll();
   // Read synchronously in the initializer, so the stored state is there on the first paint (task 369).
   const [railPref, setRailPref] = useState<boolean | null>(readRail);
   const rail = railPref ?? defaultRail();

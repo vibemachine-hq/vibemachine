@@ -577,6 +577,8 @@ palette still jumps to Activity, Jobs and History by name.
 - Back (the phone's button or gesture, the browser's) closes what lies on top, a dialog, sheet or menu, and the page
   stays (`ui/backClose.ts`, VM-2715): `useModal(root, { onBack })`, menus `useBackCloses(open, close)`. A drawer with an
   address (`?task=`) gives no `onBack`; the router closes it.
+- Back and Forward open a page where it was left (`ui/backScroll.ts`, VM-2612): the shell keeps `#main`'s scroll offset
+  per history entry and puts it back once the page is tall enough, unless the owner scrolls first.
 - Closing a form with unsaved input (Escape, Back, a click beside it, ✕, Cancel) asks "Discard …?" first: Keep editing /
   Discard; an untouched form closes at once (`useDiscardGuard`, `pages/DiscardGuard.tsx`; New/Edit task, VM-2529).
 - A long form scrolls between its header and its bottom row (Cancel, the main button), which stay in view; an error of
