@@ -1611,7 +1611,9 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
 - Implemented (task 132, node protocol 6): the node measures its VibeMachine disk usage in the background at most once a
   minute (`du -skx` of `<data>/cache` and `<data>/workspaces` — the workspace root of the node — plus the sizes of
   `vibem` images and of run containers' writable layers) and reports it in the heartbeat as `disk_usage {images_mb,
-  caches_mb, workspaces_mb, total_mb}` and `run_disk_mb {<run id>: MB}` (session directory + writable layer). Image
+  caches_mb, workspaces_mb, total_mb}` and `run_disk_mb {<run id>: MB}` (session directory + writable layer). A size
+  that cannot be told (a `du` over 30 minutes, a Docker that does not answer) is no measurement: the last finished one
+  stays and the node logs it once (VM-2433); a GC gives one `du` 4 minutes and fails after that. Image
   sizes count shared layers per image, so usage is over- rather than under-estimated. `vibem` images are those with a
   `vibem.*` label, a `vibem-`/`vibemachine` tag or the title label of VibeMachine's own images
   (`org.opencontainers.image.title` `vibemachine` / `vibemachine-run`: published ones have a registry in their name, or

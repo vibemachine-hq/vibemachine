@@ -15,8 +15,8 @@
  * Images used by a container and workspaces with an active session are never removed. Every OS/Docker access goes
  * through {@link DiskFs} / {@link DiskDocker}, so the logic is unit-tested with fakes.
  */
-import { execFile } from 'node:child_process';
-import { readdir, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { lstat, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './docker/engine.js';
@@ -26,7 +26,7 @@ const toMb = (bytes: number) => Math.round((bytes / MB) * 10) / 10;
 
 /** The filesystem as the accountant sees it. */
 export interface DiskFs {
-  /** Bytes used by `path` (0 when it does not exist). */
+  /** Bytes used by `path` (0 when it does not exist, and only then); rejects when the size cannot be told. */
   du(path: string): Promise<number>;
   /** Entry names of a directory ([] when it does not exist). */
   list(path: string): Promise<string[]>;
@@ -161,6 +161,18 @@ function earlierReleases(
   return out;
 }
 
+/** Errors of connecting to Docker that mean there is none on this node (or it is off, or not for this user). */
+const NO_DOCKER = new Set(['ENOENT', 'ECONNREFUSED', 'EACCES', 'EPERM']);
+
+/** What Docker answers; nothing on a node without Docker. A Docker that does not answer in time is an error. */
+function unlessNoDocker<T>(answer: Promise<T[]>): Promise<T[]> {
+  return answer.catch((err: unknown) => {
+    if (NO_DOCKER.has((err as NodeJS.ErrnoException | undefined)?.code ?? '')) return [];
+    throw err;
+  });
+}
+
+/** Measures it all; rejects when a part cannot be measured: an unknown size is no measurement, not 0 (VM-2433). */
 export async function measureDisk(
   layout: DiskLayout,
   fs: DiskFs,
@@ -168,8 +180,8 @@ export async function measureDisk(
   now: () => Date = () => new Date(),
 ): Promise<DiskReport> {
   const [images, containers, caches, workspaces, nix] = await Promise.all([
-    docker.images().catch(() => [] as DiskImage[]),
-    docker.containers().catch(() => [] as DiskContainer[]),
+    unlessNoDocker(docker.images()),
+    unlessNoDocker(docker.containers()),
     fs.du(layout.cache),
     fs.du(layout.workspaces),
     layout.nix ? fs.du(layout.nix) : Promise.resolve(0),
@@ -250,7 +262,10 @@ interface Candidate {
 
 /** Candidates in GC order (each step's own order: images oldest first, directories largest first). */
 async function candidates(layout: DiskLayout, fs: DiskFs, docker: DiskDocker, input: GcInput): Promise<Candidate[]> {
-  const [images, containers] = await Promise.all([docker.images(), docker.containers()]);
+  const [images, containers] = await Promise.all([
+    unlessNoDocker(docker.images()),
+    unlessNoDocker(docker.containers()),
+  ]);
   const used = new Set(containers.map((c) => c.image_id));
   const free = images.filter((i) => isVibemImage(i) && !used.has(i.id)).sort((a, b) => a.created - b.created);
   const out: Candidate[] = [];
@@ -345,8 +360,15 @@ export async function runDiskGc(layout: DiskLayout, fs: DiskFs, docker: DiskDock
       items.push(item);
     }
   }
+  const planned = Math.max(0, total);
+  // What was removed is reported also when the disk cannot be measured again.
   const after =
-    input.dry_run || items.length === 0 ? Math.max(0, total) : (await measureDisk(layout, fs, docker)).total_mb;
+    input.dry_run || items.length === 0
+      ? planned
+      : await measureDisk(layout, fs, docker).then(
+          (r) => r.total_mb,
+          () => planned,
+        );
   return {
     dry_run: input.dry_run === true,
     before_mb: before,
@@ -357,15 +379,34 @@ export async function runDiskGc(layout: DiskLayout, fs: DiskFs, docker: DiskDock
   };
 }
 
+/** Limit of one `du` of the heartbeat's measurement: it runs in the background, one measurement at a time. */
+export const DU_TIMEOUT_MS = 30 * 60_000;
+/** Limit of one `du` of a GC: the master waits 10 minutes for its answer. */
+export const GC_DU_TIMEOUT_MS = 4 * 60_000;
+
 /** The real filesystem: `du -skx` (fast on big trees), `readdir`, `rm -rf`. */
-export function hostDiskFs(timeoutMs = 120_000): DiskFs {
+export function hostDiskFs(timeoutMs = DU_TIMEOUT_MS): DiskFs {
   return {
     du: (path) =>
-      new Promise((resolve) => {
-        execFile('du', ['-skx', path], { timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout) => {
-          // du exits 1 when it cannot read some entries but still prints a total; a missing path is 0.
-          const kb = Number(/^(\d+)/.exec(stdout ?? '')?.[1]);
-          resolve(Number.isFinite(kb) && !(err && !stdout) ? kb * 1024 : 0);
+      new Promise((resolve, reject) => {
+        // Its complaints are dropped, not collected: one line per unreadable entry can be a lot.
+        const child = spawn('du', ['-skx', path], { stdio: ['ignore', 'pipe', 'ignore'], timeout: timeoutMs });
+        let stdout = '';
+        let failure = 'du printed no total';
+        child.stdout.setEncoding('utf8').on('data', (d: string) => (stdout += d));
+        child.on('error', (err) => (failure = err.message));
+        child.on('close', () => {
+          // du exits 1 when it cannot read some entries (or they vanish meanwhile) but still prints a total.
+          const kb = /^(\d+)\s/.exec(stdout)?.[1];
+          if (kb !== undefined) return resolve(Number(kb) * 1024);
+          // No total: a missing path is 0; anything else (a du killed at its limit) is unknown.
+          const unknown = child.killed
+            ? `measuring ${path} took longer than ${timeoutMs / 1000} s`
+            : `cannot measure ${path}: ${failure}`;
+          lstat(path).then(
+            () => reject(new Error(unknown)),
+            (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? resolve(0) : reject(e)),
+          );
         });
       }),
     list: (path) => readdir(path).catch(() => [] as string[]),
