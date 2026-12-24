@@ -190,7 +190,7 @@ one project.
   that section) and writes the notes (the section + install line + image refs) and the assets
   `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, `SHA256SUMS`; `scripts/github-release.sh` waits
   for that tag's Images run, from the push or started by hand on the tag (fails if none succeeded or it takes over
-  120 min) and creates the GitHub Release (stable →
+  120 min; failed macOS bundle jobs alone only give a warning, VM-2391) and creates the GitHub Release (stable →
   `--latest`, which install.sh's default version and the update check's notes read; `-rc.N` → pre-release; a rerun
   replaces notes and assets). `workflow_dispatch` with a tag and `dry_run` (default on) prints everything and
   publishes nothing; with `dry_run` off it finishes a failed release without a new tag (VM-2219, RELEASING.md).

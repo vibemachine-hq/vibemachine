@@ -441,7 +441,7 @@ describe('github-release.sh', () => {
     const log = join(bin, 'calls.log');
     writeFileSync(
       join(bin, 'gh'),
-      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "run list") echo "$GH_RUN" ;;\n  "release view") exit "\${GH_VIEW:-1}" ;;\n  "run download") if [ "$4" = -p ]; then for a in amd64 arm64; do mkdir -p "$7/native-bundles-darwin-$a"; echo "darwin $a" >"$7/native-bundles-darwin-$a/vibemachine-0.5.0-darwin-$a.tar.gz"; echo "x" >"$7/native-bundles-darwin-$a/vibemachine-0.5.0-darwin-$a.tar.gz.sha256"; done; else for a in amd64 arm64; do echo "bundle $a" >"$7/vibemachine-0.5.0-linux-$a.tar.gz"; echo "x" >"$7/vibemachine-0.5.0-linux-$a.tar.gz.sha256"; done; fi ;;\nesac\n`,
+      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "run list") echo "$GH_RUN" ;;\n  "release view") exit "\${GH_VIEW:-1}" ;;\n  "run view") [ -n "$GH_JOBS" ] || exit 1; echo "$GH_JOBS" ;;\n  "run download") if [ "$4" = -p ]; then for a in \${GH_DARWIN:-amd64 arm64}; do mkdir -p "$7/native-bundles-darwin-$a"; echo "darwin $a" >"$7/native-bundles-darwin-$a/vibemachine-0.5.0-darwin-$a.tar.gz"; echo "x" >"$7/native-bundles-darwin-$a/vibemachine-0.5.0-darwin-$a.tar.gz.sha256"; done; else for a in amd64 arm64; do echo "bundle $a" >"$7/vibemachine-0.5.0-linux-$a.tar.gz"; echo "x" >"$7/vibemachine-0.5.0-linux-$a.tar.gz.sha256"; done; fi ;;\nesac\n`,
     );
     chmodSync(join(bin, 'gh'), 0o755);
     const run = (env) =>
@@ -482,6 +482,7 @@ describe('github-release.sh', () => {
     const r = failed.run({ GH_RUN: 'completed failure https://github.example.com/run/2' });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("ended 'failure'");
+    expect(r.stderr).toContain('its jobs could not be read');
     expect(failed.calls().some((c) => c.startsWith('gh release'))).toBe(false);
 
     const rerun = setup();
@@ -489,6 +490,43 @@ describe('github-release.sh', () => {
     expect(rerun.calls().some((c) => c.startsWith('gh release edit v0.5.0'))).toBe(true);
     expect(rerun.calls().some((c) => c.startsWith('gh release upload v0.5.0') && c.endsWith('--clobber'))).toBe(true);
     expect(rerun.calls().some((c) => c.startsWith('gh release create'))).toBe(false);
+  });
+
+  describe('an Images run with failed jobs (VM-2391)', () => {
+    const LINUX = { 'Release vibemachine': 'success', 'Native bundles': 'success', 'Nightly pre-release': 'skipped' };
+    const release = (jobs) => {
+      const s = setup();
+      const GH_JOBS = JSON.stringify({
+        jobs: Object.entries(jobs).map(([name, conclusion]) => ({ name, conclusion })),
+      });
+      const r = s.run({ GH_RUN: 'completed failure u 7', GH_JOBS, GH_DARWIN: 'arm64', VIBEM_RELEASE_BUNDLES: '1' });
+      return { ...r, create: s.calls().find((c) => c.startsWith('gh release create')) };
+    };
+
+    it('only a macOS bundle job failed: the release goes out with the other bundles and a warning', () => {
+      const r = release({
+        ...LINUX,
+        'Native bundle darwin (arm64)': 'success',
+        'Native bundle darwin (amd64)': 'failure',
+      });
+      expect(r.status, r.stderr).toBe(0);
+      for (const f of ['linux-amd64', 'linux-arm64', 'darwin-arm64']) expect(r.create).toContain(`${f}.tar.gz`);
+      expect(r.create).not.toContain('darwin-amd64');
+      expect(r.stderr).toContain('only macOS bundle jobs failed');
+      expect(r.stderr).toContain('no darwin/amd64 bundle in run 7');
+      expect(r.stderr).not.toContain('no darwin/arm64');
+    });
+
+    it.each([
+      ['an image job failed', { ...LINUX, 'Release vibemachine-run': 'failure' }, 'Release vibemachine-run: failure'],
+      ['the Linux bundles were cancelled', { ...LINUX, 'Native bundles': 'cancelled' }, 'Native bundles: cancelled'],
+      ['the Linux bundles never ran', { 'Native bundles': 'skipped' }, 'Native bundles: did not run'],
+    ])('%s: no release, and the message names the job', (_what, jobs, named) => {
+      const r = release({ ...jobs, 'Native bundle darwin (arm64)': 'failure' });
+      expect(r.status).toBe(1);
+      expect(r.create).toBeUndefined();
+      expect(r.stderr).toContain(named);
+    });
   });
 
   it.skipIf(spawnSync('jq', ['--version']).status !== 0)(

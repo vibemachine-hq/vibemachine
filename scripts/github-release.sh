@@ -6,7 +6,8 @@
 # 1. Waits for the Images workflow (images.yml) of the tag to finish: the release links images that must exist first.
 #    Runs of the tag's push and runs started by hand on the tag both count (VM-2219): while one is unfinished it
 #    waits, then the newest successful one is used. Fails when none succeeded or none finished within
-#    VIBEM_RELEASE_WAIT_MIN minutes (120).
+#    VIBEM_RELEASE_WAIT_MIN minutes (120). A run in which only macOS bundle jobs failed is good enough (VM-2391): the
+#    images and Linux bundles are out, the release goes on with a warning.
 #    VIBEM_RELEASE_IMAGES_DONE=1 skips the wait: the caller runs after the images (a nightly, in images.yml itself).
 # 2. Creates the release (a stable vX.Y.Z is marked latest — install.sh resolves its default version from
 #    releases/latest; vX.Y.Z-rc.N and nightlies are pre-releases, never latest) with the notes and the assets; a
@@ -38,6 +39,24 @@ list_assets() { # every file of the assets dir, the four release files first
   done
 }
 list_assets
+warn() {
+  echo "github-release: warning: $*" >&2
+  [ "${GITHUB_ACTIONS:-}" != "true" ] || echo "::warning::github-release: $*"
+}
+# The jobs of an Images run that keep it from being released, one per line; empty = only the macOS bundle jobs
+# ("Native bundle darwin (<arch>)", not required: VM-2168) did not succeed. "Native bundles" runs after both images.
+blocking_jobs() {
+  { gh run view "$1" --json jobs || true; } | node -e '
+    let jobs;
+    try { jobs = JSON.parse(require("node:fs").readFileSync(0, "utf8")).jobs; } catch {}
+    if (!Array.isArray(jobs)) { console.log("its jobs could not be read"); process.exit(0); }
+    const needed = jobs.filter((j) => !j.name.startsWith("Native bundle darwin"));
+    const bad = needed.filter((j) => j.conclusion !== "success" && j.conclusion !== "skipped");
+    for (const j of bad) console.log(`${j.name}: ${j.conclusion || "not finished"}`);
+    if (!bad.length && !needed.some((j) => j.name === "Native bundles" && j.conclusion === "success"))
+      console.log("Native bundles: did not run");
+  '
+}
 sha="${SHA:-$(git rev-parse "$TAG^{commit}")}"
 kind=(--latest)
 case "$TAG" in *-*) kind=(--prerelease --latest=false) ;; esac
@@ -67,7 +86,12 @@ while [ "${VIBEM_RELEASE_IMAGES_DONE:-0}" != "1" ]; do
       | \"\(.status) \(if (.conclusion // \"\") == \"\" then \"-\" else .conclusion end) \(.url) \(.databaseId)\"" 2>/dev/null || true)"
   read -r status conclusion url run_id <<<"${run:-}" || true
   if [ "${status:-}" = "completed" ]; then
-    if [ "$conclusion" = "success" ]; then
+    blocking=""
+    if [ "$conclusion" != "success" ]; then
+      blocking="$(blocking_jobs "${run_id:-}")"
+      [ -n "$blocking" ] || warn "the $WORKFLOW run of $TAG ended '$conclusion' ($url), but only macOS bundle jobs failed: releasing without them"
+    fi
+    if [ -z "$blocking" ]; then
       echo "github-release: images of $TAG published ($url)"
       if [ "${VIBEM_RELEASE_BUNDLES:-0}" = "1" ]; then
         gh run download "$run_id" -n native-bundles -D "$dir/assets"
@@ -76,8 +100,9 @@ while [ "${VIBEM_RELEASE_IMAGES_DONE:-0}" != "1" ]; do
         if gh run download "$run_id" -p 'native-bundles-darwin-*' -D "$dir/darwin"; then
           find "$dir/darwin" -type f -name 'vibemachine-*-darwin-*' -exec mv {} "$dir/assets/" \;
         fi
-        ls "$dir"/assets/vibemachine-*-darwin-*.tar.gz >/dev/null 2>&1 ||
-          echo "github-release: warning: no darwin bundles in run $run_id" >&2
+        for a in arm64 amd64; do
+          ls "$dir"/assets/vibemachine-*-darwin-"$a".tar.gz >/dev/null 2>&1 || warn "no darwin/$a bundle in run $run_id"
+        done
         rm -rf "$dir/darwin"
         "$(dirname "$0")/release-bundles.sh" sums "$dir/assets"
         list_assets
@@ -85,7 +110,8 @@ while [ "${VIBEM_RELEASE_IMAGES_DONE:-0}" != "1" ]; do
       fi
       break
     fi
-    echo "github-release: the $WORKFLOW run of $TAG ended '$conclusion' ($url): no release without its images" >&2
+    echo "github-release: the $WORKFLOW run of $TAG ended '$conclusion' ($url): no release without its images and Linux bundles" >&2
+    sed 's/^/  /' <<<"$blocking" >&2
     exit 1
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
