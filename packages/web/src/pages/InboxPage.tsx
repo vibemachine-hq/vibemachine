@@ -58,6 +58,7 @@ import { TaskKeyText } from '../ui/TaskRef.js';
 import { Markdown } from '../transcript/markdown.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
+import { shortcutKey } from '../ui/shortcutKey.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, toneVar, type Tone } from '../ui/kit.js';
 import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
@@ -1721,7 +1722,7 @@ function useSelectKey(selection: ReturnType<typeof useSelection>, enabled: boole
         ref.current.stop();
         return;
       }
-      if (e.key.toLowerCase() !== 'x') return;
+      if (shortcutKey(e) !== 'x') return;
       const card = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>('[data-inbox-card]');
       const id = card?.getAttribute('data-inbox-card');
       if (!id) return;
@@ -1747,7 +1748,7 @@ function useInboxKeys(answers: HeldAnswers) {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || ignoresKey(e)) return;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
       if (key === 'u') {
         const latest = undoRef.current.latest;
         if (latest) {

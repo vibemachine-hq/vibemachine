@@ -32,6 +32,7 @@ import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { describeCron } from '../../ui/SettingField.js';
+import { CommandLine } from '../../ui/CommandLine.js';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { LoadError, Pill } from '../../ui/kit.js';
 import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
@@ -154,6 +155,7 @@ export function PipelineEditor({
   draft,
   onChange,
   projectId,
+  pipelineId = null,
   onInvalid,
   initialYaml = null,
   invalid,
@@ -162,6 +164,8 @@ export function PipelineEditor({
   draft: Draft;
   onChange: (d: Draft) => void;
   projectId: string | null;
+  /** The stored pipeline's id (the webhook trigger's address); null for a new one. */
+  pipelineId?: string | null;
   /** The YAML view's text while it does not parse (Save waits for it), else null. */
   onInvalid?: (text: string | null) => void;
   /** Such text from a kept draft: the editor opens on it (VM-2685). */
@@ -314,6 +318,7 @@ export function PipelineEditor({
               onChange={(t) => set('triggers', t)}
               secretsList={listId}
               global={global}
+              pipelineId={pipelineId}
             />
             <StepsSection
               title="Steps"
@@ -617,12 +622,14 @@ function TriggersSection({
   onChange,
   secretsList,
   global,
+  pipelineId,
 }: {
   triggers: PipelineTrigger[];
   onChange: (t: PipelineTrigger[]) => void;
   secretsList: string;
   /** A global pipeline: no `ci` trigger (it watches the project's repos, VM-1845). */
   global: boolean;
+  pipelineId: string | null;
 }) {
   const put = (i: number, t: PipelineTrigger) => onChange(triggers.map((x, j) => (j === i ? t : x)));
   return (
@@ -647,7 +654,13 @@ function TriggersSection({
               ))}
             </select>
             <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-              <TriggerFields t={t} i={i} onChange={(x) => put(i, x)} secretsList={secretsList} />
+              <TriggerFields
+                t={t}
+                i={i}
+                onChange={(x) => put(i, x)}
+                secretsList={secretsList}
+                pipelineId={pipelineId}
+              />
             </div>
             <Button
               square
@@ -676,11 +689,13 @@ function TriggerFields({
   i,
   onChange,
   secretsList,
+  pipelineId,
 }: {
   t: PipelineTrigger;
   i: number;
   onChange: (t: PipelineTrigger) => void;
   secretsList: string;
+  pipelineId: string | null;
 }) {
   const field = (key: string, placeholder: string, opts: { list?: string; width?: string } = {}) => (
     <input
@@ -752,7 +767,12 @@ function TriggerFields({
       );
     }
     case 'webhook':
-      return field('secret', 'signing secret', { list: secretsList, width: 'md:w-56' });
+      return (
+        <>
+          {field('secret', 'signing secret', { list: secretsList, width: 'md:w-56' })}
+          <WebhookAddress pipelineId={pipelineId} />
+        </>
+      );
     case 'ci':
       // A completed CI workflow run of the project's repos (VM-1845): the Nightly, by name or file.
       return (
@@ -780,6 +800,25 @@ function TriggerFields({
         </>
       );
   }
+}
+
+/** What the caller of a webhook trigger needs (VM-2629): the address, which has the pipeline's id, and the signature. */
+function WebhookAddress({ pipelineId }: { pipelineId: string | null }) {
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  return (
+    <div className="flex min-w-0 basis-full flex-col gap-1 text-[12px] text-tx3" data-testid="webhook-address">
+      {pipelineId ? (
+        <CommandLine command={`${origin}/api/v1/pipelines/${pipelineId}/hooks`} />
+      ) : (
+        <p>The address to call shows here once the pipeline is created.</p>
+      )}
+      <p className="[overflow-wrap:anywhere]">
+        POST a JSON body with the header{' '}
+        <code className="font-mono text-tx2">{'X-VibeMachine-Signature: sha256=<hex>'}</code>, the HMAC-SHA256 of the
+        body with the signing secret as the key.
+      </p>
+    </div>
+  );
 }
 
 function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r: Draft['rules']) => void }) {

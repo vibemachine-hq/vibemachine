@@ -179,6 +179,30 @@ describe('ci trigger (VM-1845)', () => {
   });
 });
 
+describe('webhook trigger (VM-2629)', () => {
+  const html = (pipelineId: string | null, type: 'webhook' | 'manual' = 'webhook') => {
+    const d = blankDraft(false);
+    d.triggers = [type === 'webhook' ? { type, secret: 'HOOK_KEY' } : { type }];
+    return renderToString(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}>
+        <StaticRouter location="/">
+          <PipelineEditor draft={d} onChange={() => undefined} projectId={P} pipelineId={pipelineId} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('shows the address with Copy and how to sign; a new pipeline says when the address comes', () => {
+    const stored = html('01JPIPE0000000000000000001');
+    expect(stored).toMatch(/aria-label="Copy [^"]*\/api\/v1\/pipelines\/01JPIPE0000000000000000001\/hooks"/);
+    expect(stored).toContain('X-VibeMachine-Signature: sha256=');
+    const fresh = html(null);
+    expect(fresh).toContain('once the pipeline is created');
+    expect(fresh).not.toContain('/hooks');
+    expect(html('01JPIPE0000000000000000001', 'manual')).not.toContain('X-VibeMachine-Signature');
+  });
+});
+
 describe('entity links in the editor (VM-2162)', () => {
   it("links a step's node and the secrets page; a node the pickers do not list gets no link", () => {
     const d: Draft = {

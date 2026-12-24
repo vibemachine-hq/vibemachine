@@ -601,6 +601,7 @@ function PipelineScreen({
             draft={draft}
             onChange={setDraft}
             projectId={project?.id ?? null}
+            pipelineId={pipeline?.id ?? null}
             onInvalid={setBadYaml}
             initialYaml={badYaml}
             invalid={invalid}
