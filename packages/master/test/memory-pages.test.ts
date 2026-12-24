@@ -1,19 +1,18 @@
 /**
- * VM-2222 (apix-memory-search-pages-skip): the cursor of a memory search (`GET /projects/:id/memory?q=`) is the search
- * rank of the page's last entry. The rank depends on all memory entries of the master, so one saved in any project
- * between two pages moves every rank: the next page leaves out entries (or repeats them).
- * Expected: every match once (API.md "Lists": "items inserted or deleted while paging never shift a page").
+ * Memory lists read page by page show every entry once (VM-2498, found by bug hunt VM-2222): a search while other entries
+ * are saved, which moves every search rank, and the review queue while its facts are confirmed.
  */
 import type { Memory } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { RankedPages } from '../src/api/ranked-pages.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;
@@ -87,7 +86,7 @@ it.each([
   expect(titles).toEqual(TITLES);
 });
 
-// The second reader's case: the review queue (`review=1`, `vibem memory review`) pages by the position in the queue.
+// The review queue (`review=1`, `vibem memory review`) pages by the position in the queue.
 // A confirmed fact leaves the queue, so whoever confirms a page and asks for the next one passes over as many facts.
 it('the review queue read page by page shows every fact when each page is confirmed before the next', async () => {
   const day25 = new Date(Date.now() - 25 * 86_400_000).toISOString();
@@ -109,4 +108,39 @@ it('the review queue read page by page shows every fact when each page is confir
     cursor = page.next_cursor;
   } while (cursor);
   expect(seen).toEqual(facts);
+});
+
+describe('RankedPages', () => {
+  type Hit = { id: string; rank: number };
+  const of = { id: (h: Hit) => h.id, rank: (h: Hit) => h.rank };
+  const hits = (...ids: string[]): Hit[] => ids.map((id, i) => ({ id, rank: i }));
+  const ids = (p: { items: Hit[] }) => p.items.map((h) => h.id);
+
+  it('keeps the order of the first page, leaves out hits that are gone and ends with null', () => {
+    const pages = new RankedPages();
+    const first = pages.page(hits('a', 'b', 'c', 'd', 'e'), { limit: 2 }, null, of);
+    expect(ids(first)).toEqual(['a', 'b']);
+    // The order turned round, `c` was deleted and `n` is new.
+    const second = pages.page(hits('n', 'e', 'd', 'b', 'a'), { limit: 1, cursor: first.next_cursor! }, null, of);
+    expect(ids(second)).toEqual(['d']);
+    const third = pages.page(hits('e', 'd', 'b', 'a'), { limit: 1, cursor: second.next_cursor! }, null, of);
+    expect(ids(third)).toEqual(['e']);
+    expect(third.next_cursor).toBeNull();
+    // A page can be asked for again.
+    expect(ids(pages.page(hits('d', 'e'), { limit: 1, cursor: first.next_cursor! }, null, of))).toEqual(['d']);
+  });
+
+  it('goes on behind the last hit when the order is no longer kept', () => {
+    const all = hits('a', 'b', 'c', 'd');
+    const first = new RankedPages().page(all, { limit: 2 }, null, of);
+    const restarted = new RankedPages();
+    const second = restarted.page(all, { limit: 1, cursor: first.next_cursor! }, null, of);
+    expect(ids(second)).toEqual(['c']);
+    expect(ids(restarted.page(all, { limit: 1, cursor: second.next_cursor! }, null, of))).toEqual(['d']);
+  });
+
+  it('refuses a cursor of another list', () => {
+    const cursor = Buffer.from(JSON.stringify([-1.5, 'a'])).toString('base64url');
+    expect(() => new RankedPages().page(hits('a'), { cursor }, null, of)).toThrow('invalid cursor');
+  });
 });

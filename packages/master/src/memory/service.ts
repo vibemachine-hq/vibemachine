@@ -63,10 +63,12 @@ function stateVersion(entry: Pick<Memory, 'id' | 'version'>): number {
   return createHash('sha256').update(`${entry.id}:${entry.version}`).digest().readUIntBE(0, 6) + 2;
 }
 
-/** A listed entry with its search rank (lower = better; only with `q`). */
+/** A listed entry with its search rank (lower = better; only with `q`) or its place in the review queue. */
 export interface RankedMemory {
   memory: Memory;
   rank: number | null;
+  /** When it goes stale unless confirmed (only in the review queue). */
+  due_at?: string;
 }
 
 export class MemoryService {
@@ -164,8 +166,7 @@ export class MemoryService {
     query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded' | 'include_stale' | 'retired' | 'review'>,
   ): RankedMemory[] {
     this.sweep(project.id);
-    // The review queue keeps its order (soonest due first): the position is its rank.
-    if (query.review) return this.dueForReview(project.id).map((memory, i) => ({ memory, rank: i }));
+    if (query.review) return this.reviewQueue(project.id).map((e, i) => ({ ...e, rank: i }));
     const all = this.repos.memory.list(project.id, {
       ...(query.kind ? { kind: query.kind } : {}),
       ...(query.tag ? { tag: normTag(query.tag) } : {}),
