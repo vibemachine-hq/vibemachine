@@ -93,10 +93,31 @@ describe('probe inventory (task 503)', () => {
       fakeHost({ readFile: () => Promise.resolve(null), run: () => Promise.resolve({ code: null, stdout: '' }) }),
     );
     expect(bare).toMatchObject({ filesystems: [], block_devices: [], gpus: [], memory_mb: 0 });
-    expect(bare.notes).toEqual(['/etc/os-release is missing or empty', 'lsblk is not available: no block device list']);
+    expect(bare.notes).toEqual([
+      '/etc/os-release is missing or empty',
+      'df failed or is not available: no filesystem list',
+      'lsblk is not available: no block device list',
+    ]);
     expect(parseDf('header only\n')).toEqual([]);
     expect(parseLsblk('not json')).toEqual([]);
     expect(parseLspci('')).toEqual([]);
+  });
+
+  it('one broken mount (df exits 1) does not hide the other filesystems; a cut-off line is left out (VM-2435)', async () => {
+    const stdout =
+      'Filesystem Type 1-blocks Used Available Capacity Mounted on\n' +
+      '/dev/nvme0n1p2 ext4 491000000000 200000000000 270000000000 43% /\n';
+    const root = { mount: '/', fs: 'ext4', size_gb: 457.3, free_gb: 251.5 };
+    const withDf = (code: number | null, out: string) =>
+      collectInventory(
+        fakeHost({ run: (cmd) => Promise.resolve(cmd === 'df' ? { code, stdout: out } : { code: 0, stdout: '' }) }),
+      );
+    expect((await withDf(0, stdout)).notes).toEqual([]);
+    const broken = await withDf(1, stdout);
+    expect(broken.filesystems).toEqual([root]);
+    expect(broken.notes).toEqual(['df failed on a mount: the filesystem list may be incomplete']);
+    const stopped = await withDf(null, `${stdout}/dev/sda1 ext4 1000 10 990 1% /mn`);
+    expect(stopped.filesystems).toEqual([root]);
   });
 });
 
