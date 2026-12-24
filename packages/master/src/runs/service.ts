@@ -2282,15 +2282,16 @@ export class RunService {
         return this.wakeElsewhere(run, blocker, message);
       }
     }
-    if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
-      throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
-    }
     // A session resuming (`starting` with a provider session) takes messages too: they wait for its turn (VM-172).
     let resuming = run.status === 'starting' && !!run.session_ref && !stored;
+    // Before the node: an ended session of a removed node has none (VM-2886).
     if (run.status !== 'running' && run.status !== 'idle' && !resuming) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
         reason: 'not_running',
       });
+    }
+    if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
     }
     // Attachments (task 537): validated and stored once; queued messages carry what was stored (`stored`, whose text
     // already has the note about them).
