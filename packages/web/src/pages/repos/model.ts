@@ -398,6 +398,12 @@ interface MirrorJobLike {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** Whether a job just queued has not ended; one the list does not have yet counts as waiting (VM-2644). */
+export function jobWaits(jobs: readonly Pick<MirrorJobLike, 'id' | 'status'>[], id: string): boolean {
+  const job = jobs.find((j) => j.id === id);
+  return !job || job.status === 'queued' || job.status === 'running';
+}
+
 /** The mirror's status from its `mirror_push` jobs (newest first, as the jobs list returns them). */
 export function mirrorStatus(jobs: readonly MirrorJobLike[], repoId: string, mirror: string): MirrorStatus {
   const out: MirrorStatus = { scan: null, push: null, last: null, active: false, diverged: [] };
