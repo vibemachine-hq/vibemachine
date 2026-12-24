@@ -1,7 +1,7 @@
 // Master-down watchdog, master side (task VM-144): what a node may push with (credentials only over TLS/loopback or
 // with the opt-in), and the nodes' queued outages becoming one `master-down` health item.
 import { NodeWatchdogConfigMessage, NOTIFY_EVENTS, type WatchdogEvent, type WatchdogTarget } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import {
@@ -9,6 +9,7 @@ import {
   MasterDownItems,
   watchdogConfig,
   watchdogTarget,
+  watchdogTargets,
   type WatchdogConfigSources,
 } from './master-down.js';
 
@@ -217,6 +218,37 @@ describe('watchdogTarget (VM-1354)', () => {
     expect(t('ntfy-basic')).toMatchObject({ authorization: `Basic ${Buffer.from('u:pw').toString('base64')}` });
     expect(t('tg-ops')).toEqual({ name: 'tg-ops', provider: 'telegram', token: '3:z', chat_id: '-100' });
     for (const name of ['ntfy-off', 'ntfy-notopic', 'slack-x', 'ntfy', 'missing']) expect(t(name)).toBeNull();
+  });
+
+  it('an external ref not read yet is read, then the nodes get the integration (VM-2899)', async () => {
+    const read = new Set<string>();
+    let down = true;
+    const prepare = vi.fn(async (r: never) => {
+      await Promise.resolve();
+      if (down) throw new Error('connect ECONNREFUSED');
+      read.add((r as Row).name);
+    });
+    const external = {
+      adapterConfig: (r: never) => {
+        if ((r as Row).auth.secret && !read.has((r as Row).name)) throw new Error('is being read: retry in a moment');
+        return integrations.adapterConfig(r);
+      },
+      prepare,
+    };
+    const refresh = vi.fn();
+    const t = watchdogTargets(repos, external, refresh);
+    expect(t('tg-ops')).toBeNull();
+    await new Promise((r) => setImmediate(r));
+    expect(refresh).not.toHaveBeenCalled(); // the backend is down: the next build tries again
+    down = false;
+    expect(t('tg-ops')).toBeNull();
+    expect(t('tg-ops')).toBeNull(); // a second node meanwhile
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(t('tg-ops')).toMatchObject({ provider: 'telegram', token: '3:z' });
+    // Nothing to read for these.
+    for (const name of ['ntfy-off', 'slack-x', 'ntfy', 'missing']) expect(t(name)).toBeNull();
+    expect(prepare).toHaveBeenCalledTimes(2);
   });
 });
 
