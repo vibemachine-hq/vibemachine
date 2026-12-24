@@ -1,7 +1,8 @@
-import { mkdtempSync, mkdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeSpec } from '@vibem/shared';
 import {
   darwinCommands,
@@ -13,6 +14,7 @@ import {
   type DarwinCommands,
   type DarwinSpawnOptions,
 } from './darwin.js';
+import { HostSetups } from './setup.js';
 
 const lines = async (h: { output(): AsyncIterable<string> }) => {
   const out: string[] = [];
@@ -228,5 +230,167 @@ describe('DarwinHostRuntime (VM-2167)', () => {
     expect(reaped.map((r) => r.runId)).toEqual(['01RUNF']);
     expect((await h.wait()).signal).toBe('SIGKILL');
     expect(await rt.list()).toEqual([]);
+  });
+});
+
+/** Whether a process group has a member; a killed one is gone within milliseconds. */
+const alive = (pgid: number) => darwinCommands().alive(pgid);
+const gone = (pgid: number) => vi.waitFor(() => expect(alive(pgid)).toBe(false), { timeout: 5000, interval: 10 });
+
+describe('a session ends with its main process (VM-2419)', () => {
+  let dir: string;
+  let rt: DarwinHostRuntime;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vibem-darwin-'));
+    rt = new DarwinHostRuntime({ stateDir: dir, root: false, sandbox: false, sudoersDir: join(dir, 'sudoers.d') });
+  });
+  afterEach(async () => {
+    await rt.reapOrphans(new Set());
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const spec = { runId: 'R1', image: 'host', env: {}, cwd: '/' };
+
+  it('a background program that holds its output is killed with it, and everything written is read', async () => {
+    const h = await rt.start({ ...spec, argv: ['sh', '-c', 'sleep 60 & echo $!; seq 20000; exit 4'] });
+    const out = await lines(h);
+    expect(await h.wait()).toMatchObject({ exitCode: 4, killed: false });
+    expect(out).toHaveLength(20001);
+    await vi.waitFor(() => expect(() => process.kill(Number(out[0]), 0)).toThrow(), { timeout: 5000, interval: 10 });
+  });
+
+  it("a project's setup script that starts a server does not block its runs", async () => {
+    const setups = new HostSetups(join(dir, 'setups'));
+    const script = { script: 'sleep 60 &\necho server started\n', sha256: 'ab'.repeat(32) };
+    const res = await setups.ensure('P1', script, rt, { ...spec, argv: ['true'] }, 'config');
+    expect(res).toMatchObject({ ran: true, ok: true });
+  });
+
+  it('the output of a program that left the group is closed after the grace time', async () => {
+    const quick = new DarwinHostRuntime({ stateDir: join(dir, 'q'), root: false, sandbox: false, outputGraceMs: 50 });
+    // `set -m` gives the background job a process group of its own.
+    const h = await quick.start({ ...spec, argv: ['bash', '-c', 'set -m; sleep 60 & echo $!'] });
+    const out = await lines(h);
+    try {
+      expect(await h.wait()).toMatchObject({ exitCode: 0, killed: false });
+    } finally {
+      process.kill(Number(out[0]), 'SIGKILL');
+    }
+  });
+
+  it('a stop after the end signals nothing: the number may be taken again', async () => {
+    const real = darwinCommands();
+    const signals: string[] = [];
+    const commands: DarwinCommands = {
+      ...real,
+      killGroup: (pgid, signal) => {
+        signals.push(signal);
+        return real.killGroup(pgid, signal);
+      },
+    };
+    const own = new DarwinHostRuntime({ stateDir: join(dir, 'o'), root: false, sandbox: false, commands });
+    const h = await own.start({ ...spec, argv: ['true'] });
+    await h.wait();
+    signals.length = 0;
+    expect(await h.stop(10)).toMatchObject({ exitCode: 0, killed: false });
+    expect(signals).toEqual([]);
+  });
+});
+
+describe('a restarted node kills only its own sessions (VM-2419)', () => {
+  const FILE = 'vibem-run-r1.json';
+  let dir: string;
+  let first: DarwinHostRuntime;
+  let foreign: ChildProcess | undefined;
+  let boot: string;
+  /** The groups that got a signal. */
+  let signalled: number[];
+  const runtime = (name: string) => {
+    const real = darwinCommands();
+    return new DarwinHostRuntime({
+      stateDir: join(dir, name),
+      root: false,
+      sandbox: false,
+      sudoersDir: join(dir, 'sudoers.d'),
+      commands: {
+        ...real,
+        killGroup: (pgid, signal) => {
+          signalled.push(pgid);
+          return real.killGroup(pgid, signal);
+        },
+        run: (argv) =>
+          argv[0] === 'sysctl' ? Promise.resolve({ code: 0, stdout: `${boot}\n`, stderr: '' }) : real.run(argv),
+      },
+    });
+  };
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vibem-darwin-'));
+    boot = 'BOOT-1';
+    signalled = [];
+    first = runtime('first');
+    foreign = undefined;
+  });
+  afterEach(async () => {
+    foreign?.kill('SIGKILL');
+    boot = 'BOOT-1';
+    await first.reapOrphans(new Set());
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  interface State {
+    pgid: number;
+    leader: { boot: string; startedAt: number };
+  }
+  /** A session of the node before the restart, with the state file it wrote. */
+  async function session(): Promise<State> {
+    await first.start({ runId: 'R1', image: 'host', argv: ['sleep', '60'], env: {}, cwd: '/' });
+    return JSON.parse(readFileSync(join(dir, 'first', 'units', FILE), 'utf8')) as State;
+  }
+  /** The state dir the restarted node finds. */
+  function leave(state: object) {
+    mkdirSync(join(dir, 'second', 'units'), { recursive: true });
+    writeFileSync(join(dir, 'second', 'units', FILE), JSON.stringify(state));
+  }
+  /** Somebody else's program that got the session's number; the session started 10 s before it. */
+  function reused(state: State): object {
+    foreign = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    return { ...state, pgid: foreign.pid, leader: { ...state.leader, startedAt: state.leader.startedAt - 10 } };
+  }
+  it('ends the session the node left behind', async () => {
+    const state = await session();
+    leave(state);
+    const second = runtime('second');
+    expect((await second.list()).map((i) => i.state)).toEqual(['running']);
+    await second.reapOrphans(new Set());
+    await gone(state.pgid);
+  });
+
+  it('leaves a foreign process group with a reused number alone and removes the file', async () => {
+    leave(reused(await session()));
+    const second = runtime('second');
+    expect((await second.list()).map((i) => i.state)).toEqual(['exited']);
+    expect((await second.reapOrphans(new Set())).map((r) => r.runId)).toEqual(['R1']);
+    expect(signalled).not.toContain(foreign!.pid);
+    expect(await second.list()).toEqual([]);
+  });
+
+  it('so does a new session of the same run', async () => {
+    leave(reused(await session()));
+    const h = await runtime('second').start({ runId: 'R1', image: 'host', argv: ['true'], env: {}, cwd: '/' });
+    await h.wait();
+    expect(signalled).not.toContain(foreign!.pid);
+  });
+
+  it('kills nothing after a reboot or without a stored identity', async () => {
+    const state = await session();
+    boot = 'BOOT-2';
+    leave(state);
+    await runtime('second').reapOrphans(new Set());
+    expect(signalled).toEqual([]);
+    expect(alive(state.pgid)).toBe(true);
+    boot = 'BOOT-1';
+    leave({ ...state, leader: undefined });
+    await runtime('second').reapOrphans(new Set());
+    expect(signalled).toEqual([]);
+    expect(alive(state.pgid)).toBe(true);
   });
 });

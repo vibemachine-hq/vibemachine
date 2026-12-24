@@ -12,7 +12,9 @@
  * - full machine access (task VM-36): a sudoers drop-in while the run lives, as on Linux;
  * - `network: none` (the node's internal commit jobs) runs under `sandbox-exec` with network denied except loopback
  *   and Unix sockets; other runs are not sandboxed (Xcode and SwiftPM apply sandboxes of their own, which cannot nest);
- * - no core dumps (`ulimit -c 0`).
+ * - no core dumps (`ulimit -c 0`);
+ * - **end**: a session ends with its main process; what is left in its group is killed then (VM-2419). After a node
+ *   restart a group is killed only when its leader is provably the session's process, not a reused number.
  *
  * What macOS cannot enforce is never skipped silently: {@link darwinIsolationGaps} lists it per run (the run's stamp)
  * and {@link DARWIN_NODE_GAPS} for the node (its system facts). Restricted egress is refused, as on Linux.
@@ -58,7 +60,7 @@ export interface DarwinSpawnOptions {
 export interface DarwinCommands {
   /** Starts a session as the leader of a new process group, stdio piped. */
   spawn(argv: readonly string[], opts: DarwinSpawnOptions): ChildProcess;
-  /** Runs a short command to its end (`chown`, `visudo`, `install`, `rm`, `ls`). */
+  /** Runs a short command to its end (`chown`, `visudo`, `install`, `rm`, `ls`, `ps`, `sysctl`). */
   run(argv: readonly string[]): Promise<HostCommandResult>;
   /** Signals a whole process group; false when it is gone. */
   killGroup(pgid: number, signal: NodeJS.Signals): boolean;
@@ -185,13 +187,31 @@ export interface DarwinRuntimeOptions {
   sandbox?: boolean;
   /** Where full-access sudoers drop-ins go (default `/etc/sudoers.d`; tests). */
   sudoersDir?: string;
+  /** How long output may stay open after a session's end (default 3 s; tests). */
+  outputGraceMs?: number;
   log?: (msg: string) => void;
+}
+
+/** How long a session's output may stay open after its end, held by a program that left its process group. */
+const OUTPUT_GRACE_MS = 3000;
+
+/** More than the pipes can hold: once this much was read after the end, the session's own output is through. */
+const OUTPUT_AFTER_EXIT_MAX = 1 << 20;
+
+/** What tells a session's process from a later one with the same number (VM-2419). */
+interface ProcessIdentity {
+  /** The boot it runs in; empty when the system does not tell. */
+  boot: string;
+  /** Its start time, in seconds since the epoch. */
+  startedAt: number;
 }
 
 interface RunState {
   runId: string;
   labels: Record<string, string>;
   pgid: number | null;
+  /** The group's leader; absent when it was gone at once (or in files older than VM-2419). */
+  leader?: ProcessIdentity;
 }
 
 export class DarwinHostRuntime implements Runtime {
@@ -319,7 +339,10 @@ export class DarwinHostRuntime implements Runtime {
     const resumePipes = () => {
       for (const p of pipes) p.resume();
     };
+    let ended = false;
+    let readAfterEnd = 0;
     const push = (d: Buffer) => {
+      if (ended) readAfterEnd += d.length;
       if (!lines.write(d) && readers > 0) for (const p of pipes) p.pause();
     };
     lines.on('drain', resumePipes);
@@ -333,8 +356,9 @@ export class DarwinHostRuntime implements Runtime {
       stderrTail = (stderrTail + d.toString('latin1')).slice(-4096);
       push(d);
     });
-    child.stdout?.on('end', closeOne);
-    child.stderr?.on('end', closeOne);
+    // `close`, not `end`: it also comes when the pipe is closed by hand below, and always after the last data.
+    child.stdout?.on('close', closeOne);
+    child.stderr?.on('close', closeOne);
     child.stdin?.on('error', () => undefined);
     const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: string }>((resolve) => {
       child.on('close', (code, signal) => resolve({ code, signal }));
@@ -343,15 +367,37 @@ export class DarwinHostRuntime implements Runtime {
         resolve({ code: 127, signal: null, error: err.message });
       });
     });
+    // The session ends with its main process: what it left running in its group goes with it, as with a unit's cgroup.
+    // Here and not after `close`, which waits for everybody who holds the output (VM-2419); and never later, when the
+    // group's number may be somebody else's.
+    const outputGraceMs = this.opts.outputGraceMs ?? OUTPUT_GRACE_MS;
+    let outputTimer: NodeJS.Timeout | undefined;
+    const closeOutput = () => {
+      // A slow reader is still taking the session's own output.
+      if (pipes.some((p) => p.isPaused()) && readAfterEnd < OUTPUT_AFTER_EXIT_MAX) {
+        outputTimer = setTimeout(closeOutput, outputGraceMs);
+        return;
+      }
+      this.opts.log?.(`host runtime: a program that left the process group of ${unit} still held its output: closed`);
+      for (const p of pipes) p.destroy();
+    };
+    child.once('exit', () => {
+      ended = true;
+      if (pgid) this.cmd.killGroup(pgid, 'SIGKILL');
+      outputTimer = setTimeout(closeOutput, outputGraceMs);
+    });
+    child.once('close', () => clearTimeout(outputTimer));
     let stdinOpen = spec.stdinOpen === true;
     if (spec.stdin !== undefined) child.stdin?.write(spec.stdin);
     if (!stdinOpen) child.stdin?.end();
     // The session's state file (list, reaping after a node restart), once every listener is in place.
     await mkdir(this.statesDir(), { recursive: true });
+    const leader = pgid ? await this.identify(pgid) : null;
     const state: RunState = {
       runId: spec.runId,
       labels: { [VIBEM_LABELS.managed]: 'true', [VIBEM_LABELS.kind]: 'run', ...spec.labels },
       pgid,
+      ...(leader ? { leader } : {}),
     };
     await writeFile(join(this.statesDir(), `${unit}.json`), JSON.stringify(state));
 
@@ -359,8 +405,6 @@ export class DarwinHostRuntime implements Runtime {
     let stopSignal: string | undefined;
     const done = (async (): Promise<RuntimeExit> => {
       const res = await closed;
-      // What the session left running in its group goes with it, as with a unit's cgroup.
-      if (pgid) this.cmd.killGroup(pgid, 'SIGKILL');
       if (spec.fullAccess) await this.revokeSudo(unit);
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       await rm(join(this.statesDir(), `${unit}.json`), { force: true }).catch(() => undefined);
@@ -390,13 +434,14 @@ export class DarwinHostRuntime implements Runtime {
       },
       wait: () => done,
       async stop(graceMs: number) {
+        if (ended) return done;
         stopSignal = 'SIGINT';
         if (pgid) cmd.killGroup(pgid, 'SIGINT');
         const graceful = await Promise.race([
           done.then(() => true),
           new Promise<false>((r) => setTimeout(() => r(false), graceMs).unref()),
         ]);
-        if (!graceful) {
+        if (!graceful && !ended) {
           killedByUs = true;
           stopSignal = 'SIGKILL';
           if (pgid) cmd.killGroup(pgid, 'SIGKILL');
@@ -491,10 +536,37 @@ export class DarwinHostRuntime implements Runtime {
       .catch(() => null);
   }
 
-  /** A previous session of the same run (crashed node): its process group is killed. */
+  /** What the process with this number is now; null when there is none. */
+  private async identify(pid: number): Promise<ProcessIdentity | null> {
+    const [ps, boot] = await Promise.all([
+      this.cmd.run(['env', 'LC_ALL=C', 'TZ=UTC', 'ps', '-o', 'lstart=', '-p', String(pid)]),
+      this.cmd.run(['sysctl', '-n', 'kern.bootsessionuuid']),
+    ]);
+    const startedAt = Date.parse(`${ps.stdout.trim()} UTC`) / 1000;
+    if (ps.code !== 0 || !Number.isFinite(startedAt)) return null;
+    return { boot: boot.code === 0 ? boot.stdout.trim() : '', startedAt };
+  }
+
+  /**
+   * Whether the group in a state file is still the session's (VM-2419): numbers are given out again, after a reboot
+   * from the start, so its leader must be the process that was started then. In doubt it is not ours: a group whose
+   * leader is gone, a file without the leader's identity.
+   */
+  private async ownGroup(state: RunState): Promise<boolean> {
+    if (!state.pgid || !state.leader || !this.cmd.alive(state.pgid)) return false;
+    const now = await this.identify(state.pgid);
+    // One second of tolerance: some `ps` compute the start time from the uptime.
+    return !!now && now.boot === state.leader.boot && Math.abs(now.startedAt - state.leader.startedAt) <= 1;
+  }
+
+  /** A previous session of the same run or an orphan (crashed node): its process group is killed, if it is still its. */
   private async killLeftover(unit: string): Promise<void> {
     const state = await this.readState(unit);
-    if (state?.pgid && this.cmd.alive(state.pgid)) this.cmd.killGroup(state.pgid, 'SIGKILL');
+    if (!state?.pgid) return;
+    if (await this.ownGroup(state)) this.cmd.killGroup(state.pgid, 'SIGKILL');
+    else if (this.cmd.alive(state.pgid)) {
+      this.opts.log?.(`host runtime: process group ${state.pgid} is not provably ${unit}'s any more: left alone`);
+    }
   }
 
   async list(): Promise<RuntimeInstance[]> {
@@ -504,7 +576,7 @@ export class DarwinHostRuntime implements Runtime {
       const unit = f.slice(0, -5);
       const state = await this.readState(unit);
       if (!state) continue;
-      const running = !!state.pgid && this.cmd.alive(state.pgid);
+      const running = await this.ownGroup(state);
       out.push({ id: unit, runId: state.runId, state: running ? 'running' : 'exited', labels: state.labels });
     }
     return out;
@@ -521,8 +593,7 @@ export class DarwinHostRuntime implements Runtime {
       return nodeId !== undefined && u.labels[VIBEM_LABELS.node] === nodeId;
     });
     for (const u of orphans) {
-      const state = await this.readState(u.id);
-      if (state?.pgid) this.cmd.killGroup(state.pgid, 'SIGKILL');
+      await this.killLeftover(u.id);
       await this.revokeSudo(u.id);
       await rm(this.runDir(u.id), { recursive: true, force: true }).catch(() => undefined);
       await rm(join(this.statesDir(), `${u.id}.json`), { force: true }).catch(() => undefined);
