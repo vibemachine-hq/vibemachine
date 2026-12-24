@@ -193,6 +193,30 @@ export interface ScanOptions {
 
 const HEX = /^[0-9a-f]{40,64}$/;
 
+/**
+ * `git log -z --format=%x01%H` with `--name-only` or `--raw`: each commit with its NUL-separated fields. `-z` keeps every
+ * path as it is (VM-2282). A commit without parents or with one has a newline before its first field.
+ */
+function logFields(out: string): { commit: string; fields: string[] }[] {
+  const commits: { commit: string; fields: string[] }[] = [];
+  let first = false;
+  for (const token of out.split('\0')) {
+    // eslint-disable-next-line no-control-regex
+    const head = /^\u0001([0-9a-f]{40,64})$/.exec(token);
+    if (head) commits.push({ commit: head[1]!, fields: [] });
+    else {
+      const field = first ? token.replace(/^\n/, '') : token;
+      if (field) commits.at(-1)?.fields.push(field);
+    }
+    first = head !== null;
+  }
+  return commits;
+}
+
+/** A path for a finding: as it is, as a JSON string when it holds control characters (one line, nothing hidden). */
+// eslint-disable-next-line no-control-regex
+const shownPath = (path: string) => (/[\u0000-\u001f\u007f-\u009f]/.test(path) ? JSON.stringify(path) : path);
+
 /** Scans the commits `tip --not exclude` (see the module comment). */
 export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
   const started = Date.now();
@@ -215,6 +239,7 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
         '-C',
         repoDir,
         'log',
+        '-z',
         '-c', // merge commits: the files that differ from every parent
         '--no-renames',
         '--diff-filter=AMT',
@@ -223,22 +248,21 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
         ...revs,
       ]);
       const seen = new Set<string>();
-      let commit = '';
-      for (const line of out.split('\n')) {
-        if (line.startsWith('\x01')) commit = line.slice(1).trim();
-        else if (line && !seen.has(line)) {
-          const pattern = deniedPattern(line, opts.deniedPaths);
+      for (const { commit, fields } of logFields(out)) {
+        for (const path of fields) {
+          const pattern = seen.has(path) ? null : deniedPattern(path, opts.deniedPaths);
           if (!pattern) continue;
           // git log lists the newest commit first: the finding names the latest commit touching the file.
-          seen.add(line);
+          seen.add(path);
+          const file = shownPath(path);
           findings.push({
             kind: 'path',
             rule: RULE_DENIED_PATH,
             commit,
-            file: line,
+            file,
             line: null,
             match: pattern,
-            fingerprint: `${commit}:${line}:${RULE_DENIED_PATH}`,
+            fingerprint: `${commit}:${file}:${RULE_DENIED_PATH}`,
           });
         }
       }
@@ -265,6 +289,7 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
         '-C',
         repoDir,
         'log',
+        '-z',
         '-c',
         '--no-renames',
         '--raw',
@@ -275,12 +300,13 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
       ]);
       let commit = '';
       let file = '';
-      for (const line of raw.split('\n')) {
-        if (line.startsWith('\x01')) commit = line.slice(1).trim();
-        else if (line.startsWith(':') && line.includes(oid)) {
-          file = line.slice(line.indexOf('\t') + 1);
-          break;
-        }
+      for (const entry of logFields(raw)) {
+        commit = entry.commit;
+        // `:<modes and ids> <status>`, then the path.
+        const at = entry.fields.findIndex((f, i) => i % 2 === 0 && f.includes(oid));
+        if (at < 0) continue;
+        file = shownPath(entry.fields[at + 1] ?? '');
+        break;
       }
       findings.push({
         kind: 'size',

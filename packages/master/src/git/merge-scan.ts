@@ -224,22 +224,17 @@ export class MergeSecretScan {
     if (!/^[0-9a-f]{7,64}$/.test(sha)) return null;
     try {
       const cache = await this.fetchPair(repo, branch);
-      // A renamed file counts at its old path too (VM-2736), and names stay as they are (no quoted UTF-8).
+      // A renamed file counts at its old path too (VM-2736), and names stay as they are (`-z`: git quotes none).
       const out = await this.exec([
-        '-c',
-        'core.quotePath=false',
         '-C',
         cache,
         'diff',
+        '-z',
         '--name-only',
         '--no-renames',
         `refs/heads/${repo.merge_to}...${sha}`,
       ]);
-      return out
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .slice(0, 500);
+      return out.split('\0').filter(Boolean).slice(0, 500);
     } catch (err) {
       this.opts.log?.(
         `${repo.name} ${branch}: changed paths failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -259,14 +254,11 @@ export class MergeSecretScan {
         '-C',
         cache,
         'diff',
+        '-z',
         '--name-only',
         `refs/heads/${repo.merge_to}...refs/heads/${branch}`,
       ]);
-      return out
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .slice(0, 2000);
+      return out.split('\0').filter(Boolean).slice(0, 2000);
     } catch (err) {
       this.opts.log?.(
         `${repo.name} ${branch}: branch paths failed: ${err instanceof Error ? err.message : String(err)}`,

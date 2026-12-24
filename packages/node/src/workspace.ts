@@ -1369,11 +1369,10 @@ export class WorkspaceManager {
     );
     // Files each new commit adds or changes, with their blob ids.
     const log = await this.run([
-      '-c',
-      'core.quotePath=false',
       '-C',
       staging,
       'log',
+      '-z', // paths as they are: git quotes none
       '-c', // merge commits: the files that differ from every parent
       '--raw',
       '--no-abbrev',
@@ -1384,18 +1383,23 @@ export class WorkspaceManager {
     ]);
     const found: string[] = [];
     let commit = '';
-    for (const line of log.split('\n')) {
-      if (line.startsWith('\x01')) commit = line.slice(1).trim();
-      else if (line.startsWith(':')) {
-        const tab = line.indexOf('\t');
-        const path = line.slice(tab + 1);
-        // `:<mode> <mode> <blob> <blob> <status>`, for a merge with a mode and a blob per parent: the last is the new one.
-        const blob = line.slice(0, tab).split(' ').at(-2) ?? '';
+    const tokens = log.split('\0');
+    for (let i = 0; i < tokens.length; i++) {
+      // The first entry of a commit follows a newline.
+      const token = tokens[i]!.replace(/^\n/, '');
+      if (token.startsWith('\x01')) commit = token.slice(1);
+      else if (token.startsWith(':')) {
+        // `:<mode> <mode> <blob> <blob> <status>`, for a merge with a mode and a blob per parent: the last is the new
+        // one; then the path.
+        const blob = token.split(' ').at(-2) ?? '';
+        const path = tokens[++i] ?? '';
         const core = isCoreDumpPath(path);
         if (!core && !big.has(blob)) continue;
         const bytes = Number((await this.run(['-C', staging, 'cat-file', '-s', blob]).catch(() => '0')).trim());
         const size = `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-        found.push(`commit ${commit.slice(0, 12)} adds ${path} (${core ? `core dump name, ${size}` : size})`);
+        // eslint-disable-next-line no-control-regex
+        const shown = /[\u0000-\u001f\u007f-\u009f]/.test(path) ? JSON.stringify(path) : path;
+        found.push(`commit ${commit.slice(0, 12)} adds ${shown} (${core ? `core dump name, ${size}` : size})`);
         if (found.length >= 5) break;
       }
     }
@@ -1653,9 +1657,9 @@ export class WorkspaceManager {
         }
       }
       const out = from
-        ? await this.run(['-C', staging, 'diff', '--name-only', '--no-renames', from, head])
-        : await this.run(['-C', staging, 'ls-tree', '-r', '--name-only', head]);
-      return out.split('\n').filter(Boolean).slice(0, 2000);
+        ? await this.run(['-C', staging, 'diff', '-z', '--name-only', '--no-renames', from, head])
+        : await this.run(['-C', staging, 'ls-tree', '-r', '-z', '--name-only', head]);
+      return out.split('\0').filter(Boolean).slice(0, 2000);
     });
   }
 
