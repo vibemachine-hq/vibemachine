@@ -22,6 +22,7 @@ import {
 } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
+import { StatusRegistry } from '../../ui/StatusStrip.js';
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';
@@ -80,7 +81,8 @@ const ended = {
   },
 } as unknown as Run;
 
-function render(path: string, setup?: (c: QueryClient) => void) {
+/** `strip`: inside the phone frame, whose status strip takes the page's status lines. */
+function render(path: string, setup?: (c: QueryClient) => void, strip = false) {
   const c = new QueryClient();
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(runKey(R), run);
@@ -124,11 +126,13 @@ function render(path: string, setup?: (c: QueryClient) => void) {
   setup?.(c);
   return renderToString(
     <QueryClientProvider client={c}>
-      <StaticRouter location={path}>
-        <Routes>
-          <Route path="/projects/:slug/*" element={<ProjectPage />} />
-        </Routes>
-      </StaticRouter>
+      <StatusRegistry.Provider value={strip ? { set: () => undefined } : null}>
+        <StaticRouter location={path}>
+          <Routes>
+            <Route path="/projects/:slug/*" element={<ProjectPage />} />
+          </Routes>
+        </StaticRouter>
+      </StatusRegistry.Provider>
     </QueryClientProvider>,
   );
 }
@@ -293,6 +297,13 @@ describe('a live run on a node that stopped reporting (VM-1233)', () => {
     // One hint line: the note stands instead of the keys.
     expect(html).not.toContain('>Enter sends');
     expect(html.split('unreachable · last seen').length - 1).toBeLessThanOrEqual(2); // the line and the pill's title
+  });
+
+  it('phones: the status strip says it, the header does not repeat it (VM-2969)', () => {
+    const html = render(`/projects/shop/runs/${R}`, withNode('unreachable', 7), true);
+    expect(html).toContain('aria-label="Run view"');
+    expect(html).not.toContain('run-node-down');
+    expect(html).not.toContain('node offline');
   });
 
   it('the Live tab transcript drops the pulsing live dot (VM-1346)', () => {
