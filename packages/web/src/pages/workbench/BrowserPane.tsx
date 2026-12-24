@@ -166,6 +166,8 @@ function BrowserFrame({
   const [error, setError] = useState<string | null>(null);
   const [frame, setFrame] = useState<string | null>(null);
   const [url, setUrl] = useState('');
+  // What the owner types into the address field, until it is sent or the field is left; the page may move on (VM-2665).
+  const [typedUrl, setTypedUrl] = useState<string | null>(null);
   const [editingUrl, setEditingUrl] = useState(false);
   const [control, setControl] = useState(false);
   const [full, setFull] = useState(false);
@@ -267,6 +269,8 @@ function BrowserFrame({
     }
     setError(null);
     setEditingUrl(false);
+    setUrl(to);
+    setTypedUrl(null);
     cdp.current?.send('Page.navigate', { url: to }).catch((err: unknown) => setError(errorMessage(err)));
   };
   const history = async (step: -1 | 1) => {
@@ -549,18 +553,22 @@ function BrowserFrame({
             className="min-w-[160px] flex-1"
             onSubmit={(e) => {
               e.preventDefault();
-              navigate(url);
+              navigate(typedUrl ?? url);
             }}
           >
             <input
               aria-label="URL"
-              value={url}
+              value={typedUrl ?? url}
               spellCheck={false}
               autoCorrect="off"
               autoCapitalize="off"
               onFocus={() => setEditingUrl(true)}
-              onBlur={() => setEditingUrl(false)}
-              onChange={(e) => setUrl(e.target.value)}
+              onBlur={(e) => {
+                setEditingUrl(false);
+                // Another window has the focus: the field was not left.
+                if (document.activeElement !== e.currentTarget) setTypedUrl(null);
+              }}
+              onChange={(e) => setTypedUrl(e.target.value)}
               className={`h-8 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11 ${editingUrl ? '' : 'text-tx2'}`}
             />
           </form>
