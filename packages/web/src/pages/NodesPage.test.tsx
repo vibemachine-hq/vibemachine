@@ -1,6 +1,6 @@
 // Nodes (task 71): list table/cards, unreachable after 2 min, detail with resources, runs, placement and devices.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Node } from '@vibem/shared';
+import type { Node, Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -32,6 +32,7 @@ import {
   validateWindow,
   nodeTab,
   nodeTiles,
+  removalEnds,
   removeBlocked,
   nodeRunCounts,
   nodeRunsText,
@@ -402,6 +403,41 @@ describe('NodesPage (task 71)', () => {
     expect(removeBlocked({ ...n, runs_resources: { ...n.runs_resources!, active_runs: 0, work_runs: 0 } })).toBeNull();
     const offline = { ...busy, last_heartbeat: { ...busy.last_heartbeat!, at: '2020-01-01T00:00:00.000Z' } };
     expect(removeBlocked(offline as typeof busy)).toBeNull();
+  });
+
+  it('Remove node names the runs that end with an unreachable node (VM-2887)', () => {
+    const run = (mode: string, status: string, takeover = false) => ({ mode, status, takeover }) as Run;
+    expect(removalEnds([])).toBeNull();
+    // Sleeping sessions wake elsewhere, ended runs are history.
+    expect(
+      removalEnds([run('controller', 'idle'), run('chat', 'idle'), run('dev', 'idle', true), run('dev', 'succeeded')]),
+    ).toBeNull();
+    expect(removalEnds([run('dev', 'running')])).toBe(
+      '1 run on it ends as lost; its unfinished tasks go back to ready.',
+    );
+    expect(
+      removalEnds([run('dev', 'running'), run('test', 'starting'), run('dev', 'idle'), run('controller', 'running')]),
+    ).toBe(
+      '3 runs on it (1 waiting for a usage limit) end as lost; their unfinished tasks go back to ready. ' +
+        '1 active session (controller or chat) ends too; the next message starts a fresh one.',
+    );
+  });
+
+  it('the Remove node dialog shows them (VM-2887)', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const n = node({ status: 'unreachable' });
+    qc.setQueryData(NODES_KEYS.detail(n.id), n);
+    qc.setQueryData(['runs', 'node-removal', n.id], [{ mode: 'dev', status: 'running' }]);
+    const html = renderToString(
+      <QueryClientProvider client={qc}>
+        <StaticRouter location={`/nodes/${n.id}?remove=1`}>
+          <Routes>
+            <Route path="/nodes/*" element={<NodesPage />} />
+          </Routes>
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('1 run on it ends as lost; its unfinished tasks go back to ready.');
   });
 
   it('nodeTab and the Overview tiles (VM-221)', () => {

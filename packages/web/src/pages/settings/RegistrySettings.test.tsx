@@ -6,7 +6,14 @@ import { describe, expect, it } from 'vitest';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { INTEGRATIONS_KEY } from '../integrations/query.js';
-import { httpRegistryHost, REGISTRY_ROLE, registryKindOf, RegistrySettings, VERDICT } from './RegistrySettings.js';
+import {
+  httpRegistryHost,
+  REGISTRY_ROLE,
+  registryKindOf,
+  RegistrySettings,
+  registryUrlOf,
+  VERDICT,
+} from './RegistrySettings.js';
 
 const row = (value: unknown, source = 'default', overridden: ConfigRow['overridden'] = []): ConfigRow =>
   ({ path: REGISTRY_ROLE, value, source, overridden }) as ConfigRow;
@@ -36,6 +43,7 @@ const ROWS = [
     auth: { method: 'basic', secret: 'GHCR_TOKEN', username: 'robot', extra: {} },
     settings: { owner: 'team' },
   }),
+  integration('hub', 'dockerhub', { settings: { namespace: 'acme' } }),
   integration('lab', 'oci', { url: 'http://10.0.1.5:3000' }),
   integration('shop-only', 'oci', { url: 'https://reg.example.com', allowed_projects: ['p1'] }),
   integration('off', 'oci', { url: 'https://off.example.com', enabled: false }),
@@ -116,6 +124,21 @@ describe('Settings › Registry: the registry role picks a row (VM-206, Settings
     expect(html).not.toContain('GHCR_TOKEN');
     expect(html).not.toContain('data-testid="registry-builtin"');
     expect(html).toContain('data-testid="registry-test"');
+  });
+
+  it('the address is where the images go, also for providers whose row stores none (VM-2885)', () => {
+    expect(render([row('hub', 'global')])).toContain('https://docker.io');
+    const of = (provider: string, url: string | null = null, settings: Integration['settings'] = {}) =>
+      registryUrlOf({ provider, url, settings });
+    expect(of('ghcr')).toBe('https://ghcr.io');
+    expect(of('github')).toBe('https://ghcr.io');
+    expect(of('github', 'https://github.com')).toBe('https://ghcr.io');
+    expect(of('github', 'https://github.example.com')).toBeNull();
+    expect(of('gitlab', 'https://gitlab.com')).toBe('https://registry.gitlab.com');
+    expect(of('gitlab', 'https://gitlab.example.com')).toBeNull();
+    const own = { registry_url: 'https://registry.example.com' };
+    expect(of('gitlab', 'https://gitlab.example.com', own)).toBe('https://registry.example.com');
+    expect(of('harbor', 'https://harbor.example.com')).toBe('https://harbor.example.com');
   });
 
   it('an unsaved pick: unsaved, and Test waits for the save', () => {
