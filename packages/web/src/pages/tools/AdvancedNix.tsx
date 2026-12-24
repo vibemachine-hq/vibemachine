@@ -21,6 +21,7 @@ import { useNodeList } from '../NodesPage.js';
 import { NODE_STATE_TONE, nodeStateLabel, shortRev } from './packages-model.js';
 import { usePackages, useToolsRefresh } from './parts.js';
 import { latestError } from '../../lib/latestError.js';
+import { ActionNote, type ActionResult } from './ActionNote.js';
 
 const ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/;
 
@@ -303,12 +304,14 @@ function StoresCard() {
   const nodes = useNodeList();
   const [gcOpen, setGcOpen] = useState(false);
   const [gcPick, setGcPick] = useState<Set<string> | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  // What became of the last action; the next one takes it away, like the old error (VM-2697).
+  const [note, setNote] = useState<ActionResult | null>(null);
   const sync = useMutation({
     mutationFn: (node?: string) =>
       api.ops.syncPackages({ body: node ? { node } : {} }) as Promise<{ job_ids: string[] }>,
+    onMutate: () => setNote(null),
     onSuccess: (r) => {
-      setNote(`Sync queued: ${plural(r.job_ids.length, 'job')}.`);
+      setNote({ what: 'Sync', jobs: r.job_ids });
       refresh();
     },
   });
@@ -319,13 +322,10 @@ function StoresCard() {
         out.push(...((await api.ops.gcPackages({ body: { node } })) as { job_ids: string[] }).job_ids);
       return out;
     },
+    onMutate: () => setNote(null),
     onSuccess: (r) => {
       setGcOpen(false);
-      setNote(
-        r.length
-          ? `Garbage collection queued on ${plural(r.length, 'node')} — results in Jobs.`
-          : 'No connected node with Nix to collect on.',
-      );
+      setNote({ what: 'Garbage collection', jobs: r });
     },
   });
   const o = overview.data;
@@ -354,7 +354,7 @@ function StoresCard() {
         Sync installs each node's profiles from the tool lists (runs automatically after every list change). Garbage
         collection removes store paths no profile uses; it keeps the previous generation for rollback.
       </p>
-      {note ? <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">{note}</p> : null}
+      <ActionNote result={note} className="border-b border-bd px-4 py-2" />
       {latestError(sync, gc) ? (
         <ErrorLine className="border-b border-bd px-4 py-2 text-[12px]">
           {errorMessage(latestError(sync, gc))}
