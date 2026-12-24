@@ -165,7 +165,7 @@ export interface NodeSocket {
 
 export interface NodeServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> &
+    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'projects' | 'nodePurges'> &
       Partial<Pick<Repositories, 'events' | 'inbox' | 'runs'>>;
   };
   tokens: TokenService;
@@ -1854,7 +1854,7 @@ export class NodeService {
 
   /**
    * Removes a purged project's data on every node (protocol 20, task 452): one line per node. A node that is offline,
-   * speaks an older protocol or fails keeps a pending purge (task 454) that is sent again when it next says hello.
+   * speaks an older protocol or fails (also in part) keeps a pending purge (task 454) that is sent again when it next says hello.
    */
   async purgeProject(project: { id: string; slug: string }): Promise<string[]> {
     const lines: string[] = [];
@@ -1899,7 +1899,10 @@ export class NodeService {
       dirs?: string[];
       errors?: string[];
     };
-    return `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
+    const line = `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
+    // Part of the data is still there: the purge stays pending and is sent again (VM-2456).
+    if (r.errors?.length) throw new Error(line);
+    return line;
   }
 
   /**
@@ -1951,9 +1954,12 @@ export class NodeService {
     try {
       for (const p of pending) {
         const project = { id: p.project_id, slug: p.slug };
+        // The slug names the workspaces folder, and a new project may have it by now: its folder stays. The id in its
+        // place names none; the old project's leftover session folders go at the node's next start.
+        const taken = this.repos.projects.getBySlug(p.slug) !== undefined;
         const name = this.repos.nodes.get(nodeId)?.name ?? nodeId;
         try {
-          const line = await this.sendPurge(nodeId, project);
+          const line = await this.sendPurge(nodeId, taken ? { ...project, slug: p.project_id.toLowerCase() } : project);
           this.repos.nodePurges.remove(nodeId, p.project_id);
           done++;
           this.opts.events?.publish({

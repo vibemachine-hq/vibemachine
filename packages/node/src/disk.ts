@@ -16,10 +16,11 @@
  * through {@link DiskFs} / {@link DiskDocker}, so the logic is unit-tested with fakes.
  */
 import { spawn } from 'node:child_process';
-import { lstat, readdir, rm } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './docker/engine.js';
+import { removeTree } from './remove-tree.js';
 
 const MB = 1024 * 1024;
 const toMb = (bytes: number) => Math.round((bytes / MB) * 10) / 10;
@@ -410,7 +411,7 @@ export function hostDiskFs(timeoutMs = DU_TIMEOUT_MS): DiskFs {
         });
       }),
     list: (path) => readdir(path).catch(() => [] as string[]),
-    remove: (path) => rm(path, { recursive: true, force: true }),
+    remove: (path) => removeTree(path),
   };
 }
 

@@ -5,9 +5,10 @@
  * with GC root (`<data>/nix/var/vibem/profiles/project-<id>`, `<data>/nix/var/nix/gcroots/vibem/project-<id>`).
  * Idempotent: whatever is already gone is skipped. Every OS/Docker access goes through small interfaces (fakes in tests).
  */
-import { lstat, rm } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DockerEngine } from './docker/engine.js';
+import { removeTree } from './remove-tree.js';
 
 export interface PurgeFs {
   /** Removes a file or directory tree; a missing path is fine. */
@@ -109,7 +110,7 @@ export async function purgeProject(
 /** {@link PurgeFs} on the host. */
 export function hostPurgeFs(): PurgeFs {
   return {
-    remove: (path) => rm(path, { recursive: true, force: true }),
+    remove: (path) => removeTree(path),
     exists: (path) =>
       lstat(path).then(
         () => true,

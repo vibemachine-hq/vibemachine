@@ -83,6 +83,7 @@ import {
   type LfsProxy,
 } from './lfs.js';
 import { CLONE_PLAN_FILE, writeClonePlan, type ClonedRepo, type ClonePlan, type ClonePlanRepo } from './clone-plan.js';
+import { removeTree } from './remove-tree.js';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
 export interface GitRunner {
@@ -530,17 +531,25 @@ export class WorkspaceManager {
 
   /**
    * Removes session directories (`<slug>/sessions/<id>`) whose session is not in `active` — after a node restart no
-   * session survives, so a lost run's workspace would otherwise stay forever (task 274). Returns the removed ids.
+   * session survives, so a lost run's workspace would otherwise stay forever (task 274). Returns the removed ids; one
+   * that cannot be removed goes to `failed` and does not keep the others (VM-2456).
    */
-  async reapSessions(active: ReadonlySet<string>): Promise<string[]> {
+  async reapSessions(
+    active: ReadonlySet<string>,
+    failed: (id: string, err: Error) => void = () => undefined,
+  ): Promise<string[]> {
     const removed: string[] = [];
     const slugs = await readdir(this.root).catch(() => [] as string[]);
     for (const slug of slugs) {
       const dir = join(this.projectDir(slug), 'sessions');
       for (const id of await readdir(dir).catch(() => [] as string[])) {
         if (active.has(id)) continue;
-        await rm(join(dir, id), { recursive: true, force: true });
-        removed.push(id);
+        try {
+          await removeTree(join(dir, id));
+          removed.push(id);
+        } catch (err) {
+          failed(id, err as Error);
+        }
       }
     }
     return removed;
@@ -653,7 +662,7 @@ export class WorkspaceManager {
       : input.clone === true &&
         repos.every((r) => remoteProtocol(r.remote) !== 'ssh' || (input.readProxySsh === true && !!input.readProxy));
     if (inRun) return this.prepareInRun(input, repos, state);
-    if (!state) await rm(ws, { recursive: true, force: true });
+    if (!state) await removeTree(ws);
     await mkdir(metaDir, { recursive: true });
     const ssh = await this.sshEnv(input.projectSlug, input.sessionId, input.ssh);
     const nodeEnv = { ...credentialEnv(input.credentials), ...ssh };
@@ -842,7 +851,7 @@ export class WorkspaceManager {
     const ws = join(session, 'ws');
     const metaDir = join(session, 'meta');
     if (!state) {
-      await rm(ws, { recursive: true, force: true });
+      await removeTree(ws);
       await rm(join(metaDir, CLONE_PLAN_FILE), { force: true });
     }
     await mkdir(ws, { recursive: true });
@@ -1082,7 +1091,7 @@ export class WorkspaceManager {
     const metaDir = join(session, 'meta');
     const statePath = join(session, 'state.json');
     const state = await readState(statePath);
-    if (!state) await rm(ws, { recursive: true, force: true });
+    if (!state) await removeTree(ws);
     await mkdir(metaDir, { recursive: true });
     if (!state) {
       await mkdir(ws, { recursive: true });
@@ -1864,7 +1873,7 @@ export class WorkspaceManager {
   async release(slug: string, sessionId: string, _repos: readonly WorkspaceRepo[] = []): Promise<void> {
     assertSafeName(slug, 'project slug');
     assertSafeName(sessionId, 'session id');
-    await rm(this.sessionDir(slug, sessionId), { recursive: true, force: true });
+    await removeTree(this.sessionDir(slug, sessionId));
     await rm(this.sshDir(slug, sessionId), { recursive: true, force: true });
     await this.removeLegacyMirrors(slug).catch(() => undefined);
   }

@@ -38,6 +38,7 @@ import { VIBEM_LABELS } from '@vibem/shared/node';
 import { OOM_MARKER, splitStderrTail } from '../docker/runtime.js';
 import { LINE_MAX_CHARS } from '../lines.js';
 import { FifoInput, STDIN_FIFO, prepareStdinDir, relayArgv } from '../stdin-relay.js';
+import { removeTree } from '../remove-tree.js';
 
 /** Unit name of a run (`vibem-` prefix, CLAUDE.md rule 2). */
 export const hostUnitName = (runId: string) => `vibem-run-${runId.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`;
@@ -108,6 +109,8 @@ export interface HostRuntimeOptions {
   closedDir?: string;
   /** How long `start` waits for the unit to run (default 10 s). */
   startTimeoutMs?: number;
+  /** How long the output of an ended unit that nobody has read stays readable (default 10 min, VM-2459). */
+  unreadOutputMs?: number;
   /** Tells whether a host path exists (tests). */
   exists?: (path: string) => boolean;
   /** Where full-access sudoers drop-ins go (default `/etc/sudoers.d`; tests). */
@@ -366,6 +369,9 @@ const EXIT_PROPS = ['Result', 'ExecMainCode', 'ExecMainStatus'];
 
 /** How often a call is made again, `pollMs` apart, before it counts as unanswered (10 s; systemd re-executing takes 1–2 s). */
 const ANSWER_TRIES = 20;
+
+/** Default of {@link HostRuntimeOptions.unreadOutputMs}: far beyond any wait between a start and its first read. */
+const UNREAD_OUTPUT_MS = 10 * 60_000;
 
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -635,7 +641,7 @@ export class HostRuntime implements Runtime {
     const unit = hostUnitName(spec.runId);
     const dir = this.runDir(unit);
     await this.clearUnit(unit);
-    await rm(dir, { recursive: true, force: true });
+    await removeTree(dir);
     await mkdir(join(dir, 'files'), { recursive: true, mode: 0o700 });
     const files: StagedFile[] = [];
     let n = 0;
@@ -717,7 +723,7 @@ export class HostRuntime implements Runtime {
       if (spec.fullAccess) await this.revokeSudo(unit);
       // A unit that may run after all keeps its state file: the next node process reaps it.
       if (await this.clearUnit(unit)) {
-        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        await removeTree(dir).catch(() => undefined);
         await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
       }
       throw new Error(`systemd-run failed for ${unit}: ${(started.stderr || started.stdout).trim().slice(0, 500)}`);
@@ -808,8 +814,11 @@ export class HostRuntime implements Runtime {
       }
     })();
     let readers = 0;
+    let read = false;
     let closed = false;
+    let unreadTimer: NodeJS.Timeout | undefined;
     const closeFiles = async () => {
+      clearTimeout(unreadTimer);
       if (closed) return;
       closed = true;
       await Promise.all([out.close().catch(() => undefined), err.close().catch(() => undefined)]);
@@ -825,9 +834,14 @@ export class HostRuntime implements Runtime {
       await this.systemctl('reset-failed', `${unit}.service`);
       for (const f of leftovers) await unlink(f).catch(() => undefined);
       if (state.fullAccess) await this.revokeSudo(unit);
-      // The output files stay readable through the open handles of a reader that is not done yet.
-      if (readers === 0) await closeFiles();
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      // The output files stay readable through the open handles: for a reader that is not done yet, and for one that
+      // comes only now (VM-2459: a session that ended at once). Without any reader they close after a while.
+      if (read && readers === 0) await closeFiles();
+      else if (!read) {
+        unreadTimer = setTimeout(() => void closeFiles(), this.opts.unreadOutputMs ?? UNREAD_OUTPUT_MS);
+        unreadTimer.unref?.();
+      }
+      await removeTree(dir).catch(() => undefined);
       await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
       const end = unitExit(show, written);
       const exitCode = end.exitCode;
@@ -864,6 +878,8 @@ export class HostRuntime implements Runtime {
       // stalled reader holds nothing in memory; the command never waits for it (its output goes to the files).
       async *output() {
         if (closed) return;
+        read = true;
+        clearTimeout(unreadTimer);
         readers++;
         try {
           for (;;) {
@@ -1014,7 +1030,7 @@ export class HostRuntime implements Runtime {
       }
       removed.push(u);
       await this.revokeSudo(u.id);
-      await rm(this.runDir(u.id), { recursive: true, force: true }).catch(() => undefined);
+      await removeTree(this.runDir(u.id)).catch(() => undefined);
       await rm(join(this.unitsDir(), `${u.id}.json`), { force: true }).catch(() => undefined);
       this.opts.log?.(`host runtime: removed orphan unit ${u.id}`);
     }
