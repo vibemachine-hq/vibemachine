@@ -23,6 +23,7 @@ import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { cronWeekdayNumbers, describeCron } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
+import { latestError } from '../../lib/latestError.js';
 
 export const schedulesKey = (projectId: string | null) => ['schedules', projectId ?? 'global'] as const;
 const TZ_KEY = ['config', 'effective', 'timezone'] as const;
@@ -224,7 +225,7 @@ function ScheduleRow({
   const run = useMutation({ mutationFn: () => api.ops.runSchedule({ params: { id: s.id } }), onSuccess: done });
   const remove = useMutation({ mutationFn: () => api.ops.deleteSchedule({ params: { id: s.id } }), onSuccess: done });
   const words = cronInWords(s.cron) ?? describeCron(s.cron);
-  const error = toggle.error ?? run.error;
+  const error = latestError(toggle, run);
   const failed = s.last_status === 'failed' || s.last_status === 'skipped' ? s.last_error : null;
   return (
     <AutomationRow

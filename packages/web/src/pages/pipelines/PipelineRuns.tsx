@@ -33,6 +33,7 @@ import {
   targetEntity,
   type TargetEntity,
 } from './model.js';
+import { latestError } from '../../lib/latestError.js';
 
 export const runsKey = (pipelineId: string) => ['pipelines', 'runs', pipelineId] as const;
 export const runKey = (runId: string) => ['pipelines', 'run', runId] as const;
@@ -206,7 +207,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   const rerunWhy = pipeline.data?.enabled === false ? PIPELINE_DISABLED : undefined;
   const main = run.steps.filter((s) => s.phase === 'main');
   const rollback = run.steps.filter((s) => s.phase === 'rollback');
-  const error = cancel.error ?? rerun.error;
+  const error = latestError(cancel, rerun);
   const owner = run.project_id ? projects.get(run.project_id) : undefined;
   const task = runTriggerTask(run);
   // The nodes and integrations its steps use (VM-2162): from the definition, while it is the version this run used.
