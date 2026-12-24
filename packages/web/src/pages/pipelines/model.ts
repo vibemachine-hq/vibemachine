@@ -62,6 +62,9 @@ export const TRIGGER_LABELS: Record<TriggerType, string> = {
 
 export const RUN_TERMINAL = ['succeeded', 'failed', 'cancelled', 'rejected', 'skipped'] as const;
 
+/** Why Run and Rerun are greyed out: the master starts no run of a disabled pipeline, by hand neither (VM-2583). */
+export const PIPELINE_DISABLED = 'The pipeline is disabled';
+
 /** What the editor holds: the definition fields of a pipeline (no id, version or timestamps). */
 export interface Draft {
   name: string;

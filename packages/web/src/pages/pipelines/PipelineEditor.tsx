@@ -280,7 +280,7 @@ export function PipelineEditor({
                 label="Enabled"
                 on={draft.enabled}
                 onChange={(v) => set('enabled', v)}
-                help="Off: triggers start nothing (manual runs still work)."
+                help="Off: nothing starts it: no trigger, no Run, no Rerun."
               />
               <Switch
                 label="Approval"
