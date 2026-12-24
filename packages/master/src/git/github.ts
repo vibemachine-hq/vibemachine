@@ -76,6 +76,8 @@ export interface GitHubProviderOptions {
    * has no user (`/user` is refused), clones as `x-access-token` and creates repos only in an organisation.
    */
   app?: () => boolean;
+  /** GitHub answered 401 to this token (VM-2315); true = it was a cached App token, so `token` now mints a new one. */
+  tokenRefused?: (token: string) => boolean;
   /** A GitHub App's installation as GitHub describes it (VM-1420: `check()` compares its permissions). */
   describeApp?: () => Promise<{ permissions: Record<string, string>; events?: string[] }>;
   /** Organisation or user that owns project repos; default: the token's user. */
@@ -1026,13 +1028,7 @@ export class GitHubProvider implements GitProvider {
    */
   async ciJobLog(name: string, jobId: string): Promise<string | null> {
     const repo = await this.repoPath(name);
-    let token: string | undefined;
-    try {
-      token = await this.opts.token();
-    } catch (err) {
-      throw new GitProviderError('unavailable', err instanceof Error ? err.message : String(err));
-    }
-    if (!token) throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
+    const token = await this.token();
     const where = `${repo}/actions/jobs/${enc(jobId)}/logs`;
     const get = (url: string, headers: Record<string, string>) =>
       this.fetchFn(url, {
@@ -1060,6 +1056,7 @@ export class GitHubProvider implements GitProvider {
         `GitHub: reading ${where} failed: ${fetchFailure(err, this.timeoutMs)}`,
       );
     }
+    if (res.status === 401) this.opts.tokenRefused?.(token);
     if (res.status === 403) throw actionsDenied('read the job log', 'read');
     if (res.status === 404 || res.status === 410) return null;
     if (!res.ok) throw new GitProviderError('unavailable', `GitHub error on ${where} (${res.status})`, res.status);
@@ -1402,16 +1399,29 @@ export class GitHubProvider implements GitProvider {
     return this.ownerInfo;
   }
 
-  private async request<T = unknown>(method: string, path: string, opts: Opts = {}): Promise<JsonResponse<T>> {
+  private async token(): Promise<string> {
     let token: string | undefined;
     try {
       token = await this.opts.token();
     } catch (err) {
       throw new GitProviderError('unavailable', err instanceof Error ? err.message : String(err));
     }
-    if (!token) {
-      throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
+    if (!token) throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
+    return token;
+  }
+
+  private async request<T = unknown>(method: string, path: string, opts: Opts = {}): Promise<JsonResponse<T>> {
+    const token = await this.token();
+    try {
+      return await this.send<T>(token, method, path, opts);
+    } catch (err) {
+      // A cached App token of an installation that is gone (VM-2315): once more with a new one. A 401 changed nothing.
+      if (!(err instanceof GitProviderError && err.status === 401 && this.opts.tokenRefused?.(token))) throw err;
+      return this.send<T>(await this.token(), method, path, opts);
     }
+  }
+
+  private send<T>(token: string, method: string, path: string, opts: Opts): Promise<JsonResponse<T>> {
     return jsonRequest<T>({
       label: 'GitHub',
       fetch: opts.follow ? followSameOrigin(this.fetchFn) : this.fetchFn,
