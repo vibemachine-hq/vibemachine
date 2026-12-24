@@ -13,6 +13,7 @@ describe('the approval of a package request (VM-2347)', () => {
   let app: App;
   let owner: string;
   let run: string;
+  let ctl: string;
   let shopId: string;
 
   beforeEach(async () => {
@@ -29,6 +30,7 @@ describe('the approval of a package request (VM-2347)', () => {
       status: 'running',
     } as never);
     run = tokens.create({ scope: `run:${r.id}` }).secret;
+    ctl = tokens.create({ scope: `controller:${shopId}` }).secret;
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),
       logger: pino({ level: 'silent' }),
@@ -75,5 +77,34 @@ describe('the approval of a package request (VM-2347)', () => {
       title: 'Install cowsay for shop',
       tools: ['cowsay'],
     });
+  });
+
+  it('answers the state of a request in its project (VM-2341)', async () => {
+    const blog = mdb.repos.projects.create({ slug: 'blog', name: 'Blog' }).id;
+    const request = async (project_id: string) => {
+      const item = mdb.repos.inbox.create({
+        project_id,
+        type: 'approval',
+        gate: 'package_install',
+        title: 'Install jq',
+        context: 'x',
+        options: [
+          { key: 'approve', label: 'Approve' },
+          { key: 'reject', label: 'Reject' },
+        ],
+        created_by: 'run:x',
+      } as never);
+      const answer = await call('POST', `/inbox/${item.id}/answer`, owner, { option: 'reject', text: 'Not now.' });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      return `/packages/requests/state?attrs=jq&approval=${item.id}`;
+    };
+    const [own, other] = [await request(shopId), await request(blog)];
+    const rejected = { state: 'rejected', error: 'Not now.' };
+    for (const bearer of [run, ctl]) {
+      expect((await call('GET', own, bearer)).body).toMatchObject(rejected);
+      const r = await call('GET', other, bearer);
+      expect([r.status, r.body.error?.code]).toEqual([404, 'not_found']);
+    }
+    expect((await call('GET', other, owner)).body).toMatchObject(rejected);
   });
 });

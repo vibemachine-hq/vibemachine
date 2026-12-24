@@ -258,6 +258,9 @@ describe('pause points (task VM-95)', () => {
     expect(mdb.repos.pausePoints.list(project.id).map((p) => p.label)).toEqual([`after milestone ${other.key} (Next)`]);
     expect(await mode()).toBe('dev');
     expect(status()).toBe('active');
+    // Removed by who removed the milestone.
+    const removed = mdb.repos.events.list({ limit: 200 }).filter((e) => e.type === 'pause_point.deleted');
+    expect(removed.map((e) => e.actor)).toEqual(['owner', 'owner']);
   });
 
   it('a focused point left by an earlier milestone delete holds nothing (VM-2386)', async () => {
