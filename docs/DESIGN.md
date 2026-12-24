@@ -501,9 +501,10 @@ palette still jumps to Activity, Jobs and History by name.
   `/nodes/:id/<tab>`, Overview, state banners — VM-362; the regrouped Settings tab — VM-363; no Terminals tab, the node
   page has no terminals function): `NodeHeader`
   (status dot + name + status pill; facts line arch · cores, RAM, GPU or "no GPU", runtimes, run user, agent version ·
-  protocol, heartbeat; Diagnose, Cordon/Uncordon, Drain…, ⋮ rename/remove) over `NodeTabs` Overview · Resources · Runs
+  protocol, heartbeat; Diagnose, Cordon/Uncordon, Drain…, ⋮ rename/remove; below 1024 px the buttons have a row of their
+  own; Cordon acts at once, Drain… asks; VM-2786) over `NodeTabs` Overview · Resources · Runs
   · Devices & GPUs · Terminals · Settings · System (counts, an attention dot). Overview = `StatTile`s Health / Load /
-  Runs / Updates, Live `MeterRow`s, active runs, pending updates, self-test, placement summary. Settings = section
+  Runs / Updates, Live `MeterRow`s, active runs, pending updates, self-test, placement summary (only what is set). Settings = section
   index + search, sections Capacity & reserve, Per-run limits, Concurrency, Placement, Runtime & isolation, Disk &
   cleanup, Health & thermal, Maintenance, Mounts & env; `SettingRow` label + key + description | value | effective +
   source (`default`/`detected`/`node`), changed rows orange with a save bar. As built (VM-363): one scrolling page of
@@ -514,7 +515,9 @@ palette still jumps to Activity, Jobs and History by name.
   default, Reset to default); labels, taints and work windows stay inline tags. `detected` = unset keys measured on the
   machine (reserve memory, allocatable CPUs/memory/disk). The Cordon / drain row says where the actions are (header
   buttons when the page offers them, else the CLI), never "above" without buttons. States as `StateBanner`s: unreachable
-  (red, last-known values greyed), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
+  (red, with what to do; last-known values grey at a contrast of at least 4.5 to 1; a cordon held until the node is back
+  shows a second pill `cordoned` and Uncordon; a lost connection alone is not repeated by the Problems card and the
+  self-test, VM-2786), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
 - **Node detail · Resources** (`NodeResources`): node header (arch/cores/RAM/GPU tag, runtimes, `run_user: root`
   pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
   `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max

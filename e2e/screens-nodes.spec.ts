@@ -826,6 +826,12 @@ test('nodes: list, join tokens, problems, node update and packages', async ({ pa
   expect(w.problems).toEqual([]);
 });
 
+/** An action in the ⋮ menu of the node page's header (VM-2786). */
+async function nodeMenu(page: Page, item: 'Rename…' | 'Remove node…') {
+  await page.getByRole('button', { name: /^More for .*: rename, remove$/ }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
 test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smoke' }, async ({ page }, info) => {
   test.setTimeout(150_000);
   const w = watch(page);
@@ -835,7 +841,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     const renamed = `${node.name}-${info.project.name}`;
     await page.goto(`${base()}/nodes/${node.id}`);
     await settle(page);
-    await page.getByRole('button', { name: `Rename ${node.name}` }).click();
+    await nodeMenu(page, 'Rename…');
     const dialog = page.getByRole('dialog');
     const input = dialog.getByRole('textbox', { name: 'New name' });
     await input.fill(renamed);
@@ -847,7 +853,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     const old = await api<{ id: string; name: string }>(page, `/nodes/${node.name}`);
     expect(old).toMatchObject({ id: node.id, name: renamed });
     // Back to the seeded name (other screens use it).
-    await page.getByRole('button', { name: `Rename ${renamed}` }).click();
+    await nodeMenu(page, 'Rename…');
     await page.getByRole('dialog').getByRole('textbox', { name: 'New name' }).fill(node.name);
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -907,7 +913,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       // Drain (VM-5): a confirmation naming the node; with active runs it is draining (no new runs, they finish, then it
       // stays cordoned) — Drain is disabled meanwhile and Uncordon ends the drain. The real drain is sent; the page sees
       // the node with an active run (stubDraining above), so the test does not depend on the seeded runs still running.
-      await page.getByRole('button', { name: 'Drain', exact: true }).click();
+      await page.getByRole('button', { name: 'Drain…', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: `Drain ${node.name}?` });
       await expect(dialog).toContainText('Then it stays cordoned until you uncordon it.');
       await check(page, w, info, 'node-drain-dialog');
@@ -916,14 +922,14 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       await expect(page.getByRole('status').filter({ hasText: 'Draining' })).toContainText(
         'Draining — no new runs; active runs finish, then it stays cordoned',
       );
-      await expect(page.getByRole('button', { name: 'Drain', exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Drain…', exact: true })).toBeDisabled();
       await check(page, w, info, 'node-draining');
       // The real node has the drain (draining, drained or held while offline).
       const drained = await api<{ status: string; cordon_reason: string | null }>(page, `/nodes/${node.id}`);
       expect(drained.status === 'draining' || drained.cordon_reason === 'drain').toBe(true);
       stubDraining = false;
       await page.getByRole('button', { name: 'Uncordon' }).first().click();
-      await expect(page.getByRole('button', { name: 'Drain', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Drain…', exact: true })).toBeEnabled();
       await expect(page.getByRole('status').filter({ hasText: 'Draining' })).toHaveCount(0);
       expect((await api<{ cordon_reason: string | null }>(page, `/nodes/${node.id}`)).cordon_reason).toBeNull();
     },
@@ -949,7 +955,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     });
     await page.goto(`${base()}/nodes/${node.id}`);
     await settle(page);
-    await page.getByRole('button', { name: 'Remove node…' }).click();
+    await nodeMenu(page, 'Remove node…');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('The machine keeps its data');
     const confirm = dialog.getByRole('button', { name: 'Remove node', exact: true });
@@ -989,7 +995,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       });
       await page.goto(`${base()}/nodes/${node.id}`);
       await settle(page);
-      await page.getByRole('button', { name: 'Remove node…' }).click();
+      await nodeMenu(page, 'Remove node…');
       const dialog = page.getByRole('dialog');
       const reason = dialog.getByRole('alert');
       await expect(reason).toContainText(`${node.name} has 2 runs active`);
@@ -1034,7 +1040,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     });
     await page.goto(`${base()}/nodes/${node.id}`);
     await settle(page);
-    await page.getByRole('button', { name: 'Remove node…' }).click();
+    await nodeMenu(page, 'Remove node…');
     const dialog = page.getByRole('dialog');
     const choice = dialog.getByRole('radiogroup', { name: 'On the machine' });
     await expect(choice.getByRole('radio', { name: 'Keep data' })).toHaveAttribute('aria-checked', 'true');
@@ -1086,7 +1092,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       });
       await page.goto(`${base()}/nodes/${node.id}`);
       await settle(page);
-      await page.getByRole('button', { name: 'Remove node…' }).click();
+      await nodeMenu(page, 'Remove node…');
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Node name to confirm').fill(node.name);
       await dialog.getByRole('button', { name: 'Remove node', exact: true }).click();

@@ -346,6 +346,12 @@ export const METER_GROUP =
   'grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 [&>*]:col-span-3 [&>*]:grid-cols-subgrid';
 
 /**
+ * Old values of a node that stopped reporting: grey, but readable (VM-2786: at 45 % opacity their contrast was 2.2 to 1);
+ * only the bars are faint.
+ */
+export const STALE_VALUES = 'grayscale [&_*]:text-tx3! [&_[aria-hidden=true]]:opacity-60';
+
+/**
  * Meters of a node that stopped reporting (task 327): greyed, with "last seen … ago" so old values do not read as
  * live ones.
  */
@@ -361,7 +367,7 @@ export function StaleMeters({
   if (!stale) return <div className={METER_GROUP}>{children}</div>;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className={`${METER_GROUP} opacity-45 grayscale`} aria-describedby={undefined}>
+      <div className={`${METER_GROUP} ${STALE_VALUES}`} aria-describedby={undefined}>
         {children}
       </div>
       <span className="text-[11px] text-tx3">{lastSeen ? `last seen ${agoShort(lastSeen)}` : 'no heartbeat yet'}</span>

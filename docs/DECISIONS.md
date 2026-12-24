@@ -6871,3 +6871,9 @@ Owner: one orange button in the Workshop, Send. Run now on runbook cards is a no
 "Run now (primary)" of DESIGN `RunbookCard`; New chat is a normal button too and puts the caret into the message box
 instead of opening a second way to write the same message. This replaces the Options… button of VM-712: model, effort
 and node are a chip in the box.
+
+### 2026-12-24 — Cordon acts at once and always shows its result (VM-2786)
+
+Owner (2026-12-23): Cordon asks nothing, because one click on Uncordon undoes it; the result must be visible at once,
+also on an unreachable node, whose status stays `unreachable` while the cordon is held (VM-557). The node page shows a
+second pill `cordoned` and the button Uncordon then. Drain… asks first; Rename and Remove node… are in the ⋮ menu.

@@ -220,11 +220,19 @@ function SelfTestReport() {
 }
 
 /** The node's own checks from the last self-test (node page). */
-export function NodeChecksCard({ nodeId }: { nodeId: string }) {
+export function NodeChecksCard({
+  nodeId,
+  hide,
+}: {
+  nodeId: string;
+  /** A check the page already shows elsewhere (the lost connection in the node's banner, VM-2786). */
+  hide?: string | undefined;
+}) {
   const q = useDoctor();
   const run = useRunDoctor();
   const report = q.data?.report;
-  const checks = report?.checks.filter((c) => c.node_id === nodeId) ?? [];
+  const all = report?.checks.filter((c) => c.node_id === nodeId) ?? [];
+  const checks = all.filter((c) => c.id !== hide);
   return (
     <Card>
       <CardHeader
@@ -242,7 +250,13 @@ export function NodeChecksCard({ nodeId }: { nodeId: string }) {
       ) : checks.length ? (
         <CheckList checks={checks} />
       ) : (
-        <Note>{report ? 'The last self-test has no checks for this node yet.' : 'No self-test yet.'}</Note>
+        <Note>
+          {all.length
+            ? 'The other checks need the node to be connected.'
+            : report
+              ? 'The last self-test has no checks for this node yet.'
+              : 'No self-test yet.'}
+        </Note>
       )}
       <div className="flex flex-wrap items-center gap-2 border-t border-bd px-4 py-2">
         <RunButton run={run} running={q.data?.running ?? false} />

@@ -22,7 +22,7 @@ import {
   TEST_NODE_LABEL,
   TEST_NODE_RUN_LABEL,
 } from '@vibem/shared';
-import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../lib/api.js';
@@ -47,6 +47,7 @@ import {
   ResourceMeter,
   RunStatusPill,
   SCROLL_FADE,
+  STALE_VALUES,
   StaleMeters,
   tempTone,
   toneVar,
@@ -55,6 +56,7 @@ import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { nodesRunSummary, runKpi, runSlots, useGlobalEffectiveConfig, useRunsOverview } from '../ui/slots.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { RowMenu } from './automations/AutomationRow.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { deviceForm, type DeviceForm, devicePatch, rebaseDeviceForm } from './deviceForm.js';
@@ -87,6 +89,24 @@ export function nodeState(node: Pick<Node, 'status' | 'last_heartbeat'>, now = D
   const at = node.last_heartbeat?.at;
   if (!at || now - Date.parse(at) > HEARTBEAT_STALE_MS) return 'unreachable';
   return node.status;
+}
+
+/**
+ * A cordon or drain that waits for the node (VM-2786): the master keeps an offline node `unreachable` and holds the
+ * cordon as its reason until it is back (VM-557); `status` alone would not show it.
+ */
+export function heldCordon(
+  n: Pick<Node, 'status' | 'last_heartbeat'> & Partial<Pick<Node, 'cordon_reason'>>,
+  now = Date.now(),
+): boolean {
+  return (
+    nodeState(n, now) === 'unreachable' && (n.status === 'cordoned' || n.status === 'draining' || !!n.cordon_reason)
+  );
+}
+
+/** The lost connection is all that is wrong: the banner says it, with what to do (VM-2786). */
+export function onlyOffline(n: Pick<Node, 'status' | 'last_heartbeat'> & Partial<Pick<Node, 'problems'>>): boolean {
+  return nodeState(n) === 'unreachable' && (n.problems ?? []).every((p) => p.code === 'unreachable');
 }
 
 /** `0x0` (or nothing) = fine; anything else means the board throttled or hit an under-voltage. */
@@ -590,7 +610,7 @@ function NodeRow({ node: n }: { node: Node }) {
   const ram = ramOf(n);
   // An unreachable node's last values are greyed (task 327); the title says when they were reported.
   const stale = nodeState(n) === 'unreachable';
-  const dim = stale ? 'opacity-45 grayscale' : '';
+  const dim = stale ? STALE_VALUES : '';
   const dimTitle = stale ? (hb?.at ? `last seen ${ago(hb.at)}` : 'no heartbeat yet') : undefined;
   return (
     <tr {...rowProps()} className={`${ROW} align-middle`}>
@@ -868,9 +888,12 @@ function StateBanner({ node: n }: { node: Node }) {
         {state === 'cordoned' && cordonReasonText(n.cordon_reason) ? (
           <p className="mt-0.5 text-[12px] text-tx2">{cordonReasonText(n.cordon_reason)}</p>
         ) : null}
+        {heldCordon(n) ? (
+          <p className="mt-0.5 text-[12px] text-tx2">Cordoned: it takes no new runs when it is back either.</p>
+        ) : null}
         <p className="mt-0.5 text-[12px] text-tx2">
           {red
-            ? 'New runs go to other nodes; runs that were on it are marked lost after the grace period. Values below are the last known ones.'
+            ? `${hb ? 'Check that the machine is on and its node service runs; it reconnects by itself.' : 'Start the node on the machine (vibem-node).'} Until then new runs go to other nodes, and runs that were on it are marked lost after the grace period.${hb ? ' Values below are the last known ones.' : ''}`
             : `${plural(activeRuns(n), 'active run')} on it ${activeRuns(n) === 1 ? 'finishes' : 'finish'} normally.`}
         </p>
       </div>
@@ -972,7 +995,7 @@ function ProblemsCard({ node: n }: { node: Node }) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
   });
   const problems = n.problems ?? [];
-  if (!problems.length) return null;
+  if (!problems.length || onlyOffline(n)) return null;
   return (
     <Card>
       <CardHeader title="Problems" right={<span className="font-mono text-[12px] text-tx3">{problems.length}</span>} />
@@ -1005,25 +1028,6 @@ function ProblemsCard({ node: n }: { node: Node }) {
   );
 }
 
-/** Overview's one line about the node's tools (VM-875: the Packages card moved to the Tools tab). */
-function ToolsSummaryCard({ node: n }: { node: Node }) {
-  return (
-    <Card>
-      <CardHeader
-        title="Tools"
-        right={
-          <Link className="text-blue hover:underline" to={`/nodes/${encodeURIComponent(n.id)}/tools`}>
-            Tools →
-          </Link>
-        }
-      />
-      <p className="px-4 py-2.5 text-[12px] text-tx2">
-        Tool versions, Nix profiles, updates and rollbacks of this node are on its Tools tab.
-      </p>
-    </Card>
-  );
-}
-
 function OverviewTab({ node: n }: { node: Node }) {
   return (
     <div className="flex flex-col gap-4">
@@ -1037,8 +1041,7 @@ function OverviewTab({ node: n }: { node: Node }) {
           <PendingUpdatesCard node={n} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <ToolsSummaryCard node={n} />
-          <NodeChecksCard nodeId={n.id} />
+          <NodeChecksCard nodeId={n.id} hide={onlyOffline(n) ? 'node.connection' : undefined} />
           <PlacementSummary node={n} />
         </div>
       </div>
@@ -1201,18 +1204,19 @@ function PendingUpdatesCard({ node: n }: { node: Node }) {
   );
 }
 
-/** Labels, taints and work windows at a glance; edited in the Settings tab. */
+/** The labels, taints and work windows that are set, at a glance (no card without any); edited in the Settings tab. */
 function PlacementSummary({ node: n }: { node: Node }) {
-  const rows: [string, string][] = [
+  const rows = [
     [
       'labels',
       Object.entries(n.labels)
         .map(([k, v]) => `${k}=${v}`)
-        .join(' · ') || '—',
+        .join(' · '),
     ],
-    ['taints', n.taints.join(' · ') || '—'],
-    ['work windows', n.work_windows.join(', ') || 'always'],
-  ];
+    ['taints', n.taints.join(' · ')],
+    ['work windows', n.work_windows.join(', ')],
+  ].filter(([, v]) => v);
+  if (!rows.length) return null;
   return (
     <Card>
       <CardHeader
@@ -1238,6 +1242,9 @@ function PlacementSummary({ node: n }: { node: Node }) {
 function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const held = heldCordon(n);
   const action = useMutation({
     mutationFn: (a: 'cordon' | 'uncordon' | 'drain' | 'finish') =>
       a === 'finish' ? nodeAction(n.id, 'drain', { finish: true }) : nodeAction(n.id, a),
@@ -1250,14 +1257,14 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const ram = n.effective_resources.totals.memory_mb;
   return (
     <Card className="px-4 py-3">
-      {/* Phone (VM-704): name, pills and chips, then the facts line, then the actions — never actions inside the facts. */}
+      {/* Narrow (VM-704): name, pills and chips, then the facts line, then the actions — never actions inside the facts. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="min-w-0 text-[18px] font-[650] [overflow-wrap:anywhere] md:truncate" title={n.name}>
             {n.name}
           </h2>
-          <RenameNode node={n} />
           <NodeStatePill state={nodeState(n)} />
+          {held ? <NodeStatePill state="cordoned" /> : null}
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
           <TestMachinePill node={n} />
           <div className="flex flex-wrap gap-1">
@@ -1267,35 +1274,43 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
             {nodeDockerState(n) === 'down' && <Pill tone="red">docker down</Pill>}
           </div>
         </div>
-        <div className="ml-auto flex flex-wrap gap-2 max-md:order-2 max-md:ml-0 max-md:w-full">
+        {/* Below 1024 px a row of their own: beside them pills and chips wrapped to four short lines (VM-2786). */}
+        <div className="ml-auto flex flex-wrap items-center gap-2 max-lg:order-2 max-lg:ml-0 max-lg:w-full">
           <DiagnoseButton subject={{ kind: 'node', id: n.id }} />
-          <RemoveNode node={n} />
-          {!NODE_ACTIONS_OFFERED ? null : (
-            <div className="flex gap-2">
-              {n.status === 'cordoned' || n.status === 'draining' ? (
-                <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
-                  Uncordon
-                </Button>
-              ) : (
-                <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
-                  Cordon
-                </Button>
-              )}
-              {NODE_DRAIN_OFFERED ? (
-                <Button
-                  kind="danger"
-                  disabled={
-                    action.isPending ||
-                    n.status === 'draining' ||
-                    (n.status === 'cordoned' && n.cordon_reason === 'drain')
-                  }
-                  onClick={() => setConfirm(true)}
-                >
-                  Drain
-                </Button>
-              ) : null}
-            </div>
+          {/* Cordon acts at once, Uncordon undoes it (owner, 2026-12-23); Drain asks first. */}
+          {!NODE_ACTIONS_OFFERED ? null : n.status === 'cordoned' || n.status === 'draining' || held ? (
+            <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
+              Uncordon
+            </Button>
+          ) : (
+            <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
+              Cordon
+            </Button>
           )}
+          {NODE_ACTIONS_OFFERED && NODE_DRAIN_OFFERED ? (
+            <Button
+              disabled={
+                action.isPending ||
+                n.status === 'draining' ||
+                ((n.status === 'cordoned' || held) && n.cordon_reason === 'drain')
+              }
+              onClick={() => setConfirm(true)}
+            >
+              Drain…
+            </Button>
+          ) : null}
+          {/* At the right end of its row: the menu opens to the left. */}
+          <div className="max-lg:ml-auto">
+            <RowMenu
+              label={`More for ${n.name}: rename, remove`}
+              items={[
+                { label: 'Rename…', onSelect: () => setRenaming(true) },
+                { label: 'Remove node…', danger: true, onSelect: () => setRemoving(true) },
+              ]}
+            />
+          </div>
+          {renaming ? <RenameNode node={n} onClose={() => setRenaming(false)} /> : null}
+          <RemoveNode node={n} asked={removing} setAsked={setRemoving} />
         </div>
         <NodeFacts node={n} />
       </div>
@@ -1343,7 +1358,7 @@ function NodeFacts({ node: n }: { node: Node }) {
   const runtimes = nodeOfferedRuntimes(n);
   return (
     <div
-      className="flex basis-full flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2 max-md:order-1 md:-mt-0.5"
+      className="flex basis-full flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2 max-lg:order-1 md:-mt-0.5"
       data-testid="node-facts"
     >
       <span className="min-w-0 break-words">
@@ -1370,8 +1385,16 @@ function NodeFacts({ node: n }: { node: Node }) {
       </span>
       {n.auto_update && n.auto_update.channel !== 'off' ? (
         <span title={n.auto_update.reason} data-testid="auto-update">
-          auto-update <span className="font-mono text-tx">{n.auto_update.channel}</span> ·{' '}
-          {autoUpdateText(n.auto_update)}
+          {n.auto_update.channel === 'follow_master' ? (
+            'updates with the master'
+          ) : (
+            <>
+              auto-update <span className="font-mono text-tx">{n.auto_update.channel}</span>
+            </>
+          )}
+          {n.auto_update.channel === 'follow_master' && !n.auto_update.target && !n.auto_update.in_progress ? null : (
+            <> · {autoUpdateText(n.auto_update)}</>
+          )}
         </span>
       ) : null}
       <span className="text-tx3" title={hb?.at ? new Date(hb.at).toLocaleString() : undefined}>
@@ -1420,12 +1443,20 @@ export function removeBlocked(
  * (task VM-275): an online node kills its runs, deletes its data dir, config and own container; what stays (an offline
  * or older node keeps everything) is shown before the dialog closes.
  */
-function RemoveNode({ node: n }: { node: Node }) {
+function RemoveNode({
+  node: n,
+  asked,
+  setAsked: setOpen,
+}: {
+  node: Node;
+  /** Chosen in the header's ⋮ menu. */
+  asked: boolean;
+  setAsked: (open: boolean) => void;
+}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   // `?remove=1` (a self-test fix, VM-2820) opens the dialog; removing still needs the typed name.
   const [params, setParams] = useLiveSearchParams();
-  const [asked, setOpen] = useState(false);
   const open = asked || params.get('remove') === '1';
   const [typed, setTyped] = useState('');
   const [mode, setMode] = useState<'keep' | 'wipe'>('keep');
@@ -1480,9 +1511,6 @@ function RemoveNode({ node: n }: { node: Node }) {
   const blocked = removeBlocked(n);
   return (
     <>
-      <Button kind="danger" onClick={() => setOpen(true)}>
-        Remove node…
-      </Button>
       {open ? (
         <Dialog
           title={done ? `${n.name} removed` : `Remove ${n.name}?`}
@@ -1717,7 +1745,7 @@ function ResourcesCard({ node }: { node: Node }) {
               <span className="font-[650]">{r.label}</span>
               {r.key === 'disk' && !node.effective_resources.disk.accepting_runs && <Pill tone="red">no new runs</Pill>}
             </div>
-            <div className={stale ? 'opacity-45 grayscale' : undefined} title={stale ? 'last heartbeat' : undefined}>
+            <div className={stale ? 'opacity-60 grayscale' : undefined} title={stale ? 'last heartbeat' : undefined}>
               <ResourceStack row={r} />
             </div>
             <dl className="mt-1.5 grid grid-cols-6 gap-2 text-[12px] max-md:grid-cols-3">
@@ -2465,9 +2493,8 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
  * Rename (task VM-102): runs, logins, devices and placement use the node's id, so they keep working; the old name
  * still finds the node (API, CLI with a hint) and a re-join under the name in the machine's own config re-registers it.
  */
-function RenameNode({ node }: { node: Node }) {
+function RenameNode({ node, onClose }: { node: Node; onClose: () => void }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState(node.name);
   const save = useMutation({
     mutationFn: () =>
@@ -2478,7 +2505,7 @@ function RenameNode({ node }: { node: Node }) {
     onSuccess: (updated) => {
       qc.setQueryData(NODES_KEYS.detail(node.id), updated);
       void qc.invalidateQueries({ queryKey: ['nodes'] });
-      setOpen(false);
+      onClose();
     },
   });
   const next = name.trim();
@@ -2488,52 +2515,36 @@ function RenameNode({ node }: { node: Node }) {
     if (ok && !save.isPending) save.mutate();
   };
   return (
-    <>
-      <Button
-        square
-        label={`Rename ${node.name}`}
-        title="Rename"
-        onClick={() => {
-          setName(node.name);
-          save.reset();
-          setOpen(true);
-        }}
-      >
-        <Pencil size={14} aria-hidden="true" />
-      </Button>
-      {open ? (
-        <Dialog
-          title={`Rename ${node.name}`}
-          onClose={() => setOpen(false)}
-          actions={
-            <>
-              <Button onClick={() => setOpen(false)}>Cancel</Button>
-              <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
-                Rename
-              </Button>
-            </>
-          }
-        >
-          <form className="flex flex-col gap-3" onSubmit={submit}>
-            <label className="flex flex-col gap-1 text-[12px] text-tx2">
-              New name
-              <input
-                className="h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11"
-                value={name}
-                autoFocus
-                maxLength={100}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <p className="text-[12px] text-tx2">
-              Runs, logins, devices and placement keep the node. The machine may keep its old name in its own config: a
-              re-join under it re-registers this node.
-            </p>
-            {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
-            <button type="submit" hidden />
-          </form>
-        </Dialog>
-      ) : null}
-    </>
+    <Dialog
+      title={`Rename ${node.name}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
+            Rename
+          </Button>
+        </>
+      }
+    >
+      <form className="flex flex-col gap-3" onSubmit={submit}>
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          New name
+          <input
+            className="h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11"
+            value={name}
+            autoFocus
+            maxLength={100}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <p className="text-[12px] text-tx2">
+          Runs, logins, devices and placement keep the node. The machine may keep its old name in its own config: a
+          re-join under it re-registers this node.
+        </p>
+        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
   );
 }
