@@ -1,5 +1,5 @@
 import type { JsonObject } from '@vibem/shared';
-import { and, asc, desc, eq, gte, isNull, lt, lte, max, notInArray } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, isNull, lt, lte, max, notInArray, sql } from 'drizzle-orm';
 import { entityHistory } from '../schema.js';
 import type { RepoContext } from './context.js';
 
@@ -102,6 +102,23 @@ export function historyRepository({ db, now, actor }: RepoContext & { actor?: ()
         )
         .orderBy(asc(entityHistory.seq))
         .all() as HistoryRecord[];
+    },
+
+    /** Who wrote records in [since, until] (of one project), the latest writer first. */
+    actors(since: string, until?: string, projectId: string | null = null) {
+      return db
+        .select({ actor: entityHistory.actor, changes: count(), last_at: sql<string>`max(${entityHistory.at})` })
+        .from(entityHistory)
+        .where(
+          and(
+            gte(entityHistory.at, since),
+            until ? lte(entityHistory.at, until) : undefined,
+            projectId === null ? undefined : eq(entityHistory.project_id, projectId),
+          ),
+        )
+        .groupBy(entityHistory.actor)
+        .orderBy(desc(max(entityHistory.seq)))
+        .all();
     },
 
     /** Records of an entity after `seq` (to detect later changes by others), oldest first. */

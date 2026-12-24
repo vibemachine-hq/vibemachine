@@ -115,6 +115,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   listActivity: 'activity.read',
   listHistory: 'activity.history',
   diffHistory: 'activity.history',
+  getHistoryActors: 'activity.history',
   getUsage: 'activity.history',
   getUsageBreakdown: 'activity.history',
   getUsageEfficiency: 'activity.history',

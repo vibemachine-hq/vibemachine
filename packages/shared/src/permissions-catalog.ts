@@ -227,8 +227,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     push_own: all('Push its own run branch'),
     push_other: owner('Push main, other branches or tags'),
     force: owner('Force-push or delete refs', {
-      unenforced:
-        'the git proxy refuses force pushes and deletions from every run (VM-806); granting this does not lift it yet',
+      unenforced: 'the git proxy refuses force pushes and deletions from every run; granting this does not lift it yet',
     }),
   },
   repos: {

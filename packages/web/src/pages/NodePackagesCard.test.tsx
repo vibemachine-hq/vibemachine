@@ -1,4 +1,4 @@
-// Update packages (task VM-489): the result line and the Overview card with the latest job.
+// Update packages (task VM-489): the result line and the card of the Tools tab with the latest job.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Job, PackagesUpdateResult } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';

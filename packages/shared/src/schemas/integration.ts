@@ -302,7 +302,7 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       label: 'Docker host',
       help:
         'tcp://host:2376 (TLS: the client key as the secret, the CA and the client certificate below) ' +
-        'or ssh://user@host[:port] (the SSH key as the secret). Pipeline docker steps use it (VM-1157).',
+        'or ssh://user@host[:port] (the SSH key as the secret). Pipeline docker steps use it.',
       placeholder: 'ssh://deploy@docker.example.com',
       required: true,
     },

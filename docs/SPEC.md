@@ -6094,7 +6094,8 @@ written in the same transaction as the change). API/CLI/MCP/UI: history list, di
 version** (a new version, never destructive; a task's status is not written back directly but moved through the
 state actions with their side effects — reopen/block/cancel/done when legal, otherwise the current status stays;
 `If-Match` applies) and **undo by actor/time range** (e.g. "undo everything controller X
-changed in the last 10 minutes", with preview). Retention configurable (default keep all for config/prompts, 90 days
+changed in the last 10 minutes", with preview; `GET /history/actors` lists everyone who changed something in the range,
+VM-2645). Retention configurable (default keep all for config/prompts, 90 days
 for tasks).
 A config PATCH may carry `why` in `X-Vibem-Call-Context`; the master stores it as the optional `reason` on that config history version.
 A revert of a config layer or of a project's `config_overrides` follows the rules of `PATCH /config` (VM-603): owner-only

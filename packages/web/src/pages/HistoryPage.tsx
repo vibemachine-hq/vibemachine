@@ -7,16 +7,7 @@
  * (`?v=`) by itself; a version whose predecessor is gone (retention) says so instead of showing every field as added.
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type {
-  ActivityEvent,
-  Automation,
-  HistoryEntry,
-  HistoryUndoResult,
-  Milestone,
-  Pipeline,
-  Skill,
-  Task,
-} from '@vibem/shared';
+import type { Automation, HistoryEntry, HistoryUndoResult, Milestone, Pipeline, Skill, Task } from '@vibem/shared';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
@@ -149,6 +140,15 @@ export const UNDO_RANGES = [
   { id: '1d', label: 'Last 24 hours', minutes: 1440 },
   { id: '7d', label: 'Last 7 days', minutes: 10_080 },
 ] as const;
+type UndoRange = (typeof UNDO_RANGES)[number]['id'];
+const sinceOf = (range: UndoRange) =>
+  new Date(Date.now() - UNDO_RANGES.find((r) => r.id === range)!.minutes * 60_000).toISOString();
+export const undoActorsKey = (range: UndoRange) => ['history', 'actors', range] as const;
+
+/** The actors to choose from (VM-2645): everyone with a change in the range, the owner and the present choice. */
+export function undoActors(changed: readonly { actor: string }[], chosen: string): string[] {
+  return [...new Set(['owner', ...changed.map((c) => c.actor), chosen])];
+}
 
 /** A pickable item of the task / milestone select. */
 export type PickItem = { id: string; label: string; /** Another id the link may use (a task's ULID). */ alt?: string };
@@ -716,12 +716,14 @@ export async function applyUndo(actor: string, { since, plan }: UndoPlan): Promi
 
 function UndoCard() {
   const qc = useQueryClient();
-  const activity = useQuery({
-    queryKey: ['activity', 'history-actors'],
-    queryFn: async () => (await api.ops.listActivity({ query: { limit: 200 } })).items as ActivityEvent[],
-    staleTime: 60_000,
+  const [actor, setActor] = useState('owner');
+  const [range, setRange] = useState<UndoRange>('1h');
+  // Under ['history']: an undo or a revert refreshes it.
+  const changed = useQuery({
+    queryKey: undoActorsKey(range),
+    queryFn: async () => (await api.ops.getHistoryActors({ query: { since: sinceOf(range) } })).items,
   });
-  const actors = [...new Set(['owner', ...(activity.data ?? []).map((e) => e.actor).filter(Boolean)])];
+  const actors = undoActors(changed.data ?? [], actor);
   const automations = useQuery({
     queryKey: ['automations', 'list', 'history'],
     queryFn: async () => (await api.ops.listAutomations({ query: { limit: 200 } })).items as Automation[],
@@ -729,13 +731,11 @@ function UndoCard() {
     enabled: actors.some((a) => a.startsWith('automation:')),
   });
   const actorName = (a: string) => actorLabel(a, automations.data ?? []);
-  const [actor, setActor] = useState('owner');
-  const [range, setRange] = useState<(typeof UNDO_RANGES)[number]['id']>('1h');
   const [plan, setPlan] = useState<UndoPlan | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const since = () => new Date(Date.now() - UNDO_RANGES.find((r) => r.id === range)!.minutes * 60_000).toISOString();
   const run = useMutation({
-    mutationFn: (previewed: UndoPlan | null) => (previewed ? applyUndo(actor, previewed) : previewUndo(actor, since())),
+    mutationFn: (previewed: UndoPlan | null) =>
+      previewed ? applyUndo(actor, previewed) : previewUndo(actor, sinceOf(range)),
     onSuccess: (res) => {
       setPlan(res);
       setConfirm(false);
@@ -783,7 +783,7 @@ function UndoCard() {
             className={`${field} md:w-[180px]`}
             value={range}
             onChange={(e) => {
-              setRange(e.target.value as typeof range);
+              setRange(e.target.value as UndoRange);
               reset();
             }}
           >
@@ -798,6 +798,11 @@ function UndoCard() {
           Preview
         </Button>
       </div>
+      {changed.error ? (
+        <ErrorLine className="px-4 pb-3 text-[12px]">
+          {`Could not load who changed something in this range: ${errorMessage(changed.error)}`}
+        </ErrorLine>
+      ) : null}
       {run.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(run.error)}</ErrorLine> : null}
       {plan ? (
         <div className="border-t border-bd">

@@ -5,17 +5,15 @@
  */
 import type { KeyboardEvent } from 'react';
 import { useGlobalEffectiveConfig } from './slots.js';
+import { isImeKey, type ImeKeyEvent } from './ime.js';
 
 export type SendWith = 'enter' | 'ctrl_enter';
 
-type Key = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'> & {
-  nativeEvent?: { isComposing?: boolean };
-  isComposing?: boolean;
-};
+type Key = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'> & ImeKeyEvent;
 
 /** What a key press in a composer does: send, insert a new line ourselves, or leave it to the browser (null). */
 export function composerKey(e: Key, mode: SendWith, touchOnly = false): 'send' | 'newline' | null {
-  if (e.key !== 'Enter' || e.isComposing || e.nativeEvent?.isComposing || e.altKey) return null;
+  if (e.key !== 'Enter' || isImeKey(e) || e.altKey) return null;
   const mod = e.ctrlKey || e.metaKey;
   if (mode === 'ctrl_enter') return mod ? 'send' : null;
   if (mod) return 'newline'; // a textarea ignores Ctrl+Enter by itself

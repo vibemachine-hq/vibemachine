@@ -505,7 +505,7 @@ const accounts: DoctorCheckDef = {
           id,
           title,
           `${a.name} is invalid (its login no longer works)`,
-          `Log in again: Settings → Accounts → ${a.name} → Log in (or \`vibem account login ${a.name}\`).`,
+          `Log in again: Integrations → AI → ${a.name} → Log in (or \`vibem account login ${a.name}\`).`,
           a.secret
             ? act(
                 'replace_credential',
@@ -524,7 +524,7 @@ const accounts: DoctorCheckDef = {
       // A vault credential that is gone (VM-1247): runs that use it fail at the session env. Node logins still work.
       if (a.secret && secretExists && !secretExists(a.secret)) {
         const fix =
-          `Store the credential again: Settings → Accounts → ${a.name} → Re-login, or \`vibem secret set ${a.secret}\`` +
+          `Store the credential again: Integrations → AI → ${a.name} → Re-login, or \`vibem secret set ${a.secret}\`` +
           ` (or point the account at another secret: \`vibem account set ${a.name} --secret <NAME>\`).`;
         const store = act(
           'replace_credential',

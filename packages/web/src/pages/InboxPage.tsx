@@ -2755,7 +2755,7 @@ function DetailCard({
             <Link
               to={`/inbox?cause=${item.cause}`}
               className="hover:underline"
-              title="Why the run needed the controller (task VM-888); the other requests of this cause"
+              title="Why the run needed the controller; the other requests of this cause"
             >
               cause <span className="text-tx2">{CONTROLLER_REQUEST_CAUSE_LABELS[item.cause]}</span>
             </Link>

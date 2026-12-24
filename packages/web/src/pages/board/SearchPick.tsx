@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import { errorMessage } from '../../lib/api.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { isImeKey } from '../../ui/ime.js';
 
 /** How many matches the search lists. */
 const MATCHES = 6;
@@ -86,7 +87,7 @@ export function SearchPick({
         onChange={(e) => setQuery(e.target.value)}
         // Enter in the search picks the only match; it never sends the form around it.
         onKeyDown={(e) => {
-          if (e.key !== 'Enter') return;
+          if (e.key !== 'Enter' || isImeKey(e)) return;
           e.preventDefault();
           if (query.trim() && found.length === 1) onPick(found[0]!.id);
         }}

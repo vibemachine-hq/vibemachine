@@ -1,5 +1,5 @@
 // Entity history and undo (task 170, SPEC §17.18).
-import type { HistoryDiff, HistoryEntry, HistoryUndoResult, Project, Task } from '@vibem/shared';
+import type { HistoryActors, HistoryDiff, HistoryEntry, HistoryUndoResult, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -183,6 +183,29 @@ describe('undo by actor and time range', () => {
     expect((await call('GET', `/tasks/${created.key}`)).status).toBe(404);
     // The undo itself is history, attributed to whoever ran it.
     expect((await history(mine.key))[0]).toMatchObject({ version: 4, actor: 'owner' });
+  });
+
+  // VM-2645: read from the versions, so other activity cannot push anyone off the list.
+  it('lists everyone who changed something in a range, the latest first', async () => {
+    const actors = async (q: string, bearer = owner) =>
+      call<HistoryActors>('GET', `/history/actors?${q}`, undefined, bearer);
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'a' })).body;
+    await call('PATCH', `/tasks/${t.key}`, { title: 'b' }, ctl);
+    await call('PATCH', `/tasks/${t.key}`, { title: 'c' }, ctl);
+    const all = await actors('since=2000-01-01T00:00:00.000Z');
+    expect(all.status).toBe(200);
+    expect(all.body.items.slice(0, 2)).toMatchObject([{ actor: ctlActor, changes: 2 }, { actor: 'owner' }]);
+    expect(all.body.items[0]!.last_at).toBe((await history(t.key))[0]!.at);
+    expect((await actors('since=2000-01-01T00:00:00.000Z&until=2000-01-02T00:00:00.000Z')).body.items).toEqual([]);
+    expect((await actors('since=2999-01-01T00:00:00.000Z')).body.items).toEqual([]);
+    // A project controller sees who changed its own project, nothing of another one.
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const otherCtl = tokens.create({ scope: `controller:${other.id}` }).secret;
+    const names = async (bearer: string) =>
+      (await actors('since=2000-01-01T00:00:00.000Z', bearer)).body.items.map((a) => a.actor);
+    expect(await names(ctl)).toEqual(expect.arrayContaining([ctlActor, 'owner']));
+    expect(await names(otherCtl)).not.toContain(ctlActor);
+    expect(await names(otherCtl)).not.toContain('owner');
   });
 
   // VM-2074: every plan item names what it changes, also milestones and tasks deleted since.

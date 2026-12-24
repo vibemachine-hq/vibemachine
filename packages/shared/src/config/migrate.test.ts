@@ -976,7 +976,7 @@ describe('account choice from account priority only (VM-1728)', () => {
       ['limits.reserved_accounts', ['claude-a'], null],
     ]);
     expect(changes.map((c) => c.note)).toEqual([
-      "`limits.account_order` [claude-b, claude-a] dropped: an account's priority (Settings › Accounts) picks among " +
+      "`limits.account_order` [claude-b, claude-a] dropped: an account's priority (Integrations › AI) picks among " +
         'the accounts of a provider (VM-1728); set the priorities to keep this order',
       '`limits.account_strategy` pace dropped: a run takes the usable account of the best priority, of several the ' +
         'one with the most headroom (VM-1728)',
