@@ -1172,6 +1172,8 @@ Definitions with versions (history and revert through `/history?entity=pipeline`
 runs, step logs, cancel and rerun (the executor, VM-988); triggers and rules (VM-989). `:id` is the id or the name
 (with `?project=`, else the caller's project, else the global ones).
 
+A trigger's `milestone` is a key or title (any case) or an id; saving one that does not exist answers 400 (VM-2702).
+
 Triggers (VM-989): `task`, `milestone_done`, `merge` (once at `run.integrated` for review and run-end moves, standalone `run.merged` with a real merge, or `repo.pushed` on the merge
 branch), `tag` (`repo.tagged`) and `ci {workflow, branch?, conclusion?}` (`git.workflow_run`, a completed CI workflow
 run of the project's repos; project pipelines only, VM-1845) come from the event log through the outbox consumer `pipelines`, which starts at the

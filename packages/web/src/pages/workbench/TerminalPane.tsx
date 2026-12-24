@@ -671,9 +671,10 @@ function TerminalView({
       ctrlRef.current = !ctrlRef.current;
       setCtrl(ctrlRef.current);
     } else if (k.kind === 'paste') {
+      // As the browser's own paste: xterm marks it as pasted, so its lines wait at the prompt for Enter (VM-2699).
       void navigator.clipboard
         ?.readText()
-        .then((t) => t && send(t))
+        .then((t) => t && xterm.current?.term.paste(t))
         .catch(() => undefined);
     } else if (k.send) sendTyped(k.send);
     xterm.current?.term.focus();
