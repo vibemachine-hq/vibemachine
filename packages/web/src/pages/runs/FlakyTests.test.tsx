@@ -77,7 +77,8 @@ describe('flaky-test card (VM-1671)', () => {
       ['F1', 3],
       ['F2', 1],
     ]);
-    expect(w).toMatchObject({ reports: 4, quarantined: 1 });
+    expect(w.reports).toBe(4);
+    expect(w.quarantined.map((t) => t.test.id)).toEqual(['F2']);
     expect(flakySummary(w)).toBe('4 reports of 2 tests · 1 quarantined');
     expect(flakySummary(flakyWindow([], NOW))).toBe('no flaky tests');
     expect(flakySummary(flakyWindow([old], NOW))).toBe('no flaky tests');
@@ -108,6 +109,25 @@ describe('flaky-test card (VM-1671)', () => {
     expect(withClient(<FlakyList projectId="P1" w={flakyWindow([], NOW)} owner />)).toContain(
       'No test failed and passed on the rerun.',
     );
+  });
+
+  it('lists every quarantined test: one calm for weeks and one below the ten most flaky (VM-2674)', () => {
+    const seen = (n: number) => Array.from({ length: n }, () => '2026-12-10T10:00:00.000Z');
+    const many = Array.from({ length: 12 }, (_, i) =>
+      test({ id: `M${i}`, name: `number ${i}.`, seen: seen(12 - i), quarantined: i === 11 }),
+    );
+    const calm = { ...old, name: 'calm for weeks', quarantined: true };
+    const html = withClient(<FlakyList projectId="P1" w={flakyWindow([...many, calm], NOW)} owner />, true);
+    expect(html).toContain('Show all 12 tests');
+    expect(html).toContain('Also quarantined · 2');
+    expect(html).toContain('aria-label="Lift quarantine of number 11."');
+    expect(html).toContain('aria-label="Lift quarantine of calm for weeks"');
+    expect(html).toContain('0 in 30 days · 1 in all · last ');
+    expect(html).not.toContain('number 10.');
+    const quiet = withClient(<FlakyList projectId="P1" w={flakyWindow([calm], NOW)} owner />, true);
+    expect(quiet).toContain('No test failed and passed on the rerun in the last 30 days.');
+    expect(quiet).toContain('Quarantined · 1');
+    expect(quiet).toContain('aria-label="Lift quarantine of calm for weeks"');
   });
 
   it('renders collapsed with the summary from the cached registry', () => {

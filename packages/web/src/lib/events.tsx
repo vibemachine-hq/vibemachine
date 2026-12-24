@@ -111,8 +111,8 @@ export function domainsOf(type: string): string[] {
   if (FEED_ONLY.has(type)) return ['activity'];
   const domain = type.split('.')[0] ?? type;
   const extra: Record<string, string[]> = {
-    // Inbox answers move tasks; task and run changes show on the dashboard.
-    inbox: ['tasks'],
+    // Inbox answers move tasks and settle conflicts of config as code (VM-2671); task and run changes show on the dashboard.
+    inbox: ['tasks', 'config-sync'],
     run: ['tasks'],
     budget: ['inbox'],
     // Task changes move milestone and lane progress; a deleted milestone detaches its tasks.
@@ -122,7 +122,8 @@ export function domainsOf(type: string): string[] {
     project: ['preferences', 'scheduler', 'next-mode', 'secrets'],
     // The scheduler line reads `GET /scheduler` (VM-2050: its own root, so a run event does not refetch all config).
     // `GET /backups` names the folder, interval and kept number in use (VM-2663).
-    config: ['scheduler', 'secrets', 'backups'],
+    // A sync of the config file, or one that needs the owner, changes its status (VM-2671).
+    config: ['scheduler', 'secrets', 'backups', 'config-sync'],
     // A lane decides which task runs next (VM-2550).
     lane: ['tasks', 'scheduler'],
     // A repo's mirror runs are jobs with a list of their own.
