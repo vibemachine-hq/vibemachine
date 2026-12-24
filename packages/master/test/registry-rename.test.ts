@@ -1,20 +1,19 @@
-// VM-2222: renaming an integration that serves as the container registry breaks the registry. The role
-// `integrations.roles.registry` keeps the old name; RegistryService.effective() looks the row up by its current name
-// only and answers 409 "the registry role names the integration …, which does not exist". The same happens to the row
-// `registry-<slug>` the registry migration (VM-1695) made: it names its Gitea in `settings.git_provider`.
-// Expected: API.md GET /projects/:id/integrations "a renamed integration's old name keeps resolving", SPEC §17.44.1
-// `name` ("renameable with the usual alias"), and the rename dialog ("the old name keeps resolving for a while").
+/**
+ * A renamed integration stays the container registry of the platform and the projects that use it (task VM-2454): the
+ * rename rewrites the roles of every config layer and the Gitea a `registry-<slug>` row (VM-1695) names, and a name
+ * renamed away before that still resolves (SPEC §17.44.1).
+ */
 import type { FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { ExtensionRegistry, NoGitProvider, type JsonObject } from '../../../../packages/shared/src/index.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import { applyDataMigrations, DATA_MIGRATIONS } from '../../../../packages/master/src/db/data-migrations.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ExtensionRegistry, NoGitProvider, type JsonObject } from '@vibem/shared';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { applyDataMigrations, DATA_MIGRATIONS } from '../src/db/data-migrations.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;
@@ -108,4 +107,54 @@ it('a renamed Gitea stays the registry of the platform (global role)', async () 
 it('a renamed Gitea stays the registry of a project with its own registry login (row registry-shop)', async () => {
   expect((await api('PATCH', '/integrations/home', { name: 'forge' })).status).toBe(200);
   expect(await registryOf('shop')).toMatchObject(KNOWN);
+});
+
+const role = (project?: string) => {
+  const layer = project ? db.repos.projects.getBySlug(project)!.config_overrides : db.repos.config.get()!.data;
+  return (layer as { integrations: { roles: { registry?: string } } }).integrations.roles.registry;
+};
+
+it('the stored names follow, so another integration may take the old one', async () => {
+  // A role may name the integration in another case.
+  await api('PATCH', '/projects/docs/config', { integrations: { roles: { registry: 'Images' } } });
+  await api('PATCH', '/integrations/images', { name: 'images-eu' });
+  expect(role('docs')).toBe('images-eu');
+  await api('PATCH', '/integrations/home', { name: 'forge' });
+  expect(role()).toBe('forge');
+  expect(role('shop')).toBe('registry-shop');
+  expect(db.repos.integrations.byName('registry-shop')!.settings.git_provider).toBe('forge');
+  // Neither newcomer is a registry with all it needs: a role still naming it would answer `incomplete`.
+  for (const name of ['images', 'home']) {
+    const res = await api('POST', '/integrations', {
+      name,
+      provider: 'oci',
+      kinds: ['registry'],
+      url: 'https://other.example.com',
+    });
+    expect(res.status).toBe(201);
+  }
+  for (const project of ['docs', 'blog', 'shop']) expect(await registryOf(project)).toMatchObject(KNOWN);
+});
+
+it('a Gitea renamed through the old git provider API keeps its roles too', async () => {
+  expect((await api('PATCH', '/git/providers/home', { name: 'forge' })).status).toBe(200);
+  // Before and after the mirror moved the integration row.
+  expect(await registryOf('blog')).toMatchObject(KNOWN);
+  expect(await registryOf('shop')).toMatchObject(KNOWN);
+  await vi.waitFor(() => expect(db.repos.integrations.byName('forge')).toBeDefined());
+  expect(role()).toBe('forge');
+  expect(await registryOf('blog')).toMatchObject(KNOWN);
+  expect(await registryOf('shop')).toMatchObject(KNOWN);
+});
+
+it('names left behind by a rename before VM-2454 resolve through the former name', async () => {
+  await api('PATCH', '/integrations/images', { name: 'images-eu' });
+  await api('PATCH', '/integrations/home', { name: 'forge' });
+  db.repos.projects.update(db.repos.projects.getBySlug('docs')!.id, {
+    config_overrides: { integrations: { roles: { registry: 'images' } } } as JsonObject,
+  });
+  db.repos.config.put({ integrations: { roles: { registry: 'home' } } });
+  const own = db.repos.integrations.byName('registry-shop')!;
+  db.repos.integrations.update(own.id, { settings: { ...own.settings, git_provider: 'home' } });
+  for (const project of ['docs', 'blog', 'shop']) expect(await registryOf(project)).toMatchObject(KNOWN);
 });

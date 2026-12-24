@@ -280,6 +280,16 @@ describe('registry access of a project for its images (task VM-208)', () => {
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'not_configured' });
   });
 
+  it('a role naming an integration that is gone says so, for the log of a deploy script (VM-2454)', () => {
+    db.repos.config.put({ integrations: { roles: { registry: 'gone' } } } as never);
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    expect(service().imageAccess(project)).toEqual({
+      access: null,
+      reason: 'not_configured',
+      problem: expect.stringContaining('names the integration gone, which does not exist'),
+    });
+  });
+
   it('names <registry>/<namespace>/<project>-… in lower case, the base pinned to the version, the write token', () => {
     vault.put({ name: 'REG', value: 'reg-pass' });
     setRegistry(db, {

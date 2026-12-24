@@ -31,6 +31,7 @@ import type { SecretVault } from '../secrets/index.js';
 import type { RegistryTokens } from './builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN } from './builtin/http.js';
 import { gitlabRegistryOrigin, gitlabUrlOfRegistry } from '../git/gitlab-registry.js';
+import { integrationByName } from '../integrations/by-name.js';
 import { registryProviderFor } from '../integrations/legacy.js';
 import { NO_REGISTRY, registryOfRow, registryRowProblem, type RegistrySetting } from './of-row.js';
 import { CatalogError, httpRegistryCatalog, type RegistryCatalog } from './catalog.js';
@@ -59,9 +60,9 @@ export interface RegistryNodes {
 }
 
 export interface RegistryServiceDeps {
-  repos: Pick<Repositories, 'projects'> & Partial<Pick<Repositories, 'config' | 'integrations'>>;
-  /** The configured git providers (Gitea kind: URL, owner and token). */
-  gitProviders: { list(): GitProviderEntry[] };
+  repos: Pick<Repositories, 'projects'> & Partial<Pick<Repositories, 'config' | 'integrations' | 'events'>>;
+  /** The configured git providers (Gitea kind: URL, owner and token); `resolve`: a former name's current one. */
+  gitProviders: { list(): GitProviderEntry[]; resolve?(name: string): string };
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   nodes?: RegistryNodes;
   /** `VIBEM_NODE_SECRETS_INSECURE=1`: credentials may travel over plain ws:// (trusted network). */
@@ -140,6 +141,9 @@ export function plainHttpVerdict(
 }
 
 const conflict = (message: string, reason: string) => HttpError.conflict(message, { reason });
+/** The registry role names an integration that is gone or disabled: not configured, but not by choice (VM-2454). */
+const badRole = (message: string, integration: string) =>
+  HttpError.conflict(message, { reason: 'not_configured', integration });
 
 export class RegistryService {
   private readonly now: () => number;
@@ -173,21 +177,23 @@ export class RegistryService {
     };
     const source = project && sets(own) ? 'project' : sets(global) ? 'global' : 'default';
     if (name === null) return { registry: NO_REGISTRY, source };
-    const row = this.deps.repos.integrations?.byName(name);
+    // A renamed integration's former name still finds it (SPEC §17.44.1, VM-2454).
+    const { integrations, events } = this.deps.repos;
+    const row = integrations && integrationByName({ integrations, ...(events ? { events } : {}) }, name);
     // The default names the built-in row, which the integrations mirror makes at start: before it (or on a master
     // without integrations) the built-in registry with its defaults.
     if (!row && name === 'builtin') return { registry: { ...NO_REGISTRY, kind: 'builtin' }, source };
     if (!row) {
-      throw conflict(
+      throw badRole(
         `the registry role names the integration ${name}, which does not exist (Settings › Registry)`,
-        'not_configured',
+        name,
       );
     }
-    if (!row.enabled) throw conflict(`the registry integration ${name} is disabled (Integrations)`, 'not_configured');
+    if (!row.enabled) throw badRole(`the registry integration ${row.name} is disabled (Integrations)`, row.name);
     const registry = registryOfRow(row);
     if (!registry) {
       throw conflict(
-        `the integration ${name} ${registryRowProblem(row) ?? 'is no container registry'} (Integrations › ${name})`,
+        `the integration ${row.name} ${registryRowProblem(row) ?? 'is no container registry'} (Integrations › ${row.name})`,
         'incomplete',
       );
     }
@@ -250,8 +256,9 @@ export class RegistryService {
     }
     if (r.kind === 'gitea') {
       const providers = this.deps.gitProviders.list();
-      const entry = r.provider
-        ? providers.find((p) => p.name === r.provider)
+      const named = r.provider && (this.deps.gitProviders.resolve?.(r.provider) ?? r.provider);
+      const entry = named
+        ? providers.find((p) => p.name === named)
         : (providers.find((p) => p.is_default && p.kind === 'gitea') ?? providers.find((p) => p.kind === 'gitea'));
       if (!entry || entry.kind !== 'gitea' || !entry.url) {
         throw conflict(
@@ -437,7 +444,9 @@ export class RegistryService {
    * and pull `<registry>/<namespace>/<project>-<image>:<tag>` and the pinned base image. Null with the 409 reason when
    * there is no usable setting (`not_configured` for kind none: nothing changes) or the vault lacks the secret.
    */
-  imageAccess(project: Project): { access: RegistryAccess; reason: null } | { access: null; reason: string } {
+  imageAccess(
+    project: Project,
+  ): { access: RegistryAccess; reason: null } | { access: null; reason: string; problem?: string } {
     const { vault } = this.deps;
     try {
       const target = this.target(project);
@@ -459,8 +468,11 @@ export class RegistryService {
         reason: null,
       };
     } catch (err) {
-      const reason = err instanceof HttpError ? (err.details as { reason?: unknown } | undefined)?.reason : undefined;
-      return { access: null, reason: typeof reason === 'string' ? reason : 'failed' };
+      const details =
+        err instanceof HttpError ? (err.details as { reason?: unknown; integration?: unknown }) : undefined;
+      const reason = typeof details?.reason === 'string' ? details.reason : 'failed';
+      // A role that names nothing usable is a mistake to show, unlike a project without a registry.
+      return { access: null, reason, ...(details?.integration ? { problem: (err as HttpError).message } : {}) };
     }
   }
 

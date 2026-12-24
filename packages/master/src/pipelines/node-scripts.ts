@@ -63,7 +63,9 @@ export interface NodeScriptsDeps {
    * node-only, so the deploy-target socket can push and pull the project's images; null with the reason when there is
    * none.
    */
-  registryAccess?: (project: Project) => { access: RegistryAccess | null; reason: string | null } | null;
+  registryAccess?: (
+    project: Project,
+  ) => { access: RegistryAccess | null; reason: string | null; problem?: string } | null;
 }
 
 /** What a script reports to; `untimed` runs a wait that the caller's own timeout leaves out (VM-2261). */
@@ -237,7 +239,8 @@ export class NodeScripts {
     const res = this.deps.registryAccess?.(project);
     if (!res) return {};
     if (!res.access) {
-      if (res.reason !== 'not_configured') ctx.log(`registry images: not available (${res.reason})`);
+      if (res.problem || res.reason !== 'not_configured')
+        ctx.log(`registry images: not available (${res.problem ?? res.reason})`);
       return {};
     }
     const proto = this.deps.nodes.protocolOf(node.id) ?? 0;
