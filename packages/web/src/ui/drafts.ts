@@ -218,7 +218,8 @@ export function clearDrafts(kv: DraftKV | null = local(), store: DraftAttachment
 /**
  * Where unsaved settings edits wait (VM-2073): this tab's session storage. Scopes: `global`, `project:<id>` (the shared
  * save bar), `permissions:<layer>` and `rules:<layer>:<prompt>` (VM-2588), `prompt-builder:<layer>`, `skill:<layer>`
- * and `pipeline:<layer>:<id>` (VM-2685; `<layer>` = `global` or a project id there).
+ * and `pipeline:<layer>:<id>` (VM-2685; `<layer>` = `global` or a project id there), `node-resources:<id>` and
+ * `node-settings:<id>` (VM-2594).
  */
 export const CONFIG_DRAFT_PREFIX = 'vm-config-draft:';
 

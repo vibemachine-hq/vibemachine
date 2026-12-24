@@ -9,7 +9,7 @@ import {
 } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   cordonHint,
   editedListIssue,
@@ -56,6 +56,19 @@ const render = (n: Node, section?: string, actions?: { cordon: boolean; drain: b
   );
 
 describe('NodeSettingsCard (task VM-134)', () => {
+  it('shows the unsaved edits of this node again when its tab is opened (VM-2594)', () => {
+    const kept: Record<string, string> = { 'vm-config-draft:node-settings:01N1': '{"reserve.memory_mb":"2000"}' };
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => kept[k] ?? null });
+    try {
+      const html = render(node());
+      expect(html).toContain('value="2000"');
+      expect(html).toContain('Save 1 change');
+      expect(render({ ...node(), id: '01N2' } as Node)).not.toContain('data-testid="save-bar"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows the chosen section only, every knob once over all sections; the menu lists them in order (VM-2787)', () => {
     const n = node({ 'runs.swap_mb': 512, 'runtime.network_ceiling': 'allowlist' });
     const pages = NODE_SETTING_SECTIONS.map((s) => ({ key: s.key, html: render(n, s.key) }));
