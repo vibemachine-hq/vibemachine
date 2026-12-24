@@ -967,7 +967,11 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
       label: 'Workspace',
       required: true,
     });
-    expect(providerChoices('notify').find((c) => c.provider === 'ntfy')?.settings).toEqual([]);
+    const notify = providerChoices('notify');
+    expect(notify.find((c) => c.provider === 'ntfy')?.settings).toEqual([
+      expect.objectContaining({ key: 'topic', label: 'Topic', required: true }), // VM-2630
+    ]);
+    expect(notify.find((c) => c.provider === 'webhook')?.settings).toEqual([]);
     // A preset's own settings prefill the fields.
     const withPreset = providerChoices('registry', [
       {

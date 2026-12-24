@@ -201,6 +201,7 @@ describe('integrations API (VM-817)', () => {
     expect(fields('bitbucket')).toEqual([
       expect.objectContaining({ key: 'owner', label: 'Workspace', required: true }),
     ]);
+    expect(fields('ntfy')).toEqual([expect.objectContaining({ key: 'topic', label: 'Topic', required: true })]);
     // GitHub App for per-run MCP tokens (VM-1210): its settings and its private key as an extra secret.
     expect(fields('github').map((f) => f.key)).toEqual(['owner', 'app_id', 'app_installation_id']);
     const extras = (p: string) =>

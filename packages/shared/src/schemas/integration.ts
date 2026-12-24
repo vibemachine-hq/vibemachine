@@ -287,6 +287,15 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       required: true,
     },
   ],
+  ntfy: [
+    {
+      key: 'topic',
+      label: 'Topic',
+      help: 'The topic your phone subscribes to: letters, digits, - and _, at most 64. On a public server anyone who knows it can read it, so pick one that is hard to guess.',
+      placeholder: 'vibemachine-x7k2q9',
+      required: true,
+    },
+  ],
   docker: [
     {
       key: 'docker_host',

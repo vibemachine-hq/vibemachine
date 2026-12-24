@@ -136,7 +136,7 @@ export class NtfyIntegrationAdapter implements IntegrationAdapter {
     .object({
       topic: z
         .string()
-        .regex(/^[-_A-Za-z0-9]{1,64}$/)
+        .regex(/^[-_A-Za-z0-9]{1,64}$/, 'Only letters, digits, - and _ are allowed, at most 64 characters')
         .optional(),
     })
     .passthrough();
@@ -197,7 +197,7 @@ export class NtfyIntegrationAdapter implements IntegrationAdapter {
       };
     }
     const topic = str(cfg.settings.topic);
-    if (!topic) return { ok: false, reachable: true, revoked: false, error: 'settings.topic is not set' };
+    if (!topic) return { ok: false, reachable: true, revoked: false, error: 'no topic is set' };
     let identity: string | null = null;
     if (ntfyAuth(cfg)) {
       const acc = await this.get(cfg, '/v1/account', true);

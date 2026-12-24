@@ -65,3 +65,13 @@ describe('ntfy publish and redirects (VM-2399)', () => {
     expect(w.published).toHaveLength(1);
   });
 });
+
+it('a topic ntfy does not take is refused with a sentence, not the pattern (VM-2630)', () => {
+  const parse = (topic: string) => new NtfyIntegrationAdapter().settingsSchema.safeParse({ topic });
+  expect(parse('good_topic-1').success).toBe(true);
+  for (const bad of ['my topic!', 'x'.repeat(65)]) {
+    expect(parse(bad).error?.issues.map((i) => i.message)).toEqual([
+      'Only letters, digits, - and _ are allowed, at most 64 characters',
+    ]);
+  }
+});
