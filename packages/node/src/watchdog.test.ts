@@ -32,7 +32,9 @@ function config(over: Partial<NodeWatchdogConfigMessage> = {}): NodeWatchdogConf
   };
 }
 
-async function setup(opts: { http?: WatchdogHttp; pushTransport?: PushTransport } = {}) {
+async function setup(
+  opts: { http?: WatchdogHttp; pushTransport?: PushTransport; refused?: () => Promise<boolean> } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'vibem-watchdog-'));
   dirs.push(dir);
   let now = T0;
@@ -51,6 +53,7 @@ async function setup(opts: { http?: WatchdogHttp; pushTransport?: PushTransport 
       nodeName: () => 'pi-1',
       http,
       ...(opts.pushTransport ? { pushTransport: opts.pushTransport } : {}),
+      ...(opts.refused ? { refused: opts.refused } : {}),
       now: () => now,
       log: (m) => logs.push(m),
     });
@@ -153,6 +156,50 @@ describe('master-down watchdog (task VM-144)', () => {
     t.wd.tick();
     await t.wd.idle();
     expect(t.calls).toHaveLength(0);
+    expect(await t.wd.pending()).toEqual([]);
+  });
+
+  it('a master that refuses the token is not down: asked once, no alert, settings deleted; let in again it alerts (VM-2457)', async () => {
+    let refuses = true;
+    let asked = 0;
+    const t = await setup({ refused: () => (asked++, Promise.resolve(refuses)) });
+    await t.wd.configure(config());
+    t.wd.onState('waiting');
+    t.advance(180_000);
+    for (let i = 0; i < 3; i++) {
+      t.wd.tick();
+      await t.wd.idle();
+    }
+    expect(asked).toBe(1);
+    expect(t.calls).toEqual([]);
+    expect(t.logs.join()).toContain("refuses this node's token");
+    await expect(stat(join(t.dir, 'config.json'))).rejects.toThrow('ENOENT');
+
+    // Joined again: the master sends the settings, and a real outage alerts.
+    refuses = false;
+    t.wd.onState('connected');
+    expect(await t.wd.pending()).toEqual([]);
+    await t.wd.configure(config());
+    t.wd.onState('waiting');
+    t.advance(180_000);
+    t.wd.tick();
+    await t.wd.idle();
+    expect(asked).toBe(2);
+    expect(t.calls).toHaveLength(2);
+  });
+
+  it('a channel that comes back while the master is asked is no outage', async () => {
+    let answer!: (refused: boolean) => void;
+    const t = await setup({ refused: () => new Promise((resolve) => (answer = resolve)) });
+    await t.wd.configure(config());
+    t.wd.onState('waiting');
+    t.advance(180_000);
+    t.wd.tick();
+    await Promise.resolve();
+    t.wd.onState('connected');
+    answer(false);
+    await t.wd.idle();
+    expect(t.calls).toEqual([]);
     expect(await t.wd.pending()).toEqual([]);
   });
 
