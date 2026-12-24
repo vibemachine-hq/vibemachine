@@ -33,6 +33,7 @@ import type { OutboxConsumer } from '../events/outbox.js';
 import type { HealthItems } from '../inbox/health.js';
 import type { InlineSecrets } from '../secrets/inline.js';
 import { withCorrelation } from '../observability/context.js';
+import { redirectRefusal } from '../redirect.js';
 
 /** What actions do, wired to the real services in app.ts (fakes in tests). */
 export interface AutomationActions {
@@ -553,9 +554,12 @@ export class AutomationService {
       method: 'POST',
       headers,
       body,
+      redirect: 'manual',
       signal: AbortSignal.timeout((action.timeout_seconds ?? DEFAULT_WEBHOOK_TIMEOUT_S) * 1000),
     });
-    const text = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+    const text =
+      (await redirectRefusal(action.url, res)) ??
+      (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
     if (!res.ok) throw new Error(`webhook answered HTTP ${res.status}${text ? `: ${text}` : ''}`);
     return { http_status: res.status };
   }

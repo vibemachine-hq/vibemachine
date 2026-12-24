@@ -22,6 +22,7 @@ import type {
 } from '@vibem/shared';
 import { z } from 'zod';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
+import { redirectTarget } from '../redirect.js';
 
 const TIMEOUT_MS = 10_000;
 /** ntfy shows at most three action buttons. */
@@ -36,12 +37,6 @@ export interface NtfyTransport {
     body: Record<string, unknown>,
     auth: string | null,
   ): Promise<{ status: number; body: string }>;
-}
-
-/** Where a redirect leads, without its query (a login page's may echo the request) or a login in the URL. */
-function redirectTarget(from: string, location: string | null): string {
-  const to = location && URL.canParse(location, from) ? new URL(location, from) : null;
-  return to ? `${to.origin}${to.pathname}`.replace(/\/+$/, '') : 'another address';
 }
 
 /**
@@ -60,7 +55,7 @@ export function fetchNtfyTransport(fetchFn: FetchLike = (url, init) => fetch(url
       });
       if (res.status >= 300 && res.status < 400) {
         await res.body?.cancel();
-        const to = redirectTarget(server, res.headers.get('location'));
+        const to = redirectTarget(server, res.headers.get('location')).replace(/\/+$/, '');
         return { status: res.status, body: `it redirects to ${to}; set the server's final address as the URL` };
       }
       return { status: res.status, body: res.ok ? (await res.body?.cancel(), '') : (await res.text()).slice(0, 300) };
