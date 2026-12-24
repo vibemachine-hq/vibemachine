@@ -1,5 +1,5 @@
 // Transcript storage and ingestion (task 39): seq dedup/gaps, redaction, session_ref, file store gzip, route scopes.
-import { appendFileSync, existsSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, statSync, truncateSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -302,6 +302,26 @@ describe('FileTranscriptStore', () => {
     expect(new FileTranscriptStore(dir).lastSeq(id)).toBe(1);
     store.append(id, [entry(4)]);
     expect(store.read(id, 0, 10).map((e) => e.seq)).toEqual([1, 4]);
+  });
+
+  it.each([
+    ['no crash', 0, 2],
+    ['only the line break lost', 1, 2],
+    ['half an entry lost', 20, 1],
+  ])('keeps the entries sent again after a crash in the middle of an append: %s (VM-2431)', (_name, torn, last) => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ3';
+    new FileTranscriptStore(dir).append(id, [entry(1), entry(2)]);
+    const file = join(dir, `${id}.jsonl`);
+    truncateSync(file, statSync(file).size - torn);
+    const store = new FileTranscriptStore(dir); // the restarted master
+    expect(store.lastSeq(id)).toBe(last);
+    // The node sends what was not stored.
+    store.append(
+      id,
+      [entry(2), entry(3)].filter((e) => e.seq > last),
+    );
+    expect(store.read(id, 0, 10)).toEqual([entry(1), entry(2), entry(3)]);
   });
 
   it('keeps the directory 0700 and transcript files 0600 regardless of the umask (task 231)', () => {

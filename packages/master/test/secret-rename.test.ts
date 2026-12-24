@@ -1,5 +1,5 @@
 // Renaming vault secrets and API tokens (task VM-105): a secret rename moves every reference in one transaction
-// (settings, accounts, git providers, repo/mirror credentials, automations, MCP env/headers) or is refused with the
+// (settings, accounts, git providers, repo/mirror credentials, automations, MCP env/headers, node env) or is refused with the
 // users that cannot follow; the value is re-encrypted under the new name and never logged; the former name still
 // resolves. API tokens change their display name only.
 import { Writable } from 'node:stream';
@@ -127,12 +127,22 @@ describe('secret and API token renames (task VM-105)', () => {
       env: { KEY: { secret: name } },
     });
     expect(mcp.statusCode, mcp.body).toBe(200);
+    // Env vars of a node (VM-2445): one from the secret, one from an external ref (no vault secret: not listed).
+    const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    db.repos.nodes.update(node.id, { env: [{ name: 'EXTERNAL', secret: 'vault:kv/shop#key', scope: {} }] });
+    const env = await api('PUT', '/nodes/pi/env/HUB_LOGIN', { secret: name });
+    expect(env.statusCode, env.body).toBe(200);
     return { projectId, automationId: rule.json().id as string };
   }
 
   it('a rename moves every reference with the secret; the value follows, re-encrypted, never logged', async () => {
     const { automationId } = await useEverywhere('OLD_TOKEN');
-    expect((await secret('OLD_TOKEN'))?.used_by).toHaveLength(9);
+    expect((await secret('OLD_TOKEN'))?.used_by).toHaveLength(10);
+    expect((await secret('OLD_TOKEN'))?.used_by).toContainEqual({
+      kind: 'node_env',
+      id: 'pi/HUB_LOGIN',
+      label: 'env HUB_LOGIN of node pi',
+    });
     const before = (await secret('OLD_TOKEN'))!;
 
     const res = await api('PATCH', '/secrets/OLD_TOKEN', { name: 'NEW_TOKEN' }, { 'if-match': `"${before.version}"` });
@@ -166,6 +176,10 @@ describe('secret and API token renames (task VM-105)', () => {
       'X-Other': '{{secret:OTHER}} {{secret:NEW_TOKEN}}',
     });
     expect(mcp.env).toEqual({ KEY: '{{secret:NEW_TOKEN}}' });
+    expect(db.repos.nodes.list()[0]?.env).toMatchObject([
+      { name: 'EXTERNAL', secret: 'vault:kv/shop#key' },
+      { name: 'HUB_LOGIN', secret: 'NEW_TOKEN' },
+    ]);
     // Nothing references the old name any more.
     expect(JSON.stringify([db.repos.config.get(), db.repos.projects.list(), mcp, repo])).not.toContain('OLD_TOKEN');
 

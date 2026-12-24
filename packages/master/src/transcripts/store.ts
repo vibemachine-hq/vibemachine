@@ -8,8 +8,11 @@ import { boundedSet } from '../bounded-map.js';
 import { ensurePrivateDir } from '../fs-private.js';
 import {
   appendFileSync,
+  closeSync,
   existsSync,
+  openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -121,7 +124,7 @@ export class FileTranscriptStore implements TranscriptStore {
       rmSync(this.gz(runId));
     }
     const file = this.plain(runId);
-    const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+    const size = repairTail(file);
     try {
       this.write(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
     } catch (err) {
@@ -187,10 +190,44 @@ export class FileTranscriptStore implements TranscriptStore {
       try {
         out.push(JSON.parse(line) as TranscriptEntry);
       } catch {
-        // A torn last line (crash mid-append) is skipped; the node replays it (it was never acked).
+        // A torn last line (crash mid-append) is skipped; the node replays it (it was never acked), and append()
+        // cuts it off first.
       }
     }
     return out;
+  }
+}
+
+/**
+ * Makes a transcript file end in a line break before the next append and returns its size (0 = no file). A line torn by
+ * a crash is cut off, else the replayed entry would be glued to it (VM-2431). A last entry that lost only its line
+ * break is readable and counts in `lastSeq` (the node does not send it again): it gets the line break.
+ */
+function repairTail(file: string): number {
+  const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+  if (size === 0 || lastByte(file, size) === NEWLINE) return size;
+  const data = readFileSync(file);
+  const end = data.lastIndexOf(NEWLINE) + 1;
+  try {
+    JSON.parse(data.toString('utf8', end));
+  } catch {
+    truncateSync(file, end);
+    return end;
+  }
+  appendFileSync(file, '\n');
+  return size + 1;
+}
+
+const NEWLINE = 0x0a;
+
+function lastByte(file: string, size: number): number | undefined {
+  const fd = openSync(file, 'r');
+  try {
+    const byte = Buffer.alloc(1);
+    readSync(fd, byte, 0, 1, size - 1);
+    return byte[0];
+  } finally {
+    closeSync(fd);
   }
 }
 

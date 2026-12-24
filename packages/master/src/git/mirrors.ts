@@ -77,9 +77,9 @@ const MIRROR_TITLE = /^Push (\S+) (\S+) to mirror (\S+)$/;
 export type Creds = { username: string; password: string } | null;
 
 /** Runs git without the host's config, prompts or non-http transports; credentials only via env. */
-export type GitExec = (args: readonly string[], env?: Record<string, string>) => Promise<string>;
+export type GitExec = (args: readonly string[], env?: Record<string, string>, signal?: AbortSignal) => Promise<string>;
 
-export const hostGitExec: GitExec = (args, env = {}) =>
+export const hostGitExec: GitExec = (args, env = {}, signal) =>
   new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -107,6 +107,7 @@ export const hostGitExec: GitExec = (args, env = {}) =>
         timeout: 30 * 60_000,
         // `git log --name-only` over a long first-push history (VM-869 scan) is a few MiB.
         maxBuffer: 128 * 1024 * 1024,
+        ...(signal ? { signal } : {}),
       },
       (err, stdout, stderr) => {
         if (err)
@@ -304,11 +305,29 @@ class PermanentFailure extends Error {
  * `status: diverged` (`mirror_sha`, `dropped`, `dropped_count`), before the scan; the trigger asks the owner (gate
  * `mirror_reset`). `reset_from` (the mirror head the owner saw) or the mirror's `force` setting overwrite it instead,
  * with a lease on that head: the result gets `reset {from, dropped, dropped_count}` and `repo.mirror_reset` is logged.
+ *
+ * A cancel stops it at any step before the push (VM-2451). A push that has begun is let finish, and the job's log says
+ * that the commits went out.
  */
 export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
-  const exec = opts.exec ?? hostGitExec;
-  const gitleaks = opts.gitleaks ?? hostGitleaks();
-  return async ({ job, params, log }) => {
+  const run = opts.exec ?? hostGitExec;
+  const scanner = opts.gitleaks ?? hostGitleaks();
+  return async ({ job, params, log, signal }) => {
+    // A cancel (or the master's shutdown) ends the git or gitleaks process at work and lets no further one start.
+    const stopped = () => new Error(`stopped before the push to the mirror (${String(signal.reason)})`);
+    const unlessStopped = async <T>(fn: () => Promise<T>): Promise<T> => {
+      if (signal.aborted) throw stopped();
+      try {
+        return await fn();
+      } catch (err) {
+        throw signal.aborted ? stopped() : err;
+      }
+    };
+    const exec: GitExec = (args, env) => unlessStopped(() => run(args, env, signal));
+    const gitleaks: GitleaksRunner = {
+      version: () => scanner.version(),
+      scan: (dir, logOpts, config) => unlessStopped(() => scanner.scan(dir, logOpts, config, signal)),
+    };
     const repo = opts.repos.repos.get(String(params.repo_id));
     if (!repo) throw new Error('repo not found');
     const mirror = repo.mirrors.find((m) => m.name === params.mirror);
@@ -448,6 +467,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       allow: [...settings.scan_allow, ...once],
       log,
     });
+    if (signal.aborted) throw stopped();
     for (const f of scan.findings) log(`finding: ${findingLine(f)} [${f.fingerprint}]`);
     if (scan.allowed)
       log(
@@ -472,8 +492,10 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       return { status: 'awaiting_approval', ...base, scan: scanJson };
     }
     log(`push ${refLabel(branch)} (${sha.slice(0, 12)}) to mirror ${mirror.name} ${mirror.url}`);
+    // Without the signal: a push that is cut off may have arrived or not, one that ends says so.
+    if (signal.aborted) throw stopped();
     await step(`push of ${refLabel(branch)} to mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
-      exec(
+      run(
         [
           ...dst.args,
           '-C',
@@ -487,7 +509,13 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
         ],
         dst.env,
       ),
-    );
+    ).catch((err: unknown) => {
+      if (signal.aborted) log(`the push had begun and failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    });
+    if (signal.aborted) {
+      log(`stopped too late (${String(signal.reason)}): the push had begun, ${sha} is on mirror ${mirror.name}`);
+    }
     const resetJson = reset ? { reset: reset as unknown as JsonObject } : {};
     if (reset) {
       opts.events?.publish({
