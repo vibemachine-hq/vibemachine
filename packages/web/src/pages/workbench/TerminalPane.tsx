@@ -106,8 +106,16 @@ export function TerminalPane({ project }: { project: Project }) {
   useEffect(() => {
     shown.current = current;
   });
+  /** The terminal just opened: it takes the keyboard once, not again when its tab is chosen later (VM-2698). */
+  const opened = useRef<string | null>(null);
+  const takeFocus = useCallback((id: string) => {
+    if (opened.current !== id) return false;
+    opened.current = null;
+    return true;
+  }, []);
   /** A terminal just opened: in the list at once and selected (not after the next refetch, task 499). */
   const adopt = (t: Terminal) => {
+    opened.current = t.id;
     qc.setQueryData<Terminal[]>(terminalsKey(project.id), (old) => [...(old ?? []).filter((x) => x.id !== t.id), t]);
     setChosen(t.id);
     setForm(false);
@@ -223,6 +231,7 @@ export function TerminalPane({ project }: { project: Project }) {
               project={project}
               ended={ended.has(current.id)}
               onEnded={onEnded}
+              takeFocus={takeFocus}
               reopen={
                 current.run_id && current.kind === 'run'
                   ? {
@@ -478,6 +487,13 @@ function NewTerminal({
 
 type Conn = 'connecting' | 'connected' | 'reconnecting' | 'ended';
 
+/**
+ * A new terminal takes the focus, so typing goes to its prompt and Enter does not press 'Open terminal' again
+ * (VM-2698). Not on touch screens, where the on-screen keyboard would cover it, nor from a field in use by now.
+ */
+const mayFocus = () =>
+  !window.matchMedia('(pointer: coarse)').matches && !document.activeElement?.matches('input, textarea, select');
+
 /** Loaded on first use: xterm.js and its addons are a separate chunk. */
 const loadXterm = () =>
   Promise.all([
@@ -492,6 +508,7 @@ function TerminalView({
   project,
   ended: endedBefore,
   onEnded,
+  takeFocus,
   reopen,
 }: {
   terminal: Terminal;
@@ -499,6 +516,8 @@ function TerminalView({
   /** It ended earlier (kept as a tab): no attach, just the reason. */
   ended: boolean;
   onEnded: (t: Terminal) => void;
+  /** Whether this terminal was just opened and gets the keyboard; true once. */
+  takeFocus: (id: string) => boolean;
   /** A run terminal can be opened again (a taken-over run gets a shell on its kept worktree, task 490). */
   reopen?: { pending: boolean; error: string | null; go: () => void };
 }) {
@@ -593,6 +612,7 @@ function TerminalView({
         observer = new ResizeObserver(() => refit());
         observer.observe(box.current);
         refit();
+        if (takeFocus(latest.current.id) && mayFocus()) term.focus();
         setAttempt((a) => a + 1); // connect now that the terminal exists
       },
       (err: unknown) => setLoadError(errorMessage(err)),
@@ -603,7 +623,7 @@ function TerminalView({
       xterm.current?.term.dispose();
       xterm.current = null;
     };
-  }, [sendTyped]);
+  }, [sendTyped, takeFocus]);
 
   // The attach socket: (re)connects on every `attempt`; the node replays the scrollback, so the screen is reset first.
   useEffect(() => {
