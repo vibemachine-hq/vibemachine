@@ -5,6 +5,8 @@
  * (GET, no files) works without the worker, e.g. from an iOS Shortcut.
  */
 
+import { plural } from '../ui/format.js';
+
 export const SHARE_CACHE = 'vibem-share';
 const TITLE_MAX = 200;
 
@@ -13,6 +15,8 @@ export interface SharedContent {
   text: string;
   url: string;
   files: File[];
+  /** Files the worker did not keep: `over` the most it keeps, or `empty` (VM-2717). */
+  leftOut?: { over: number; empty: number };
 }
 
 interface StoredShare {
@@ -20,7 +24,10 @@ interface StoredShare {
   text?: unknown;
   url?: unknown;
   files?: { name?: unknown; type?: unknown }[];
+  left_out?: { over?: unknown; empty?: unknown };
 }
+
+const count = (v: unknown) => (typeof v === 'number' && v > 0 ? v : 0);
 
 /** Trimmed, with CRLF line breaks (form posts send them) as LF. */
 const str = (v: unknown) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim() : '');
@@ -38,6 +45,19 @@ export function shareFromQuery(params: URLSearchParams): SharedContent {
 /** Nothing shared at all. */
 export function isEmptyShare(s: SharedContent): boolean {
   return !s.title && !s.text && !s.url && s.files.length === 0;
+}
+
+/** Says which shared files did not arrive, or null when all did. */
+export function leftOutNote(s: SharedContent): string | null {
+  const { over, empty } = s.leftOut ?? { over: 0, empty: 0 };
+  const were = (n: number) => (n === 1 ? 'was' : 'were');
+  const parts: string[] = [];
+  if (over) {
+    const kept = s.files.length;
+    parts.push(`Only the first ${kept} of ${kept + over} shared files arrived: ${over} ${were(over)} left out.`);
+  }
+  if (empty) parts.push(`${plural(empty, 'shared file')} ${were(empty)} empty and left out.`);
+  return parts.length ? parts.join(' ') : null;
 }
 
 /** Android apps often put the link into `text` and leave `url` empty: the first http(s) link of the text. */
@@ -102,7 +122,8 @@ export async function readShare(
       const type = str(f.type) || blob.type;
       files.push(new File([blob], str(f.name) || `shared-${i + 1}.${type.split('/')[1] ?? 'bin'}`, { type }));
     }
-    return { title: str(stored.title), text: str(stored.text), url: str(stored.url), files };
+    const leftOut = { over: count(stored.left_out?.over), empty: count(stored.left_out?.empty) };
+    return { title: str(stored.title), text: str(stored.text), url: str(stored.url), files, leftOut };
   } catch {
     return null;
   }

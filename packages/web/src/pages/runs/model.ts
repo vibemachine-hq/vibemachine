@@ -3,6 +3,7 @@
  * list and the run page (short label, duration, which actions a run allows).
  */
 import type { Run, RunGitStatus, RunMonitor, Task, UiMode } from '@vibem/shared';
+import { ApiError } from '../../lib/api.js';
 import { usd } from '../../ui/format.js';
 
 /**
@@ -52,6 +53,20 @@ export function listModeOptions(current: ListMode | null): ListMode[] {
 export interface RunFilter {
   group: StatusGroup;
   mode: ListMode | null;
+}
+
+/** How often a run's monitor is asked again while its node is not connected (409). */
+const MONITOR_DISCONNECTED_MS = 60_000;
+
+/**
+ * When to ask `GET /runs/:id/monitor` again (VM-2722): every `everyMs`, also after a lost connection, a busy node or a
+ * restarting master, so the numbers go on by themselves; seldom while the node is not connected; never once the
+ * master refused (no right, no such run).
+ */
+export function monitorPollMs(error: unknown, everyMs: number): number | false {
+  if (!(error instanceof ApiError)) return everyMs;
+  if (error.status === 409) return Math.max(everyMs, MONITOR_DISCONNECTED_MS);
+  return [400, 401, 403, 404].includes(error.status) ? false : everyMs;
 }
 
 /** Statuses in which a run still produces transcript entries and can be stopped. */

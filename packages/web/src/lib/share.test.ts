@@ -4,6 +4,7 @@ import {
   dropShare,
   isEmptyShare,
   isShareId,
+  leftOutNote,
   linkOf,
   readShare,
   SHARE_CACHE,
@@ -65,6 +66,14 @@ describe('share target (VM-1780)', () => {
     expect(isShareId('lq2x3k-ab12cd34')).toBe(true);
     expect(isShareId('../x')).toBe(false);
     expect(isShareId(null)).toBe(false);
+  });
+
+  it('leftOutNote says how many files did not arrive (VM-2717)', () => {
+    expect(leftOutNote(share({ files: [png()] }))).toBeNull();
+    expect(leftOutNote(share({ files: [png()], leftOut: { over: 0, empty: 0 } }))).toBeNull();
+    expect(leftOutNote(share({ files: [png(), png()], leftOut: { over: 3, empty: 1 } }))).toBe(
+      'Only the first 2 of 5 shared files arrived: 3 were left out. 1 shared file was empty and left out.',
+    );
   });
 
   it('readShare returns what the worker kept, files with their names and types; dropShare removes it', async () => {

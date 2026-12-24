@@ -10,6 +10,7 @@ import {
   elapsed,
   limitSource,
   memoryUse,
+  monitorPollMs,
   nextTimeLimit,
   processTree,
   runLimits,
@@ -318,6 +319,17 @@ describe('a failed monitor request (VM-617)', () => {
     expect(html).toContain('– / 2 CPU');
     expect(html).toContain('– of 4 GB');
     expect(html).toContain('steer-box');
+  });
+
+  it('is asked again by itself unless the master refused (VM-2722)', () => {
+    expect(monitorPollMs(null, 5000)).toBe(5000);
+    expect(monitorPollMs(new TypeError('aborted'), 5000)).toBe(5000);
+    for (const status of [0, 429, 500, 502, 503, 504])
+      expect(monitorPollMs(new ApiError(status, 'x', 'x'), 5000), String(status)).toBe(5000);
+    // The node is not connected: seldom, but it goes on when the node is back.
+    expect(monitorPollMs(new ApiError(409, 'conflict', 'node is not connected'), 15_000)).toBe(60_000);
+    for (const status of [401, 403, 404])
+      expect(monitorPollMs(new ApiError(status, 'x', 'x'), 5000), String(status)).toBe(false);
   });
 
   it('names the cause in plain words', () => {
