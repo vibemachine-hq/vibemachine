@@ -1325,7 +1325,7 @@ test('workshop: automations and schedules', async ({ page }, info) => {
         ]),
       });
       const preview = dialog.getByTestId('folder-preview');
-      await expect(preview).toContainText('1 file, 1 KB will be imported.');
+      await expect(preview).toContainText('1 file, 4 B will be imported.');
       await expect(preview.getByRole('listitem')).toHaveText(['.envlooks like a secret']);
       await expect(dialog.getByLabel('Name')).toHaveValue('TV');
       await check(page, w, info, `import-folder-${width}`);

@@ -49,6 +49,14 @@ const big = (size: number, extra: Partial<AttachmentDraft> = {}): AttachmentDraf
   ...extra,
 });
 
+describe('an empty file (task VM-2683)', () => {
+  it.each(['text/plain', 'image/png', ''])('is refused by name when it is picked (%j)', async (type) => {
+    await expect(prepareFile(new File([], 'empty.txt', { type }), limits)).rejects.toThrow(
+      'empty.txt is empty (0 B), so it was not added.',
+    );
+  });
+});
+
 describe('large attachment uploads (task VM-2106)', () => {
   it('a file over the inline size becomes an upload draft without reading it; over file_max_mb it is refused', async () => {
     const file = new File([new Uint8Array(UPLOAD_ABOVE_BYTES + 1)], 'dump.tar', { type: 'application/x-tar' });

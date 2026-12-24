@@ -27,6 +27,7 @@ import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
 import { notLiveMark, useEventListener, useLiveState, useResync } from '../lib/events.js';
 import { useFitHeight } from '../ui/fitHeight.js';
+import { formatSize } from '../ui/attachmentsModel.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, plural, tokens, usd } from '../ui/format.js';
 import { Chip, Pill, SCROLL_FADE } from '../ui/kit.js';
@@ -1572,7 +1573,7 @@ export function OwnerAttachments({ items }: { items: readonly OwnerAttachment[] 
               <>
                 <Paperclip size={12} aria-hidden="true" className="shrink-0" />
                 <span className="truncate">{a.name}</span>
-                <span className="shrink-0 text-tx3">{fileSize(a.size)}</span>
+                <span className="shrink-0 text-tx3">{formatSize(a.size)}</span>
               </>
             );
             const cls =
@@ -1596,11 +1597,6 @@ export function OwnerAttachments({ items }: { items: readonly OwnerAttachment[] 
 }
 
 const RASTER = /^image\/(png|jpeg|gif|webp)$/;
-
-function fileSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
 
 /** Raster images only; the payload must be base64 (no markup can get in through a data URL). */
 export function imageSrc(img: ToolImage): string | null {
