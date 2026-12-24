@@ -4,7 +4,7 @@ import { copyText } from './clipboard.js';
 afterEach(() => vi.unstubAllGlobals());
 
 function fakeDocument(field?: { select: () => void }) {
-  const created: { value: string; removed: boolean; select: () => void }[] = [];
+  const created: { value: string; removed: boolean; focus: () => void; select: () => void }[] = [];
   const doc = {
     execCommand: vi.fn(() => true),
     getElementById: vi.fn(() => field ?? null),
@@ -15,6 +15,7 @@ function fakeDocument(field?: { select: () => void }) {
         removed: false,
         style: {},
         setAttribute: vi.fn(),
+        focus: vi.fn(),
         select: vi.fn(),
         remove() {
           el.removed = true;
@@ -48,10 +49,14 @@ describe('copyText (task 339)', () => {
 
   it('without a field copies through a temporary textarea and removes it', async () => {
     const { doc, created } = fakeDocument();
+    const before = { focus: vi.fn() };
+    Object.assign(doc, { activeElement: before });
     vi.stubGlobal('navigator', {});
     vi.stubGlobal('document', doc);
     expect(await copyText('abc')).toBe(true);
     expect(created).toHaveLength(1);
     expect(created[0]).toMatchObject({ value: 'abc', removed: true });
+    // The focus is back where it was (VM-2609).
+    expect(before.focus).toHaveBeenCalled();
   });
 });
