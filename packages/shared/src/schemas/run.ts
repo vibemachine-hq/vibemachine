@@ -1190,7 +1190,7 @@ export const RunGroup = named(
     failed: z.int(),
     /** Other ended outcomes (stopped, limited, lost, …). */
     other: z.int(),
-    /** Queued/starting/running (every mode). */
+    /** Not ended: queued/starting/running (every mode), and work runs kept (`idle`) until their usage limit resets. */
     active: z.int(),
     /**
      * Ended or idle chat/controller sessions (task VM-410): ending a session is not a failure, so they count in no
@@ -1202,12 +1202,16 @@ export const RunGroup = named(
     cache_read: z.number(),
     cache_write: z.number(),
     cost_usd: z.number(),
-    /** Summed wall-clock time (started → ended) of the group's ended runs that have both stamps (task VM-8). */
+    /**
+     * Summed wall-clock time (started → ended) of the group's ended runs that have both stamps (task VM-8). A work run
+     * resumed after a usage limit counts from its first start, the wait for the reset included (VM-2502); a
+     * chat/controller session counts its last segment.
+     */
     duration_ms: z.number(),
     /** Ended runs counted in `duration_ms` (average = duration_ms / timed). */
     timed: z.int(),
     /**
-     * Unattended runs (not chat/controller sessions) that ended within a minute of their start (task VM-1655): a run
+     * Unattended runs (not chat/controller sessions) that ended within a minute of their first start (task VM-1655): a run
      * placed on an account at its limit ends that fast; `limited` = those that ended `limited`.
      */
     quick_ends: z.object({ runs: z.int(), limited: z.int() }).optional(),
