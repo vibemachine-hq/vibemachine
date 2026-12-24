@@ -1,17 +1,15 @@
-// VM-2222 (core bug hunt, plcx): the refresh summary of a controller session lists only what it changed since it last
-// woke up. sessionChanges reads the activity from `run.started_at`, and a session that slept (after 30 idle minutes by
-// default) gets a new `started_at` each time it wakes (dispatch.onStatus; the first one stays in `first_started_at`).
-// The block for a fresh session after a lost one (resume-block.ts, VM-1771) forgets its follow-ups the same way.
-// Expected: "What the controller session changed … since it started" (summary.ts, task 524), sleep or not.
+// VM-2492 (found by bug hunt VM-2222): the refresh summary of a controller session listed only what it changed since it
+// last woke up: a session that slept gets a new `started_at` each time (dispatch.onStatus; the first one stays in
+// `first_started_at`). The block for a fresh session after a lost one (VM-1771) forgot its follow-ups the same way.
 import type { Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { MemoryService } from '../../../../packages/master/src/memory/service.js';
-import { resumeBlock } from '../../../../packages/master/src/runs/resume-block.js';
-import { RunSummaries } from '../../../../packages/master/src/runs/summary.js';
-import { TaskService } from '../../../../packages/master/src/tasks/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { MemoryService } from '../memory/service.js';
+import { resumeBlock } from './resume-block.js';
+import { RunSummaries } from './summary.js';
+import { TaskService } from '../tasks/service.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let tasks: TaskService;
@@ -90,4 +88,13 @@ it('control: the block for a fresh session names the follow-ups of one that neve
 it('the block for a fresh session names the follow-ups set before the last wake-up', () => {
   const { run, task } = session(true);
   expect(resumeBlock({ repos: mdb.repos }, run, 'the provider lost its conversation')).toContain(`merged:${task.key}`);
+});
+
+it('names the newest tasks first when there are more than fit', () => {
+  const { run } = session(true);
+  const actor = { kind: 'controller', actor: `controller:${projectId}` } as never;
+  const filed = Array.from({ length: 25 }, (_, i) => tasks.create(projectId, { title: `Task ${i}` } as never, actor));
+  const section = summaries.refresh(run, 'by owner').body.split('### Changed in this session\n')[1]!.split('\n')[0]!;
+  expect(section).toContain(`tasks ${filed.at(-1)!.key}, ${filed.at(-2)!.key}, `);
+  expect(section).toContain('(+6)');
 });

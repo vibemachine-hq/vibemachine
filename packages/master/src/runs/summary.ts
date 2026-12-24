@@ -189,6 +189,13 @@ export const NEEDS_YOU_TITLE = 'Needs you (from';
 /** `dev run 4F2K9Q)` — the end of the title prefix. */
 const runLabelOf = (run: Pick<Run, 'id' | 'mode'>) => `${run.mode} run ${run.id.slice(-6).toUpperCase()})`;
 
+/**
+ * When a controller or chat session began: `started_at` is only its last wake-up, a session that slept gets a new one
+ * each time (VM-2492).
+ */
+export const sessionStart = (run: Pick<Run, 'stamps' | 'created_at'>): string =>
+  run.stamps?.first_started_at ?? run.created_at;
+
 export class RunSummaries {
   constructor(private readonly opts: RunSummaryOptions) {}
 
@@ -545,10 +552,11 @@ export class RunSummaries {
   /**
    * What the controller session changed (task 524): projects, milestones and tasks it created or updated since it
    * started, grouped by project — from the activity log (actor `controller:global` / `controller:<project>` or the
-   * run itself), so a refresh keeps them even when the session's last answers do not name them.
+   * run itself), so a refresh keeps them even when the session's last answers do not name them. The newest come first:
+   * a session lives for days, and what does not fit is its oldest work.
    */
   private sessionChanges(run: Run, own: Project): string[] {
-    const since = run.started_at ?? run.created_at;
+    const since = sessionStart(run);
     const actors = [own.internal ? 'controller:global' : `controller:${own.id}`, `run:${run.id}`];
     const byProject = new Map<string, { created: boolean; milestones: Set<string>; tasks: Set<string> }>();
     const seen = new Set<number>();
@@ -557,7 +565,6 @@ export class RunSummaries {
         actor,
         since,
         types: ['project', 'milestone', 'task'],
-        order: 'asc',
         limit: 2000,
       })) {
         if (!e.project_id || seen.has(e.seq)) continue;

@@ -19,7 +19,7 @@ import {
   type TranscriptEntry,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
-import { runSummaryText } from './summary.js';
+import { runSummaryText, sessionStart } from './summary.js';
 
 export interface ResumeBlockDeps {
   repos: Pick<Repositories, 'events' | 'runs' | 'projects'> &
@@ -156,7 +156,7 @@ function openFollowups(deps: ResumeBlockDeps, run: Run): string[] {
   if (!followups) return [];
   const project = deps.repos.projects.get(run.project_id);
   const own = run.mode === 'controller' && project ? controllerActor(project) : null;
-  const since = run.started_at ?? run.created_at;
+  const since = sessionStart(run);
   const mine = (f: Followup) =>
     f.created_by === `run:${run.id}` || (own !== null && f.created_by === own && f.created_at >= since);
   return followups
