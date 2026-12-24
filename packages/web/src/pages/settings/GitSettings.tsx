@@ -903,7 +903,8 @@ function KnownHosts() {
           {q.data?.map((h) => (
             <li key={h.host} className="flex min-w-0 flex-col gap-1.5 px-4 py-2.5">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="min-w-0 flex-1 font-mono text-[13px] [overflow-wrap:anywhere]">{h.host}</span>
+                {/* Its own width first: with no room beside it the pill and the buttons wrap, not the name (VM-2944). */}
+                <span className="min-w-0 flex-auto font-mono text-[13px] [overflow-wrap:anywhere]">{h.host}</span>
                 {h.pending_keys ? (
                   <Pill tone="red">
                     <ShieldAlert size={12} aria-hidden="true" /> key changed

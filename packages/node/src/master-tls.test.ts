@@ -40,7 +40,14 @@ describe('git to the read proxy over TLS (task VM-580)', () => {
 
   it('host-runtime runs: vibem-master pinned to the master address with curloptResolve when git >= 2.37 (VM-660)', async () => {
     const host = (o: Partial<ReadProxyBaseInput> = {}) =>
-      readProxyBase(input({ host: true, gitVersion: () => Promise.resolve('2.47.3'), ...o }));
+      readProxyBase(
+        input({
+          host: true,
+          gitVersion: () => Promise.resolve('2.47.3'),
+          certNames: () => Promise.resolve(['localhost', 'vibem-master']),
+          ...o,
+        }),
+      );
     expect(await host()).toEqual({
       base: 'https://vibem-master:3200',
       tls: { resolve: 'vibem-master:3200:10.0.1.5' },
@@ -70,6 +77,24 @@ describe('git to the read proxy over TLS (task VM-580)', () => {
     expect(gitAtLeast(null, [2, 37])).toBe(false);
   });
 
+  it("host-runtime runs: the master's own address where its certificate names it, with any git (VM-2902)", async () => {
+    const host = (masterUrl: string, names: string[]) =>
+      readProxyBase(
+        input({
+          host: true,
+          masterUrl,
+          certNames: () => Promise.resolve([...names, 'vibem-master']),
+          gitVersion: () => Promise.resolve(null),
+        }),
+      );
+    expect(await host('https://master.lan:3200/x/', ['master.lan'])).toEqual({
+      base: 'https://master.lan:3200/x',
+      tls: {},
+    });
+    expect((await host('https://master.lan:3200', ['10.0.1.5'])).base).toBe('https://10.0.1.5:3200');
+    expect((await host('https://[::1]:3100', ['0:0:0:0:0:0:0:1'])).base).toBe('https://[::1]:3100');
+  });
+
   it('stays on the plain port of the same master where TLS cannot work, saying why', async () => {
     // A plain-HTTP master or one without the CA: as it is.
     expect(await readProxyBase(input({ masterUrl: 'http://master.lan:3200' }))).toEqual({
@@ -77,7 +102,7 @@ describe('git to the read proxy over TLS (task VM-580)', () => {
     });
     expect(await readProxyBase(input({ ca: undefined }))).toEqual({ base: 'https://master.lan:3200' });
     const cases: [Partial<ReadProxyBaseInput>, RegExp][] = [
-      [{ host: true }, /host runtime/],
+      [{ host: true, certNames: () => Promise.resolve(['vibem-master']) }, /host runtime/],
       [{ certNames: () => Promise.resolve(['localhost']) }, /lacks vibem-master/],
       [{ certNames: () => Promise.reject(new Error('ECONNREFUSED')) }, /could not be read \(ECONNREFUSED\)/],
       [{ resolve: () => Promise.resolve(null) }, /does not resolve/],

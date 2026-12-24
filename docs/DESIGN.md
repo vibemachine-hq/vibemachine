@@ -295,7 +295,7 @@ No emoji in UI.
     behaviour and never start a drag. Lanes (task 114) stay a swimlane view of their own.
 - **Run** (`Run`): heading = the first task's key and title (a link to it, at most two lines), "+N more", the run id
   small behind it; without a task the mode in words ("Controller session", VM-2743). One task is not repeated in a side
-  card, an offline node is said by the pill and the red line under the facts only, and the transcript toolbar holds no
+  card, an offline node is said by the pill and the red line under the facts only (phones: by the status strip only), and the transcript toolbar holds no
   counts besides the chips'. Mode + status pills, Terminal / Takeover (primary) / Stop (danger); meta line (node,
   account, model+effort, image digest, tokens in/out/cache); time bar; read-only banner; transcript; right panel:
   task, agent todo list, branches per repo, devices.
