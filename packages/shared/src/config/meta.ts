@@ -918,8 +918,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Commands a branch must pass, merged with the current merge target, before it merges when it touches a ' +
         'shared area, too many packages or too many tasks (below): e.g. the full unit suite and the smoke e2e tier. ' +
-        'Empty (the default) = no pre-merge gate; branches merge after their own targeted tests. Until the automatic ' +
-        'gate run (task VM-1703) such a branch is held for you: an inbox card to merge or decline it.',
+        'Empty (the default) = no pre-merge gate; branches merge after their own targeted tests. Such a ' +
+        'branch is held until the next test run has run them; an inbox card lets you merge or decline it yourself.',
       control: chips(),
       risk: 'careful',
       related: ['merge.pre_gate.shared_paths', 'merge.pre_gate.max_packages', 'merge.pre_gate.max_tasks'],
@@ -2706,7 +2706,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Minutes between checks of generic git remotes for pushes made outside VibeMachine, and between syncs of pull ' +
         'requests, issues and CI checks of merge branches with the git provider (repos with pull-request integration ' +
-        'or issue sync; CI checks on GitHub, VM-1356). 0 = never poll.',
+        'or issue sync; CI checks on GitHub only). 0 = never poll.',
       control: minutes,
       effect: 'immediate',
       unit: 'min',

@@ -878,7 +878,7 @@ export const ACCOUNT_CHOICE_KEYS = ['account_order', 'account_strategy', 'accoun
 
 const ACCOUNT_WHY: Record<(typeof ACCOUNT_CHOICE_KEYS)[number], string> = {
   account_order:
-    "an account's priority (Settings › Accounts) picks among the accounts of a provider (VM-1728); set the " +
+    "an account's priority (Integrations › AI) picks among the accounts of a provider (VM-1728); set the " +
     'priorities to keep this order',
   account_strategy:
     'a run takes the usable account of the best priority, of several the one with the most headroom (VM-1728)',

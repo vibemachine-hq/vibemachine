@@ -967,7 +967,7 @@ export class MergeService {
       gate.length
         ? `Run ${run.id} (${run.mode}, ${run.status}) changes what the pre-merge gate covers. Its branches were **not ` +
           'merged**: run the gate commands (`merge.pre_gate.commands`) on them merged with the merge branch, or check ' +
-          'the tests in the handoffs below, before you merge. The automatic gate run comes with task VM-1703.'
+          'the tests in the handoffs below, before you merge. The next test run runs them too and merges or sends back.'
         : `Run ${run.id} (${run.mode}, ${run.status}) worked on untrusted input. Its branches were **not merged**: ` +
           'review the diff below (or `git diff <merge branch>...<branch>` in the repo) before you merge. Text from ' +
           'outside may have steered the agent; look for changes the tasks do not ask for (CI, scripts, permissions, ' +

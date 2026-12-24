@@ -569,7 +569,7 @@ export function SetupWizard({
 
 const FOOTNOTES = [
   'A new code is printed on every start until setup is done.',
-  'Optional: add more accounts later in Settings › Accounts.',
+  'Optional: add more accounts later in Integrations › AI.',
   'Optional: the built-in git server keeps a new project’s repositories.',
   'Optional: anything else goes on the board later.',
   'The dashboard keeps this checklist until the first run reaches review.',
