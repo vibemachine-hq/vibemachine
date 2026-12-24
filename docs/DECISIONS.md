@@ -7191,3 +7191,11 @@ the master's host and port. This hit container runs too, not only host runs. And
 `http.curloptResolve`: host runs now use the master's own address when its certificate names it, which works with any
 git version, and keep the pinned name otherwise. A relay on the node would have covered an address outside the
 certificate as well, but it is one more server with run tokens; the owner can add the address to `VIBEM_PUBLIC_HOSTS`.
+
+### 2026-12-24 — A LaunchAgent install without a login session gets Background jobs (VM-2951)
+
+Checked on GitHub's Intel macOS 15 runner as a user that never logged in, over SSH: `launchctl bootstrap user/<uid>`
+refuses a plist without `LimitLoadToSessionType`, or with `Aqua`, with error 5, and takes one with `Background`. So
+install.sh writes `Background` when the job goes into `user/<uid>`. Not both types: a login could then load a second
+copy into `gui/<uid>`, which would fight over the port and the data. Updates and rollbacks keep a loaded job in its
+domain. `scripts/native-macos-it.sh` step 5 covers the install, a rolled-back update, an update and the removal.

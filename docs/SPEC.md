@@ -241,7 +241,8 @@ one project.
   macOS (task VM-2168): a darwin bundle per arch (`vibemachine-<version>-darwin-<arch>.tar.gz`, `OS` = `darwin`; built
   from source on macOS runners by `scripts/native-bundle-darwin.sh`, no image) installs launchd jobs
   `com.vibemachine.master|node`: LaunchDaemons (root, the hidden user `vibemachine` from `dscl`) or, without root,
-  LaunchAgents of the user with everything in `~/Library/VibeMachine-native`; `install.conf` carries
+  LaunchAgents of the user with everything in `~/Library/VibeMachine-native` (domain `gui/<uid>`; without a login
+  session `user/<uid>` with `LimitLoadToSessionType` `Background`, kept by updates, VM-2951); `install.conf` carries
   `VIBEM_INSTALL_OS`. `vibem self-update` restarts with `launchctl kickstart -k` and needs `--to` there (the master
   lists Linux bundles only). Guide: `docs/INSTALL-NATIVE.md` (macOS).
   Bundles served by the master (task VM-590): the owner or a release job drops `vibemachine-<version>-linux-<arch>.tar.gz`

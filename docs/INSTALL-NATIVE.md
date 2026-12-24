@@ -195,7 +195,12 @@ curl -fsSL …/install.sh | sudo sh -s -- --native     # system services running
   `~/Library/VibeMachine-native` (`app/` with `current` and `previous`, `data/`, `etc/` with the settings and
   `install.conf`, `bin/` with `vibem`, `vibem-master`, `vibem-node`: add it to your `PATH`), the jobs
   `com.vibemachine.master` / `com.vibemachine.node` are in `~/Library/LaunchAgents` and run in your login session
-  (`gui/<uid>`; `user/<uid>` over SSH without a login). They start at login, not at boot.
+  (`gui/<uid>`). They start at login, not at boot.
+- **Without root over SSH, nobody logged in on the Mac:** the jobs go into `user/<uid>` with `LimitLoadToSessionType`
+  `Background` (launchd refuses them there otherwise). They keep running after the SSH session ends, and later updates
+  leave them in that domain. Whether they come back by themselves after a restart of the Mac has not been checked: for
+  a Mac nobody logs in to, install with sudo (starts at boot). To move the jobs into your login session, log in, then
+  run `install.sh --uninstall --native` (keeps the data) and install again.
 - **With sudo:** LaunchDaemons in `/Library/LaunchDaemons` (domain `system`, start at boot) running as the hidden
   system user `vibemachine` (created with `dscl`, id below 500) or `--user <existing user>`; paths as on Linux
   (`/opt/vibemachine`, `/var/lib/vibemachine`, `/etc/vibemachine`, `/usr/local/bin`). `--user root --allow-root-runs`
