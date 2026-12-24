@@ -193,8 +193,8 @@ export const SETTING_SUBGROUPS: Partial<
 > = {
   // VM-1841: the agents section in blocks; research and design are task types of dev runs with a block of their own.
   agents: [
-    { id: 'models', title: 'Models' },
-    { id: 'policy', title: 'Model policy' },
+    { id: 'models', title: 'Models and effort' },
+    { id: 'policy', title: 'Model rules' },
     { id: 'context', title: 'Context limits' },
     {
       id: 'task_types',
@@ -598,7 +598,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     'model_policy.rules': {
       subgroup: 'policy',
-      label: 'Model policy rules',
+      label: 'Model rules',
       description:
         'Ordered rules that adjust provider, model or effort for one run; the first rule whose conditions all hold ' +
         'wins (modes, providers, task types, labels, sizes, attempts, share of the daily budget spent). Defaults raise ' +
@@ -2796,12 +2796,19 @@ export function settingPattern(path: string): string | undefined {
   return bestKey;
 }
 
+const CONTEXT_KIND_WORDS: Readonly<Record<string, string>> = {
+  controller: 'project controller',
+  global_controller: 'Controller',
+};
+
 /** Metadata of a concrete config path with `{n}` placeholders filled in; undefined when no pattern matches. */
 export function settingMeta(path: string): SettingMeta | undefined {
   const key = settingPattern(path);
   if (!key) return undefined;
   const meta = SETTINGS_META[key] as SettingMeta;
   const captured = matchSettingPattern(key, path) ?? [];
+  // The kinds of session in words (VM-2780): the raw key `global_controller` is the Controller.
+  const words = key.startsWith('context_limits.') ? captured.map((c) => CONTEXT_KIND_WORDS[c] ?? c) : captured;
   const control =
     meta.control.kind === 'model' && meta.control.providerPath
       ? { ...meta.control, providerPath: fill(meta.control.providerPath, captured) }
@@ -2828,8 +2835,8 @@ export function settingMeta(path: string): SettingMeta | undefined {
   }
   return {
     ...meta,
-    label: fill(meta.label, captured),
-    description: fill(meta.description, captured),
+    label: fill(meta.label, words),
+    description: fill(meta.description, words),
     control,
     ...(meta.related ? { related: meta.related.map((r) => fill(r, captured)) } : {}),
   };

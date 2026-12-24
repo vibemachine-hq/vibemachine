@@ -15,6 +15,7 @@ import {
   EFFORTS,
   PROVIDER_EFFORTS,
   PROVIDERS,
+  providerName,
   providerOptions,
   runTimings,
   settingMeta,
@@ -297,48 +298,64 @@ function NumberBox<T>({
   );
 }
 
+/** A context threshold as shown: `300,000` tokens or `40%` of the window; '' for none. */
+export function contextLimitText(value: unknown): string {
+  if (typeof value !== 'number' && typeof value !== 'string') return '';
+  const share = contextShare(value);
+  if (share !== null) return shareText(share);
+  return typeof value === 'number' ? value.toLocaleString('en-US') : value;
+}
+
+/** What was typed as a context threshold: `300,000`, `300k`, `1.2m` or `40%`; undefined when it is neither. */
+export function parseContextLimit(text: string): number | string | undefined {
+  const t = text.trim().toLowerCase();
+  const share = /^(\d+(?:\.\d+)?)\s*%$/.exec(t);
+  if (share) return shareText(Number(share[1]) / 100);
+  const tokens = /^(\d+(?:\.\d+)?)\s*([km]?)$/.exec(t.replace(/(\d)[, _](?=\d{3}(?!\d))/g, '$1'));
+  if (!tokens) return undefined;
+  return Math.round(Number(tokens[1]) * { '': 1, k: 1000, m: 1_000_000 }[tokens[2] as '' | 'k' | 'm']);
+}
+
 /**
- * A context threshold (VM-1730): the number and its unit side by side — tokens, or % of the model's context window
- * (stored `"40%"`). Switching the unit starts from a usual value of that unit.
+ * A context threshold (VM-1730, VM-2780): one field for tokens (`300,000`, `300k`) or a share of the model's context
+ * window (`40%`). Emptied it is null (no threshold) where the key allows it; text that is no value stages nothing.
  */
-function ContextBox({
+export function ContextBox({
   value,
   onChange,
   label,
+  nullable = false,
   disabled,
 }: {
   value: unknown;
   onChange: (v: unknown) => void;
   label: string;
+  nullable?: boolean;
   disabled?: boolean | undefined;
 }) {
-  const share = typeof value === 'number' || typeof value === 'string' ? contextShare(value) : null;
-  const tokens = share === null && typeof value === 'number' ? value : null;
+  const [draft, setDraft] = useState<{ text: string; before: unknown } | null>(null);
+  const read = (text: string) => (nullable && text.trim() === '' ? null : parseContextLimit(text));
+  const bad = draft !== null && read(draft.text) === undefined;
   return (
-    <span className="flex items-center gap-2">
-      <NumberBox
-        value={share !== null ? Math.round(share * 1000) / 10 : (tokens ?? 0)}
-        stored={value}
-        onRestore={onChange}
-        onChange={(n) => onChange(share !== null ? shareText(n / 100) : Math.round(n))}
-        label={label}
-        min={share !== null ? 1 : 1000}
-        max={share !== null ? 100 : undefined}
-        step={share !== null ? 1 : 1000}
-        width={share !== null ? 'w-20' : 'w-28'}
-        disabled={disabled}
-      />
-      <select
-        aria-label={`${label} unit`}
-        value={share !== null ? 'share' : 'tokens'}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value === 'share' ? '40%' : 300_000)}
-        className={`${FIELD} w-[150px]`}
-      >
-        <option value="tokens">tokens</option>
-        <option value="share">% of the window</option>
-      </select>
-    </span>
+    <input
+      type="text"
+      aria-label={label}
+      aria-invalid={bad || undefined}
+      title="Tokens, e.g. 300,000 or 300k, or a share of the context window, e.g. 40%"
+      placeholder={nullable ? 'none' : undefined}
+      value={draft?.text ?? contextLimitText(value)}
+      disabled={disabled}
+      spellCheck={false}
+      onChange={(e) => {
+        const before = draft ? draft.before : value;
+        setDraft({ text: e.target.value, before });
+        const v = read(e.target.value);
+        // Never the half-typed number before it (VM-2522).
+        onChange(v === undefined ? before : v);
+      }}
+      onBlur={() => setDraft(null)}
+      className={`${FIELD} w-full min-w-0 max-w-28 font-mono ${bad ? 'border-red' : ''}`}
+    />
   );
 }
 
@@ -402,9 +419,44 @@ type PolicyRule = {
   reason: string;
 };
 
+const ordinal = (n: number) => {
+  const tail = n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+  return `${n}${tail}`;
+};
+
+/** A model rule's conditions in words (VM-2780): "dev runs, from the 3rd attempt". */
+export function ruleConditionText(when: Readonly<Record<string, unknown>>): string {
+  const list = (key: string) =>
+    Array.isArray(when[key]) && when[key].length ? (when[key] as unknown[]).map(String) : null;
+  const or = (items: string[]) =>
+    items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items.at(-1)}` : (items[0] ?? '');
+  const known = ['modes', 'providers', 'types', 'labels', 'sizes', 'min_attempts', 'min_budget_pct'];
+  const modes = list('modes');
+  const providers = list('providers');
+  const types = list('types');
+  const labels = list('labels');
+  const sizes = list('sizes');
+  const { min_attempts: attempts, min_budget_pct: budget } = when;
+  return [
+    modes ? `${or(modes)} runs` : 'every run',
+    providers ? `on ${or(providers.map(providerName))}` : null,
+    types ? `${or(types)} tasks` : null,
+    labels ? `label ${or(labels)}` : null,
+    sizes ? `size ${or(sizes)}` : null,
+    // `min_attempts` counts the attempts before this run.
+    typeof attempts === 'number' && attempts > 0 ? `from the ${ordinal(attempts + 1)} attempt` : null,
+    typeof budget === 'number' ? `once ${budget}% of the daily budget is spent` : null,
+    ...Object.keys(when)
+      .filter((k) => !known.includes(k))
+      .map((k) => `${k} ${JSON.stringify(when[k])}`),
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 /**
- * `model_policy.rules` (task VM-100): one card per rule in order — its reason, its conditions (JSON: modes, providers,
- * types, labels, min_attempts, min_budget_pct) and what it sets with the provider, model (searchable picker, that
+ * `model_policy.rules` (task VM-100): one card per rule in order — its reason, its conditions (in words, edited as
+ * JSON: modes, providers, types, labels, sizes, min_attempts, min_budget_pct) and what it sets with the provider, model (searchable picker, that
  * provider's catalog) and effort pickers; rules move up/down, are added and removed.
  */
 function PolicyRules({
@@ -478,6 +530,7 @@ function PolicyRules({
                   value={r.when}
                   onChange={(w) => put(i, { ...r, when: (w ?? {}) as Record<string, unknown> })}
                   label={`${n}: conditions`}
+                  words={ruleConditionText(r.when)}
                   disabled={disabled}
                 />
               </div>
@@ -1250,11 +1303,14 @@ function JsonInput({
   value,
   onChange,
   label,
+  words,
   disabled,
 }: {
   value: unknown;
   onChange: (v: unknown) => void;
   label: string;
+  /** The value in words, shown instead of its JSON until it is edited. */
+  words?: string;
   disabled?: boolean | undefined;
 }) {
   const [text, setText] = useState<string | null>(null);
@@ -1271,10 +1327,10 @@ function JsonInput({
       <span className="flex min-w-0 items-center gap-2">
         {/* Wraps (up to three lines) instead of an ellipsis: a rule's conditions are short JSON (VM-734). */}
         <span
-          className="line-clamp-3 min-w-0 flex-1 font-mono text-[12px] [overflow-wrap:anywhere] text-tx2"
+          className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${words ? 'text-[13px] text-tx' : 'line-clamp-3 font-mono text-[12px] text-tx2'}`}
           title={showValue(value)}
         >
-          {displayValue('', value)}
+          {words ?? displayValue('', value)}
         </span>
         <Button disabled={disabled} onClick={() => setText(editText(value))}>
           Edit as JSON
@@ -1655,7 +1711,7 @@ export function SettingInput({
       widget = <PolicyRules value={value} onChange={onChange} label={label} disabled={disabled} />;
       break;
     case 'context':
-      widget = <ContextBox value={value} onChange={onChange} label={label} disabled={disabled} />;
+      widget = <ContextBox value={value} onChange={onChange} label={label} nullable={nullable} disabled={disabled} />;
       break;
     case 'text':
       widget = (

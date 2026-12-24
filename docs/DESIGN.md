@@ -689,6 +689,11 @@ integrations and scans until VM-1757 moves those out): a closed card at the end 
 N settings for internal tuning · Show"), every key of it once opened; its keys appear nowhere else, and a
 `?setting=<key>` link to one opens the card instead of the Advanced view.
 
+*VM-2780:* Advanced starts with a list of its groups, each a link to its group (one scrolling line on phones); the link
+to a closed group opens it. How agents work leads with the model table, then Model rules (conditions in words, "Edit as
+JSON" behind the button), Context limits as one table (a row per kind of session, Warning and Critical, one field for
+`300,000`, `300k` or `40%`) and Task types.
+
 *Task VM-1646 (proposal VM-1592 §7):* the cadence group is the **Work cycle** section (global and project; it
 replaces "Testing and merging cadence"). Inside its card the rows are split into **subgroups**, each a small uppercase
 title on the `s1` band with an optional note line under it, then its rows: **Cycle** (cycle size, close after; on a

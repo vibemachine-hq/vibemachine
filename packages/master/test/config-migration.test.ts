@@ -553,7 +553,7 @@ describe('built-in model rules removed (VM-1674, migration 0138)', () => {
       options: [{ key: 'ok', label: 'OK' }],
     });
     expect(item!.context).toContain('"chore: cheaper model"');
-    expect(item!.context).toContain('Settings › Model policy rules');
+    expect(item!.context).toContain('Settings › Model rules');
     db.close();
   });
 
