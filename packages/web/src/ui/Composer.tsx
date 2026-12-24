@@ -9,6 +9,8 @@
 import { Loader2, Plus, Send, Square } from 'lucide-react';
 import { PHONE_QUERY, useMediaQuery } from './media.js';
 import {
+  createContext,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -144,23 +146,26 @@ export function composerHint(keysHint: string, attachments: boolean): string {
   return attachments ? `${keysHint} · paste or drop images and files` : keysHint;
 }
 
+/** Why nothing can be written in the composers below (a project in the trash, VM-2600): closed, with this text in them. */
+export const ComposersClosed = createContext<string | null>(null);
+
 export function Composer({
   value,
   onChange,
   onSend,
   att,
-  placeholder,
+  placeholder: ownPlaceholder,
   label = 'Message',
   sendLabel = 'Send',
   sendTitle,
   areaRef,
   maxLength = 20_000,
   rows = 2,
-  closed = false,
+  closed: ownClosed = false,
   busy = false,
   accent = false,
   left,
-  right,
+  right: ownRight,
   note,
   keysHint = true,
   oneLineHint = false,
@@ -172,6 +177,10 @@ export function Composer({
   commands,
   onCommand,
 }: ComposerProps) {
+  const closedFor = useContext(ComposersClosed);
+  const closed = ownClosed || closedFor !== null;
+  const placeholder = closedFor ?? ownPlaceholder;
+  const right = closedFor === null ? ownRight : null;
   const ownArea = useRef<HTMLTextAreaElement>(null);
   const area = areaRef ?? ownArea;
   const ready = composerReady({ text: value, att, busy, closed });

@@ -294,6 +294,81 @@ export function changedCount(draft: Draft, saved: Draft): number {
   return Math.max(1, fields.length);
 }
 
+/** The fields of the definition as the form names them. */
+export const FIELD_LABELS: Record<keyof Draft, string> = {
+  name: 'Name',
+  description: 'Description',
+  enabled: 'Enabled',
+  approval: 'Approval',
+  runs_may_run: 'Runs may run it',
+  triggers: 'Triggers',
+  steps: 'Steps',
+  rollback_steps: 'Rollback steps',
+  vars: 'Variables',
+  secrets: 'Secrets',
+  rules: 'Rules',
+};
+export const FIELDS = Object.keys(FIELD_LABELS) as (keyof Draft)[];
+
+/** Whether one field saves the same in both; a line that cannot be read is an edit. */
+export const sameField = (k: keyof Draft, a: Draft, b: Draft): boolean =>
+  a[k] === b[k] || sameDraft({ ...b, [k]: a[k] }, b);
+
+/** What a change made elsewhere did to a draft with edits (VM-2596). */
+export interface Newer {
+  /** Fields without an edit: they show the stored value now. */
+  taken: (keyof Draft)[];
+  /** Fields changed on both sides: they keep the edit, saving replaces the stored value. */
+  clash: (keyof Draft)[];
+}
+
+/**
+ * The draft after the pipeline changed elsewhere from `was` to `is` (VM-2596): a field without an edit takes the stored
+ * value, an edited one stays.
+ */
+export function rebaseDraft(draft: Draft, was: Draft, is: Draft): { draft: Draft; newer: Newer } {
+  const next = { ...is };
+  const newer: Newer = { taken: [], clash: [] };
+  for (const k of FIELDS) {
+    const changed = !sameField(k, is, was);
+    if (sameField(k, draft, was)) {
+      if (changed) newer.taken.push(k);
+      continue;
+    }
+    Object.assign(next, { [k]: draft[k] });
+    if (changed && !sameField(k, draft, is)) newer.clash.push(k);
+  }
+  return { draft: next, newer };
+}
+
+/**
+ * The draft after a save of `sent` (VM-2597): the stored definition, with what was edited while it saved. The same
+ * object when nothing else differs, so the YAML view keeps its text and cursor.
+ */
+export function draftAfterSave(draft: Draft, sent: Draft, stored: Draft): Draft {
+  if (draft === sent) return stored;
+  const next = rebaseDraft(draft, sent, stored).draft;
+  return sameDraft(next, draft) ? draft : next;
+}
+
+/** What several changes elsewhere did together, as it stands for the draft now. */
+export function mergeNewer(a: Newer | null, b: Newer): Newer {
+  const all = (key: keyof Newer) => FIELDS.filter((k) => a?.[key].includes(k) || b[key].includes(k));
+  const clash = all('clash');
+  return { clash, taken: all('taken').filter((k) => !clash.includes(k)) };
+}
+
+/** The clashes left: an edit that is the stored value by now is none. */
+export function openClashes(newer: Newer, draft: Draft, saved: Draft): (keyof Draft)[] {
+  return newer.clash.filter((k) => !sameField(k, draft, saved));
+}
+
+/** Some fields as the master stores them, for reading (YAML). */
+export function storedFields(saved: Draft, fields: readonly (keyof Draft)[]): Record<string, unknown> {
+  const body = saveBody(saved);
+  return Object.fromEntries(fields.map((k) => [k, body[k]]));
+}
+
 /** The rules in one line, as the folded section shows them: `queue, at most 10 per hour, 1 window`. */
 export function rulesText(rules: Draft['rules'] | undefined): string {
   const conditions = Object.keys(rules?.if ?? {}).length;

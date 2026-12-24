@@ -649,6 +649,18 @@ export function nameProblem(name: string, taken: readonly string[], current?: st
   return null;
 }
 
+/**
+ * Whether the add/edit form shows the URL field. Once edited it stays, also when emptied: a new address is typed into
+ * the field the old one was deleted from (VM-2605).
+ */
+export function showsUrlField(
+  choice: Pick<ProviderChoice, 'needsUrl' | 'optionalUrl'> | undefined,
+  url: string,
+  edited: boolean,
+): boolean {
+  return Boolean(choice?.needsUrl || choice?.optionalUrl || url || edited);
+}
+
 /** URL check: null = fine (empty is fine when the provider needs none). */
 export function urlProblem(url: string, needsUrl: boolean): string | null {
   if (!url) return needsUrl ? 'This provider needs a URL.' : null;
