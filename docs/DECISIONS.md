@@ -7157,3 +7157,11 @@ while the session sleeps: the next turn pushes anyway, and the master gives an i
 kept session do not apply to one with such work, because the dir is the only copy; it stays until the session ends.
 A stop that did not reach the node is repeated when the node connects: waiting for its next restart could take longer
 than the 7 days in which the master still gives credentials.
+
+### 2026-12-24 — The built-in git server stores Git LFS files in the repo's directory (VM-2901)
+
+The task allowed a sentence in the docs instead. Serving LFS was small, since the runs' proxy already speaks it, and the
+built-in git is the default: a project on it could not use LFS at all. The contents live in `<name>.git/lfs` instead of
+one shared store: nothing has to be counted or cleaned across repos, and backups, sizes and removal cover them without
+code of their own. The price is that two repos with the same file keep it twice. Contents no commit points to any more
+stay, as git objects do on this server (`gc.auto 0`).

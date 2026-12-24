@@ -6,6 +6,7 @@
  * - a scoped token the provider issued (runs: read for the container, push for the node): only its repos, its scope;
  *   protected branches refused by the repo's pre-receive hook.
  * Anything else gets 401 with a Basic challenge (git then asks its credential helper). Nothing is logged with secrets.
+ * Git LFS (VM-2901): `/git/<name>.git/info/lfs/objects/…` with the same credentials ({@link LfsStore}).
  * After a push the ref updates the repo's post-receive hook recorded go to `onPush` (VM-1128: `repo.pushed`,
  * `repo.tagged`).
  */
@@ -17,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { BuiltinAccess, BuiltinGitProvider } from './builtin.js';
+import { LFS_REST, LfsStore, serveLfsStore } from './lfs-store.js';
 import { parseRefUpdates, type RefUpdate } from './ref-events.js';
 
 /** Resolves an API token secret to its grant kind (TokenService.resolve). */
@@ -26,6 +28,8 @@ export type ApiTokenCheck = (secret: string) => { kind: string } | undefined;
 export type OnBuiltinPush = (repo: string, updates: RefUpdate[]) => void;
 
 const PATH = /^\/git\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\.git(\/(?:info\/refs|git-upload-pack|git-receive-pack|HEAD))$/;
+
+const LFS_PATH = /^\/git\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\.git(\/info\/lfs\/.*)$/;
 
 let backendPath: string | undefined;
 function backend(): string {
@@ -44,7 +48,7 @@ export function registerGitHttp(
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
     scope.route({
-      method: ['GET', 'POST'],
+      method: ['GET', 'POST', 'PUT'],
       url: '/git/*',
       handler: (request, reply) => serve(request, reply, provider, apiToken, onPush),
     });
@@ -65,15 +69,45 @@ async function authorize(
   return provider.tokenAccess(secret);
 }
 
+/** Whether the caller may use the repo; when not, the refusal is sent. */
+function allowed(
+  reply: FastifyReply,
+  provider: BuiltinGitProvider,
+  access: BuiltinAccess | undefined,
+  name: string,
+  need: 'read' | 'write',
+): access is BuiltinAccess {
+  if (!access) {
+    void reply
+      .code(401)
+      .header('www-authenticate', 'Basic realm="VibeMachine git"')
+      .send({ error: { code: 'unauthorized', message: 'git credentials required' } });
+    return false;
+  }
+  // Unknown and forbidden repos look the same (no probing for names).
+  if (!existsSync(provider.repoDir(name)) || !access.can(name, need)) {
+    void reply.code(404).send({ error: { code: 'not_found', message: 'repository not found' } });
+    return false;
+  }
+  return true;
+}
+
 async function serve(
   request: FastifyRequest,
   reply: FastifyReply,
   provider: BuiltinGitProvider,
   apiToken: ApiTokenCheck,
   onPush?: OnBuiltinPush,
-): Promise<void> {
+): Promise<unknown> {
   const url = new URL(request.url, 'http://x');
-  const m = PATH.exec(url.pathname);
+  const lfs = LFS_PATH.exec(url.pathname);
+  if (lfs && LFS_REST.test(lfs[2]!)) {
+    const access = await authorize(request, provider, apiToken);
+    return serveLfsStore(request, reply, new LfsStore(provider.repoDir(lfs[1]!)), async (operation) =>
+      allowed(reply, provider, access, lfs[1]!, operation === 'upload' ? 'write' : 'read'),
+    );
+  }
+  const m = request.method === 'PUT' ? null : PATH.exec(url.pathname);
   if (!m) return void reply.code(404).send({ error: { code: 'not_found', message: 'not a git repository path' } });
   const [, name, rest] = m as unknown as [string, string, string];
   const service =
@@ -86,17 +120,7 @@ async function serve(
     return void reply.code(403).send({ error: { code: 'forbidden', message: 'dumb http is not served' } });
   }
   const access = await authorize(request, provider, apiToken);
-  if (!access) {
-    return void reply
-      .code(401)
-      .header('www-authenticate', 'Basic realm="VibeMachine git"')
-      .send({ error: { code: 'unauthorized', message: 'git credentials required' } });
-  }
-  const need = service === 'git-receive-pack' ? 'write' : 'read';
-  // Unknown and forbidden repos look the same (no probing for names).
-  if (!existsSync(provider.repoDir(name)) || !access.can(name, need)) {
-    return void reply.code(404).send({ error: { code: 'not_found', message: 'repository not found' } });
-  }
+  if (!allowed(reply, provider, access, name, service === 'git-receive-pack' ? 'write' : 'read')) return;
   reply.hijack();
   const res = reply.raw;
   // The pack upload of a push (not its ref advertisement): the post-receive hook appends the ref updates here.
