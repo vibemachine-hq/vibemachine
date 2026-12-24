@@ -5390,7 +5390,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   (SHA + subject; else the run's last 10), the files changed (the node's `run.exit` changed paths, else the files the
   transcript shows edited), the gate state as far as the transcript tells (the last command running a `gate` script:
   still running in the background, its completion status and exit code, or run in the foreground), the previous
-  handoff and the agent's last 5 messages.
+  handoff and the agent's last 5 messages. With parallel runs (VM-2490) a run writes none on a task another active run
+  works on, and on the task a run left when it ended only its own, the owner's or a controller's handoff counts as
+  written, not one about another run or a note of the master.
 - A request never lives only in prose (task VM-158, owner 2026-11-30): runs cancel only backlog/ready duplicates no
   other run holds (`vibem task cancel <KEY> -m <why> --duplicate-of <KEY>`, VM-243, VM-885: the owner gets a notice
   with Reopen, §12.1); after a dev/test/merge/research run the
@@ -6323,6 +6325,9 @@ only tasks without one), and a run's `task start` of a task of another profile i
 stream: the main stream, then unpaused lanes without a run (a lane keeps one run at a time; a lane's own profile is its
 lane run's work) — within `workflow.max_dev_runs` together with the project's other dev runs, when dev runs may start
 (dev chosen, or `workflow.mode` parallel; never beside a merge/test phase in direct mode, not past the work cycle gate).
+On the main stream the auto stream's filter (§17.35) also holds between the starts of one pass (VM-2478): a dedicated
+start whose task is linked to or overlaps the task of a run started before it waits, and another profile task that may
+run beside them takes the slot.
 Further tasks of that profile go to that run through `vibem next`. A dedicated start refused for its pinned account
 (409 `run_profile_wait`) holds back only that task: the pass goes on with the project's other starts.
 
@@ -7380,7 +7385,7 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   overshoot — and while `tasks/next` for the main stream finds a task that may run beside theirs. A main-stream dev
   run's `tasks/next` (and the scheduler's question for the main stream) skips every task linked to a task in progress
   in another active run of the project — by `depends_on`, transitively in either direction, or as parent/subtask — or
-  whose footprint overlaps one of theirs; the `explain` reason names it ("VM-12 overlaps VM-9 in progress
+  whose footprint overlaps one of theirs — a task a run was started for counts from that start on (VM-2478); the `explain` reason names it ("VM-12 overlaps VM-9 in progress
   (packages/web/src/pages/** / packages/web/**)", with ", learned from merged tasks" when a learned footprint did). With only such tasks left a run gets none and ends, and the
   scheduler starts nothing new for them until the blocking task leaves `in_progress` (review after its per-task
   merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `max_dev_runs` 1 apply no such filter. The dev harness

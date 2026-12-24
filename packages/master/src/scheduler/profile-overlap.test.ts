@@ -1,20 +1,18 @@
-// VM-2222 (plcx): dev runs that one scheduler pass starts for tasks with run profiles (VM-1912) are planned before any
-// of them runs, and nothing compares the planned tasks with each other or with the plain run of the same pass. Tasks
-// whose paths overlap are then built in parallel. Expected (SPEC §17.35 Auto stream, VM-1644): with max_dev_runs > 1
-// tasks linked to, or overlapping, a task in progress in another run of the main stream wait for it.
+// Dev runs that one scheduler pass starts for tasks with run profiles (VM-1912) are compared with the pass's other runs:
+// tasks linked or with overlapping paths are not built in parallel (SPEC §17.35 Auto stream; VM-2478, found by bug hunt
+// VM-2222).
 import { randomBytes } from 'node:crypto';
-import type { Project, Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { runProfileKey } from '../../../../packages/shared/src/index.js';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { selectMode } from '../../../../packages/master/src/runs/mode.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { Scheduler } from '../../../../packages/master/src/scheduler/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { TaskService } from '../../../../packages/master/src/tasks/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { runProfileKey, type Project, type Run, type Task } from '@vibem/shared';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { selectMode } from '../runs/mode.js';
+import { RunService } from '../runs/service.js';
+import { Scheduler } from './service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { TaskService } from '../tasks/index.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let runs: RunService;
@@ -49,7 +47,7 @@ afterEach(() => mdb.close());
 
 /** What dispatch does with a started dev run (VM-1606): it takes its task, or the next one, and starts it. */
 const dispatched = (run: Run): Run => {
-  const id = run.task_ids[0] ?? tasks().next(p.id, 'dev', {}, run).task?.id;
+  const id = run.task_ids[0] ?? tasks().next(p.id, 'dev', { runId: run.id }).task?.id;
   mdb.repos.runs.update(run.id, {
     status: 'running',
     started_at: new Date(now).toISOString(),
@@ -59,11 +57,11 @@ const dispatched = (run: Run): Run => {
   return mdb.repos.runs.get(run.id) as Run;
 };
 
-const scheduler = () =>
+const scheduler = (dispatch = dispatched) =>
   new Scheduler({
     repos: mdb.repos,
     runs: {
-      start: async (...args: Parameters<RunService['start']>) => dispatched(await runs.start(...args)),
+      start: async (...args: Parameters<RunService['start']>) => dispatch(await runs.start(...args)),
     } as never,
     selectMode: (pr, config) => selectMode({ repos: mdb.repos, tasks: tasks() }, pr.id, config, null, now),
     lanes: { open: () => [], hasDevWork: (id, lane) => tasks().next(id, 'dev', { lane }).task !== null },
@@ -120,4 +118,29 @@ it('control: tasks with separate paths do start in one pass', async () => {
   add('cheap', ['packages/node/**'], { effort: 'low', allow_fallback: false });
   await scheduler().tick();
   expect(building()).toEqual(['cheap', 'hard']);
+});
+
+/** Runs stay queued: the plain one has no task yet, a dedicated one holds the task it was started for. */
+const queued = (run: Run): Run => run;
+const active = () =>
+  mdb.repos.runs
+    .list({ project_id: p.id })
+    .map((r) => (r.task_ids[0] ? mdb.repos.tasks.get(r.task_ids[0])!.title : 'plain run'))
+    .sort();
+
+it('also holds while the runs of the pass wait for their dispatch', async () => {
+  add('plain', ['packages/web/src/pages/**'], null);
+  add('hard', ['packages/web/src/pages/board/**'], { effort: 'max', allow_fallback: false });
+  add('cheap', ['packages/node/**'], { effort: 'low', allow_fallback: false });
+  add('pinned', ['packages/node/src/**'], { effort: 'medium', allow_fallback: false });
+  await scheduler(queued).tick();
+  expect(active()).toEqual(['cheap', 'plain run']);
+});
+
+it('the slot goes to a task of the same profile that may run beside the others', async () => {
+  add('hard', ['packages/web/**'], { effort: 'max', allow_fallback: false });
+  add('cheap', ['packages/web/src/**'], { effort: 'low', allow_fallback: false });
+  add('cheap too', ['packages/node/**'], { effort: 'low', allow_fallback: false });
+  await scheduler().tick();
+  expect(building()).toEqual(['cheap too', 'hard']);
 });
