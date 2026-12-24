@@ -182,10 +182,10 @@ export function currentTab(items: readonly ProjectTabItem[], rest: string): Proj
   return items.find((t) => t.tab.path === head && t.key !== 'terminal') ?? items[0]!;
 }
 
-/** The task of a standalone task page path (`tasks/<KEY>`, VM-1017), else null. */
+/** The task of a standalone task page path (`tasks/<KEY>`, VM-1017; the router decoded it), else null. */
 export function taskPageRef(rest: string): string | null {
   const [head, ref] = rest.split('/');
-  return head === 'tasks' && ref ? decodeURIComponent(ref) : null;
+  return head === 'tasks' && ref ? ref : null;
 }
 
 /** Run now ▾ items (VM-956): auto and the work modes (research and design are task types of dev runs, VM-1841). */
