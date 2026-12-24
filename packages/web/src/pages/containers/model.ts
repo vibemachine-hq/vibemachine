@@ -264,3 +264,86 @@ export function pruneFrees(items: readonly PruneItem[], d: ContainersData): numb
   const size = new Map(d.images.map((i) => [i.id, i.size_bytes]));
   return items.filter((i) => i.kind === 'image').reduce((s, i) => s + (size.get(i.target) ?? 0), 0);
 }
+
+/** What a container is called in a row (VM-2808): the part that tells it apart first, the rest muted after it. */
+export interface ContainerTitle {
+  main: string;
+  detail: string | null;
+}
+
+const COMPOSE = { service: 'com.docker.compose.service', project: 'com.docker.compose.project' } as const;
+
+/**
+ * A run's container by the task it works on (`VM-12 Fix the cart`, then the short run id), a compose container by its
+ * service (then the replica from the second on and the stack), an MCP sidecar by its server. Other names lose
+ * `vibem-` and the kind the group title already says; a trailing ULID shows its last 8 characters.
+ */
+export function containerTitle(
+  c: Pick<InventoryContainer, 'name' | 'kind' | 'run_id' | 'labels'>,
+  task?: { key: string; title: string } | null,
+): ContainerTitle {
+  if (c.run_id && (!c.kind || c.kind === 'run' || c.kind === 'controller' || c.kind === 'chat')) {
+    const id = c.run_id.slice(-8).toLowerCase();
+    return task ? { main: `${task.key} ${task.title}`, detail: id } : { main: `run ${id}`, detail: null };
+  }
+  const service = c.labels[COMPOSE.service];
+  if (service) {
+    const replica = Number(/[-_](\d+)$/.exec(c.name)?.[1] ?? 1);
+    return { main: replica > 1 ? `${service} ${replica}` : service, detail: c.labels[COMPOSE.project] ?? null };
+  }
+  const mcp = c.labels['vibem.mcp'];
+  if (mcp) return { main: mcp, detail: null };
+  const bare = c.name.replace(/^vibem-/, '');
+  const ulid = /^(.*?)-?([0-9a-hjkmnp-tv-z]{26})$/i.exec(bare);
+  if (ulid) return { main: `${ulid[1] || 'container'} ${ulid[2]!.slice(-8).toLowerCase()}`, detail: null };
+  const kind = c.kind ? `${c.kind.replace(/_/g, '-')}-` : null;
+  return { main: kind && bare !== c.name && bare.startsWith(kind) ? bare.slice(kind.length) : bare, detail: null };
+}
+
+/** `ghcr.io/org/vibemachine-run:0.5.4@sha256:…` → `vibemachine-run` + `:0.5.4`; a bare image id → its short form. */
+export function shortImage(image: string): { name: string; tag: string } {
+  const id = /^(?:sha256:)?([0-9a-f]{12})[0-9a-f]{52}$/.exec(image);
+  if (id) return { name: id[1]!, tag: '' };
+  const [ref = '', digest] = image.split('@');
+  const last = ref.slice(ref.lastIndexOf('/') + 1);
+  const at = last.indexOf(':');
+  if (at >= 0) return { name: last.slice(0, at), tag: last.slice(at) };
+  return { name: last, tag: digest ? `@${digest.replace(/^sha256:/, '').slice(0, 12)}` : '' };
+}
+
+const UNITS: readonly [RegExp, string][] = [
+  [/^sec/, 's'],
+  [/^min/, 'min'],
+  [/^hour/, 'h'],
+  [/^day/, 'd'],
+  [/^week/, 'wk'],
+  [/^month/, 'mo'],
+  [/^year/, 'y'],
+];
+
+/** Docker's own durations, short: `42 minutes` → `42 min`, `About an hour` → `1 h`, `Less than a second` → `1 s`. */
+function shortSpan(text: string): string | null {
+  const m = /(\d+|\ban?) (second|minute|hour|day|week|month|year)s?\b/i.exec(text);
+  if (!m) return null;
+  const unit = UNITS.find(([re]) => re.test(m[2]!.toLowerCase()))![1];
+  return `${/^\d/.test(m[1]!) ? m[1] : 1} ${unit}`;
+}
+
+/**
+ * The one-line state of a row (VM-2808): a running container is its dot and how long it is up, any other says its
+ * state too (`exited (1) · 12 min`: ended that long ago). The health shows only when it is not healthy.
+ */
+export function stateLine(c: Pick<InventoryContainer, 'state' | 'status'>): { tone: Tone; text: string } {
+  const span = shortSpan(c.status);
+  if (c.state === 'running') {
+    const health = /\((unhealthy|health: starting)\)/.exec(c.status)?.[1];
+    const parts = [span ?? 'running', ...(health ? [health === 'unhealthy' ? health : 'starting'] : [])];
+    return { tone: health === 'unhealthy' ? 'red' : health ? 'yellow' : stateTone(c.state), text: parts.join(' · ') };
+  }
+  const code = /^\w+ \((\d+)\)/.exec(c.status)?.[1];
+  const state = code && code !== '0' ? `${c.state} (${code})` : c.state;
+  return {
+    tone: stateTone(c.state),
+    text: span ? `${state} · ${span}` : state,
+  };
+}

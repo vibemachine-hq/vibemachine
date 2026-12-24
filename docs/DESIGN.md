@@ -607,6 +607,11 @@ test-stack row has an accent left edge, 8 % accent tint and the pill "orphaned �
 table (base → project image, current pill, digest, node, size, last used, rebuild/delete) and Volumes table (kind tag,
 size, last used). `PrunePreview` dialog via Tweak `prune`. The node page "Docker" variant was not drawn: reuse the same
 table filtered by node plus an "Unmanaged" read-only group (no row actions, gray pill "unmanaged").
+As built (VM-2808): **Clean up…** is an ordinary button (it deletes). One line per container: Name is the readable part
+first (a run's task, linked to the run; a compose service, then its stack; never a kind the group title says) with the
+full name and creator on hover; Image is the last part and tag (`vibemachine-run:0.5.4`); State is a dot and the time
+(`42 min`, `exited (1) · 12 min`), the health only when not healthy; Ports the first one, "+n". Row actions: **Logs**,
+**Terminal**, and a ⋯ menu in words (Restart…, Stop…, Remove…); red only in the menu and the question after it.
 Project → Containers: grouped table by kind (run, test stack, browser, terminal, MCP install) with
 node, image, state pill, uptime, CPU/RAM meters, ports, created_by; row actions logs / terminal / stop / restart /
 remove; orphaned rows flagged with the accent. Below: Images (lineage base → project image, digest, size, last used,

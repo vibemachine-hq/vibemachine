@@ -1,14 +1,14 @@
 /**
  * Containers tab (project) and Docker section (node page) — task 182, SPEC §17.28, DESIGN `Containers tab`:
  * summary line, node filter chips, Clean up… (preview job with an age limit and a selection, then apply; VM-1019), containers grouped by kind with state, uptime,
- * ports, created_by, orphan flag and row actions (logs, stop, restart, remove), images (current pill, size, use count,
+ * ports, created_by, orphan flag and row actions (Logs, Terminal, a menu with the rest; VM-2808), images (current pill, size, use count,
  * delete) and volumes (kind, driver, delete). The node variant adds an "Unmanaged" read-only group (no actions).
  * Terminals into containers come with task 169.
  */
 import { EntityLink } from '../../ui/EntityLink.js';
-import type { Job, JobAccepted, Node, NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
+import type { Job, JobAccepted, Node, NodeInventoryView, Project, ProjectContainers, Run } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
+import { MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -24,11 +24,13 @@ import {
   Pill,
   QueryRefreshError,
   SCROLL_FADE,
+  toneVar,
 } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { AddNodeDialog } from '../provisions/AddNodeDialog.js';
 import {
   bytes,
+  containerTitle,
   currentImageIds,
   fromNodeInventory,
   groupContainers,
@@ -42,8 +44,9 @@ import {
   portsLabel,
   pruneFrees,
   shortId,
+  shortImage,
   silentNodes,
-  stateTone,
+  stateLine,
   type SilentNode,
   summary,
   type CContainer,
@@ -54,6 +57,9 @@ import {
   type PruneResult,
 } from './model.js';
 import { useBackCloses } from '../../ui/backClose.js';
+import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
+import { runTaskRef } from '../runs/model.js';
+import { useProjectTaskNames } from '../runs/taskNames.js';
 
 export const containersKey = (scope: Scope) =>
   scope.project ? ['containers', 'project', scope.project.id] : ['containers', 'node', scope.nodeId];
@@ -199,7 +205,6 @@ function ContainersView(props: PanelProps) {
         <>
           {pruneNode ? null : <span className="text-[12px] text-tx3">Pick a node below to clean up</span>}
           <Button
-            kind="primary"
             onClick={() => setPruning(true)}
             disabled={!pruneNode}
             title={pruneNode ? undefined : 'Pick a node first: the objects live on several nodes'}
@@ -348,12 +353,42 @@ function ShowAll({ total, shown, onClick }: { total: number; shown: number; onCl
   );
 }
 
-/** Ports cell: the first three, then "+n" with the full list on hover. */
-function Ports({ ports }: { ports: CContainer['ports'] }) {
+/** Ports: the first `max` without `/tcp`, then "+n"; the full list on hover. */
+function Ports({ ports, max }: { ports: CContainer['ports']; max: number }) {
   const all = portsLabel(ports);
   if (all.length === 0) return <>—</>;
-  const head = all.slice(0, 3).join(', ');
-  return <span title={all.join(', ')}>{all.length > 3 ? `${head} +${all.length - 3}` : head}</span>;
+  const head = all
+    .slice(0, max)
+    .map((p) => p.replace(/\/tcp$/, ''))
+    .join(', ');
+  return <span title={all.join(', ')}>{all.length > max ? `${head} +${all.length - max}` : head}</span>;
+}
+
+/** The task each run container works on, by run id (VM-2808): the containers' runs, then the project's task names. */
+type RunTasks = ReadonlyMap<string, { key: string; title: string }>;
+
+function useRunTasks(project: Project | undefined, containers: readonly CContainer[]): RunTasks {
+  const ids = [...new Set(containers.flatMap((c) => (c.run_id ? [c.run_id] : [])))].sort().slice(0, 50);
+  const runs = useQuery({
+    // Under `runs`: run events refresh it (a run takes its next task).
+    queryKey: ['runs', 'container-tasks', project?.id, ids.join(',')],
+    queryFn: async () =>
+      (await api.ops.listRuns({ query: { project: project!.id, 'filter[id]': ids.join(','), limit: 50 } as never }))
+        .items as Run[],
+    enabled: project !== undefined && ids.length > 0,
+    staleTime: 30_000,
+  });
+  const names = useProjectTaskNames(
+    project?.id ?? '',
+    project !== undefined && !!runs.data?.some((r) => r.task_ids[0]),
+  );
+  const out = new Map<string, { key: string; title: string }>();
+  for (const r of runs.data ?? []) {
+    // The newest task: a run works on them one after the other.
+    const task = runTaskRef({ task_ids: [...r.task_ids].reverse() }, names);
+    if (task) out.set(r.id, task);
+  }
+  return out;
 }
 
 const COMPACT_TABLE_PX = 760;
@@ -377,7 +412,7 @@ function useNarrow<T extends HTMLElement>(px: number): [(el: T | null) => void, 
   return [ref, narrow];
 }
 
-const th = 'px-2 py-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase';
+const th = 'px-2 py-1.5 text-[11px] font-semibold text-tx3';
 const td = 'px-2 py-2 align-middle';
 
 function ContainerTable({
@@ -389,12 +424,13 @@ function ContainerTable({
   scope: Scope;
   onLogs: (c: CContainer) => void;
 }) {
+  const tasks = useRunTasks(scope.project, data.containers);
   // Sortable headers (VM-1015): within each group; default newest container first.
   const table = useTableSort<CContainer>(
     {
-      name: { value: (c) => c.name },
+      name: { value: (c) => titleOf(c, tasks).main },
       node: { value: (c) => c.node_name },
-      image: { value: (c) => c.image },
+      image: { value: (c) => Object.values(shortImage(c.image)).join('') },
       state: { value: (c) => statusRank(c.state) },
       time: { value: (c) => c.created_at, first: 'desc' },
     },
@@ -402,14 +438,13 @@ function ContainerTable({
   );
   const sortProps = { sort: table.sort, onSort: table.toggle };
   const groups = groupContainers(data.containers).map((g) => ({ ...g, items: table.sorted(g.items) }));
-  // A narrow card (node page main column ≈ 630 px at 1280) folds Ports and By into the Image cell so the Name column
+  // Who created it is on the name's hover. A narrow card (node page main column ≈ 630 px at 1280) folds Ports into the Image cell so the Name column
   // keeps ≥ 200 px and its pills stay inside it (task 365).
   const [wrapRef, compact] = useNarrow<HTMLDivElement>(COMPACT_TABLE_PX);
-  const cols = scope.project ? 7 : 6;
-  // The Actions column fits the widest row's buttons (32 px squares, 4 px gaps, 24 px cell padding); a compact table
-  // shows Logs + a "More actions" menu (stop, restart, remove) so rows stay one line high (tasks 396, 401).
-  const most = Math.max(1, ...data.containers.map((c) => actionCount(c, compact, scope.project !== undefined)));
-  const actionsPx = most * 36 - 4 + 24;
+  const cols = scope.project ? 6 : 5;
+  // Logs, on a project's page Terminal, and the menu (VM-2808). A compact table keeps Terminal in the menu (task 401).
+  const terminals = scope.project !== undefined && !compact;
+  const actionsPx = terminals ? 176 : 112;
   return (
     <Card>
       <CardHeader title="Containers" right={<span className="font-mono">{data.containers.length}</span>} />
@@ -422,11 +457,10 @@ function ContainerTable({
             <table className="w-full table-fixed text-[13px]">
               <colgroup>
                 <col />
-                {scope.project ? <col className="w-[110px]" /> : null}
-                <col className={compact ? 'w-[30%]' : 'w-[18%]'} />
-                <col className="w-[110px]" />
-                {compact ? null : <col className="w-[11%]" />}
-                {compact ? null : <col className="w-[90px]" />}
+                {scope.project ? <col className="w-[100px]" /> : null}
+                <col className={compact ? 'w-[30%]' : 'w-[20%]'} />
+                <col className="w-[132px]" />
+                {compact ? null : <col className="w-[112px]" />}
                 <col style={{ width: actionsPx }} />
               </colgroup>
               <thead>
@@ -436,7 +470,6 @@ function ContainerTable({
                   <SortTh className={th} label={compact ? 'Image · ports' : 'Image'} k="image" {...sortProps} />
                   <SortTh className={th} label="State" k="state" {...sortProps} />
                   {compact ? null : <th className={th}>Ports</th>}
-                  {compact ? null : <th className={th}>By</th>}
                   {/* relative: the sr-only span is absolutely positioned; without a positioned ancestor it escaped to
                     the document and made the whole shell scroll (task 390). */}
                   <th className={`${th} relative pr-4 text-right`}>
@@ -447,12 +480,19 @@ function ContainerTable({
               {groups.map((g) => (
                 <tbody key={g.key}>
                   <tr className="bg-s2">
-                    <th colSpan={compact ? cols - 2 : cols} className="px-4 py-1 text-[12px] font-semibold text-tx2">
+                    <th colSpan={compact ? cols - 1 : cols} className="px-4 py-1 text-[12px] font-semibold text-tx2">
                       {`${g.label} · ${g.items.length}`}
                     </th>
                   </tr>
                   {g.items.map((c) => (
-                    <ContainerRow key={`${c.node_id}|${c.id}`} c={c} scope={scope} compact={compact} onLogs={onLogs} />
+                    <ContainerRow
+                      key={`${c.node_id}|${c.id}`}
+                      c={c}
+                      scope={scope}
+                      tasks={tasks}
+                      compact={compact}
+                      onLogs={onLogs}
+                    />
                   ))}
                 </tbody>
               ))}
@@ -464,7 +504,7 @@ function ContainerTable({
                 <h3 className="bg-s2 px-3 py-1 text-[12px] font-semibold text-tx2">{`${g.label} · ${g.items.length}`}</h3>
                 <ul className="divide-y divide-bd">
                   {g.items.map((c) => (
-                    <ContainerCard key={`${c.node_id}|${c.id}`} c={c} scope={scope} onLogs={onLogs} />
+                    <ContainerCard key={`${c.node_id}|${c.id}`} c={c} scope={scope} tasks={tasks} onLogs={onLogs} />
                   ))}
                 </ul>
               </section>
@@ -490,32 +530,53 @@ function useContainerAction(scope: Scope, c: CContainer) {
   });
 }
 
-function ContainerName({ c, scope }: { c: CContainer; scope: Scope }) {
+const titleOf = (c: CContainer, tasks: RunTasks) => containerTitle(c, c.run_id ? (tasks.get(c.run_id) ?? null) : null);
+
+/** The readable name (a run's links to the run), the full container name on hover; what is out of order below it. */
+function ContainerName({ c, scope, tasks }: { c: CContainer; scope: Scope; tasks: RunTasks }) {
   const orphan = orphanLabel(c);
+  const { main, detail } = titleOf(c, tasks);
+  const by = c.labels['vibem.created_by'];
+  const hover = [...(detail ? [main] : []), c.name, ...(by ? [`created by ${by}`] : [])].join(' · ');
+  const [head, tail] = splitMiddle(main);
+  // A task title reads from its start; a generated name differs at its end (tasks 365, 396).
+  const text = detail ? (
+    <span className="min-w-0 truncate">{main}</span>
+  ) : (
+    <>
+      <span className="min-w-0 truncate">{head}</span>
+      {tail ? <span className="shrink-0 whitespace-pre">{tail}</span> : null}
+    </>
+  );
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
-      {/* Truncated in the middle: generated names differ at the end (tasks 365, 396). */}
-      <MiddleTruncate text={c.name} className="font-mono text-[12px]" />
-      <span className="flex min-w-0 flex-wrap items-center gap-1">
-        {orphan ? (
-          <Pill tone="ac" wrap title={`${orphanReason(c)} since ${fullTime(c.orphan!.since)}`}>
-            {orphan}
-          </Pill>
-        ) : null}
-        {!c.managed ? (
-          <Pill tone="gray" wrap>
-            unmanaged
-          </Pill>
-        ) : null}
+      <span className="flex min-w-0 items-baseline whitespace-nowrap" title={hover}>
         {c.run_id && scope.project ? (
           <Link
-            className="text-[11px] text-blue hover:underline"
+            className="flex min-w-0 text-tx hover:underline"
             to={`/projects/${encodeURIComponent(scope.project.slug)}/runs/${c.run_id}`}
           >
-            {`run ${c.run_id.slice(-8).toLowerCase()}`}
+            {text}
           </Link>
-        ) : null}
+        ) : (
+          <span className="flex min-w-0 text-tx">{text}</span>
+        )}
+        {detail ? <span className="ml-1.5 max-w-[45%] shrink-0 truncate text-[11px] text-tx3">{detail}</span> : null}
       </span>
+      {orphan || !c.managed ? (
+        <span className="flex min-w-0 flex-wrap items-center gap-1">
+          {orphan ? (
+            <Pill tone="ac" wrap title={`${orphanReason(c)} since ${fullTime(c.orphan!.since)}`}>
+              {orphan}
+            </Pill>
+          ) : null}
+          {!c.managed ? (
+            <Pill tone="gray" wrap>
+              unmanaged
+            </Pill>
+          ) : null}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -526,25 +587,37 @@ export function splitMiddle(text: string, tail = 14): [string, string] {
   return [text.slice(0, -tail), text.slice(-tail)];
 }
 
-function MiddleTruncate({ text, className }: { text: string; className: string }) {
-  const [head, tail] = splitMiddle(text);
+/** The image's last part and its tag; a long name gives way before the tag does. The full reference on hover. */
+function ImageRef({ image }: { image: string }) {
+  const { name, tag } = shortImage(image);
+  const least = `${Math.min(4, name.length)}ch`;
   return (
-    <span className={`flex min-w-0 whitespace-nowrap ${className}`} title={text}>
-      <span className="min-w-0 truncate">{head}</span>
-      {tail ? <span className="shrink-0">{tail}</span> : null}
+    <span className="flex min-w-0 font-mono text-[12px] whitespace-nowrap text-tx2" title={image}>
+      <span className="truncate" style={{ minWidth: least }}>
+        {name}
+      </span>
+      {tag ? (
+        <span className="shrink-0 truncate" style={{ maxWidth: `calc(100% - ${least})` }}>
+          {tag}
+        </span>
+      ) : null}
     </span>
   );
 }
 
-/**
- * Number of row action buttons: logs for every container; stop (running), restart and remove for managed ones, plus
- * a terminal for running ones on a project's page (task 483) — in a compact table those sit in one "More actions"
- * menu button.
- */
-function actionCount(c: CContainer, compact = false, terminal = false): number {
-  if (!c.managed) return 1;
-  if (compact) return 2;
-  return c.state === 'running' ? (terminal ? 5 : 4) : 3;
+/** One line (VM-2808): the state's dot and how long; Docker's own words on hover. */
+function State({ c }: { c: CContainer }) {
+  const { tone, text } = stateLine(c);
+  return (
+    <span
+      className="relative flex min-w-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-tx2"
+      title={`${c.state} · ${c.status}`}
+    >
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: toneVar(tone) }} />
+      {c.state === 'running' ? <span className="sr-only">running</span> : null}
+      <span className={`min-w-0 truncate ${tone === 'red' ? 'text-red' : ''}`}>{text}</span>
+    </span>
+  );
 }
 
 /** Workbench › Terminal with this container (or its run) preselected; null where no terminal applies. */
@@ -566,19 +639,20 @@ function rowTint(c: CContainer): string {
 function ContainerRow({
   c,
   scope,
+  tasks,
   compact,
   onLogs,
 }: {
   c: CContainer;
   scope: Scope;
+  tasks: RunTasks;
   compact: boolean;
   onLogs: (c: CContainer) => void;
 }) {
-  const by = c.labels['vibem.created_by'];
   return (
     <tr className={`border-b border-bd last:border-0 ${rowTint(c)}`}>
       <td className={`${td} pl-4`}>
-        <ContainerName c={c} scope={scope} />
+        <ContainerName c={c} scope={scope} tasks={tasks} />
       </td>
       {scope.project ? (
         <td className={`${td} truncate text-tx2`}>
@@ -588,89 +662,85 @@ function ContainerRow({
       {compact ? (
         <td className={td}>
           <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate font-mono text-[12px] text-tx2" title={c.image}>
-              {c.image}
-            </span>
-            {c.ports.length || by ? (
-              <span className="truncate text-[11px] text-tx3" title={by ? `by ${by}` : undefined}>
-                {c.ports.length ? (
-                  <span className="font-mono">
-                    <Ports ports={c.ports} />
-                  </span>
-                ) : null}
-                {c.ports.length && by ? ' · ' : null}
-                {by ? `by ${by}` : null}
+            <ImageRef image={c.image} />
+            {c.ports.length ? (
+              <span className="truncate font-mono text-[11px] text-tx3">
+                <Ports ports={c.ports} max={1} />
               </span>
             ) : null}
           </span>
         </td>
       ) : (
-        <td className={`${td} truncate font-mono text-[12px] text-tx2`} title={c.image}>
-          {c.image}
+        <td className={td}>
+          <ImageRef image={c.image} />
         </td>
       )}
       <td className={td}>
-        <span className="flex flex-col items-start gap-0.5">
-          <Pill tone={stateTone(c.state)}>{c.state}</Pill>
-          <span className="text-[11px] text-tx3">{c.status}</span>
-        </span>
+        <State c={c} />
       </td>
       {compact ? null : (
         <td className={`${td} truncate font-mono text-[11px] text-tx2`}>
-          <Ports ports={c.ports} />
-        </td>
-      )}
-      {compact ? null : (
-        <td className={`${td} truncate text-[12px] text-tx2`} title={by}>
-          {by ?? '—'}
+          <Ports ports={c.ports} max={1} />
         </td>
       )}
       <td className={`${td} pr-4`}>
-        <ContainerActions c={c} scope={scope} onLogs={onLogs} menu={compact} />
+        <ContainerActions c={c} scope={scope} onLogs={onLogs} compact={compact} />
       </td>
     </tr>
   );
 }
 
-function ContainerCard({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLogs: (c: CContainer) => void }) {
-  const ports = portsLabel(c.ports);
+function ContainerCard({
+  c,
+  scope,
+  tasks,
+  onLogs,
+}: {
+  c: CContainer;
+  scope: Scope;
+  tasks: RunTasks;
+  onLogs: (c: CContainer) => void;
+}) {
+  const by = c.labels['vibem.created_by'];
   return (
-    <li className={`flex flex-col gap-1.5 px-3 py-2.5 ${rowTint(c)}`}>
+    <li className={`flex flex-col gap-1.5 px-3 py-2.5 text-[13px] ${rowTint(c)}`}>
       <div className="flex min-w-0 items-start gap-2">
         <span className="min-w-0 flex-1">
-          <ContainerName c={c} scope={scope} />
+          <ContainerName c={c} scope={scope} tasks={tasks} />
         </span>
-        <Pill tone={stateTone(c.state)}>{c.state}</Pill>
+        <span className="shrink-0">
+          <State c={c} />
+        </span>
       </div>
-      <p className="truncate font-mono text-[11px] text-tx3" title={c.image}>
-        {c.image}
-      </p>
-      <p className="flex flex-wrap gap-x-3 text-[12px] text-tx2">
-        <span>{c.status}</span>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 text-[12px] text-tx2">
+        <ImageRef image={c.image} />
         {scope.project ? <EntityLink to={{ kind: 'node', id: c.node_id }}>{c.node_name}</EntityLink> : null}
-        {ports.length ? (
+        {c.ports.length ? (
           <span className="font-mono text-[11px]">
-            <Ports ports={c.ports} />
+            <Ports ports={c.ports} max={3} />
           </span>
         ) : null}
-        {c.labels['vibem.created_by'] ? <span>{`by ${c.labels['vibem.created_by']}`}</span> : null}
-      </p>
+        {by ? <span>{`by ${by}`}</span> : null}
+      </div>
       <ContainerActions c={c} scope={scope} onLogs={onLogs} />
     </li>
   );
 }
 
+/** A row's worded buttons are a little narrower than a dialog's; 44 px tall on phones like every button. */
+const ROW_BTN = 'md:px-2.5';
+
 function ContainerActions({
   c,
   scope,
   onLogs,
-  menu = false,
+  compact = false,
 }: {
   c: CContainer;
   scope: Scope;
   onLogs: (c: CContainer) => void;
-  /** Stop / restart / remove in a "More actions" menu instead of three buttons (compact table, task 401). */
-  menu?: boolean;
+  /** A compact table (task 401): Terminal is in the menu too. */
+  compact?: boolean;
 }) {
   const act = useContainerAction(scope, c);
   const navigate = useNavigate();
@@ -678,66 +748,39 @@ function ContainerActions({
   const [confirming, setConfirming] = useState<ContainerAct | null>(null);
   const running = c.state === 'running';
   const confirm = confirming ? confirmText(confirming, c, running) : null;
-  const restartLabel = running ? 'Restart' : 'Start again';
   // Starting a stopped container again is harmless; restarting a running one interrupts it.
   const restart = () => (running ? setConfirming('restart') : act.mutate('restart'));
   return (
-    <div className="flex flex-col items-end gap-1 max-md:items-start">
-      <div className="flex flex-wrap justify-end gap-1 max-md:justify-start">
-        <Button square label={`Logs of ${c.name}`} title="Logs" onClick={() => onLogs(c)}>
-          <FileText size={14} aria-hidden="true" />
+    <div className="flex flex-col items-start gap-1">
+      <div className="flex gap-1 max-md:gap-2">
+        <Button label={`Logs of ${c.name}`} className={ROW_BTN} onClick={() => onLogs(c)}>
+          Logs
         </Button>
-        {c.managed && menu ? (
+        {c.managed && scope.project && !compact ? (
+          <Button
+            label={`Terminal in ${c.name}`}
+            className={ROW_BTN}
+            // Stays in its place on a stopped container, so the menus of all rows stand in one column.
+            disabled={!terminal}
+            title={terminal ? undefined : 'The container is not running'}
+            onClick={() => terminal && void navigate(terminal)}
+          >
+            Terminal
+          </Button>
+        ) : null}
+        {c.managed ? (
           <MoreMenu
             label={`More actions for ${c.name}`}
             disabled={act.isPending}
             items={[
-              ...(terminal
+              ...(terminal && compact
                 ? [{ label: 'Terminal', icon: SquareTerminal, onSelect: () => void navigate(terminal) }]
                 : []),
-              ...(running ? [{ label: 'Stop', icon: Square, onSelect: () => setConfirming('stop') }] : []),
-              { label: restartLabel, icon: RotateCw, onSelect: restart },
-              { label: 'Remove', icon: Trash2, danger: true, onSelect: () => setConfirming('remove') },
+              { label: running ? 'Restart…' : 'Start again', icon: RotateCw, onSelect: restart },
+              ...(running ? [{ label: 'Stop…', icon: Square, onSelect: () => setConfirming('stop') }] : []),
+              { label: 'Remove…', icon: Trash2, danger: true, onSelect: () => setConfirming('remove') },
             ]}
           />
-        ) : c.managed ? (
-          <>
-            {terminal ? (
-              <Button square label={`Terminal in ${c.name}`} title="Terminal" onClick={() => void navigate(terminal)}>
-                <SquareTerminal size={14} aria-hidden="true" />
-              </Button>
-            ) : null}
-            {running ? (
-              <Button
-                square
-                label={`Stop ${c.name}`}
-                title="Stop"
-                disabled={act.isPending}
-                onClick={() => setConfirming('stop')}
-              >
-                <Square size={14} aria-hidden="true" />
-              </Button>
-            ) : null}
-            <Button
-              square
-              label={`${restartLabel} ${c.name || c.id.slice(0, 12)}`}
-              title={restartLabel}
-              disabled={act.isPending}
-              onClick={restart}
-            >
-              <RotateCw size={14} aria-hidden="true" />
-            </Button>
-            <Button
-              square
-              kind="danger"
-              label={`Remove ${c.name}`}
-              title="Remove"
-              disabled={act.isPending}
-              onClick={() => setConfirming('remove')}
-            >
-              <Trash2 size={14} aria-hidden="true" />
-            </Button>
-          </>
         ) : null}
       </div>
       {act.error ? (
@@ -783,6 +826,8 @@ interface MoreItem {
 function MoreMenu({ label, items, disabled }: { label: string; items: MoreItem[]; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  // Fixed, placed from the button: the last row's menu stays above the window's edge and the phone tab bar.
+  const { button, menu, style } = useMenuPlacement(open);
   useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
@@ -802,6 +847,7 @@ function MoreMenu({ label, items, disabled }: { label: string; items: MoreItem[]
   return (
     <div ref={box} className="relative">
       <button
+        ref={button}
         type="button"
         aria-label={label}
         title="More actions"
@@ -809,15 +855,17 @@ function MoreMenu({ label, items, disabled }: { label: string; items: MoreItem[]
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex size-8 shrink-0 max-md:size-11 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <MoreHorizontal size={14} aria-hidden="true" />
       </button>
       {open ? (
         <div
+          ref={menu}
           role="menu"
           aria-label={label}
-          className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-bd bg-s1 py-1 text-start shadow-xl"
+          style={style}
+          className="z-30 w-40 rounded-lg border border-bd bg-s1 py-1 text-start shadow-xl"
         >
           {items.map((it) => (
             <button
@@ -828,7 +876,7 @@ function MoreMenu({ label, items, disabled }: { label: string; items: MoreItem[]
                 setOpen(false);
                 it.onSelect();
               }}
-              className={`flex w-full items-center gap-2 px-3 py-1.5 text-[13px] hover:bg-s2 ${it.danger ? 'text-red' : 'text-tx'}`}
+              className={`flex w-full items-center gap-2 px-3 py-1.5 text-[13px] hover:bg-s2 max-md:min-h-11 ${it.danger ? 'text-red' : 'text-tx'}`}
             >
               <it.icon size={14} aria-hidden="true" />
               {it.label}
@@ -1010,7 +1058,13 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
         {`${i.containers ? plural(i.containers, 'container') : 'unused'} · built ${ago(i.created_at)}`}
       </span>
       {i.managed ? (
-        <Button kind="danger" label={`Delete image ${name}`} disabled={rm.isPending} onClick={() => setConfirm(true)}>
+        <Button
+          square
+          label={`Delete image ${name}`}
+          title="Delete image"
+          disabled={rm.isPending}
+          onClick={() => setConfirm(true)}
+        >
           <Trash2 size={14} aria-hidden="true" />
         </Button>
       ) : null}
@@ -1083,7 +1137,8 @@ function VolumeRow({ v, scope }: { v: CVolume; scope: Scope }) {
       ) : null}
       {v.managed ? (
         <Button
-          kind="danger"
+          square
+          title="Delete volume"
           label={`Delete volume ${v.name}`}
           disabled={rm.isPending}
           onClick={() => setConfirm(true)}

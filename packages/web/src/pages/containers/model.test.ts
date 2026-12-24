@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   silentNodes,
   bytes,
+  containerTitle,
+  shortImage,
+  stateLine,
   currentImageIds,
   groupContainers,
   orphanLabel,
@@ -140,5 +143,52 @@ describe('containers model (task 182)', () => {
       'stale is unreachable',
     ]);
     expect(silentNodes(nodes, now).find((n) => n.name === 'pi5')?.lastSeen).toBe(new Date(now - 420_000).toISOString());
+  });
+});
+
+describe('container rows (VM-2808)', () => {
+  const RUN = '01MAGBCH10NRDKRWP71M9J3MBX';
+  const title = (over: Partial<CContainer>, task?: { key: string; title: string }) => {
+    const t = containerTitle(c(over), task);
+    return t.detail ? `${t.main} | ${t.detail}` : t.main;
+  };
+
+  it('names: task, short run id, compose service, MCP server, else what the group title does not say', () => {
+    expect(title({ run_id: RUN }, { key: 'VM-1', title: 'Fix it' })).toBe('VM-1 Fix it | 1m9j3mbx');
+    expect(title({ run_id: RUN })).toBe('run 1m9j3mbx');
+    expect(title({ name: `vibem-run-${RUN.toLowerCase()}` })).toBe('run 1m9j3mbx');
+    expect(title({ name: 'vibem-controller-shop', kind: 'controller' })).toBe('shop');
+    expect(title({ name: 'shop-web-1', kind: 'test_stack' })).toBe('shop-web-1');
+    const labels = { 'com.docker.compose.service': 'web', 'com.docker.compose.project': 'shop' };
+    expect(title({ name: 'shop-web-1', kind: 'test_stack', labels })).toBe('web | shop');
+    // A run's test stack is named by its service, not by the run.
+    expect(title({ name: 'shop-web-2', kind: 'test_stack', run_id: RUN, labels })).toBe('web 2 | shop');
+    expect(title({ name: 'x', kind: 'mcp_sidecar', labels: { 'vibem.mcp': 'context7' } })).toBe('context7');
+  });
+
+  it('images: the last part and the tag', () => {
+    const short = (i: string) => Object.values(shortImage(i)).join('');
+    expect(short('ghcr.io/vibemachine-hq/vibemachine-run:0.5.4')).toBe('vibemachine-run:0.5.4');
+    expect(short(`registry.example.com:5000/team/pg:16@sha256:${'a'.repeat(64)}`)).toBe('pg:16');
+    expect(short('registry.example.com:5000/team/pg')).toBe('pg');
+    expect(short(`node@sha256:${'ab'.repeat(32)}`)).toBe('node@abababababab');
+    expect(short(`sha256:${'ab'.repeat(32)}`)).toBe('abababababab');
+  });
+
+  it('state: how long it is up; the health only when it is not healthy', () => {
+    const line = (state: string, status: string) => {
+      const s = stateLine({ state, status });
+      return `${s.tone} ${s.text}`;
+    };
+    expect(line('running', 'Up 42 minutes (healthy)')).toBe('green 42 min');
+    expect(line('running', 'Up About an hour')).toBe('green 1 h');
+    expect(line('running', 'Up Less than a second')).toBe('green 1 s');
+    expect(line('running', 'Up 3 days (unhealthy)')).toBe('red 3 d · unhealthy');
+    expect(line('running', 'Up 5 seconds (health: starting)')).toBe('yellow 5 s · starting');
+    expect(line('running', '')).toBe('green running');
+    expect(line('exited', 'Exited (1) 12 minutes ago')).toBe('gray exited (1) · 12 min');
+    expect(line('exited', 'Exited (0) 2 weeks ago')).toBe('gray exited · 2 wk');
+    expect(line('paused', 'Up 5 minutes (Paused)')).toBe('yellow paused · 5 min');
+    expect(line('created', 'Created')).toBe('yellow created');
   });
 });

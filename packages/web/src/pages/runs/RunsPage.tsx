@@ -7,7 +7,7 @@ import { CycleMetricsCard } from './CycleMetrics.js';
 import { FlakyTestsCard } from './FlakyTests.js';
 import { ModelScorecardCard } from './ModelScorecard.js';
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
-import type { Account, LaneView, Node, Project, Run, Task } from '@vibem/shared';
+import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -59,7 +59,7 @@ import {
   type RunListParts,
   LIVE_STATUSES,
 } from './model.js';
-import { boardKey, loadBoard } from '../board/model.js';
+import { useProjectTaskNames } from './taskNames.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { useKitMode, usePlain } from '../../ui/simple.js';
 import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
@@ -157,20 +157,6 @@ export function runColumns(names: Pick<RunNames, 'node' | 'account'>): SortColum
 
 /** A run's first task in a cell or card (VM-2200): key and title, as a link to the task, and "+N more". */
 type TaskRef = ReturnType<typeof runTaskRef>;
-
-/**
- * The project's tasks by id (key and title) for the runs list (VM-2200): the board's own query (same key, one list
- * request, shared with the board), only once a listed run has tasks.
- */
-function useProjectTaskNames(projectId: string, enabled: boolean): ReadonlyMap<string, Pick<Task, 'key' | 'title'>> {
-  const q = useQuery({
-    queryKey: boardKey(projectId),
-    queryFn: ({ signal }) => loadBoard(projectId, undefined, signal),
-    enabled,
-    staleTime: 60_000,
-  });
-  return new Map((q.data ?? []).map((t) => [t.id, t]));
-}
 
 export function RunsPage({ project }: { project: Project }) {
   const [params, setParams] = useLiveSearchParams();

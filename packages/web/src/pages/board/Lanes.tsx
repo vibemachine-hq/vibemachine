@@ -10,17 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
 import { AlertTriangle, ChevronDown, ChevronRight, MoreVertical, Settings, X } from 'lucide-react';
-import {
-  createContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type FormEvent,
-  type ReactNode,
-} from 'react';
+import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
@@ -32,8 +22,7 @@ import { EMPTY_PROFILE, profileBody, type RunProfileForm } from '../../ui/runPro
 import { RunProfileBadge, RunProfileDialog, RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { shortRun } from '../runs/model.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
-import { menuPlacement } from '../../ui/menuPlacement.js';
-import { TAB_BAR_PX } from '../../ui/phoneBars.js';
+import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
 import { LaneOrder } from './LaneOrder.js';
 import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 import { useBackCloses } from '../../ui/backClose.js';
@@ -1254,36 +1243,9 @@ function LaneMenu({
   const [closing, setClosing] = useState(false);
   const [profiling, setProfiling] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const phone = useMediaQuery(PHONE_QUERY);
   // Fixed and placed from the button (VM-2097): the lane card clips with overflow-hidden, and the last lane's menu
-  // ran under the phone tab bar; it flips above the button when there is no room below. Follows scrolling.
-  const [place, setPlace] = useState<CSSProperties | null>(null);
-  useLayoutEffect(() => {
-    if (!open) {
-      setPlace(null);
-      return;
-    }
-    const measure = () => {
-      if (!button.current) return;
-      setPlace(
-        menuPlacement(
-          button.current.getBoundingClientRect(),
-          menu.current?.scrollHeight ?? 0,
-          { width: window.innerWidth, height: window.innerHeight },
-          phone ? TAB_BAR_PX : 0,
-        ),
-      );
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    document.addEventListener('scroll', measure, true);
-    return () => {
-      window.removeEventListener('resize', measure);
-      document.removeEventListener('scroll', measure, true);
-    };
-  }, [open, phone]);
+  // ran under the phone tab bar.
+  const { button, menu, style } = useMenuPlacement(open);
   const save = useMutation({
     mutationFn: (body: LanePatch) =>
       api.ops.updateLane({ params: { id: project.id, lane: lane.key }, body }, { ifVersion: lane.version }),
@@ -1320,7 +1282,7 @@ function LaneMenu({
         <div
           ref={menu}
           role="menu"
-          style={place ?? { position: 'fixed', visibility: 'hidden' }}
+          style={style}
           className="z-30 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
         >
           {settingsHref ? (
