@@ -147,6 +147,38 @@ describe('flaky-test registry (VM-1669)', () => {
     expect(flakyTasks()).toHaveLength(1);
   });
 
+  it('links a hand-filed task that names the test also when an older task of the test is closed (VM-2307)', async () => {
+    await report();
+    const old = (await report()).body.test.task_key!;
+    expect((await call('POST', `/tasks/${old}/done`, { note: 'fixed' })).status).toBe(200);
+    const byHand = await call<Task>('POST', `/projects/${project.slug}/tasks`, {
+      title: `Flaky again: ${NAME}`,
+      description: `\`${FILE}\` › ${NAME} failed and passed on the rerun.`,
+      type: 'bug',
+      labels: ['flaky'],
+    });
+    expect(byHand.status, JSON.stringify(byHand.body)).toBe(201);
+    expect((await report()).body).toMatchObject({ action: 'task_noted', test: { task_key: byHand.body.key } });
+    expect(flakyTasks()).toHaveLength(2);
+  });
+
+  it('files nothing for a quarantined test whose task was closed, until the quarantine is lifted (VM-2307)', async () => {
+    await report();
+    const { test } = (await report()).body;
+    const quarantine = (quarantined: boolean) =>
+      call('PATCH', `/projects/${project.slug}/flaky-tests/${test.id}`, { quarantined });
+    expect((await quarantine(true)).status).toBe(200);
+    const done = await call('POST', `/tasks/${test.task_key}/done`, { note: 'the owner quarantined the test' });
+    expect(done.status).toBe(200);
+    for (const occurrences of [3, 4]) {
+      expect((await report()).body).toMatchObject({ action: 'recorded', test: { occurrences } });
+    }
+    expect(flakyTasks()).toHaveLength(1);
+    expect((await quarantine(false)).status).toBe(200);
+    expect((await report()).body.action).toBe('task_reopened');
+    expect(flakyTasks()).toHaveLength(2);
+  });
+
   it('keeps one record per test: other names and files are their own records', async () => {
     await report();
     await report({ name: 'chat: another test' });

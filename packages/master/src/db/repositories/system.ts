@@ -690,11 +690,11 @@ export function knownHostRepository({ db, now }: RepoContext) {
         .returning()
         .get();
     },
-    /** Records keys the remote offers that differ from the pinned ones. */
-    setPending(host: string, keys: string[]): KnownHostRow | undefined {
+    /** Records keys the remote offers that differ from the pinned ones; null = it offers the pinned ones again. */
+    setPending(host: string, keys: string[] | null): KnownHostRow | undefined {
       return db
         .update(knownHosts)
-        .set({ pending_keys: keys, changed_at: now() })
+        .set({ pending_keys: keys, changed_at: keys ? now() : null })
         .where(eq(knownHosts.host, host))
         .returning()
         .get();

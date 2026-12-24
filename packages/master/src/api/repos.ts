@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { HttpError } from '../errors.js';
 import type { Repositories } from '../db/index.js';
-import { enqueueMirrorPush, knownHostView, type DeployKeys, type KnownHosts } from '../git/index.js';
+import { enqueueMirrorPush, knownHostView, lineFingerprint, type DeployKeys, type KnownHosts } from '../git/index.js';
 import { testRepoAccess, type RepoAccessDeps } from '../git/repo-access.js';
 import { sshRemote } from '../git/ssh.js';
 import type { JobService } from '../jobs/index.js';
@@ -162,11 +162,17 @@ export function registerRepoRoutes(
       sort: (h) => [h.host],
     }),
   );
-  registerRoute(api, routes.acceptKnownHost, deps, ({ params }) => {
+  registerRoute(api, routes.acceptKnownHost, deps, ({ params, body }) => {
     const row = ssh?.repos.knownHosts.get(params.host);
     if (!row) throw HttpError.notFound(`host ${params.host} is not pinned`);
-    const accepted = ssh?.knownHosts?.accept(params.host);
+    const accepted = ssh?.knownHosts?.accept(params.host, body?.fingerprints);
     if (!accepted) throw HttpError.conflict(`host ${params.host} has no pending key change`);
+    if (accepted === 'mismatch') {
+      throw HttpError.conflict(`the pending key of ${params.host} has another fingerprint; check it again`, {
+        reason: 'fingerprint_mismatch',
+        pending_fingerprints: row.pending_keys?.map(lineFingerprint) ?? [],
+      });
+    }
     return knownHostView(accepted);
   });
   registerRoute(api, routes.deleteKnownHost, deps, ({ params }) => {

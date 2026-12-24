@@ -3392,7 +3392,8 @@ dev|test|merge] [--global]`.
   The first occurrence is only recorded; the second files one bug task (label `flaky`, source `test`, title
   `Flaky test: <name> (<file name>)`), later ones note it. Before filing, an open flaky-labelled task whose title or
   description names the file and the test is linked instead; a linked task that was closed gets a fresh task when the
-  test flakes again (`task_reopened`). At start, open flaky-labelled tasks whose title names a test file are linked as
+  test flakes again (`task_reopened`). A quarantined test without an open task is only recorded: nothing is filed for it
+  until the quarantine is lifted (VM-2307). At start, open flaky-labelled tasks whose title names a test file are linked as
   file-level records (name `*`, never reported directly); the first report of a test of that file joins that task.
   Group failures (VM-2152): a test whose runs and error signature (first error line, numbers and ids blanked) match a
   test already linked to an open registry task joins that task instead of filing its own (retitled `Flaky tests: <n>
@@ -8527,7 +8528,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `failing` with the `integration:<id>` item, pushed as `health` over the other channels), a later delivered send (or
   a passing Test without missing scopes) resolves it. `health.delivery {at, ok, error}` keeps the last send; while it
   failed, a passing periodic check keeps the state (the service answers, but may still refuse the notifications, e.g.
-  an ntfy token that cannot publish). Settings › Notifications shows the last delivery per channel column (web push:
+  an ntfy token that cannot publish). A Test that resolves it settles the failed send (`delivery.settled_at`,
+  VM-2295): a later failed check recovers with the next passing one. Settings › Notifications shows the last delivery per channel column (web push:
   from its devices) and names failed ones; the integration card shows it as "Last delivery".
 - **Events: webhooks or polling (task VM-859, owner 2026-12-06)**. A master on a LAN gets no webhooks from github.com,
   gitlab.com, Bitbucket Cloud or Codeberg, and the owner wants no tunnel. Git integrations of `github`, `gitlab`,

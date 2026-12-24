@@ -209,6 +209,15 @@ export function knownHostView(row: KnownHostRow): KnownHostView {
 
 const changedTitle = (host: string) => `SSH host key of ${host} changed`;
 const CHANGED_TITLE = /^SSH host key of (\S+) changed$/;
+/** The fingerprints a "host key changed" item asks about ({@link KnownHosts} writes the line). */
+const askedAbout = (context: string | null | undefined): string[] =>
+  /^Offered now: (.+)$/m.exec(context ?? '')?.[1]?.split(', ') ?? [];
+/** Whether `fingerprints` are exactly those of `keys`, in any order. */
+const areOf = (fingerprints: readonly string[], keys: readonly string[]): boolean => {
+  const of = new Set(keys.map(lineFingerprint));
+  const given = new Set(fingerprints);
+  return of.size === given.size && [...of].every((f) => given.has(f));
+};
 
 export interface KnownHostsOptions {
   repos: Pick<Repositories, 'knownHosts' | 'inbox'>;
@@ -216,6 +225,8 @@ export interface KnownHostsOptions {
   events?: EventBus;
   /** Opens the urgent "host key changed" item (InboxService.create as the system). */
   ask?: (input: { project_id: string | null; title: string; context: string }) => void;
+  /** Closes an item whose question is over (InboxService.resolve as the system); default: marks it resolved. */
+  settle?: (item: InboxItem) => void;
   log?: (msg: string) => void;
 }
 
@@ -276,7 +287,14 @@ export class KnownHosts {
       this.opts.log?.(`ssh host ${pattern} rescan failed: ${err instanceof Error ? err.message : String(err)}`);
       return 'failed';
     }
-    if (keys.some((k) => row.keys.includes(k))) return 'same';
+    if (keys.some((k) => row.keys.includes(k))) {
+      // The pinned key answers again: nothing is left to accept.
+      if (row.pending_keys) {
+        this.rows.setPending(pattern, null);
+        for (const item of this.openItems(pattern)) this.settle(item);
+      }
+      return 'same';
+    }
     if (JSON.stringify(row.pending_keys ?? []) === JSON.stringify(keys)) return 'changed'; // already asked
     this.rows.setPending(pattern, keys);
     this.opts.events?.publish({
@@ -286,27 +304,47 @@ export class KnownHosts {
       summary: `SSH host key of ${pattern} changed: pushes and fetches over SSH are blocked until you accept it`,
       data: { host: pattern, pinned: row.keys.map(lineFingerprint), offered: keys.map(lineFingerprint) },
     });
-    const title = changedTitle(pattern);
-    const open = this.opts.repos.inbox.list({ status: 'open' }).some((i) => i.title === title);
-    if (!open) {
-      this.opts.ask?.({
-        project_id: projectId,
-        title,
-        context:
-          `The SSH server ${pattern} now offers a host key VibeMachine has not pinned. This happens when the server ` +
-          `was reinstalled or its keys were rotated — or when someone intercepts the connection. Git over SSH to this ` +
-          `host is blocked until you decide.\n\nPinned: ${row.keys.map(lineFingerprint).join(', ')}\n` +
-          `Offered now: ${keys.map(lineFingerprint).join(', ')}\n\nCheck the fingerprint with the server's owner, then ` +
-          `accept (\`vibem git known-hosts accept ${pattern}\`) or keep blocking.`,
-      });
-    }
+    // An open item asks about these keys or is replaced by one that does.
+    const open = this.openItems(pattern);
+    const current = open.filter((i) => areOf(askedAbout(i.context), keys));
+    for (const item of open) if (!current.includes(item)) this.settle(item);
+    if (current.length === 0) this.ask(pattern, row.keys, keys, projectId);
     return 'changed';
   }
 
-  /** Pins the pending keys of `host`; null when nothing is pending. */
-  accept(host: string): KnownHostRow | null {
+  /** The unanswered "host key changed" items of `host`. */
+  private openItems(host: string): InboxItem[] {
+    const title = changedTitle(host);
+    return this.opts.repos.inbox.list({ status: 'open' }).filter((i) => i.title === title && i.created_by === 'system');
+  }
+
+  private settle(item: InboxItem): void {
+    if (this.opts.settle) this.opts.settle(item);
+    else this.opts.repos.inbox.update(item.id, { status: 'resolved' });
+  }
+
+  private ask(host: string, pinned: readonly string[], offered: readonly string[], projectId: string | null): void {
+    const fingerprints = offered.map(lineFingerprint);
+    this.opts.ask?.({
+      project_id: projectId,
+      title: changedTitle(host),
+      context:
+        `The SSH server ${host} now offers a host key VibeMachine has not pinned. This happens when the server ` +
+        `was reinstalled or its keys were rotated — or when someone intercepts the connection. Git over SSH to this ` +
+        `host is blocked until you decide.\n\nPinned: ${pinned.map(lineFingerprint).join(', ')}\n` +
+        `Offered now: ${fingerprints.join(', ')}\n\nCheck the fingerprint with the server's owner, then ` +
+        `accept (\`vibem git known-hosts accept ${host} --fingerprint ${fingerprints.join(',')}\`) or keep blocking.`,
+    });
+  }
+
+  /**
+   * Pins the pending keys of `host`; null when nothing is pending. `fingerprints`: the keys the owner confirmed;
+   * `mismatch` (nothing pinned) when others are pending.
+   */
+  accept(host: string, fingerprints?: readonly string[]): KnownHostRow | null | 'mismatch' {
     const row = this.rows.get(host);
     if (!row?.pending_keys) return null;
+    if (fingerprints && !areOf(fingerprints, row.pending_keys)) return 'mismatch';
     const pinned = this.rows.pin(host, row.pending_keys);
     this.opts.events?.publish({
       type: 'known_host.pinned',
@@ -317,13 +355,16 @@ export class KnownHosts {
     return pinned;
   }
 
-  /** The owner answered a "host key changed" item: `accept` pins the pending key. */
+  /** The owner answered a "host key changed" item: `accept` pins the keys it names, or asks again about others. */
   onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
     if (event.type !== 'inbox.answered') return;
     const item = event.data as Partial<InboxItem>;
     const m = CHANGED_TITLE.exec(item.title ?? '');
-    if (!m || item.answer?.option !== 'accept' || item.answer.by !== 'owner') return;
-    this.accept(m[1]!);
+    if (!m || item.answer?.option !== 'accept' || item.answer.by !== 'owner' || item.created_by !== 'system') return;
+    const host = m[1]!;
+    if (this.accept(host, askedAbout(item.context)) !== 'mismatch') return;
+    const row = this.rows.get(host);
+    if (row?.pending_keys) this.ask(host, row.keys, row.pending_keys, item.project_id ?? null);
   }
 }
 
