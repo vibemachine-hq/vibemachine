@@ -17,7 +17,7 @@ import {
   type RequestOptions,
   type VibemClient,
 } from '@vibem/shared/light';
-import { isShow, UsageError, type Command } from './command.js';
+import { isShow, numberOf, UsageError, type Command } from './command.js';
 import type { CliIO } from './io.js';
 import { outlast } from './outlast.js';
 import { clean, json, oneLine } from './output.js';
@@ -201,7 +201,7 @@ export class Context {
   int(name: string, opts: { min?: number; max?: number } = {}): number | undefined {
     const raw = this.str(name);
     if (raw === undefined) return undefined;
-    const n = Number(raw);
+    const n = numberOf(raw);
     if (!Number.isInteger(n) || (opts.min !== undefined && n < opts.min) || (opts.max !== undefined && n > opts.max)) {
       const range =
         opts.min !== undefined && opts.max !== undefined
@@ -578,7 +578,15 @@ export class Context {
       const m = /^([A-Za-z_][\w.]*)(?:\[(\w+)\])?=(.*)$/s.exec(raw);
       if (!m) throw new UsageError(`--filter ${raw}: expected field=value or field[op]=value`, this.command);
       const [, field, op, value] = m as unknown as [string, string, string | undefined, string];
-      (filter[field] ??= {})[op ?? 'eq'] = value;
+      const ops = (filter[field] ??= {});
+      const key = op ?? 'eq';
+      // Never the last one silently (VM-854, VM-2293); two comparisons of one field (a range) are fine.
+      if (ops[key] !== undefined && ops[key] !== value) {
+        const name = `${field}${op ? `[${op}]` : ''}`;
+        const hint = key === 'eq' || key === 'ne' ? `; several values: --filter ${name}=${ops[key]},${value}` : '';
+        throw new UsageError(`--filter ${name} is given twice${hint}`, this.command);
+      }
+      ops[key] = value;
     }
     const limit = this.int('limit', { min: 1, max: 500 });
     return {

@@ -198,7 +198,10 @@ export const accountCommands: Command[] = [
         const a = await patient(() => ctx.call('getAccount', { params: { id } }));
         const at = a.node_states[p.node_id]?.last_login_at;
         if (at && Date.parse(at) >= started - 5000) {
-          ctx.out(`Logged in: ${a.name} on ${p.node_name}.`);
+          const done = `Logged in: ${a.name} on ${p.node_name}.`;
+          // With --json stdout stays the login (VM-2293).
+          if (ctx.json) ctx.err(done);
+          else ctx.out(done);
           return;
         }
         if (now() >= deadline) throw new Error('the login did not finish in time (the code expired?)');
@@ -305,7 +308,7 @@ export const accountCommands: Command[] = [
       if ((name === undefined) === (account === undefined)) {
         throw new UsageError('give exactly one of --name (new account) and --account (re-login)', ctx.command);
       }
-      const priority = ctx.str('priority');
+      const priority = ctx.int('priority');
       const projects = projectList(ctx) ?? [];
       const r = await ctx.call('finishSetupToken', {
         params: { login_id: ctx.arg('login') as string },
@@ -316,7 +319,7 @@ export const accountCommands: Command[] = [
             : {
                 create: {
                   name: name!,
-                  ...(priority !== undefined ? { priority: Number(priority) } : {}),
+                  ...(priority !== undefined ? { priority } : {}),
                   ...(projects.length ? { allowed_projects: projects } : {}),
                 },
               }),

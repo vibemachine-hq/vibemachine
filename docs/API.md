@@ -36,7 +36,8 @@ says `--all`). The shorthand filters of task/run/inbox/job/memory lists (`--stat
 `--urgency`, `--kind`, `--tag`) take repeats and comma lists (`--status ready --status backlog` = `--status
 ready,backlog`, sent as `filter[status]=ready,backlog`); `task ls --open` = every status but done and cancelled.
 `--priority` (task add/set, request, automation and schedule `create_task`) takes 0-3 or the words urgent, high,
-medium, low (VM-1766). A single-value option given twice with different values is a usage error, never "the last one wins". `config get`
+medium, low (VM-1766). A single-value option given twice with different values is a usage error, never "the last one wins"; so is a `--filter` of
+the same field and operator given twice (VM-2293; several values are a comma list) and an empty number. `config get`
 without `--project` (and no `$VIBEM_PROJECT`, e.g. the global controller) reads the global layer with a note on
 stderr; `config set|unset` then fail naming `--global`. Exit codes: 0 ok, 1 error from the master or network, 2 usage
 error. A call that worked but names a failed item in its answer (a refused repo of `run push`, a failed version of
