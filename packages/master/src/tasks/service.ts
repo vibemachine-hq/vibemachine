@@ -1216,12 +1216,12 @@ export class TaskService {
   private duplicateGate(projectId: string, input: ParsedCreate, who: TaskActor): Task | undefined {
     const settings = this.duplicateSettings(projectId);
     if (!settings.enabled) return undefined;
+    // Before the list: reading every task of the project is most of a create's cost (VM-2940).
+    if (who.kind !== 'run' && input.allow_duplicate) return undefined;
     const tasks = this.repos.tasks.list(projectId);
     if (who.kind === 'run') {
       const prior = repeatedCreate(tasks, who.actor, input.title, settings.window_seconds, this.now());
       if (prior) return prior;
-    } else if (input.allow_duplicate) {
-      return undefined;
     }
     const candidates = findDuplicates(tasks, input.title, input.description, settings.threshold);
     const first = candidates[0];

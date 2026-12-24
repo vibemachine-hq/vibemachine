@@ -29,7 +29,7 @@ import { ciFailureLine, fileCiFailure, noteTask, publishCiFailed, type CiFailure
 import { actionsJobOf } from '../git/ci-logs.js';
 import { ciRunTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { ownMergeShas } from '../git/poll.js';
-import { runBranchMatcher } from '../git/ref-events.js';
+import { latestPush, runBranchMatcher } from '../git/ref-events.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { CiWorkflowRuns } from '../git/ci-workflow-runs.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -672,10 +672,15 @@ export class GitWebhooks {
     return action;
   }
 
-  /** Publishes `repo.pushed` unless the push is one of VibeMachine's own recent merge commits. */
+  /**
+   * Publishes `repo.pushed` unless the push is one of VibeMachine's own recent merge commits or the poller saw it before
+   * its delivery came (VM-2227). A pass sees several pushes as one move: the first starts, the last ends where it does.
+   */
   private pushed(repo: Repo, push: BranchPush, delivery: string | null = null): boolean {
     const now = (this.opts.now ?? Date.now)();
     if (push.after && ownMergeShas(this.opts.repos, repo, now).has(push.after)) return false;
+    const latest = latestPush(this.opts.repos, repo, push.branch, now);
+    if (latest?.via === 'poll' && (latest.after === push.after || latest.before === push.before)) return false;
     this.opts.events?.publish({
       type: 'repo.pushed',
       actor: 'system',

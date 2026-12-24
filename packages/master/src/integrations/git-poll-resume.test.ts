@@ -1,18 +1,14 @@
-// VM-2222: in `auto` mode (the default) the poller keeps the branch heads it read before a webhook took over. When no
-// delivery came for 24 h (a quiet day) it resumes and compares with those old heads, while `ownMergeShas` and
-// `reported` look back only 24 h: VibeMachine's own merges and pushes a webhook already reported are published again as
-// outside pushes (`repo.pushed`), so a `merge` pipeline deploys them a second time.
-// Expected (SPEC §17.44.3 "Events", VM-859): "run branches, VibeMachine's own recent merges and a head a webhook already
-// reported are skipped"; a resumed poll must begin with a baseline (or compare with what was reported since).
-import { ExtensionRegistry } from '../../../../packages/shared/src/index.js';
+// Polling that resumes after webhooks covered the project for days compares with heads as old: VibeMachine's own merges and
+// pushes a webhook reported since are not reported again (VM-2290, from the core bug hunt VM-2222).
+import { ExtensionRegistry } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/index.js';
-import { IntegrationPoller, WEBHOOK_FRESH_MS } from '../../../../packages/master/src/integrations/git-poll.js';
-import { IntegrationService } from '../../../../packages/master/src/integrations/service.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { InlineSecrets, SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/index.js';
+import { IntegrationPoller, WEBHOOK_FRESH_MS } from './git-poll.js';
+import { IntegrationService } from './service.js';
+import { Redactor } from '../redact.js';
+import { InlineSecrets, SecretVault } from '../secrets/index.js';
+import { memoryDb } from '../../test/db.js';
 
 const sha = (c: string) => c.repeat(40);
 let clock: number;
@@ -140,4 +136,24 @@ it('control: a merge of the last 24 h is skipped while polling', async () => {
   clock += 600_000;
   await poller.tick();
   expect(polled()).toEqual([]);
+});
+
+it('a push whose delivery never came is reported when polling resumes; after over a week only a baseline is read', async () => {
+  await poller.tick();
+  clock += 60_000;
+  poller.noteWebhook(projectId);
+  clock += 3600_000;
+  heads.main = sha('b'); // the hook broke
+  clock += WEBHOOK_FRESH_MS;
+  await poller.tick();
+  expect(polled()).toEqual(['main@bb']);
+  poller.noteWebhook(projectId);
+  heads.main = sha('c');
+  clock += 8 * WEBHOOK_FRESH_MS;
+  await poller.tick();
+  expect(polled()).toEqual(['main@bb']);
+  heads.main = sha('d');
+  clock += 300_000;
+  await poller.tick();
+  expect(polled()).toEqual(['main@bb', 'main@dd']);
 });

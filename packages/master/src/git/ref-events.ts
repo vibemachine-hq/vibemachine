@@ -31,8 +31,8 @@ export function reviewMoves(
   });
 }
 
-/** How long merge events count as "our" merge commits. */
-const OWN_MERGE_WINDOW_MS = 24 * 3600_000;
+/** How long merge events count as "our" merge commits, unless the caller's heads are older. */
+export const OWN_MERGE_WINDOW_MS = 24 * 3600_000;
 
 /** Events whose `data.commit` is a commit the master itself made with the provider's file API (VM-784). */
 const OWN_FILE_COMMIT_EVENTS = ['config.synced', 'memory.exported'];
@@ -42,8 +42,13 @@ const OWN_FILE_COMMIT_EVENTS = ['config.synced', 'memory.exported'];
  * committed through the provider API (`config.synced`, `memory.exported` of the project; a sha names one commit, so no
  * repo match is needed). The poller and the push webhooks (VM-784) do not report them as outside pushes.
  */
-export function ownMergeShas(repos: Pick<Repositories, 'events'>, repo: Repo, now: number): Set<string> {
-  const since = new Date(now - OWN_MERGE_WINDOW_MS).toISOString();
+export function ownMergeShas(
+  repos: Pick<Repositories, 'events'>,
+  repo: Repo,
+  now: number,
+  from = now - OWN_MERGE_WINDOW_MS,
+): Set<string> {
+  const since = new Date(from).toISOString();
   const out = new Set<string>();
   for (const e of repos.events.list({ type: 'run.merged', project_id: repo.project_id, since })) {
     const data = e.data as { repo?: string; result?: { sha?: string } } | null;
@@ -73,6 +78,28 @@ export function runBranchMatcher(repos: Pick<Repositories, 'repos'>, repo: Repo)
     const own = isStrayBranch(branch) ? branch.slice(0, branch.lastIndexOf('-')) : branch;
     return patterns.some((p) => isRunBranch(p, branch) || isRunBranch(`${p}-salvaged`, own));
   };
+}
+
+/**
+ * The branch's latest `repo.pushed` since `from` (default: the last day), whoever reported it. Only the latest tells where the branch was
+ * reported to be (VM-1288): a force-push back to an earlier head, or a branch deleted again after it was re-created,
+ * repeats an older event's head and must be reported.
+ */
+export function latestPush(
+  repos: Pick<Repositories, 'events'>,
+  repo: Repo,
+  branch: string,
+  now: number,
+  from = now - OWN_MERGE_WINDOW_MS,
+): { before: string | null; after: string | null; via?: string } | null {
+  const since = new Date(from).toISOString();
+  // Newest first.
+  for (const e of repos.events.list({ type: 'repo.pushed', project_id: repo.project_id, since })) {
+    const d = e.data as { repo_id?: unknown; branch?: unknown; before?: string; after?: string; via?: string } | null;
+    if (d?.repo_id === repo.id && d.branch === branch)
+      return { before: d.before ?? null, after: d.after ?? null, ...(d.via ? { via: d.via } : {}) };
+  }
+  return null;
 }
 
 /** One ref update: `before`/`after` null = the ref was created/deleted. */

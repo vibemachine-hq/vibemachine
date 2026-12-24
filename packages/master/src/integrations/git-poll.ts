@@ -15,8 +15,9 @@
  * Every answer's rate-limit headers (`X-RateLimit-*`, GitLab's `RateLimit-*`, Bitbucket's `X-RateLimit-NearLimit`) are
  * the integration's budget, shown on its card. Under 10 % left the integration raises a `health` inbox item (key
  * `integration-budget:<id>`) and polls nothing until the budget resets, so the rest is left for merges and pull
- * requests; a 429 (or a 403 with nothing left) waits for `Retry-After` / the reset. A failed pass doubles the interval
- * (at most 1 h) until one succeeds.
+ * requests; a 429 (or a 403 with nothing left) waits for `Retry-After` / the reset. A repo that cannot be read is named in
+ * the last error and the others are polled as usual (VM-2290); a pass that read none doubles the interval (at most 1 h)
+ * until one succeeds.
  */
 import {
   INTEGRATION_EVENT_MODES,
@@ -36,7 +37,7 @@ import type { EventBus } from '../events/index.js';
 import { BITBUCKET_API } from '../git/bitbucket.js';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
 import { ownMergeShas, type RemoteHeads } from '../git/poll.js';
-import { runBranchMatcher } from '../git/ref-events.js';
+import { latestPush, OWN_MERGE_WINDOW_MS, runBranchMatcher } from '../git/ref-events.js';
 import { reviewMoves } from '../git/ref-events.js';
 import type { ProviderSync } from '../git/provider-sync.js';
 import { HealthItems } from '../inbox/health.js';
@@ -324,6 +325,18 @@ class RateLimited extends Error {
   }
 }
 
+/** No answer at all: the git server may be down, not only this repo. */
+class Unreachable extends Error {}
+/** This many repos in a row without an answer end the pass: each may take the whole timeout. */
+const UNREACHABLE_MAX = 3;
+/**
+ * Heads older than this are only a new baseline (VM-2290): the events that tell known pushes may be deleted by now
+ * (`activity.retention_days`). Longer than the longest poll interval (a day).
+ */
+const HEADS_MAX_AGE_MS = 7 * 24 * 3600_000;
+/** Heads may be read a moment after the event of the push that made them. */
+const HEADS_SLACK_MS = 3600_000;
+
 /** Per-integration poll state (in memory: a restart starts with a baseline pass). */
 interface PollState {
   nextAt: number;
@@ -338,10 +351,18 @@ interface PollState {
 interface RepoState {
   remote: string;
   heads: RemoteHeads | undefined;
+  /** When `heads` were read (ms): polling may have paused since, e.g. while webhooks arrived. */
+  headsAt: number;
   /** Conditional request cache: URL → ETag / Last-Modified and the parsed answer it stands for. */
   pages: Map<string, { etag: string | null; modified: string | null; body: unknown; headers: Headers }>;
   sigs: Map<string, string>;
   since: Map<string, string>;
+}
+
+/** What a pass found in a project's repos. */
+interface Seen {
+  published: number;
+  activity: boolean;
 }
 
 export interface IntegrationPollerOptions {
@@ -526,29 +547,49 @@ export class IntegrationPoller {
       await this.opts.integrations.prepare?.(row);
       const cfg = this.opts.integrations.adapterConfig(row);
       const ids = projectIds ?? this.projectsOf(row);
+      const failed: string[] = [];
+      let read = 0;
+      let silent = 0;
       for (const projectId of ids) {
-        let changed = false;
-        for (const repo of this.opts.repos.repos.list(projectId)) {
-          if (!repo.provider_access) continue;
-          const path = remotePath(repo);
-          const plan = path ? watchPlan(cfg, path) : null;
-          if (!plan) continue;
-          const r = await this.pollRepo(row, st, repo, plan);
-          published += r.published;
-          changed ||= r.activity;
-          if (st.rate?.low) break;
-        }
-        if (changed && this.opts.sync) {
-          void this.opts.sync
-            .soon(projectId)
-            .catch((err: unknown) =>
-              this.opts.log?.('poll sync failed', { project_id: projectId, error: String(err) }),
-            );
+        if (silent >= UNREACHABLE_MAX) break;
+        const seen: Seen = { published: 0, activity: false };
+        try {
+          for (const repo of this.opts.repos.repos.list(projectId)) {
+            if (!repo.provider_access) continue;
+            const path = remotePath(repo);
+            const plan = path ? watchPlan(cfg, path) : null;
+            if (!plan) continue;
+            // One repo that cannot be read (deleted, renamed, no access) does not stop the others (VM-2290).
+            const errors: unknown[] = [];
+            if (await this.pollRepo(row, st, repo, plan, seen, errors)) read++;
+            if (errors.length) {
+              const slug = this.opts.repos.projects.get(projectId)?.slug ?? projectId;
+              failed.push(
+                `${slug}/${repo.name}: ${errors[0] instanceof Error ? errors[0].message : String(errors[0])}`,
+              );
+            }
+            silent = errors.some((e) => e instanceof Unreachable) ? silent + 1 : 0;
+            if (st.rate?.low || silent >= UNREACHABLE_MAX) break;
+          }
+        } finally {
+          published += seen.published;
+          if (seen.activity && this.opts.sync) {
+            void this.opts.sync
+              .soon(projectId)
+              .catch((err: unknown) =>
+                this.opts.log?.('poll sync failed', { project_id: projectId, error: String(err) }),
+              );
+          }
         }
         if (st.rate?.low) break;
       }
+      const error = failed.length > 1 ? `${failed.length} repos failed, first ${failed[0]}` : failed[0];
+      if (error && read === 0) throw new Error(error);
+      const before = st.lastError;
       st.failures = 0;
-      st.lastError = null;
+      st.lastError = error ? this.errorText(error) : null;
+      if (st.lastError && st.lastError !== before)
+        this.opts.log?.('integration poll failed for some repos', { integration: row.name, error: st.lastError });
       st.nextAt = this.now() + intervalMs;
       if (st.rate?.low && st.rate.resetMs !== null) st.nextAt = Math.max(st.nextAt, st.rate.resetMs);
     } catch (err) {
@@ -557,8 +598,7 @@ export class IntegrationPoller {
         st.nextAt = Math.max(err.untilMs, this.now() + intervalMs);
       } else {
         st.failures++;
-        const msg = err instanceof Error ? err.message : String(err);
-        st.lastError = (this.opts.redact ? this.opts.redact(msg) : msg).slice(0, 500);
+        st.lastError = this.errorText(err instanceof Error ? err.message : String(err));
         st.nextAt = this.now() + Math.min(intervalMs * 2 ** st.failures, Math.max(intervalMs, MAX_BACKOFF_MS));
         this.opts.log?.('integration poll failed', { integration: row.name, error: st.lastError });
       }
@@ -570,55 +610,81 @@ export class IntegrationPoller {
     return published;
   }
 
+  private errorText(msg: string): string {
+    return (this.opts.redact ? this.opts.redact(msg) : msg).slice(0, 500);
+  }
+
   private repoStateOf(repo: Repo): RepoState {
     let rs = this.repoState.get(repo.id);
     if (!rs || rs.remote !== repo.remote) {
-      rs = { remote: repo.remote, heads: undefined, pages: new Map(), sigs: new Map(), since: new Map() };
+      rs = { remote: repo.remote, heads: undefined, headsAt: 0, pages: new Map(), sigs: new Map(), since: new Map() };
       this.repoState.set(repo.id, rs);
     }
     return rs;
   }
 
+  /**
+   * Looks at one repo; what it finds goes to `seen`, its failures to `errors` (only a reached rate limit throws).
+   * Returns whether its branches were read.
+   */
   private async pollRepo(
     row: IntegrationRow,
     st: PollState,
     repo: Repo,
     plan: WatchPlan,
-  ): Promise<{ published: number; activity: boolean }> {
+    seen: Seen,
+    errors: unknown[],
+  ): Promise<boolean> {
     const rs = this.repoStateOf(repo);
+    const at = this.now();
     // Branch heads, page by page, each page conditional.
     const heads: RemoteHeads = {};
-    let url: string | null = plan.branches;
-    for (let page = 0; url && page < MAX_PAGES; page++) {
-      const ans = await this.get(row, st, rs, url, plan.headers);
-      Object.assign(heads, plan.heads(ans.body));
-      url = plan.next(ans.body, ans.headers);
+    try {
+      let url: string | null = plan.branches;
+      for (let page = 0; url && page < MAX_PAGES; page++) {
+        const ans = await this.get(row, st, rs, url, plan.headers);
+        Object.assign(heads, plan.heads(ans.body));
+        url = plan.next(ans.body, ans.headers);
+      }
+    } catch (err) {
+      if (err instanceof RateLimited) throw err;
+      errors.push(err);
+      return false;
     }
     for (const k of Object.keys(heads)) if (!heads[k]) delete heads[k];
-    const before = rs.heads;
+    const before = at - rs.headsAt <= HEADS_MAX_AGE_MS ? rs.heads : undefined;
+    const beforeAt = rs.headsAt;
     rs.heads = heads;
-    const published = before ? this.report(repo, before, heads) : 0;
+    rs.headsAt = at;
+    if (before) seen.published += this.report(repo, before, heads, beforeAt);
     // Activity: issues and pull requests.
-    let activity = false;
     for (const w of plan.activity) {
       if (st.rate?.low) break;
       const since = w.since ? (rs.since.get(w.key) ?? null) : null;
-      const ans = await this.get(row, st, rs, w.url(since), plan.headers, !w.since);
+      let ans: { body: unknown; headers: Headers };
+      try {
+        ans = await this.get(row, st, rs, w.url(since), plan.headers, !w.since);
+      } catch (err) {
+        if (err instanceof RateLimited) throw err;
+        errors.push(err);
+        if (err instanceof Unreachable) break;
+        continue; // e.g. pull requests are off in this repo
+      }
       const sig = w.sig(ans.body);
       const prev = rs.sigs.get(w.key);
       if (w.since) {
-        if (since !== null && sig) activity = true;
+        if (since !== null && sig) seen.activity = true;
         const date = Date.parse(ans.headers.get('date') ?? '');
         rs.since.set(
           w.key,
           new Date(Number.isFinite(date) ? date : this.now()).toISOString().replace(/\.\d{3}Z$/, 'Z'),
         );
       } else if (prev !== undefined && prev !== sig) {
-        activity = true;
+        seen.activity = true;
       }
       rs.sigs.set(w.key, sig);
     }
-    return { published, activity };
+    return true;
   }
 
   /** One GET, conditional when the URL was read before; a 304 answers the cached body. Rate limits are recorded. */
@@ -641,10 +707,10 @@ export class IntegrationPoller {
         method: 'GET',
         headers: h,
         signal: AbortSignal.timeout(TIMEOUT_MS),
-        redirect: 'error',
+        redirect: 'manual', // a renamed repo: an answer like any other refusal, never followed
       });
     } catch (err) {
-      throw new Error(`${row.provider} unreachable (${fetchFailure(err, TIMEOUT_MS)})`, { cause: err });
+      throw new Unreachable(`${row.provider} unreachable (${fetchFailure(err, TIMEOUT_MS)})`, { cause: err });
     }
     this.observe(st, res.headers, now);
     const where = new URL(url).pathname;
@@ -777,10 +843,15 @@ export class IntegrationPoller {
     }
   }
 
-  /** Publishes `repo.pushed` for heads that changed (as the push webhook does); returns how many. */
-  private report(repo: Repo, before: RemoteHeads, after: RemoteHeads): number {
+  /**
+   * Publishes `repo.pushed` for heads that changed since `beforeAt` (as the push webhook does); returns how many. Own
+   * merges and pushes already reported are looked up as far back as the old heads go: polling may have paused for days
+   * while webhooks arrived (VM-2290).
+   */
+  private report(repo: Repo, before: RemoteHeads, after: RemoteHeads, beforeAt: number): number {
     const now = this.now();
-    const own = ownMergeShas(this.opts.repos, repo, now);
+    const from = Math.min(now - OWN_MERGE_WINDOW_MS, beforeAt - HEADS_SLACK_MS);
+    const own = ownMergeShas(this.opts.repos, repo, now, from);
     const isRun = runBranchMatcher(this.opts.repos, repo);
     let n = 0;
     for (const branch of new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -789,7 +860,9 @@ export class IntegrationPoller {
       if (was === is) continue;
       if (isRun(branch)) continue;
       if (is && own.has(is)) continue;
-      if (this.reported(repo, branch, is, now)) continue;
+      // A webhook's or an earlier pass's event already says the branch is there.
+      const latest = latestPush(this.opts.repos, repo, branch, now, from);
+      if (latest && latest.after === is) continue;
       n++;
       this.opts.events?.publish({
         type: 'repo.pushed',
@@ -803,23 +876,6 @@ export class IntegrationPoller {
       });
     }
     return n;
-  }
-
-  /**
-   * Whether the branch's latest `repo.pushed` of the last day (a webhook's or an earlier pass's) already says it is at
-   * `after`. Only the latest counts (VM-1288): a force-push back to an earlier head or a branch deleted again after it
-   * was re-created repeats an older event's head and must be reported.
-   */
-  private reported(repo: Repo, branch: string, after: string | null, now: number): boolean {
-    const since = new Date(now - 24 * 3600_000).toISOString();
-    // Newest first.
-    const latest = this.opts.repos.events
-      .list({ type: 'repo.pushed', project_id: repo.project_id, since })
-      .find((e) => {
-        const d = e.data as { repo_id?: unknown; branch?: unknown } | null;
-        return d?.repo_id === repo.id && d.branch === branch;
-      });
-    return latest !== undefined && ((latest.data as { after?: unknown }).after ?? null) === after;
   }
 
   /** The card's view of an integration (null for providers that cannot be polled). */
