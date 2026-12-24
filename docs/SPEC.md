@@ -7196,7 +7196,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
 #### 17.33.1 Dependency vulnerability scan (task VM-1134)
 `security.vuln_scan` (global/project, owner-only like every `security.*` key): `off` (default), `weekly` or `daily`.
 An hourly check (first run 15 min after the start) queues one `vuln_scan` master job per project repo (not reference
-repos, http(s) remotes only) and period (job key `vuln:<repo id>:<YYYY-MM-DD>` or `…:w<Monday>`). A failed or cancelled
+repos, http(s) remotes only; none for archived projects or those in the trash, VM-2450) and period (job key `vuln:<repo id>:<YYYY-MM-DD>` or `…:w<Monday>`). A failed or cancelled
 job waits for the next period. The job fetches `merge_to` shallowly into `<data>/vuln-scan-cache/<repo id>.git`,
 copies the tip's lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `go.mod`, `Cargo.lock`,
 `poetry.lock`, `Pipfile.lock`, `uv.lock`, `composer.lock`, `Gemfile.lock`, `requirements*.txt`; none under
@@ -7208,7 +7208,8 @@ default. trivy 0.77.0 is pinned in the image (sha256 per arch, `THIRD_PARTY.md`)
 (default) sends one project notice per scan (§4.5 `notice`, nothing to answer): the packages with their IDs and fixed
 versions. `tasks` files one bug task per vulnerable package and lockfile (critical = priority 0, high = 1, medium = 2,
 low = 3; labels `security`, `dependencies`), and an open task with the same title is not filed again. Job result
-`{repo, branch, sha, lockfiles, scanner, findings, by_severity, report, items}`.
+`{repo, branch, sha, lockfiles, scanner, findings, by_severity, report, items}`, or `{repo, skipped}` when the project was
+archived or deleted meanwhile.
 
 ### 17.34 Workshop projects (owner 2026-11-26)
 Project `kind: product | workshop`. **Workshop** = ad-hoc / one-off or rarely revisited work (e.g. debloating a TV over
