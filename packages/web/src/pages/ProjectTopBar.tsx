@@ -357,7 +357,8 @@ export function ProjectMenuBody({
   close: () => void;
   run: MenuRun | null;
   pause: MenuPause | null;
-  onRename: () => void;
+  /** Null = no Rename (a project in the trash). */
+  onRename: (() => void) | null;
   /** More buttons in the action row (a workshop's Promote…). */
   extra?: ReactNode;
 }) {
@@ -464,9 +465,11 @@ export function ProjectMenuBody({
       <Link to="/search" onClick={close} className={SHEET_ROW}>
         <Search size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" /> Search
       </Link>
-      <button type="button" onClick={act(onRename)} className={SHEET_ROW}>
-        <Pencil size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" /> Rename…
-      </button>
+      {onRename ? (
+        <button type="button" onClick={act(onRename)} className={SHEET_ROW}>
+          <Pencil size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" /> Rename…
+        </button>
+      ) : null}
       {pinnable ? (
         <button type="button" aria-pressed={pinned} onClick={act(() => pins.toggle(project.id))} className={SHEET_ROW}>
           <Pin size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" />

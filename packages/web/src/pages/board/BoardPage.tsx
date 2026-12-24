@@ -90,6 +90,7 @@ import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js'
 import { CostMark, TaskCostIndex, useTaskCostIndex } from './TaskCost.js';
 import { shortRun } from '../runs/model.js';
 import { useRunNames } from '../runs/RunsPage.js';
+import { inTrash } from '../ProjectTrash.js';
 import { TaskFormDialog } from './TaskForm.js';
 import { FollowupNote, Followups, useFollowups } from './Later.js';
 import { heldIndex, runPath, startOffer, StartedNote, StartRunContext, StartRunDialog } from './StartRun.js';
@@ -360,9 +361,11 @@ export function BoardPage({
   };
   // `?new=1` (command palette "Create task in …", task 385) opens the new-task form once.
   const wantsNew = params.get('new') === '1';
+  // A project in the trash takes no new tasks (VM-2600); the line above the tabs says so.
+  const trashed = inTrash(project);
   useEffect(() => {
     if (!wantsNew) return;
-    setForm({ task: null });
+    if (!trashed) setForm({ task: null });
     set('new', null);
     // `set` is recreated every render; the effect only reacts to the flag.
   }, [wantsNew]);
@@ -470,7 +473,7 @@ export function BoardPage({
                           stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
                           prefs={prefs}
                           setPrefs={setPrefs}
-                          onNew={() => setForm({ task: null })}
+                          onNew={trashed ? null : () => setForm({ task: null })}
                         />
                         {view === 'lanes' ? (
                           // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
@@ -533,7 +536,7 @@ export function BoardPage({
                         ) : tasks.isPending ? (
                           <Note>Loading tasks…</Note>
                         ) : all.length === 0 && view !== 'list' ? (
-                          <NoTasksYet />
+                          <NoTasksYet trashed={trashed} />
                         ) : view === 'lanes' ? (
                           <>
                             {shown.length === 0 ? (
@@ -592,7 +595,7 @@ export function BoardPage({
                               all.length ? (
                                 <EmptyState title="No task matches">Try other filters.</EmptyState>
                               ) : (
-                                <NoTasksYet />
+                                <NoTasksYet trashed={trashed} />
                               )
                             }
                           />
@@ -699,7 +702,8 @@ function Toolbar({
   stuck: number;
   prefs: BoardPrefs;
   setPrefs: (change: Partial<BoardPrefs>) => void;
-  onNew: () => void;
+  /** Null = no + Task (a project in the trash). */
+  onNew: (() => void) | null;
   /** The lanes strip: in the Filters sheet on phones (VM-1628). */
   lanes: ReactNode;
   /** Board › Lanes' lane controls: in the View sheet on phones (VM-1633). */
@@ -752,15 +756,17 @@ function Toolbar({
             </>
           }
         />
-        <button
-          type="button"
-          onClick={onNew}
-          title="New task"
-          aria-label="Task"
-          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
-        >
-          <Plus size={16} aria-hidden="true" />
-        </button>
+        {onNew ? (
+          <button
+            type="button"
+            onClick={onNew}
+            title="New task"
+            aria-label="Task"
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
+          >
+            <Plus size={16} aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -805,15 +811,17 @@ function Toolbar({
         <span className="text-[12px] whitespace-nowrap text-tx3 max-xl:sr-only">{countText}</span>
         <span className="grow max-[900px]:hidden" />
         {view === 'kanban' && !simple ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
-        <button
-          type="button"
-          onClick={onNew}
-          title="New task"
-          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
-        >
-          <Plus size={14} aria-hidden="true" />
-          <span className="max-md:sr-only">Task</span>
-        </button>
+        {onNew ? (
+          <button
+            type="button"
+            onClick={onNew}
+            title="New task"
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span className="max-md:sr-only">Task</span>
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -2470,7 +2478,8 @@ function MoveSheet({
   );
 }
 
-function NoTasksYet() {
+function NoTasksYet({ trashed }: { trashed: boolean }) {
+  if (trashed) return <EmptyState title="No tasks" />;
   return (
     <EmptyState title="No tasks yet">
       Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the work.
