@@ -197,6 +197,7 @@ describe('ProjectPage frame (task 62)', () => {
 
   it('a task page path (VM-1017) belongs to the Board tab and names its task', () => {
     expect(taskPageRef('tasks/SH-2')).toBe('SH-2');
+    expect(taskPageRef('tasks/100%')).toBe('100%'); // decoded by the router: never again (VM-2566)
     expect(taskPageRef('tasks/')).toBeNull();
     expect(taskPageRef('board')).toBeNull();
     expect(currentTab(projectTabs('product'), 'tasks/SH-2').key).toBe('board');
