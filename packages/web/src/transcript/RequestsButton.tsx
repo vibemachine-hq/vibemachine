@@ -16,7 +16,7 @@ import { AlarmClock, ListChecks, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { useNow } from '../lib/pageClock.js';
-import { clock, fullTime, messageFullTime, messageTime, shortDay } from '../ui/format.js';
+import { clock, fullTime, messageFullTime, messageTime, plural, shortDay } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
@@ -109,6 +109,15 @@ async function jumpTo(id: string): Promise<boolean> {
   return true;
 }
 
+/** The button's name and tooltip: what is armed and what waits, without the parts that are zero (VM-2926). */
+export function requestsLabel(armed: number, waiting: number): string {
+  const parts = [
+    armed ? `${plural(armed, 'follow-up')} armed` : null,
+    waiting ? `${plural(waiting, 'request')} waiting for you` : null,
+  ].filter(Boolean);
+  return ['Follow-ups and requests', parts.join(', ')].filter(Boolean).join(': ');
+}
+
 export function RequestsButton({ runId }: { runId: string }) {
   const requests = useChatRequests(runId);
   const now = useNow(30_000);
@@ -154,7 +163,7 @@ export function RequestsButton({ runId }: { runId: string }) {
   if (panel.count === 0 && panel.followUps.length === 0 && panel.recent.length === 0) return null;
   // Nothing for the owner, only armed follow-ups: their number in grey, under their own icon.
   const waits = panel.count === 0 && panel.followUps.length > 0;
-  const label = `Follow-ups and requests: ${panel.followUps.length} follow-ups armed, ${panel.open.length} requests waiting for you`;
+  const label = requestsLabel(panel.followUps.length, panel.open.length);
   return (
     <div ref={root} className="shrink-0">
       <button

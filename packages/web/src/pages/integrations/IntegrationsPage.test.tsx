@@ -558,6 +558,8 @@ describe('integrations model (VM-1037)', () => {
     expect(byId.portainer).toMatchObject({ needsUrl: true });
     expect(byId.portainer?.untestable).toBeUndefined();
     expect(byId.ssh?.untestable).toBe(true);
+    // Its address is a setting: a URL is http(s) without a user (VM-2920).
+    expect(byId.ssh).toMatchObject({ needsUrl: false, settings: [{ key: 'ssh_host', required: true }] });
   });
 
   it('a card says why a test could not tell, without calling it failed (VM-2703)', () => {

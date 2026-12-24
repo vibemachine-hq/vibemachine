@@ -493,7 +493,7 @@ export function tokenGuideFor(provider: string, url: string): TokenGuide | null 
 }
 
 /** Providers that need no URL (a hosted API with one address, or nothing to reach). */
-const NO_URL = new Set(['webpush', 'claude', 'codex', 'telegram', 'discord', 'slack', 'dockerhub', 'ghcr']);
+const NO_URL = new Set(['webpush', 'claude', 'codex', 'telegram', 'discord', 'slack', 'dockerhub', 'ghcr', 'ssh']);
 /** Providers whose URL depends on the credential. */
 const OPTIONAL_URL = new Set(['kubernetes']);
 /**
@@ -504,6 +504,7 @@ export const FILE_SECRET: Readonly<Record<string, { label: string; hint: string 
     label: 'Private key',
     hint: 'The SSH private key for ssh://, or the TLS client key (PEM) for tcp://.',
   },
+  ssh: { label: 'Private key', hint: 'The SSH private key that signs in on the host.' },
   kubernetes: {
     label: 'Kubeconfig or token',
     hint: 'A kubeconfig file, or a service-account token (then fill in the URL and the CA certificate).',

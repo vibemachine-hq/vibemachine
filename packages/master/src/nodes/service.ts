@@ -2474,14 +2474,32 @@ export class NodeService {
     });
   }
 
-  /** Creates a single-use join token (`join` scope, 1 h by default). */
-  createJoinToken(input: NodeJoinTokenCreate): ApiTokenCreated {
+  /**
+   * Creates a single-use join token (`join` scope, 1 h by default). With an `actor` it is audited as `token.created`,
+   * like the tokens of `POST /tokens`, and open Nodes pages list it (VM-2913); the master's own local node uses its
+   * token up at once and names none.
+   */
+  createJoinToken(input: NodeJoinTokenCreate, actor?: string): ApiTokenCreated {
     const ttl = input.expires_in_s ?? NODE_JOIN_TOKEN_TTL_S;
-    return this.opts.tokens.create({
-      name: input.name ?? 'node join',
-      scope: 'join',
-      expires_at: new Date(this.now() + ttl * 1000).toISOString(),
-    });
+    const { events } = this.opts;
+    const create = () => {
+      const created = this.opts.tokens.create({
+        name: input.name ?? 'node join',
+        scope: 'join',
+        expires_at: new Date(this.now() + ttl * 1000).toISOString(),
+      });
+      const { id, name, scope } = created.token;
+      if (actor) {
+        events?.publish({
+          type: 'token.created',
+          actor,
+          summary: `node join token ${name ? `"${name}" ` : ''}created`,
+          data: { id, name, scope },
+        });
+      }
+      return created;
+    };
+    return events ? events.atomic(create) : create();
   }
 
   /**
