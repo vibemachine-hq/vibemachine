@@ -22,7 +22,13 @@ import type { ConfigService, ConfigWriter } from '../config/service.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { assertMayWritePipeline, pipelineCaller } from '../pipelines/service.js';
-import type { PlannedLinks, TaskActor, TaskRestore, TaskService } from '../tasks/index.js';
+import {
+  mayRestoreMark,
+  type PlannedLinks,
+  type TaskActor,
+  type TaskRestore,
+  type TaskService,
+} from '../tasks/index.js';
 
 type TaskAction = Parameters<TaskService['act']>[1];
 
@@ -94,6 +100,8 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
   task: [
     'title',
     'description',
+    // Belongs to the text; how it is restored: `TaskService.restore`.
+    'untrusted',
     'acceptance',
     'type',
     'priority',
@@ -292,7 +300,7 @@ export class HistoryService {
       const back =
         field === 'status'
           ? this.statusActions(task, previous.data.status, who).length > 0
-          : RESTORED.task.includes(field);
+          : RESTORED.task.includes(field) && (field !== 'untrusted' || mayRestoreMark(previous.data[field], who));
       if (back) changes.push({ field, from: now[field] ?? null, to: previous.data[field] ?? null });
       else if (!TASK_STATE_FIELDS.has(field)) kept.push(field);
     }
@@ -453,7 +461,9 @@ export class HistoryService {
               ? this.repos.tasks.get(data.duplicate_of)
               : undefined;
           const link = original && original.status !== 'cancelled' ? { duplicateOf: original.id } : {};
-          updated = this.opts.tasks.act(updated, action, who, note, link);
+          // On the way to the backlog `ready` is only passed: that approves nothing.
+          const passing = action === 'reopen' && data.status === 'backlog' ? { passing: true } : {};
+          updated = this.opts.tasks.act(updated, action, who, note, { ...link, ...passing });
         }
         return;
       }
