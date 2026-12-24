@@ -413,7 +413,7 @@ describe('highlighting and markdown', () => {
       { t: 'link', href: 'https://f.dev/x', children: [{ t: 'text', text: 'https://f.dev/x' }] },
       { t: 'text', text: '.' },
     ]);
-    expect(parseInline('[x](javascript:alert(1))')).toEqual([{ t: 'text', text: 'x)' }]);
+    expect(parseInline('[x](javascript:alert(1))')).toEqual([{ t: 'text', text: 'x' }]);
     expect(safeHref('data:text/html,hi')).toBeNull();
     expect(safeHref('mailto:a@b.c')).toBe('mailto:a@b.c');
     // Pages of this app (task VM-200), never another host.

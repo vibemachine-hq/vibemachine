@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { Markdown, paragraphText, parseMarkdown } from './markdown.js';
+import { Markdown, paragraphText, parseInline, parseMarkdown } from './markdown.js';
 
 const html = (text: string, breaks = false) =>
   renderToStaticMarkup(
@@ -69,5 +69,37 @@ describe('markdown lists and line breaks (task VM-370)', () => {
     );
     expect(html('first\nsecond', true)).toContain('<p class="whitespace-pre-wrap">first\nsecond</p>');
     expect(html('- [x] done\n  later')).toContain('[x]</span>done later</li>');
+  });
+});
+
+describe('markdown links (task VM-2680)', () => {
+  const link = (href: string, text = href) => ({ t: 'link', href, children: [{ t: 'text', text }] });
+  const text = (t: string) => ({ t: 'text', text: t });
+  const wiki = 'https://en.wikipedia.org/wiki/Foo_(bar)';
+
+  it.each([
+    [`[wiki](${wiki}) end`, [link(wiki, 'wiki'), text(' end')]],
+    [`[wiki](${wiki} "a title").`, [link(wiki, 'wiki'), text('.')]],
+    ['[w](https://e.dev/a_\\(b\\))', [link('https://e.dev/a_(b)', 'w')]],
+    ['[t](<https://e.dev/a b>) end', [link('https://e.dev/a%20b', 't'), text(' end')]],
+    ['[https://e.dev/x](https://e.dev/x)', [link('https://e.dev/x')]],
+    [`${wiki} end`, [link(wiki), text(' end')]],
+    [`(see ${wiki}).`, [text('(see '), link(wiki), text(').')]],
+    ['(https://e.dev/x), then', [text('('), link('https://e.dev/x'), text('), then')]],
+    ['<https://e.dev/docs/one> end', [link('https://e.dev/docs/one'), text(' end')]],
+    ['<mailto:x@example.com>', [link('mailto:x@example.com')]],
+  ])('links the whole address: %s', (src, want) => {
+    expect(parseInline(src)).toEqual(want);
+  });
+
+  it.each(['<javascript:alert(1)>', '<b>', '[t](</\t/evil.dev>)', 'https://', '\\<x>'])('no link: %j', (src) => {
+    expect(JSON.stringify(parseInline(src))).not.toContain('"link"');
+  });
+
+  it('***x*** is bold and italic, without stray asterisks', () => {
+    expect(parseInline('***bold italic*** x')).toEqual([
+      { t: 'em', children: [{ t: 'strong', children: [text('bold italic')] }] },
+      text(' x'),
+    ]);
   });
 });

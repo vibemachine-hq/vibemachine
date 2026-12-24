@@ -3,8 +3,8 @@
  * into blocks and inline tokens and rendered as React elements only — never as HTML — so nothing in a message can
  * inject markup. Supported: paragraphs, headings, lists (nested, `-`/`*`/`+`/`1.`, task boxes), block quotes, rules,
  * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, links with safe protocols or to a page of this
- * app (`/inbox?item=…`, opened in place, task VM-200), bare URLs, and task keys as links with a preview (task VM-159;
- * not in fenced code or links).
+ * app (`/inbox?item=…`, opened in place, task VM-200), bare and `<…>` URLs, and task keys as links with a preview
+ * (task VM-159; not in fenced code or links).
  */
 import type { ReactNode } from 'react';
 import { Link, useInRouterContext } from 'react-router';
@@ -195,8 +195,46 @@ function AppLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/** Inline tokens of one block's text. */
-export function parseInline(src: string): MdInline[] {
+/** The length of `s` up to its first unmatched `)`: `Foo_(bar)) x` → `Foo_(bar)`. */
+function balanced(s: string): number {
+  let open = 0;
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] === '\\' && /[()]/.test(s[k + 1] ?? '')) k++;
+    else if (s[k] === '(') open++;
+    else if (s[k] === ')' && --open < 0) return k;
+  }
+  return s.length;
+}
+
+/** `[label](target "title")` at the start of `s`; the target may hold balanced parentheses or stand in `<…>`. */
+function inlineLink(s: string): { label: string; target: string; length: number } | null {
+  const label = /^\[([^\]\n]+)\]\(/.exec(s);
+  if (!label) return null;
+  const rest = s.slice(label[0].length);
+  // Spaces only: browsers drop a tab inside an address, which could turn a path of this app into another host.
+  const angle = /^<((?:[^\s<>]| )+)>/.exec(rest);
+  const word = /^\S+/.exec(rest)?.[0] ?? '';
+  const raw = angle ? angle[0] : word.slice(0, balanced(word));
+  const end = /^(?:\s+"[^"]*")?\)/.exec(rest.slice(raw.length));
+  if (!raw || !end) return null;
+  const target = angle ? angle[1]!.trim().replace(/ /g, '%20') : raw;
+  return {
+    label: label[1]!,
+    target: target.replace(/\\([()])/g, '$1'),
+    length: label[0].length + raw.length + end[0].length,
+  };
+}
+
+/** A bare address at the start of `s`: without the punctuation of the sentence or the `)` of a bracket around it. */
+function bareUrl(s: string): string | null {
+  const word = /^https?:\/\/[^\s<>]+/.exec(s)?.[0];
+  if (!word) return null;
+  const url = word.slice(0, balanced(word)).replace(/[.,;:!?'"*_~]+$/, '');
+  return /^https?:\/\/[^/]/.test(url) ? url : null;
+}
+
+/** Inline tokens of one block's text; `links` is off inside a link's label (a link holds no other link). */
+export function parseInline(src: string, links = true): MdInline[] {
   const out: MdInline[] = [];
   let text = '';
   const push = (node: MdInline) => {
@@ -208,7 +246,7 @@ export function parseInline(src: string): MdInline[] {
   while (i < src.length) {
     const c = src[i]!;
     const rest = src.slice(i);
-    if (c === '\\' && i + 1 < src.length && /[\\`*_[\]()#|>-]/.test(src[i + 1]!)) {
+    if (c === '\\' && i + 1 < src.length && /[\\`*_[\]()#|<>-]/.test(src[i + 1]!)) {
       text += src[i + 1];
       i += 2;
       continue;
@@ -222,12 +260,31 @@ export function parseInline(src: string): MdInline[] {
         continue;
       }
     }
-    if (c === '[') {
-      const m = /^\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(rest);
+    if (c === '[' && links) {
+      const m = inlineLink(rest);
       if (m) {
-        const href = safeHref(m[2]!);
-        if (href) push({ t: 'link', href, children: parseInline(m[1]!) });
-        else text += m[1];
+        const href = safeHref(m.target);
+        if (href) push({ t: 'link', href, children: parseInline(m.label, false) });
+        else text += m.label;
+        i += m.length;
+        continue;
+      }
+    }
+    if (c === '<' && links) {
+      const m = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(rest);
+      if (m) {
+        push({ t: 'link', href: m[1]!, children: [{ t: 'text', text: m[1]! }] });
+        i += m[0].length;
+        continue;
+      }
+    }
+    if (rest.startsWith(c.repeat(3)) && (c === '*' || (c === '_' && (i === 0 || /\W/.test(src[i - 1]!))))) {
+      const m =
+        c === '*'
+          ? /^\*{3}([^*\s](?:[^*]*[^*\s])?)\*{3}(?!\*)/.exec(rest)
+          : /^_{3}([^_\s](?:[^_]*[^_\s])?)_{3}(?!\w)/.exec(rest);
+      if (m) {
+        push({ t: 'em', children: [{ t: 'strong', children: parseInline(m[1]!, links) }] });
         i += m[0].length;
         continue;
       }
@@ -235,7 +292,7 @@ export function parseInline(src: string): MdInline[] {
     if ((c === '*' || c === '_') && src[i + 1] === c) {
       const end = src.indexOf(c + c, i + 2);
       if (end > i + 2) {
-        push({ t: 'strong', children: parseInline(src.slice(i + 2, end)) });
+        push({ t: 'strong', children: parseInline(src.slice(i + 2, end), links) });
         i = end + 2;
         continue;
       }
@@ -243,16 +300,16 @@ export function parseInline(src: string): MdInline[] {
     if (c === '*' || (c === '_' && (i === 0 || /\W/.test(src[i - 1]!)))) {
       const m = c === '*' ? /^\*([^*\s](?:[^*]*[^*\s])?)\*/.exec(rest) : /^_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.exec(rest);
       if (m) {
-        push({ t: 'em', children: parseInline(m[1]!) });
+        push({ t: 'em', children: parseInline(m[1]!, links) });
         i += m[0].length;
         continue;
       }
     }
-    if (c === 'h' && (i === 0 || /[\s(]/.test(src[i - 1]!))) {
-      const m = /^https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]/.exec(rest);
-      if (m) {
-        push({ t: 'link', href: m[0], children: [{ t: 'text', text: m[0] }] });
-        i += m[0].length;
+    if (c === 'h' && links && (i === 0 || /[\s(]/.test(src[i - 1]!))) {
+      const url = bareUrl(rest);
+      if (url) {
+        push({ t: 'link', href: url, children: [{ t: 'text', text: url }] });
+        i += url.length;
         continue;
       }
     }
