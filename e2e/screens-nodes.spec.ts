@@ -1470,9 +1470,12 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
         'Mounts & env',
       ]) {
         await expect(index.getByRole('button', { name: s })).toBeVisible();
-        await expect(card.getByRole('region', { name: s })).toHaveCount(1);
       }
+      // One section at a time (VM-2787), the first one to start with.
+      await expect(card.getByRole('region')).toHaveCount(1);
+      await expect(card.getByRole('region', { name: 'Capacity & reserve' })).toBeVisible();
       await check(page, w, info, 'node-settings');
+      await index.getByRole('button', { name: 'Placement' }).click();
       // No roadmap jargon, and the Cordon / drain row names only actions that exist (UI audit VM-350).
       const text = await card.innerText();
       expect(text).not.toMatch(/VM-\d+/);
@@ -1481,9 +1484,10 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       if (/in the header/.test(await hint.innerText())) {
         await expect(page.getByRole('button', { name: /^(Cordon|Uncordon)$/ })).toBeVisible();
       }
-      // The index jumps to a section.
+      // The menu chooses the section.
       await index.getByRole('button', { name: 'Health & thermal' }).click();
-      await expect(card.getByRole('region', { name: 'Health & thermal' })).toBeInViewport();
+      await expect(card.getByRole('region', { name: 'Health & thermal' })).toBeVisible();
+      await expect(page).toHaveURL(/section=health/);
       // Search over label, key and description.
       const search = card.getByRole('searchbox', { name: 'Find a setting' });
       await search.fill('oom');
@@ -1495,17 +1499,21 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await expect(card.getByText('No setting matches “no such knob at all”.')).toBeVisible();
       await search.fill('');
       // Staged edits: a wrong value is marked in the row and blocks Save; two good ones are named by the save bar.
+      await index.getByRole('button', { name: 'Per-run limits' }).click();
       const swap = card.locator('[data-key="runs.swap_mb"]');
       await swap.getByRole('textbox', { name: 'Swap per run' }).fill('-5');
       await expect(swap.getByText('runs.swap_mb must be at least 0')).toBeVisible();
       const bar = page.getByRole('region', { name: 'Unsaved changes' });
       await expect(bar.getByRole('button', { name: /^Save/ })).toBeDisabled();
       await swap.getByRole('textbox', { name: 'Swap per run' }).fill('512');
+      // A staged edit survives choosing another section.
+      await index.getByRole('button', { name: 'Health & thermal' }).click();
       await card
         .locator('[data-key="thermal_policy"]')
         .getByRole('combobox', { name: 'Thermal policy' })
         .selectOption('refuse');
       await expect(bar).toContainText('2 changes · Swap per run, Thermal policy');
+      await index.getByRole('button', { name: 'Per-run limits' }).click();
       await expect(swap).toHaveAttribute('data-changed', '');
       await expect(swap).toContainText('changed');
       await swap.scrollIntoViewIfNeeded();
@@ -1513,8 +1521,8 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await bar.screenshot({ path: join(SHOTS, info.project.name, 'node-settings-savebar.png') });
       await bar.getByRole('button', { name: 'Save 2 changes' }).click();
       await expect(bar).toHaveCount(0);
-      await expect(swap.getByText('512 MB', { exact: true })).toBeVisible();
-      await expect(swap.getByText('node', { exact: true })).toBeVisible();
+      await expect(swap.getByRole('textbox', { name: 'Swap per run' })).toHaveValue('512');
+      await expect(swap.getByText('set here', { exact: true })).toBeVisible();
       let after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
       expect(after.settings['runs.swap_mb']).toBe(512);
       expect(after.settings['thermal_policy']).toBe('refuse');
@@ -1522,14 +1530,11 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await swap.getByRole('textbox', { name: 'Swap per run' }).fill('256');
       await bar.getByRole('button', { name: 'Discard' }).click();
       await expect(swap.getByRole('textbox', { name: 'Swap per run' })).toHaveValue('512');
-      // A knob dialog keeps its range check and its list controls.
-      await swap.getByRole('button', { name: 'Edit Swap per run' }).click();
+      // Range, key and description are behind the help button; lists keep their dialog.
+      await swap.getByRole('button', { name: 'Help: Swap per run' }).click();
+      await expect(swap).toContainText('runs.swap_mb');
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('textbox').fill('-5');
-      await dialog.getByRole('button', { name: 'Save' }).click();
-      await expect(dialog.getByText('runs.swap_mb must be at least 0')).toBeVisible();
-      await check(page, w, info, 'node-settings-dialog-error');
-      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await index.getByRole('button', { name: 'Runtime & isolation' }).click();
       await card
         .locator('[data-key="runtime.allowed_modes"]')
         .getByRole('button', { name: 'Edit Allowed modes' })
@@ -1541,13 +1546,15 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await check(page, w, info, 'node-settings-dialog-modes');
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       // Reset section: names what returns to its default, then everything of the section is back to default.
+      await index.getByRole('button', { name: 'Per-run limits' }).click();
       const perRun = card.getByRole('region', { name: 'Per-run limits' });
       await perRun.getByRole('button', { name: 'Reset section' }).click();
       await expect(dialog).toContainText('Swap per run');
       await check(page, w, info, 'node-settings-reset-section');
       await dialog.getByRole('button', { name: 'Reset to defaults' }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(swap.getByText('0 MB', { exact: true })).toBeVisible();
+      await expect(swap.getByRole('textbox', { name: 'Swap per run' })).toHaveValue('');
+      await expect(swap.getByText('set here', { exact: true })).toHaveCount(0);
       after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
       expect(after.settings['runs.swap_mb']).toBeUndefined();
       // The other section's change stays; put it back for the next tests.
@@ -1663,7 +1670,7 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
         });
       });
       try {
-        await page.goto(`${base()}/nodes/${id}/settings`);
+        await page.goto(`${base()}/nodes/${id}/settings?section=runtime`);
         await settle(page);
         const card = page.getByTestId('node-settings');
         await card.locator(`[data-key="${key}"]`).getByRole('button', { name: 'Edit Allowed modes' }).click();

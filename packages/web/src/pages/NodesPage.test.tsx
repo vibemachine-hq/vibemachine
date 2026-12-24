@@ -360,11 +360,11 @@ describe('NodesPage (task 71)', () => {
     expect(res).toContain('Workspaces');
     expect(res).toMatch(/aria-current="page"[^>]*>Resources/);
 
-    // Node settings (task VM-134): the Resources group first; labels and windows are in Scheduling.
-    const settings = at('/nodes/01N1/settings');
+    // Node settings (task VM-134): one section at a time (VM-2787).
+    expect(at('/nodes/01N1/settings')).toContain('data-key="reserve.cpus"');
+    const settings = at('/nodes/01N1/settings?section=per_run');
     expect(settings).toContain('data-testid="node-settings"');
-    expect(settings).toContain('Max runs');
-    expect(settings).toContain('runs.oom_score_adj');
+    expect(settings).toContain('data-key="runs.oom_score_adj"');
 
     const devices = at('/nodes/01N1/devices');
     expect(devices).toContain('FTDI serial');
@@ -694,7 +694,7 @@ describe('a failed background refresh (VM-2568)', () => {
       failRefresh(c, NODES_KEYS.detail('01N1'));
     });
     expect(html).toContain('Could not refresh this node: ');
-    expect(html).toContain('min_free_ram_mb');
+    expect(html).toContain('data-key="reserve.cpus"');
     expect(html).not.toContain('Node not loaded');
   });
 
@@ -706,7 +706,7 @@ describe('a failed background refresh (VM-2568)', () => {
       failRefresh(c, NODES_KEYS.detail('01N1'));
     });
     expect(html).toContain('Could not refresh this node: ');
-    expect(html).toContain('min_free_ram_mb');
+    expect(html).toContain('data-key="reserve.cpus"');
   });
 
   it('without any data the error is the page; a removed node (404) is not kept', () => {
