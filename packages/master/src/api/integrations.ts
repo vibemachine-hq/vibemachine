@@ -4,7 +4,7 @@
  * secret names only. The global controller may rename, enable/disable, narrow kinds and test; where a credential goes
  * (url, auth, allowed projects, settings) stays the owner's unless `permissions` open `integrations.edit`.
  */
-import { filtersOf, routes } from '@vibem/shared';
+import { filtersOf, routes, type IntegrationAuthInput } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { LiveSmokeService } from '../integrations/live-smoke.js';
 import type { IntegrationMcpProxy } from '../integrations/mcp-proxy.js';
@@ -14,7 +14,7 @@ import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
-import { ownerOnlyFields, permissionOpens } from './owner-only.js';
+import { ownerOnlyFields, pastedSecretsOnly, permissionOpens } from './owner-only.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /**
@@ -26,6 +26,12 @@ function trustedAnswersOwnerOnly(body: { mcp?: { trusted_answers?: boolean } | n
   throw new HttpError(403, 'forbidden', 'only the owner can change mcp.trusted_answers', {
     fields: ['mcp.trusted_answers'],
   });
+}
+
+/** The credentials of an integration a non-owner adds or tests: its own values, no stored secrets (VM-2349). */
+function pastedAuthOnly(auth: IntegrationAuthInput | undefined): void {
+  const extra = Object.entries(auth?.extra ?? {}).map(([key, input]) => [`auth.extra.${key}`, input] as const);
+  pastedSecretsOnly({ 'auth.secret': auth?.secret, ...Object.fromEntries(extra) });
 }
 
 export function registerIntegrationRoutes(
@@ -52,6 +58,7 @@ export function registerIntegrationRoutes(
     if (principal?.grant.kind !== 'owner') {
       ownerOnlyFields(body, ['run_modes']);
       trustedAnswersOwnerOnly(body);
+      pastedAuthOnly(body.auth);
     }
     return integrations.create(body, actorOf(principal));
   });
@@ -80,7 +87,10 @@ export function registerIntegrationRoutes(
     integrations.test(params.ref, actorOf(principal)),
   );
   registerRoute(api, routes.getIntegrationProviders, deps, () => ({ items: integrations.providers() }));
-  registerRoute(api, routes.testIntegrationDraft, deps, ({ body }) => integrations.testDraft(body));
+  registerRoute(api, routes.testIntegrationDraft, deps, ({ body, principal }) => {
+    if (principal?.grant.kind !== 'owner') pastedAuthOnly(body.auth);
+    return integrations.testDraft(body);
+  });
   // Live smoke (§17.44.9, VM-822): the master calls the providers with the SMOKE_* test-account secrets.
   registerRoute(api, routes.runIntegrationSmoke, deps, ({ body, principal }) => {
     if (!smoke) throw new HttpError(503, 'unavailable', 'live smoke needs the secrets vault');
