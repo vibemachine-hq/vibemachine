@@ -5,7 +5,9 @@
  *
  * - gitleaks (`gitleaks git --log-opts=<range>`) with the repo's `.gitleaks.toml` at the tip, else its default rules;
  * - a blob-size limit (`mirrors.max_blob_mb`): blobs the range adds that are larger;
- * - denied path patterns (`mirrors.denied_paths`): files the range's commits add or change.
+ * - denied path patterns (`mirrors.denied_paths`): files the range's commits add or change;
+ * - the contents of Git LFS files the push copies along (VM-2973, `gitleaks dir`), up to the blob-size limit. Larger ones
+ *   are what LFS is for: no finding, but the summary counts them as not scanned.
  *
  * Every finding has a fingerprint `<commit>:<file>:<rule>[:<line>]` (gitleaks' own for secrets); fingerprints in
  * `mirrors.scan_allow`, the repo's `.gitleaksignore` or the job's one-off allowance are dropped, and an allow entry
@@ -15,9 +17,10 @@
  * Without a gitleaks binary the scan fails closed with a `gitleaks-unavailable` finding.
  */
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
+import type { PointerFile } from './mirror-lfs.js';
 import type { GitExec } from './mirrors.js';
 
 export const RULE_BLOB_SIZE = 'max-blob-size';
@@ -58,6 +61,8 @@ export interface MirrorScan {
   findings: ScanFinding[];
   /** Findings dropped by the allowlists or the one-off allowance. */
   allowed: number;
+  /** Git LFS files the push copies (VM-2973): scanned ones, and those over the blob-size limit; absent = none. */
+  lfs?: { scanned: number; skipped: number };
   at: string;
 }
 
@@ -66,6 +71,8 @@ export interface GitleaksRunner {
   version(): Promise<string | null>;
   /** `gitleaks git` over `repoDir` for `logOpts`; resolves with the JSON report (stdout). */
   scan(repoDir: string, logOpts: string, configPath: string | null, signal?: AbortSignal): Promise<string>;
+  /** `gitleaks dir` over the files below `dir`; the same report. */
+  scanDir(dir: string, configPath: string | null, signal?: AbortSignal): Promise<string>;
 }
 
 /** The host's gitleaks: `$VIBEM_GITLEAKS` or `gitleaks` on PATH. */
@@ -100,6 +107,18 @@ export function hostGitleaks(bin = process.env.VIBEM_GITLEAKS || 'gitleaks'): Gi
         },
       );
     });
+  const report = (configPath: string | null) => [
+    '--report-format',
+    'json',
+    '--report-path',
+    '-',
+    '--no-banner',
+    '--log-level',
+    'error',
+    '--exit-code',
+    '0',
+    ...(configPath ? ['--config', configPath] : []),
+  ];
   return {
     async version() {
       try {
@@ -110,24 +129,8 @@ export function hostGitleaks(bin = process.env.VIBEM_GITLEAKS || 'gitleaks'): Gi
       }
     },
     scan: (repoDir, logOpts, configPath, signal) =>
-      run(
-        [
-          'git',
-          repoDir,
-          `--log-opts=${logOpts}`,
-          '--report-format',
-          'json',
-          '--report-path',
-          '-',
-          '--no-banner',
-          '--log-level',
-          'error',
-          '--exit-code',
-          '0',
-          ...(configPath ? ['--config', configPath] : []),
-        ],
-        signal,
-      ),
+      run(['git', repoDir, `--log-opts=${logOpts}`, ...report(configPath)], signal),
+    scanDir: (dir, configPath, signal) => run(['dir', dir, ...report(configPath)], signal),
   };
 }
 
@@ -195,6 +198,8 @@ export interface ScanOptions {
   deniedPaths: readonly string[];
   /** `mirrors.scan_allow` plus a one-off allowance. */
   allow: readonly string[];
+  /** Git LFS files the push copies along; `fetch` writes the contents of one to a new file. */
+  lfs?: { files: readonly PointerFile[]; fetch: (file: PointerFile, dest: string) => Promise<void> };
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -282,6 +287,7 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
   /** Secrets on lines with an inline allow marker (counted as allowed). */
   let marked = 0;
   let gitleaks = 'not run (nothing new)';
+  let lfs: MirrorScan['lfs'];
 
   if (commits > 0) {
     // Denied paths: files added or changed by the new commits (renames count as added).
@@ -384,6 +390,12 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
           if (hasAllowMarker(source)) marked++;
           else findings.push(finding);
         }
+        if (opts.lfs?.files.length) {
+          const found = await lfsFindings(opts, opts.lfs, revs, configPath, tmp);
+          findings.push(...found.findings);
+          marked += found.marked;
+          lfs = found.lfs;
+        }
       } finally {
         await rm(tmp, { recursive: true, force: true });
       }
@@ -403,8 +415,76 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
     duration_ms: Date.now() - started,
     findings: kept,
     allowed: findings.length - kept.length + marked,
+    ...(lfs ? { lfs } : {}),
     at: now().toISOString(),
   };
+}
+
+/** LFS contents on the master's disk at a time while they are scanned. */
+const LFS_BATCH_BYTES = 256 * 1024 * 1024;
+const LFS_BATCH_FILES = 500;
+
+/** Secrets in the contents of Git LFS files, as findings at the commit and path of their pointers. */
+async function lfsFindings(
+  opts: ScanOptions,
+  { files, fetch }: NonNullable<ScanOptions['lfs']>,
+  revs: readonly string[],
+  configPath: string | null,
+  tmp: string,
+): Promise<{ findings: ScanFinding[]; marked: number; lfs: NonNullable<MirrorScan['lfs']> }> {
+  const small = files.filter((f) => f.size <= opts.maxBlobBytes);
+  for (const f of files)
+    if (f.size > opts.maxBlobBytes)
+      opts.log?.(`not scanned: Git LFS file ${shownPath(f.path)} (${(f.size / 1024 / 1024).toFixed(1)} MiB)`);
+  const places = await blobPlaces(
+    opts.exec,
+    opts.repoDir,
+    revs,
+    small.map((f) => f.blob),
+  );
+  const findings: ScanFinding[] = [];
+  let marked = 0;
+  for (let next = 0; next < small.length;) {
+    const dir = await mkdtemp(join(tmp, 'lfs-'));
+    /** Each file in a directory of its own, below its path in the repo, which gitleaks' rules look at. */
+    const batch: PointerFile[] = [];
+    for (let bytes = 0; next < small.length && batch.length < LFS_BATCH_FILES; next++) {
+      const file = small[next]!;
+      if (batch.length && bytes + file.size > LFS_BATCH_BYTES) break;
+      bytes += file.size;
+      await fetch(file, await lfsScanPath(join(dir, String(batch.length)), file.path));
+      batch.push(file);
+    }
+    for (const { finding, line } of reportRows(await opts.gitleaks.scanDir(dir, configPath))) {
+      const file = batch[Number(relative(dir, finding.file).split(sep)[0])];
+      if (!file) throw new Error('gitleaks reported a file it was not given');
+      const source =
+        line || (finding.line ? (await readFile(finding.file, 'utf8')).split('\n')[finding.line - 1] : '') || '';
+      if (hasAllowMarker(source)) {
+        marked++;
+        continue;
+      }
+      const at = places.get(file.blob) ?? { commit: '', file: shownPath(file.path) };
+      findings.push({
+        ...finding,
+        ...at,
+        fingerprint: `${at.commit}:${at.file}:${finding.rule}:${finding.line ?? 0}`,
+      });
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { findings, marked, lfs: { scanned: small.length, skipped: files.length - small.length } };
+}
+
+/** Where a file of the repo is put below `root`; a path that would leave it or cannot be made here loses its name. */
+async function lfsScanPath(root: string, path: string): Promise<string> {
+  await mkdir(root);
+  const parts = path.split('/');
+  if (parts.some((p) => !p || p === '.' || p === '..' || Buffer.byteLength(p) > 255) || path.length > 2000)
+    return join(root, 'file');
+  const at = join(root, ...parts);
+  await mkdir(dirname(at), { recursive: true });
+  return at;
 }
 
 /** gitleaks' JSON report → findings with redacted matches. */
@@ -541,9 +621,12 @@ export function findingLine(f: ScanFinding): string {
 
 /** `scan: clean (N commits, gitleaks vX)` / `scan: 3 findings (…)`. */
 export function scanSummary(
-  s: Pick<MirrorScan, 'status' | 'commits' | 'gitleaks' | 'findings' | 'duration_ms'>,
+  s: Pick<MirrorScan, 'status' | 'commits' | 'gitleaks' | 'findings' | 'duration_ms' | 'lfs'>,
 ): string {
-  const n = `${s.commits} commit${s.commits === 1 ? '' : 's'}, ${s.gitleaks}, ${(s.duration_ms / 1000).toFixed(1)} s`;
+  const lfs = s.lfs
+    ? `, ${s.lfs.scanned} Git LFS file${s.lfs.scanned === 1 ? '' : 's'}${s.lfs.skipped ? ` (${s.lfs.skipped} larger not scanned)` : ''}`
+    : '';
+  const n = `${s.commits} commit${s.commits === 1 ? '' : 's'}${lfs}, ${s.gitleaks}, ${(s.duration_ms / 1000).toFixed(1)} s`;
   return s.status === 'clean'
     ? `scan: clean (${n})`
     : `scan: ${s.findings.length} finding${s.findings.length === 1 ? '' : 's'} (${n})`;

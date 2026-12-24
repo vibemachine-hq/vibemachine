@@ -27,6 +27,7 @@ import { generateDeployKey } from './ssh.js';
 /** gitleaks stand-in: flags `leak.txt` in any commit of the range. */
 const fakeGitleaks: GitleaksRunner = {
   version: async () => 'gitleaks v8.30.1',
+  scanDir: async () => '[]',
   scan: async (dir, range) => {
     const log = execFileSync('git', ['-C', dir, 'log', '--format=%H', '--name-only', ...range.split(' ')], {
       encoding: 'utf8',
@@ -47,7 +48,7 @@ const fakeGitleaks: GitleaksRunner = {
     return JSON.stringify(out);
   },
 };
-const noGitleaks: GitleaksRunner = { version: async () => null, scan: async () => '[]' };
+const noGitleaks: GitleaksRunner = { version: async () => null, scan: async () => '[]', scanDir: async () => '[]' };
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const commit = (work: string, file: string, body: string, msg: string) => {
