@@ -71,7 +71,7 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Provider').selectOption('gitea');
       await dialog.getByLabel(/^Name/).fill(name);
-      await dialog.getByLabel('URL').fill(`http://${host}:3000`);
+      await dialog.getByLabel('URL', { exact: true }).fill(`http://${host}:3000`);
       // "Paste value" is the default: a password field.
       const input = dialog.getByLabel('Token value');
       await expect(input).toHaveAttribute('type', 'password');
@@ -81,7 +81,7 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
       await dialog.getByRole('radio', { name: 'Use existing secret' }).click();
       await expect(dialog.getByRole('listbox', { name: /Vault secrets/ })).toBeVisible();
       await dialog.getByLabel(/Search vault secrets/).fill('shared');
-      await expect(dialog.getByRole('option')).toHaveCount(1);
+      await expect(dialog.getByRole('listbox', { name: /Vault secrets/ }).getByRole('option')).toHaveCount(1);
       await dialog.getByRole('option', { name: new RegExp(shared) }).click();
       await expect(dialog.getByRole('option', { name: new RegExp(shared) })).toHaveAttribute('aria-selected', 'true');
       await shot(page, info, 'inline-secret-pick-existing');

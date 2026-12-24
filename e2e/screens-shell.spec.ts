@@ -1107,6 +1107,8 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
           .first()
           .click();
       }
+      // The first step of Add MCP server asks which kind it is (VM-2784).
+      if (name === 'dialog-mcp-add-server') await page.getByRole('button', { name: /^Server in the run/ }).click();
       await check(page, w, info, name, sw(1));
     }
   });
@@ -1827,7 +1829,8 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     for (const name of [short, long]) {
       const row = page.locator('tbody tr[data-status]').filter({ hasText: name });
       await expect(row).toHaveCount(1);
-      await expect(row).toContainText(shortId(runs[name]!.job_id!));
+      // The short id is only in the name's hover title (VM-2774).
+      await expect(row.getByTitle(new RegExp(shortId(runs[name]!.job_id!)))).toBeVisible();
       await expect(row.getByRole('link', { name: `Open pipeline run of ${name}` })).toHaveAttribute(
         'href',
         runPath(name),
@@ -1867,7 +1870,7 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
           const card = page.locator('li[data-status]').filter({ hasText: name });
           await expect(card).toHaveCount(1);
           await expect(card).toContainText('pipeline_run');
-          await expect(card).toContainText(shortId(runs[name]!.job_id!));
+          await expect(card.getByTitle(new RegExp(shortId(runs[name]!.job_id!)))).toBeVisible();
           await expect(card.getByRole('link', { name: 'Pipeline run' })).toHaveAttribute('href', runPath(name));
         }
         // One small Sort row: all fields on a single 44 px line.
@@ -2716,11 +2719,12 @@ test('shell: sortable tables and lists', async ({ page }, info) => {
       await settle(page);
       expect(await jobStatuses('tbody tr[data-status]')).toEqual(asc);
 
-      // Memory: a sort row above the entries; Title sorts A→Z, a second click Z→A; Created brings the default back.
+      // Memory: a sort row in the More menu (VM-2764); Title sorts A→Z, a second click Z→A; Created brings the default back.
       await page.goto(`${base()}/projects/shop/memory`);
       await settle(page);
       const entries = page.getByRole('region', { name: 'Entries' });
-      const bar = entries.getByRole('group', { name: 'Sort by' });
+      await entries.getByRole('button', { name: /^More/ }).click();
+      const bar = page.getByRole('group', { name: 'Sort by' });
       await expect(bar.locator('[data-sort="desc"]', { hasText: 'Created' })).toBeVisible();
       const titles = async () =>
         (await entries.locator('li button span.flex-1.font-semibold').allInnerTexts())
