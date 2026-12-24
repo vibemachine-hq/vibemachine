@@ -2275,7 +2275,9 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    the context is the workspace's `.vibemachine/` directory; the cache key is 16 hex chars of sha256 over the base
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
    `:latest`) with labels `vibem.project`, `vibem.cache-key`, `vibem.base-id`; without a Dockerfile the run uses
-   `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to the caller.
+   `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to every run
+   that waits. The build works on a copy of the context and belongs to no single run: a stopped run stops waiting at
+   once, the build goes on for the others and ends when all of them were stopped (VM-2495).
    With a registry (task VM-208, §17.40) the node pulls `<registry>/<namespace>/<project>-run:<key>` before building
    (trusted only with the matching `vibem.cache-key` label) and pushes its build there, so another node pulls instead
    of rebuilding; a missing base image is pulled as `<registry>/<namespace>/vibemachine-run:<master version>` (a local
