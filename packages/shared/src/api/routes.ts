@@ -134,7 +134,7 @@ import {
   ToolMigration,
   ToolMigrationRequest,
 } from '../schemas/packages.js';
-import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
+import { ActivityEntry, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Terminal, TerminalOpenRequest } from '../schemas/terminal.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
@@ -2273,7 +2273,7 @@ const coreRoutes = defineRoutes({
     tags: ['activity'],
     scopes: [O, C, R],
     query: ActivityListQuery,
-    response: listOf(ActivityEvent),
+    response: listOf(ActivityEntry),
   },
 
   // ── History (SPEC §17.18) ─────────────────────────────────────────────────

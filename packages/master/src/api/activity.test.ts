@@ -1,4 +1,4 @@
-import type { ActivityEvent } from '@vibem/shared';
+import type { ActivityEntry, ActivityEvent } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -65,6 +65,33 @@ describe('GET /activity (task 27)', () => {
       clock += 60_000;
     }
   }
+
+  it('names the task, run and milestone of an entry that no longer exist (VM-2546)', async () => {
+    const p = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const task = mdb.repos.tasks.create({ project_id: p.id, title: 'T' } as never);
+    const m = mdb.repos.milestones.create({ project_id: p.id, key: 'M1', title: 'M' } as never);
+    const of = { project_id: p.id, actor: 'owner', summary: 's' };
+    bus.publish({ ...of, type: 'task.created', task_id: task.id });
+    bus.publish({ ...of, type: 'milestone.updated', data: { id: m.id } });
+    bus.publish({ ...of, type: 'milestone.created', data: { milestone: { id: m.id } } });
+    bus.publish({ ...of, type: 'run.ended', run_id: '01J00000000000000000000RVN' });
+    const gone = async () =>
+      ((await get('')).items as ActivityEntry[]).filter((e) => e.project_id === p.id).map((e) => [e.type, e.gone]);
+    expect(await gone()).toEqual([
+      ['run.ended', ['run']],
+      ['milestone.created', undefined],
+      ['milestone.updated', undefined],
+      ['task.created', undefined],
+    ]);
+    mdb.repos.tasks.delete(task.id);
+    mdb.repos.milestones.delete(m.id);
+    expect(await gone()).toEqual([
+      ['run.ended', ['run']],
+      ['milestone.created', ['milestone']],
+      ['milestone.updated', ['milestone']],
+      ['task.created', ['task']],
+    ]);
+  });
 
   it('leaves job progress ticks out: one job is queued, started, succeeded (VM-383)', async () => {
     const job = { id: 'J1', kind: 'backup' };

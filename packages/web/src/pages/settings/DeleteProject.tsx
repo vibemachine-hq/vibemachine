@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note } from '../../ui/kit.js';
+import { useTrash } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
 
 /** The typed text confirms when it is the project's slug or name (as the API checks it). */
@@ -31,8 +32,6 @@ export function dbSummary(db: DeletionPlan['db']): string {
     });
   return parts.length ? parts.join(', ') : 'no rows besides the project';
 }
-
-export const trashKey = ['projects', 'trash'] as const;
 
 export function DeleteProjectCard({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
@@ -235,13 +234,4 @@ export function TrashList() {
       ) : null}
     </Card>
   );
-}
-
-export function useTrash() {
-  return useQuery({
-    queryKey: trashKey,
-    queryFn: async () =>
-      (await api.ops.listProjects({ query: { filter: { status: 'deleted' }, limit: 500 } as never }))
-        .items as Project[],
-  });
 }

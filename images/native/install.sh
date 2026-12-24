@@ -144,11 +144,21 @@ units="vibemachine-master vibemachine-node"
 # ── macOS helpers (VM-2168) ──────────────────────────────────────────────────
 # launchd labels of the two services; their plists are <unitdir>/<label>.plist.
 mac_label() { case "$1" in vibemachine-master) echo com.vibemachine.master ;; *) echo com.vibemachine.node ;; esac; }
-# The launchd domain: system for LaunchDaemons, else the user's GUI session (user/<uid> without one, e.g. over SSH).
+# mac_domain <service>: the launchd domain of its job. system for LaunchDaemons; else the one that has the job (an
+# install made over SSH stays in user/<uid> after a login, VM-2951), else the user's GUI session, or user/<uid> without
+# one. The same rule as launchdDomain in packages/cli/src/self-update.ts.
 mac_domain() {
   if [ "$uid" = 0 ]; then
     echo system
-  elif launchctl print "gui/$uid" >/dev/null 2>&1; then
+    return 0
+  fi
+  for _md in "gui/$uid" "user/$uid"; do
+    if launchctl print "$_md/$(mac_label "$1")" >/dev/null 2>&1; then
+      echo "$_md"
+      return 0
+    fi
+  done
+  if launchctl print "gui/$uid" >/dev/null 2>&1; then
     echo "gui/$uid"
   else
     echo "user/$uid"
@@ -158,7 +168,7 @@ mac_domain() {
 # (the master takes a few seconds after SIGTERM), and a bootstrap of the same label then fails with "5: Input/output
 # error".
 mac_stop() {
-  _ms_t="$(mac_domain)/$(mac_label "$1")"
+  _ms_t="$(mac_domain "$1")/$(mac_label "$1")"
   launchctl bootout "$_ms_t" >/dev/null 2>&1 || true
   _ms_i=0
   while [ "$_ms_i" -lt 30 ] && launchctl print "$_ms_t" >/dev/null 2>&1; do
@@ -399,9 +409,31 @@ EOF
     [ "$(real_dir "$_ot")" != "$(real_dir "$prefix")" ] || return 1
     echo "kept $1: it belongs to the install in $_ot"
   }
+  # The users the kept services need (VM-2964): the one each runs as and, for a root service with host runs, the
+  # host-run user this install created. --purge leaves them.
+  kept_users=" "
+  keep_users_of() {
+    _ku="$(sed -n -e 's/^User=//p' -e 's#.*<key>UserName</key><string>\(.*\)</string>.*#\1#p' "$1" | head -n1)"
+    kept_users="$kept_users${_ku:-root} "
+    [ "${_ku:-root}" = root ] && [ -n "$created_run_user" ] || return 0
+    case "$1" in
+      *.plist) _ke="$(named_etc "$(sed -n 's#.*<string>\(/.*/vibem-[a-z]*\)</string>.*#\1#p' "$1" | head -n1)")" ;;
+      *) _ke="$(named_etc "$1")" ;;
+    esac
+    if [ -z "$_ke" ] || ! grep -qs '^VIBEM_HOST_RUNTIME=off' "$_ke/vibemachine.env" "$_ke/vibemachine-node.env"; then
+      kept_users="$kept_users$created_run_user "
+    fi
+  }
+  user_stays() {
+    case "$kept_users" in *" $1 "*) ;; *) return 1 ;; esac
+    echo "kept system user $1: a service of another install needs it; remove it by hand after that one"
+  }
   for u in $units; do
     if [ "$mac" = 1 ]; then _uf="$unitdir/$(mac_label "$u").plist"; else _uf="$unitdir/$u.service"; fi
-    if others "$_uf"; then continue; fi
+    if others "$_uf"; then
+      keep_users_of "$_uf"
+      continue
+    fi
     if [ "$mac" = 1 ]; then
       mac_stop "$u"
       rm -f "$unitdir/$(mac_label "$u").plist"
@@ -455,6 +487,8 @@ EOF
     remove_empty "$data"
     remove_empty "$etc"
     remove_empty "$prefix"
+    if [ -n "$created_user" ] && user_stays "$created_user"; then created_user=""; fi
+    if [ -n "$created_run_user" ] && user_stays "$created_run_user"; then created_run_user=""; fi
     # macOS: the hidden users this install created (the service user, the host-run user vibem).
     if [ "$mac" = 1 ]; then
       for cu in $created_user $created_run_user; do
@@ -1013,6 +1047,11 @@ plist() {
     done
     echo '  </dict>'
     echo "  <key>WorkingDirectory</key><string>$(xml "$data")</string>"
+    # Without the key a job is for Aqua (GUI) sessions only, and launchd refuses it in user/<uid> (VM-2951). Not both
+    # types: a later login would start a second copy next to the one in user/<uid>.
+    case "$(mac_domain "$1")" in
+      user/*) echo '  <key>LimitLoadToSessionType</key><string>Background</string>' ;;
+    esac
     echo '  <key>RunAtLoad</key><true/>'
     echo '  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>'
     echo '  <key>ThrottleInterval</key><integer>5</integer>'
@@ -1074,8 +1113,9 @@ fi
 services_up() { if [ "$mac" = 1 ]; then command -v launchctl >/dev/null 2>&1; else systemd_up; fi; }
 if [ "$start" = 1 ] && services_up; then
   if [ "$mac" = 1 ]; then
-    domain="$(mac_domain)"
     for u in $installed; do
+      # Before the stop: the domain the plist was written for.
+      domain="$(mac_domain "$u")"
       # bootout + bootstrap: starts a new install, restarts an upgraded one on the new release and its new plist.
       mac_stop "$u"
       launchctl enable "$domain/$(mac_label "$u")" >/dev/null 2>&1 || true
@@ -1120,7 +1160,7 @@ if [ "$start" = 1 ] && services_up; then
 elif [ "$mac" = 1 ]; then
   echo "VibeMachine $version ($role) installed (--no-start):"
   for u in $installed; do
-    echo "  start it with: launchctl bootstrap $(mac_domain) $unitdir/$(mac_label "$u").plist"
+    echo "  start it with: launchctl bootstrap $(mac_domain "$u") $unitdir/$(mac_label "$u").plist"
   done
 else
   echo "VibeMachine $version ($role) installed. systemd is not running here (or --no-start):"

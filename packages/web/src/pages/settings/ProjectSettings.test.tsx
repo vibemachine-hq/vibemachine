@@ -109,6 +109,19 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
 }
 
 describe('project settings (task 70)', () => {
+  it('a link to a setting without a row lands on the note about it (VM-2519)', () => {
+    for (const [key, text] of [
+      ['integrations.roles.repo_host', 'Integrations section'],
+      ['no_such.key', 'There is no setting'],
+    ] as const) {
+      const html = render(`/projects/shop/settings?setting=${key}`);
+      // `?setting=` scrolls to the first element with the key.
+      const at = html.indexOf(`data-setting="${key}"`);
+      expect(at, key).toBeGreaterThan(-1);
+      expect(html.slice(at, at + 700)).toContain(text);
+    }
+  });
+
   it('Tools: the project list with per-node versions, the platform list, the catalog and the agent policy (VM-875)', () => {
     const html = render('/projects/shop/settings?section=packages', (c) => {
       c.setQueryData(TOOL_CATALOG_KEY, {

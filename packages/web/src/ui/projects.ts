@@ -83,6 +83,34 @@ export function useProjectMap(): Map<string, Pick<Project, 'id' | 'slug' | 'name
   return new Map([...(plain.data ?? []), ...(all.data ?? [])].map((p) => [p.id, p]));
 }
 
+/** Query key of the projects in the trash. */
+export const trashKey = ['projects', 'trash'] as const;
+
+/** The projects in the trash. */
+export function useTrash(enabled = true) {
+  return useQuery({
+    queryKey: trashKey,
+    enabled,
+    queryFn: async () =>
+      (await api.ops.listProjects({ query: { filter: { status: 'deleted' }, limit: 500 } as never }))
+        .items as Project[],
+  });
+}
+
+/**
+ * Names projects the lists leave out (VM-2546): one in the trash by its name, any other as "deleted project"; undefined
+ * while unknown. The trash is read only when one of `ids` is not among `known`.
+ */
+export function useGoneProjectName(
+  known: ReadonlyMap<string, unknown>,
+  ids: readonly (string | null)[] | undefined,
+): (id: string) => string | undefined {
+  // Until the lists answered every id looks unknown.
+  const settled = useAllProjects().isSuccess;
+  const trash = useTrash(settled && !!ids?.some((id) => id && !known.has(id)));
+  return (id) => trash.data && (trash.data.find((p) => p.id === id)?.name ?? 'deleted project');
+}
+
 /** Where a run of a project opens: the Controller's runs on its page, others under their project. */
 export function runHref(project: { slug: string; internal?: boolean } | undefined, runId: string): string | null {
   if (!project) return null;
