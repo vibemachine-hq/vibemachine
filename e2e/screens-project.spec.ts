@@ -273,7 +273,34 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
   });
   await step(page, 'repos: the CI card lists a failed run and opens its log at the first error (VM-2838)', async () => {
     const w = watch(page);
-    // Played back from the fake integration: the seed's repos are on no provider with CI.
+    // Played back from the fake integration: the seeded shop has no repo and no provider with CI.
+    await page.route('**/api/v1/projects/*/repos?*', (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+              version: 1,
+              project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+              name: 'shop',
+              role: 'workspace',
+              remote: 'https://hub.example.com/acme/shop.git',
+              path: '.',
+              default_branch: 'main',
+              merge_to: 'main',
+              readonly: false,
+              push_allow: ['origin'],
+              push_deny: [],
+              agent_branch_pattern: 'vibem/run-{run}',
+              integration: 'direct',
+              issue_sync: false,
+              credential: null,
+              mirrors: [],
+            },
+          ],
+        },
+      }),
+    );
     const adapter = new FakeIntegrationAdapter().withCi(fakeCi());
     await page.route('**/api/v1/integrations/repo_host/ops?*', (route) =>
       route.fulfill({ json: { items: adapter.ops.map((o) => ({ ...o, allowed: true })) } }),
@@ -289,7 +316,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       await page.setViewportSize({ width, height: 860 });
       await page.goto(`${base()}/projects/shop/settings?section=repos`);
       await settle(page);
-      const card = page.getByRole('group', { name: /^CI of / }).first();
+      const card = page.getByRole('group', { name: 'CI of shop' });
       await card.getByRole('button', { name: /Cart: <i>tax<\/i>.*failure/ }).click();
       await card.getByRole('button', { name: 'Show the log of test' }).click();
       const log = card.getByRole('log', { name: 'Log of test' });
