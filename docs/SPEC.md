@@ -850,7 +850,7 @@ agent_branch_pattern (default "vibem/run-{run}"; `{run}` once, the workspace rep
   the run's own project: the master sends `VIBEM_GIT_PUSH_BRANCH`, and the node sets the push URL of every session
   repo the run may change (not reference, not read-only, not already in `push_allow`) to `<proxy>/<repo>.git`. The
   proxy serves `git-receive-pack` only for such a token and repo (`permissions.<role>` `git.push_own`), holds the
-  request in memory once (at most `git.push_max_mb`, default 200 MiB; a gzip body is inflated as it arrives, VM-2867; a longer push is read on and dropped up to four times the limit so that git shows the refusal, beyond that it gets HTTP 413 and the connection closes, VM-2958) and checks it in plain JS before it goes upstream with
+  request in memory once (at most `git.push_max_mb`, default 200 MiB; a gzip body is inflated as it arrives, VM-2867; a longer push is read on and dropped up to four times the limit so that git shows the refusal, beyond that it gets HTTP 413 and the connection closes, VM-2958; the session git config sets `push.negotiate`, so a push leaves out what the upstream has even when its branches moved on since the clone, VM-2959) and checks it in plain JS before it goes upstream with
   the master's credential: only the own branch (other branches, `main` included, and tags are refused: "main changes
   only through the platform merge"), no deletion, no force (the new commit must reach the old one through the pushed
   commits; when the path runs through commits the upstream already has, e.g. a fast-forward to `merge_to` after a

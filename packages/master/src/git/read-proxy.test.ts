@@ -425,6 +425,24 @@ describe('git read proxy (task VM-236)', () => {
       expect((await upstreamLog(BRANCH)).code).not.toBe(0);
     });
 
+    it('with push.negotiate a push leaves out what the upstream has although its branch moved on (VM-2959)', async () => {
+      const seed = (n: number) =>
+        seeder.seedFiles({
+          repo: 'shop-code',
+          files: [{ path: 'large.txt', content: randomBytes(200_000).toString('hex') }],
+          message: `upstream ${n}`,
+        });
+      await seed(1);
+      const { dir, commit } = await session();
+      await seed(2); // the commit the session started from is no branch's tip any more
+      await commit('a.txt', 'a\n', 'small');
+      const push = await git(dir, '-c', 'push.negotiate=true', 'push', '-q', 'origin', 'HEAD');
+      expect(push).toEqual({ code: 0, out: '' });
+      expect((await upstreamLog(BRANCH)).out).toBe('small');
+      expect(pushes.at(-1)).toMatchObject({ result: 'ok' });
+      expect(pushes.at(-1)!.bytes).toBeLessThan(5000);
+    });
+
     it('a key filled into a template the upstream has is refused: git sends full objects, no thin deltas (VM-1271)', async () => {
       const { dir, commit } = await session();
       await mkdir(join(dir, 'deploy'), { recursive: true });
