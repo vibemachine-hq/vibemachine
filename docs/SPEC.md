@@ -710,7 +710,7 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 ### 4.2 Repo (N per project)
 `id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in
 the workspace; workspace repo = "."), default_branch, readonly (bool), push_allow[] (remote names), push_deny[],
-agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_branch), provider_access (bool, read-only)`.
+agent_branch_pattern (default "vibem/run-{run}"; `{run}` once, the workspace repo's names the branch in every repo), merge_to (default default_branch), provider_access (bool, read-only)`.
 - Remote check on add/change (task VM-69): for an http(s) remote the master runs `git ls-remote --symref` (the repo's
   own credential, or the provider's for provider refs; 15 s; failures add nothing). Without `default_branch` the
   remote's HEAD branch is used (else `main`). The answer carries `warnings` (never stored): `remote_empty` or
@@ -7051,7 +7051,9 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   <mirror>" (gate `mirror_reset`, raised by the master only) listing the commits a reset drops, with **Reset mirror to
   source** (pushes again with `reset_from` = the head shown) and **Leave diverged**. `reset_from` (also `vibem repo
   push-mirror … --reset <mirror sha>`) overwrites the mirror's branch with `--force-with-lease` on that head: a mirror
-  that moved since is refused with the new list. A one-way mirror (`force: true`, only `true` is stored; Repos page
+  that moved since is refused with the new list. The Repos page offers the same in expert mode (VM-2831): "Reset the
+  mirror…" on a mirror whose last push found it diverged shows both heads and the commits that are lost, and sends the
+  mirror head it showed. A one-way mirror (`force: true`, only `true` is stored; Repos page
   **One-way mirror** switch and `one-way` pill, `vibem repo mirror add|set … --force`, `set … --no-force`) resets on
   its own the same way. Every reset is logged as `repo.mirror_reset {repo, mirror, branch, sha, from, dropped,
   dropped_count, job_id}` and the job log lists the dropped commits. Tags are never reset. Setting up a public GitHub mirror:
