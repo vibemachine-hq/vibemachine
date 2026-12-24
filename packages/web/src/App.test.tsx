@@ -349,7 +349,7 @@ describe('auth screens (task 60, 225, 239)', () => {
 describe('live events (task 60, 179)', () => {
   it('back-off doubles from 1 s to 30 s; events invalidate their domain and activity; URL keeps the last seq', () => {
     expect([0, 1, 2, 5, 10].map(backoffMs)).toEqual([1000, 2000, 4000, 30000, 30000]);
-    expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'needs-me', 'activity']);
+    expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'config-sync', 'needs-me', 'activity']);
     // The 'Needs me' queue follows chat requests too, not every run event (VM-1752).
     expect(domainsOf('run.chat_request')).toEqual(['runs', 'tasks', 'needs-me', 'activity']);
     // A run's start and end move the header's Running line, phase and cycle chip (VM-2050); its end changes costs and
