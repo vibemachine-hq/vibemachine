@@ -345,6 +345,14 @@ describe('a default edit saves what the page shows (VM-2530)', () => {
     expect(saved).toEqual(shown);
   });
 
+  it.each(['low', 'normal'])('a default row set to "never" (null) is saved as never: %s (VM-2520)', (urgency) => {
+    const key = `inbox.auto_resolve_minutes.default.${urgency}`;
+    const pending = editDefault({}, 'global', key, set(null));
+    const { shown, saved } = shownAndSaved({}, 'global', key, pending);
+    expect(shown).toMatchObject({ question: null, decision: null });
+    expect(saved).toEqual(shown);
+  });
+
   it.each<[string, Layers]>([
     [
       'named modes',

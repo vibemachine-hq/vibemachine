@@ -19,6 +19,7 @@ import { EDITABLE_CONTROLLER_KEYS, isReadOnly, type ConfigRow } from './config.j
 import { PROJECTS_KEY } from './projects.js';
 import { renderBothModes } from './renderModes.js';
 import {
+  builtInValue,
   derivedHint,
   describeCron,
   featureOff,
@@ -366,6 +367,21 @@ describe('nullable settings switched on (task 558)', () => {
     const html = wrap(<SettingInput path="budget.daily_usd" meta={daily} value={10} onChange={() => undefined} />);
     expect(html).toMatch(/<input[^>]*type="number"[^>]*value="10"/);
     expect(html).toContain('USD');
+  });
+
+  it('a default row of the auto-resolve times says never and has the switch, like the rows of kinds (VM-2520)', () => {
+    const show = (path: string, value: unknown) =>
+      wrap(<SettingInput path={path} meta={resolveSetting(path, value)} value={value} onChange={() => undefined} />);
+    for (const kind of ['default', 'blocked']) {
+      const off = show(`inbox.auto_resolve_minutes.${kind}.urgent`, null);
+      expect(off, kind).toMatch(/aria-checked="false"/);
+      expect(off, kind).toContain('>never<');
+      expect(off, kind).not.toContain('<input');
+    }
+    expect(show('inbox.auto_resolve_minutes.default.low', 1440)).toMatch(/aria-checked="true"/);
+    // Switched back on, it starts from the built-in time.
+    expect(builtInValue('inbox.auto_resolve_minutes.default.low')).toBe(1440);
+    expect(builtInValue('inbox.auto_resolve_minutes.default.urgent')).toBeNull();
   });
 });
 

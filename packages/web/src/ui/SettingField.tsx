@@ -13,6 +13,8 @@ import {
   contextShare,
   DEFAULT_CONFIG,
   EFFORTS,
+  MODE_DEFAULT_KEY,
+  modeDefaultGroup,
   PROVIDER_EFFORTS,
   PROVIDERS,
   providerName,
@@ -189,7 +191,18 @@ function localInput(iso: unknown): string {
 
 // ── Inputs ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A value a nullable control starts from when switched on. */
+/** The built-in value of a key; of a group's default row (VM-1664), its first mode's (VM-2520). */
+export function builtInValue(path: string): unknown {
+  const own = valueAtPath(DEFAULT_CONFIG, path);
+  if (own !== undefined) return own;
+  const segs = path.split('.');
+  const at = segs.indexOf(MODE_DEFAULT_KEY);
+  const group = at > 0 ? modeDefaultGroup(segs.slice(0, at).join('.')) : undefined;
+  return group
+    ? valueAtPath(DEFAULT_CONFIG, [...segs.slice(0, at), group.modes[0], ...segs.slice(at + 1)].join('.'))
+    : own;
+}
+
 /** The value staged when a nullable key's on/off toggle is switched on. */
 export function firstValue(control: SettingControl, fallback: unknown): unknown {
   if (fallback !== null && fallback !== undefined) return fallback;
@@ -1431,7 +1444,7 @@ export function SettingInput({
           label={`Turn on ${label}`}
           disabled={!!disabled}
           onClick={() => {
-            if (toggled) onChange(firstValue(c, valueAtPath(DEFAULT_CONFIG, path)));
+            if (toggled) onChange(firstValue(c, builtInValue(path)));
             else if (c.kind === 'switch') onChange(true);
             else setOpened(true);
           }}
@@ -1738,7 +1751,7 @@ export function SettingInput({
   // A nullable key whose control cannot express "empty": an explicit on/off in front (off = null).
   if (toggled) {
     const on = value !== null && value !== undefined;
-    const dflt = valueAtPath(DEFAULT_CONFIG, path);
+    const dflt = builtInValue(path);
     return (
       <span data-control={c.kind} className={`flex min-w-0 items-center gap-2 ${grow || 'flex-wrap'}`}>
         <Toggle

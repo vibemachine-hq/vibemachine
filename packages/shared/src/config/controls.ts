@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import type { Provider } from '../schemas/common.js';
 import { ConfigSchema, type Effort } from './schema.js';
+import { MODE_DEFAULT_KEY, modeDefaultGroup } from './mode-defaults.js';
 import type { ConfigShape } from './shape.js';
 
 /** Effort levels each provider's CLI accepts (agent-adapters `CLAUDE_EFFORT_LEVELS` / `CODEX_EFFORT_LEVELS`). */
@@ -236,10 +237,16 @@ function container(s: z.ZodType): z.ZodType {
   return cur;
 }
 
-/** The zod schema of a concrete config path (objects by key, records by their value type), or undefined. */
+/**
+ * The zod schema of a concrete config path (objects by key, records by their value type), or undefined. A per-mode
+ * group's `default` (VM-1664) has the schema of its modes, as in `configShapeAt` (VM-2520).
+ */
 export function settingSchema(path: string, root: z.ZodType = ConfigSchema): z.ZodType | undefined {
   let cur: z.ZodType = root;
-  for (const seg of path.split('.')) {
+  const segs = path.split('.');
+  for (const [i, name] of segs.entries()) {
+    const group = name === MODE_DEFAULT_KEY ? modeDefaultGroup(segs.slice(0, i).join('.')) : undefined;
+    const seg = group ? group.modes[0]! : name;
     const c = container(cur);
     if (c instanceof z.ZodObject) {
       const next = (c.shape as Record<string, z.ZodType>)[seg];
