@@ -65,6 +65,8 @@ import {
   settingProblem,
   settingValues,
   suggestName,
+  foldedField,
+  gitProviderNameProblem,
   tabOf,
   urlProblem,
   usedBy,
@@ -182,15 +184,27 @@ function render(
 }
 
 describe('integrations page (VM-1037)', () => {
-  it('the MCP tab has one header: the catalog’s, with Add integration beside Add server (VM-1087)', () => {
+  it('every tab has one add button, primary and named after what it adds (VM-1087, VM-2784)', () => {
     const html = render('/integrations/mcp');
     expect(html).not.toContain('MCP servers that agents can use.');
     expect(html.match(/MCP servers that runs and controllers can use\./g)).toHaveLength(1);
-    expect(html).toContain('Add integration');
-    expect(html.match(/Add server/g)).toHaveLength(1);
-    expect(html).not.toMatch(/<\/svg> ?Add<\/button>/);
-    // Other tabs keep their own header.
-    expect(render('/integrations/trackers')).toMatch(/<\/svg> ?Add<\/button>/);
+    // Import JSON and Check all are in the ⋮ menu beside the button.
+    expect(html).toContain('aria-label="More actions"');
+    expect(html).not.toContain('Import JSON');
+    const adds = (path: string) =>
+      [...render(path).matchAll(/<button[^>]*class="([^"]*)"[^>]*><svg[^>]*lucide-plus.*?<\/svg>(.*?)<\/button>/g)]
+        .filter((m) => m[1]!.includes('bg-ac'))
+        .map((m) => m[2]!.replaceAll('<!-- -->', '').trim());
+    expect(INTEGRATION_TABS.map((t) => adds(`/integrations/${t.path}`))).toEqual([
+      ['Add git provider'],
+      ['Add registry'],
+      ['Add channel'],
+      ['Add AI account'],
+      ['Add tracker'],
+      ['Add deploy target'],
+      ['Add secret store'],
+      ['Add MCP server'],
+    ]);
   });
 
   it('lists the tab kind as cards with health, capabilities, missing scopes, roles and Test', () => {
@@ -354,6 +368,39 @@ describe('integrations model (VM-1037)', () => {
     expect(tokenGuideFor('forgejo', '')).toBeNull();
   });
 
+  it('the git form folds what the chosen sign-in does not need under More options (VM-2784)', () => {
+    const dialog = (entry: Integration | null) =>
+      renderToString(
+        <QueryClientProvider client={new QueryClient()}>
+          <StaticRouter location="/integrations/git">
+            <IntegrationDialog
+              tab={tabOf('git')!}
+              entry={entry}
+              taken={[]}
+              choices={providerChoices('git')}
+              projects={[]}
+              sources={[]}
+              onClose={() => undefined}
+            />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    const html = dialog(null);
+    const fold = html.indexOf('data-testid="more-options"');
+    expect(html).toMatch(/<details(?![^>]*open)[^>]*data-testid="more-options"/);
+    expect(html.indexOf('>Owner<')).toBeLessThan(fold);
+    for (const t of ['GitHub App id', 'App installation id', 'GitHub App private key', 'Poll every'])
+      expect(html.indexOf(t), t).toBeGreaterThan(fold);
+    expect(html).toContain('Make it the default for new projects');
+    // Stored values are never hidden behind a closed fold.
+    const stored = dialog({ ...base, provider: 'github', settings: { app_id: '12345' } });
+    expect(stored).toMatch(/<details[^>]*open=""[^>]*data-testid="more-options"/);
+    // App sign-in needs the App's fields; a Registry tab shows its registry fields.
+    expect(foldedField('git', 'app', 'app_id')).toBe(false);
+    expect(foldedField('git', 'token', 'registry')).toBe(true);
+    expect(foldedField('registry', 'token', 'registry_url')).toBe(false);
+  });
+
   it('the HTTP remote credential picker omits platform-owned vault secrets', () => {
     const credentials = gitRemoteCredentials([
       { name: 'GITHUB_TOKEN', version: 1, project_ids: [], created_for: null, created_at: now, updated_at: now },
@@ -380,10 +427,10 @@ describe('integrations model (VM-1037)', () => {
 
   it('add titles and role labels read as the tabs do (VM-1250)', () => {
     expect(INTEGRATION_TABS.map((t) => t.addTitle)).toEqual([
-      'Add a git integration',
+      'Add a git provider',
       'Add a container registry',
       'Add a notification channel',
-      'Add an AI integration',
+      'Add an AI provider',
       'Add an issue tracker',
       'Add a deploy target',
       'Add a secret store',
@@ -411,7 +458,13 @@ describe('integrations model (VM-1037)', () => {
   });
 
   it('names: suggested unique, checked like the server', () => {
-    expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['Gitea'])).toBe('gitea-2');
+    expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['Gitea'])).toBe('gitea-home');
+    expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['gitea-home'])).toBe('gitea-home-2');
+    // A git provider record's own rules (VM-2514): `gitea` is reserved for the environment's.
+    expect(gitProviderNameProblem('gitea')).toMatch(/reserved/);
+    expect(gitProviderNameProblem('My Gitea')).toMatch(/Lower-case/);
+    expect(gitProviderNameProblem('a'.repeat(41))).toMatch(/At most 40/);
+    expect(gitProviderNameProblem('gitea-home')).toBeNull();
     expect(suggestName({ id: 'github.com', provider: 'github' }, [])).toBe('github');
     expect(suggestName({ id: 'codeberg', provider: 'forgejo' }, [])).toBe('codeberg');
     expect(nameProblem('', [])).toMatch(/name/);

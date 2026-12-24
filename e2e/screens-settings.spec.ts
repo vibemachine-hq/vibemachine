@@ -373,7 +373,7 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
       });
       const name = `mcp-${info.project.name}`;
       await page.goto(`${base()}/integrations/git`);
-      await page.getByRole('button', { name: 'Add' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const add = page.getByRole('dialog');
       await add.getByLabel('Provider').selectOption('fake');
       await add.getByLabel('Name').fill(name);

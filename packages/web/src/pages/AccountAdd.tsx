@@ -1,5 +1,5 @@
 /**
- * Accounts › "+ Account" (task 527, owner M5.5 feedback): one wizard, no detour through Settings › Secrets.
+ * Integrations › AI › "Add AI account" (task 527, owner M5.5 feedback): one wizard, no detour through Settings › Secrets.
  * 1. Method — Claude: "Log in here" (a node runs `claude setup-token`, task 545; recommended, the default) or paste a
  *    setup token; Codex: device login on a node; Anthropic / OpenAI API key.
  * 2. Details — name (prefilled), the token/key (sent as `credential`; the master stores it as `VIBEM_ACCOUNT_<NAME>`)
@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, AccountKind, AccountRefreshResult, IntegrationTestResult, Node, Provider } from '@vibem/shared';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, conflictVersion, errorMessage } from '../lib/api.js';
+import { ChoiceButton } from '../ui/ChoiceButton.js';
 import { useProjectMap } from '../ui/projects.js';
 import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
 import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
@@ -165,7 +166,16 @@ const field = 'h-9 w-full rounded-md border border-bd bg-bg px-2.5 text-[13px] t
 
 type Step = 'method' | 'details' | 'test';
 
-export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; onCreated?: (a: Account) => void }) {
+export function AddAccountDialog({
+  onClose,
+  onCreated,
+  onOther,
+}: {
+  onClose: () => void;
+  onCreated?: (a: Account) => void;
+  /** Offers "Another AI provider" in the first step (Integrations › AI, VM-2784): an integration, not an account. */
+  onOther?: (() => void) | undefined;
+}) {
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>('method');
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
@@ -250,22 +260,24 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
 
   if (step === 'method') {
     return (
-      <Dialog title="Add a provider account" onClose={onClose} actions={<Button onClick={onClose}>Cancel</Button>}>
+      <Dialog title="Add an AI account" onClose={onClose} actions={<Button onClick={onClose}>Cancel</Button>}>
         <p className="mb-3 text-[13px] text-tx2">How does this account sign in?</p>
         {/* A list of native buttons (VM-420): role=listitem on the button hid it from assistive tech as a button. */}
         <ul className="grid grid-cols-2 gap-2 max-md:grid-cols-1" aria-label="Sign-in methods">
           {(Object.keys(METHODS) as Method[]).map((k) => (
             <li key={k} className={k === DEFAULT_METHOD ? 'col-span-2 max-md:col-span-1' : undefined}>
-              <button
-                type="button"
-                onClick={() => chooseMethod(k)}
-                className="flex size-full min-h-[72px] flex-col items-start gap-1 rounded-md border border-bd bg-s2 px-3 py-2.5 text-start hover:border-ac hover:bg-s3"
-              >
-                <span className="text-[13px] font-[650] text-tx">{METHODS[k].title}</span>
-                <span className="text-[12px] text-tx3">{METHODS[k].hint}</span>
-              </button>
+              <ChoiceButton title={METHODS[k].title} hint={METHODS[k].hint} onClick={() => chooseMethod(k)} />
             </li>
           ))}
+          {onOther ? (
+            <li>
+              <ChoiceButton
+                title="Another AI provider"
+                hint="A model server you run, e.g. Ollama: added as an integration."
+                onClick={onOther}
+              />
+            </li>
+          ) : null}
         </ul>
       </Dialog>
     );

@@ -1,5 +1,5 @@
 /**
- * Settings › MCP (task 138, SPEC §13, DESIGN `MCP`): Import / Check all / + Add server over a table of `McpRow`s —
+ * Settings › MCP (task 138, SPEC §13, DESIGN `MCP`): Add MCP server (Import JSON and Check all in its ⋮ menu) over a table of `McpRow`s —
  * name with its kind pill (built-in, preinstalled, custom) and scope, transport, per-node check status, tools exposed,
  * estimated tokens per session coloured by cost, default modes, and the enable switch. A row opens the edit drawer.
  * Entries generated from an integration's "MCP for agents" toggle (`source: integration:<name>`, task VM-1057) are
@@ -7,13 +7,15 @@
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { McpCheckList, McpServer } from '@vibem/shared';
-import { Check, FileDown, Plus, RefreshCw, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { ROW, RowButton, RowLink, rowProps } from '../../ui/rowlink.js';
-import { Button, Toggle } from '../controls.js';
+import { ChoiceButton } from '../../ui/ChoiceButton.js';
+import { Button, Dialog, Toggle } from '../controls.js';
+import { AddHeader } from '../integrations/AddHeader.js';
 import { generatedFrom, tabFor } from '../integrations/model.js';
 import { useIntegrations } from '../integrations/query.js';
 import { McpDrawer } from './McpDrawer.js';
@@ -38,8 +40,8 @@ export function useMcpChecks(names: readonly string[]) {
 }
 
 /**
- * `onAddIntegration` (VM-1087): the Integrations › MCP tab hosts the catalog and adds its "Add integration" (an MCP
- * integration with a credential) to this header instead of a second header of its own.
+ * `onAddIntegration`: the Integrations › MCP tab hosts the catalog; its one add button first asks which kind of server
+ * it is (VM-2784), and an MCP integration (credential on the master) opens the tab's integration form.
  */
 export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => void } = {}) {
   const qc = useQueryClient();
@@ -48,6 +50,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
   const servers = catalog.data ?? [];
   const checks = useMcpChecks(servers.map((s) => s.name));
   const [editing, setEditing] = useState<McpServer | 'new' | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const [importing, setImporting] = useState(false);
   const integrations = useIntegrations().data ?? [];
   /** Where a generated entry is changed: its integration's card. */
@@ -78,30 +81,24 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
   const slugOf = new Map((projects.data ?? []).map((p) => [p.id, p.slug]));
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-[13px] text-tx2 max-md:basis-full">
-          MCP servers that runs and controllers can use. Projects switch them on per mode; every enabled server adds its
-          tool schemas to each session.
+      <AddHeader
+        text="MCP servers that runs and controllers can use. Projects switch them on per mode; every enabled server adds its tool schemas to each session."
+        label="Add MCP server"
+        onAdd={() => (onAddIntegration ? setChoosing(true) : setEditing('new'))}
+        menu={[
+          { label: 'Import JSON', onSelect: () => setImporting(true) },
+          {
+            label: checkAll.isPending ? 'Checking…' : 'Check all',
+            onSelect: () => checkAll.mutate(),
+            disabled: checkAll.isPending || !servers.some((s) => s.enabled),
+          },
+        ]}
+      />
+      {checkAll.isPending ? (
+        <p role="status" className="text-[13px] text-tx2">
+          Checking the enabled servers…
         </p>
-        <Button onClick={() => setImporting((v) => !v)}>
-          <FileDown size={14} aria-hidden="true" />
-          Import JSON
-        </Button>
-        <Button onClick={() => checkAll.mutate()} disabled={checkAll.isPending || servers.length === 0}>
-          <RefreshCw size={14} aria-hidden="true" className={checkAll.isPending ? 'animate-spin' : ''} />
-          {checkAll.isPending ? 'Checking…' : 'Check all'}
-        </Button>
-        {onAddIntegration ? (
-          <Button onClick={onAddIntegration}>
-            <Plus size={14} aria-hidden="true" />
-            Add integration
-          </Button>
-        ) : null}
-        <Button kind="primary" onClick={() => setEditing('new')}>
-          <Plus size={14} aria-hidden="true" />
-          Add server
-        </Button>
-      </div>
+      ) : null}
       {checkAll.data?.length ? <Note tone="red">{checkAll.data.join(' · ')}</Note> : null}
       {importing ? <McpImport onClose={() => setImporting(false)} /> : null}
       <Card>
@@ -258,6 +255,37 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
         )}
         {toggle.error ? <ErrorLine className="px-4 pb-3 text-[13px]">{errorMessage(toggle.error)}</ErrorLine> : null}
       </Card>
+      {choosing ? (
+        <Dialog
+          title="Add an MCP server"
+          onClose={() => setChoosing(false)}
+          actions={<Button onClick={() => setChoosing(false)}>Cancel</Button>}
+        >
+          <p className="mb-3 text-[13px] text-tx2">Where does its credential stay?</p>
+          <ul className="grid grid-cols-1 gap-2" aria-label="Kinds of MCP server">
+            <li>
+              <ChoiceButton
+                title="Server in the run"
+                hint="A command or a URL that each session starts or calls itself, with secrets as variables or headers."
+                onClick={() => {
+                  setChoosing(false);
+                  setEditing('new');
+                }}
+              />
+            </li>
+            <li>
+              <ChoiceButton
+                title="Server behind the master"
+                hint="A remote MCP server whose token stays on the master: added as an integration, limited to the projects you pick."
+                onClick={() => {
+                  setChoosing(false);
+                  onAddIntegration?.();
+                }}
+              />
+            </li>
+          </ul>
+        </Dialog>
+      ) : null}
       {editing ? <McpDrawer server={editing === 'new' ? null : editing} onClose={() => setEditing(null)} /> : null}
     </div>
   );

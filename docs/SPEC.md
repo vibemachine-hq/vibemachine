@@ -6595,7 +6595,7 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
 - **Claude subscription**: a long-lived token from `claude setup-token`, stored in the master vault and delivered per
   session as `CLAUDE_CODE_OAUTH_TOKEN` (no rotation → usable on every node and in parallel sessions). Fallback: per-node
   OAuth login like Codex.
-- **Add account in one step** (task 527): the owner never creates a secret first. The Accounts page's "+ Account"
+- **Add account in one step** (task 527): the owner never creates a secret first. The AI tab's "Add AI account"
   wizard asks provider + method (Claude: paste a setup token; Codex: device login on a node; Anthropic/OpenAI API key),
   then name and (Advanced) an existing vault secret, the pool position and allowed projects, then an optional **Test**
   (the limits refresh of task 541: one tiny call, the bars fill from the provider). The token/key is sent as

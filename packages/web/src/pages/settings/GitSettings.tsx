@@ -16,7 +16,7 @@ import type {
   Secret,
   SecretInput,
 } from '@vibem/shared';
-import { Check, Pencil, PlugZap, Plus, ShieldAlert, Star, Trash2, X } from 'lucide-react';
+import { Check, Pencil, PlugZap, ShieldAlert, Star, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -26,11 +26,10 @@ import { SECRETS_KEY } from './GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
-import { allowedText, gitRemoteCredentials } from '../integrations/model.js';
+import { allowedText, gitProviderNameProblem, gitRemoteCredentials } from '../integrations/model.js';
 import { PermissionsList } from '../integrations/PermissionsList.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
-import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { missingScopesOf } from '../../ui/connectionTest.js';
 
 export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders };
@@ -126,12 +125,13 @@ export function GitSettings() {
 function ProvidersCard() {
   const qc = useQueryClient();
   const q = useGitProviders();
-  const [editing, setEditing] = useState<{ entry: GitProviderEntry | null } | null>(null);
+  const [editing, setEditing] = useState<GitProviderEntry | null>(null);
   const [removing, setRemoving] = useState<GitProviderEntry | null>(null);
   const [tested, setTested] = useState<Record<string, GitProviderInfo | string>>({});
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
     void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
+    void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY }); // the tab's count and the mirrored row (VM-2515)
   };
   const makeDefault = useMutation({
     mutationFn: (name: string) => api.ops.setDefaultGitProvider({ params: { name } }),
@@ -172,17 +172,7 @@ function ProvidersCard() {
   };
   return (
     <Card>
-      <CardHeader
-        title="Git providers"
-        right={
-          <span className="flex items-center gap-1.5">
-            <Pill tone="tx3">owner-only</Pill>
-            <Button kind="primary" onClick={() => setEditing({ entry: null })}>
-              <Plus size={14} aria-hidden="true" /> Provider
-            </Button>
-          </span>
-        }
-      />
+      <CardHeader title="Git providers" right={<Pill tone="tx3">owner-only</Pill>} />
       {q.error ? (
         <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : !list ? (
@@ -267,7 +257,7 @@ function ProvidersCard() {
                     )}
                     {g.env ? null : (
                       <>
-                        <Button square label={`Edit ${g.name}`} onClick={() => setEditing({ entry: g })}>
+                        <Button square label={`Edit ${g.name}`} onClick={() => setEditing(g)}>
                           <Pencil size={14} aria-hidden="true" />
                         </Button>
                         <Button
@@ -332,7 +322,7 @@ function ProvidersCard() {
           provider when the default changes.
         </span>
       </p>
-      {editing ? <ProviderDialog entry={editing.entry} existing={list ?? []} onClose={() => setEditing(null)} /> : null}
+      {editing ? <ProviderDialog entry={editing} existing={list ?? []} onClose={() => setEditing(null)} /> : null}
       {removing ? (
         <Dialog
           title={`Remove ${removing.name}?`}
@@ -387,9 +377,6 @@ const PROVIDER_GRID =
   // to three lines while the URL had room).
   'grid items-center gap-x-3 gap-y-1 grid-cols-[minmax(0,1.6fr)_136px_minmax(0,1.6fr)_56px_184px] max-md:grid-cols-1';
 
-const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
-const RESERVED_PROVIDER_NAMES: readonly string[] = ['none', 'builtin', 'gitea'];
-
 /** Why a provider URL is refused (the API's rules, task 415), null when it is fine; '' is "not yet". */
 export function providerUrlProblem(url: string): string | null {
   if (url === '') return 'Enter the URL.';
@@ -408,45 +395,21 @@ export function providerUrlProblem(url: string): string | null {
 
 type AddedKind = 'gitea' | 'github' | 'gitlab';
 
-/** Per-kind wording and defaults of the provider dialog (task VM-16). */
-export const ADD_KINDS: Record<
-  AddedKind,
-  {
-    label: string;
-    url: string;
-    urlPlaceholder: string;
-    name: string;
-    owner: string;
-    token: string;
-    tokenPlaceholder: string;
-    hint: string;
-  }
-> = {
+/** Per-kind wording of the edit dialog (task VM-16). */
+const KIND_FORM: Record<AddedKind, { owner: string; token: string; tokenPlaceholder: string; hint: string }> = {
   gitea: {
-    label: 'Gitea',
-    url: '',
-    urlPlaceholder: 'http://gitea.lan:3000',
-    name: 'gitea-home',
     owner: "Owner (organisation or user; empty = the token's user)",
     token: 'Admin token',
     tokenPlaceholder: 'Paste the Gitea admin token',
     hint: "A Gitea access token of an admin (Site Administration or the user's Settings › Applications).",
   },
   github: {
-    label: 'GitHub',
-    url: 'https://github.com',
-    urlPlaceholder: 'https://github.com',
-    name: 'github',
     owner: "Owner (organisation or user; empty = the token's user)",
     token: 'Personal access token',
     tokenPlaceholder: 'Paste the GitHub token',
     hint: 'Classic: the repo and delete_repo scopes; fine-grained: Administration, Contents, Issues and Pull requests (read and write), plus Commit statuses (read) for CI results. GitHub shows Actions check runs only to classic tokens and GitHub Apps: with a fine-grained token the pipeline step check_ci fails. Runs get no per-run token: their node pushes with this one.',
   },
   gitlab: {
-    label: 'GitLab',
-    url: 'https://gitlab.com',
-    urlPlaceholder: 'https://gitlab.com',
-    name: 'gitlab',
     owner: "Group or user (e.g. team/sub; empty = the token's user)",
     token: 'Access token',
     tokenPlaceholder: 'Paste the GitLab token',
@@ -456,84 +419,50 @@ export const ADD_KINDS: Record<
 
 const isAddedKind = (k: string): k is AddedKind => k === 'gitea' || k === 'github' || k === 'gitlab';
 
-/** Add a Gitea, GitHub or GitLab instance, or edit an added one (URL, owner, token secret). */
+/** Edits an added Gitea, GitHub or GitLab (name, URL, owner, token, projects); adding is the tab's own form (VM-2784). */
 function ProviderDialog({
   entry,
   existing,
   onClose,
 }: {
-  entry: GitProviderEntry | null;
+  entry: GitProviderEntry;
   existing: readonly GitProviderEntry[];
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const [kind, setKind] = useState<AddedKind>(entry && isAddedKind(entry.kind) ? entry.kind : 'gitea');
-  const form = ADD_KINDS[kind];
-  const [name, setName] = useState(entry?.name ?? '');
-  const [url, setUrl] = useState(entry?.url ?? '');
-  /** Another kind picked while adding: its default URL replaces an untouched one. */
-  const pickKind = (next: AddedKind) => {
-    if (url.trim() === '' || url.trim() === form.url) setUrl(ADD_KINDS[next].url);
-    setKind(next);
-  };
-  const [owner, setOwner] = useState(entry?.owner ?? '');
-  // Pasted value or picked secret (task VM-66); null = unchanged (edit) / not given yet (add).
+  const form = KIND_FORM[isAddedKind(entry.kind) ? entry.kind : 'gitea'];
+  const [name, setName] = useState(entry.name);
+  const [url, setUrl] = useState(entry.url ?? '');
+  const [owner, setOwner] = useState(entry.owner ?? '');
+  // Pasted value or picked secret (task VM-66); null = unchanged.
   const [token, setToken] = useState<SecretInput | null>(null);
-  const [makeDefault, setMakeDefault] = useState(false);
   // Projects (VM-1358): kept on the mirrored integration; an edit before the list loaded starts from "all projects"
   // and must not overwrite a stored limit, so the field waits for it.
   const integrations = useIntegrations();
   const projects = useProjects().data ?? [];
-  const mirror = entry ? mirrorOf(integrations.data, entry.name) : null;
-  const [allowed, setAllowed] = useState<string[] | null>(entry ? null : []);
+  const mirror = mirrorOf(integrations.data, entry.name);
+  const [allowed, setAllowed] = useState<string[] | null>(null);
   const shownAllowed = allowed ?? mirror?.allowed_projects ?? [];
-  const projectsReady = !entry || !integrations.isPending;
+  const projectsReady = !integrations.isPending;
   const save = useMutation({
     mutationFn: async () => {
-      if (entry) {
-        // The projects first: a refused list leaves the provider unchanged (and says so), never half-saved.
-        if (allowed !== null && !sameIds(allowed, mirror?.allowed_projects ?? [])) {
-          if (!mirror) throw new Error(`${entry.name} has no integration to keep its projects in; nothing was saved.`);
-          await api.ops.patchIntegration({ params: { ref: mirror.id }, body: { allowed_projects: allowed } });
-        }
-        return api.ops.patchGitProvider(
-          {
-            params: { name: entry.name },
-            body: {
-              ...(name !== entry.name ? { name } : {}),
-              url: url.trim(),
-              owner: owner.trim() || null,
-              ...(token ? { token_secret: token } : {}),
-            },
+      // The projects first: a refused list leaves the provider unchanged (and says so), never half-saved.
+      if (allowed !== null && !sameIds(allowed, mirror?.allowed_projects ?? [])) {
+        if (!mirror) throw new Error(`${entry.name} has no integration to keep its projects in; nothing was saved.`);
+        await api.ops.patchIntegration({ params: { ref: mirror.id }, body: { allowed_projects: allowed } });
+      }
+      return api.ops.patchGitProvider(
+        {
+          params: { name: entry.name },
+          body: {
+            ...(name !== entry.name ? { name } : {}),
+            url: url.trim(),
+            owner: owner.trim() || null,
+            ...(token ? { token_secret: token } : {}),
           },
-          { ifVersion: entry.version },
-        );
-      }
-      const created = await api.ops.addGitProvider({
-        body: {
-          name,
-          kind,
-          url: url.trim(),
-          token_secret: token!,
-          ...(owner.trim() ? { owner: owner.trim() } : {}),
         },
-      });
-      if (allowed?.length) {
-        // The new record's integration exists once it is added (the mirror runs on every write).
-        try {
-          const list = (await api.ops.listIntegrations({ query: { limit: 200 } as never })).items as Integration[];
-          const row = mirrorOf(list, name);
-          if (!row) throw new Error('no integration mirrors it');
-          await api.ops.patchIntegration({ params: { ref: row.id }, body: { allowed_projects: allowed } });
-        } catch (err) {
-          void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
-          throw new Error(
-            `${name} was added for all projects; limiting it failed: ${errorMessage(err)}. Edit it to try again.`,
-            { cause: err },
-          );
-        }
-      }
-      return makeDefault ? api.ops.setDefaultGitProvider({ params: { name } }) : created;
+        { ifVersion: entry.version },
+      );
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
@@ -550,71 +479,44 @@ function ProviderDialog({
       onClose();
     },
   });
-  const taken = name !== entry?.name && existing.some((g) => g.name === name);
-  // Built-in names stay reserved even when not listed (`gitea` = the env-configured Gitea, task VM-45).
-  const reserved = !taken && name !== entry?.name && RESERVED_PROVIDER_NAMES.includes(name);
+  const nameErr =
+    name === entry.name
+      ? null
+      : existing.some((g) => g.name === name)
+        ? 'This name is taken.'
+        : gitProviderNameProblem(name);
   const urlProblem = providerUrlProblem(url.trim());
   const validUrl = urlProblem === null;
-  const ok =
-    PROVIDER_NAME.test(name) && !taken && !reserved && validUrl && (entry !== null || token !== null) && projectsReady;
+  const ok = nameErr === null && validUrl && projectsReady;
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
   };
   return (
     <Dialog
-      title={entry ? `Edit ${entry.name}` : 'Add a git provider'}
+      title={`Edit ${entry.name}`}
       onClose={onClose}
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
-            {entry ? 'Save' : 'Add provider'}
+            Save
           </Button>
         </>
       }
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
-        {entry ? null : (
-          <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
-            <legend className="mb-1">Kind</legend>
-            <div className="flex gap-1.5" role="radiogroup" aria-label="Kind">
-              {(Object.keys(ADD_KINDS) as AddedKind[]).map((k, i, all) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  aria-checked={kind === k}
-                  tabIndex={rovingTabIndex(all, i, (x) => x === kind)}
-                  onClick={() => pickKind(k)}
-                  className={`h-9 flex-1 rounded-md border px-3 text-[13px] max-md:h-11 ${
-                    kind === k ? 'border-ac bg-s2 font-[650] text-tx' : 'border-bd bg-s1 text-tx2 hover:border-tx3'
-                  }`}
-                >
-                  {ADD_KINDS[k].label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-        )}
         <label className="flex flex-col gap-1 text-[12px] text-tx2">
           Name
           <input
             className={`${field} font-mono`}
             value={name}
-            placeholder={form.name}
             onChange={(e) => setName(e.target.value.toLowerCase())}
-            aria-invalid={name !== '' && (!PROVIDER_NAME.test(name) || taken || reserved)}
+            aria-invalid={name !== '' && nameErr !== null}
           />
-          {taken ? (
-            <span className="text-red">This name is taken.</span>
-          ) : reserved ? (
-            <span className="text-red">{`${name} is reserved for a built-in provider; choose another name.`}</span>
-          ) : name.length > 40 ? (
-            <span className="text-red">{`At most 40 characters (${name.length} now).`}</span>
-          ) : name && !PROVIDER_NAME.test(name) ? (
-            <span className="text-red">Lower-case letters, digits and -, starting with a letter.</span>
-          ) : entry && name !== entry.name ? (
+          {name && nameErr ? (
+            <span className="text-red">{nameErr}</span>
+          ) : name && name !== entry.name ? (
             <span>{`Renames ${entry.name}: projects using it follow; the old name keeps working in the CLI for a while.`}</span>
           ) : null}
         </label>
@@ -623,7 +525,6 @@ function ProviderDialog({
           <input
             className={`${field} font-mono`}
             value={url}
-            placeholder={form.urlPlaceholder}
             onChange={(e) => setUrl(e.target.value)}
             aria-invalid={url.trim() !== '' && !validUrl}
           />
@@ -635,7 +536,7 @@ function ProviderDialog({
         </label>
         <SecretField
           label={form.token}
-          current={entry?.token_secret}
+          current={entry.token_secret}
           value={token}
           onChange={setToken}
           placeholder={form.tokenPlaceholder}
@@ -645,12 +546,6 @@ function ProviderDialog({
           <AllowedProjectsField projects={projects} allowed={shownAllowed} onChange={setAllowed} />
         ) : (
           <p className="text-[12px] text-tx3">Loading projects…</p>
-        )}
-        {entry ? null : (
-          <label className="flex items-center gap-2 text-[13px]">
-            <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
-            Make it the default for new projects
-          </label>
         )}
         {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
@@ -861,7 +756,7 @@ export function TestRemote() {
             ))}
           </select>
         </label>
-        {/* Secondary: '+ Provider' is the page's one primary action (VM-732). */}
+        {/* Secondary: the tab's add button is the page's one primary action (VM-732, VM-2784). */}
         <Button type="submit" disabled={!remote.trim() || ssh || test.isPending}>
           <PlugZap size={14} aria-hidden="true" />
           {test.isPending ? 'Testing…' : 'Test connection'}

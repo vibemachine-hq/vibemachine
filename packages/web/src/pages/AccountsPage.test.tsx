@@ -792,14 +792,14 @@ function failRefresh(c: QueryClient, key: readonly unknown[], error: Error = new
 }
 
 describe('a failed background refresh (VM-2568)', () => {
-  it('the pool and + Account stay, with a line that says it could not refresh', () => {
+  it('the page stays, with a line that says it could not refresh', () => {
     for (const list of [[account({})], []]) {
       const html = render((c) => {
         c.setQueryData(ACCOUNTS_KEYS.list, list);
         failRefresh(c, ACCOUNTS_KEYS.list);
       });
       expect(html).toContain('Could not refresh the accounts: ');
-      expect(html).toContain(' Account</button>');
+      expect(html).toContain(list.length ? 'pool: 1 account' : 'No provider account yet');
     }
   });
 });

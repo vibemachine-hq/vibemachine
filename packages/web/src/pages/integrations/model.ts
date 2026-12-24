@@ -35,7 +35,9 @@ export interface IntegrationTab {
   kind: IntegrationKind;
   /** One line under the tabs: what this kind is for. */
   blurb: string;
-  /** Title of the Add dialog on this tab (VM-1250: 'Add an AI integration', not 'Add a ai integration'). */
+  /** The tab's one add button, named after what it adds (VM-2784). */
+  addLabel: string;
+  /** Title of the Add dialog on this tab (VM-1250: 'Add an AI provider', not 'Add a ai provider'). */
   addTitle: string;
 }
 
@@ -45,13 +47,15 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     label: 'Git',
     kind: 'git',
     blurb: 'Where project repos live: clone, push, merge, webhooks.',
-    addTitle: 'Add a git integration',
+    addLabel: 'Add git provider',
+    addTitle: 'Add a git provider',
   },
   {
     path: 'registry',
     label: 'Registry',
     kind: 'registry',
     blurb: 'Container registries that builds push images to.',
+    addLabel: 'Add registry',
     addTitle: 'Add a container registry',
   },
   {
@@ -59,6 +63,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     label: 'Notifications',
     kind: 'notify',
     blurb: 'Channels that deliver notifications. Which events go where is set in Settings › Notifications.',
+    addLabel: 'Add channel',
     addTitle: 'Add a notification channel',
   },
   {
@@ -66,13 +71,15 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     label: 'AI',
     kind: 'ai',
     blurb: 'Model providers and accounts that runs use.',
-    addTitle: 'Add an AI integration',
+    addLabel: 'Add AI account',
+    addTitle: 'Add an AI provider',
   },
   {
     path: 'trackers',
     label: 'Trackers',
     kind: 'tracker',
     blurb: 'Issue trackers whose issues become tasks.',
+    addLabel: 'Add tracker',
     addTitle: 'Add an issue tracker',
   },
   {
@@ -80,6 +87,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     label: 'Deploy',
     kind: 'deploy',
     blurb: 'Targets that pipelines deploy to.',
+    addLabel: 'Add deploy target',
     addTitle: 'Add a deploy target',
   },
   {
@@ -87,9 +95,17 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     label: 'Secrets',
     kind: 'secrets',
     blurb: 'External secret stores next to the built-in vault.',
+    addLabel: 'Add secret store',
     addTitle: 'Add a secret store',
   },
-  { path: 'mcp', label: 'MCP', kind: 'mcp', blurb: 'MCP servers that agents can use.', addTitle: 'Add an MCP server' },
+  {
+    path: 'mcp',
+    label: 'MCP',
+    kind: 'mcp',
+    blurb: 'MCP servers that agents can use.',
+    addLabel: 'Add MCP server',
+    addTitle: 'Add an MCP server',
+  },
 ];
 
 /**
@@ -246,6 +262,17 @@ export function fieldsForMethod(fields: readonly SettingField[], method: string)
           }
         : f,
   );
+}
+
+/**
+ * Whether the git form folds a field under "More options" (VM-2784): what the chosen sign-in does not need. With a
+ * token the GitHub App's fields only serve MCP servers in run containers (VM-1210), and a git host's registry fields
+ * belong to its Registry role. Keys are settings and `auth.extra` ones; other tabs show every field.
+ */
+export function foldedField(kind: IntegrationKind, method: string, key: string): boolean {
+  if (kind !== 'git' && kind !== 'tracker') return false;
+  if (key.startsWith('app_')) return method !== 'app';
+  return /^(?:registry|pull)(?:_|$)/.test(key);
 }
 
 /**
@@ -416,6 +443,8 @@ export function presetLabel(label: string, provider: string): string {
 export interface TokenGuide {
   href: string;
   scopes: string;
+  /** What else decides which token to create: other token kinds, what a weaker one cannot do. */
+  note?: string;
 }
 
 /** Official token creation page and least useful scopes for a provider's git and review integration. */
@@ -423,15 +452,28 @@ export function tokenGuideFor(provider: string, url: string): TokenGuide | null 
   const origin = url.replace(/\/$/, '');
   switch (provider) {
     case 'github':
-      return { href: `${origin}/settings/tokens/new`, scopes: 'repo (classic token)' };
+      return {
+        href: `${origin}/settings/tokens/new`,
+        scopes: 'repo (classic token)',
+        note: 'Add delete_repo to let it delete repos too. Fine-grained tokens need Administration, Contents, Issues and Pull requests (read and write) and Commit statuses (read), and the pipeline step check_ci fails with them.',
+      };
     case 'gitlab':
-      return origin ? { href: `${origin}/-/user_settings/personal_access_tokens`, scopes: 'api' } : null;
+      return origin
+        ? {
+            href: `${origin}/-/user_settings/personal_access_tokens`,
+            scopes: 'api',
+            note: 'A group token needs the Maintainer role in the group.',
+          }
+        : null;
     case 'gitea':
     case 'forgejo':
       return origin
         ? {
             href: `${origin}/user/settings/applications`,
             scopes: 'read:repository, write:repository, read:issue, write:issue',
+            ...(provider === 'gitea'
+              ? { note: "With a site admin's token each run gets its own token for its project's repos only." }
+              : {}),
           }
         : null;
     case 'bitbucket':
@@ -561,9 +603,31 @@ export function gitRemoteCredentials(secrets: readonly Secret[]): Secret[] {
   return secrets.filter((secret) => !secret.name.startsWith('VIBEM_'));
 }
 
-/** A suggested name: the preset or provider id, made unique against the taken names (`gitea`, `gitea-2`). */
+/** Integrations the master keeps as git provider records (`legacy-bridge.ts`), with that record's name rules. */
+const GIT_RECORDS: ReadonlySet<string> = new Set(['gitea', 'github', 'gitlab']);
+export const isGitRecord = (provider: string): boolean => GIT_RECORDS.has(provider);
+const RESERVED_PROVIDER_NAMES: readonly string[] = ['none', 'builtin', 'gitea'];
+
+/**
+ * Why a git provider record cannot have this name (the API's rules), null when it can. Built-in names stay reserved
+ * even when not listed (`gitea` = the Gitea of the master's environment, task VM-45).
+ */
+export function gitProviderNameProblem(name: string): string | null {
+  if (RESERVED_PROVIDER_NAMES.includes(name)) {
+    return `${name} is reserved for a built-in provider; choose another name.`;
+  }
+  if (name.length > 40) return `At most 40 characters (${name.length} now).`;
+  if (!/^[a-z][a-z0-9-]*$/.test(name)) return 'Lower-case letters, digits and -, starting with a letter.';
+  return null;
+}
+
+/**
+ * A suggested name: the preset or provider id, made unique against the taken names (`github`, `github-2`); a Gitea is
+ * `gitea-home`, as `gitea` is reserved.
+ */
 export function suggestName(choice: Pick<ProviderChoice, 'id' | 'provider'>, taken: readonly string[]): string {
-  const base = (choice.id.includes('.') ? choice.provider : choice.id).toLowerCase();
+  const id = (choice.id.includes('.') ? choice.provider : choice.id).toLowerCase();
+  const base = id === 'gitea' ? 'gitea-home' : id;
   const lower = new Set(taken.map((t) => t.toLowerCase()));
   if (!lower.has(base)) return base;
   for (let i = 2; ; i++) if (!lower.has(`${base}-${i}`)) return `${base}-${i}`;

@@ -1084,7 +1084,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     for (const [path, button, name] of [
       ['/projects/shop/chats', 'New chat', 'dialog-new-chat'],
       ['/projects/shop/repos', 'Add repo', 'dialog-add-repo'],
-      ['/settings?section=mcp', 'Add server', 'dialog-mcp-add-server'],
+      ['/settings?section=mcp', 'Add MCP server', 'dialog-mcp-add-server'],
       ['/projects/shop/memory', 'New', 'dialog-memory-new'],
     ] as const) {
       await page.goto(`${base()}${path}`);
@@ -1114,7 +1114,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
   await step(page, 'accounts: add account wizard (VM-249)', async () => {
     await page.goto(`${base()}/accounts`);
     await settle(page);
-    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('button', { name: 'Add AI account' }).click();
     await page.getByRole('dialog').getByRole('button').filter({ hasText: 'Paste a setup token' }).click();
     await check(page, w, info, 'dialog-account-add', sw(0));
   });
