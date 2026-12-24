@@ -780,7 +780,7 @@ export function TestRemote({ pollMinutes, onClose }: { pollMinutes?: number | un
   const ssh = /^(ssh:\/\/|[\w.-]+@[\w.-]+:)/.test(remote.trim());
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (remote.trim() && !ssh) test.mutate();
+    if (remote.trim() && !ssh && !test.isPending) test.mutate();
   };
   const r = test.data;
   return (

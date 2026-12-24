@@ -740,11 +740,12 @@ export function OpenLaneDialog({
       onClose();
     },
   });
+  const ready = name.trim() && paths.trim() && why.trim().length >= 10 && (picked.length || milestone || labels.trim());
+  // Enter in a field follows the button's rule (VM-2725).
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    open.mutate();
+    if (ready && !open.isPending) open.mutate();
   };
-  const ready = name.trim() && paths.trim() && why.trim().length >= 10 && (picked.length || milestone || labels.trim());
   return (
     <Dialog
       title="Open a lane"
