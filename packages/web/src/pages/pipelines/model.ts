@@ -196,13 +196,28 @@ export function draftFromDoc(doc: unknown, global: boolean): Draft {
   };
 }
 
-/** Drops empty strings, undefined, empty arrays and empty objects (recursively) from editor values. */
+/**
+ * Fields whose object holds the user's own keys and values: a step's `env`, `headers`, a JSON `body`, a workflow's
+ * `inputs`, the conditions `if`. An empty value in them is a value (`DEBUG=` is not a missing DEBUG), never dropped.
+ */
+const DATA_FIELDS: ReadonlySet<string> = new Set(['env', 'headers', 'body', 'inputs', 'if']);
+
+/**
+ * Drops empty strings, undefined, empty arrays and empty objects (recursively) from editor values; what is inside a
+ * {@link DATA_FIELDS} object stays as it is (VM-2582).
+ */
 export function clean<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v) => clean(v)).filter((v) => !isEmpty(v)) as T;
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      const c = clean(v);
+      const data = DATA_FIELDS.has(k) && v && typeof v === 'object' && !Array.isArray(v);
+      // An empty JSON body is sent as `{}`; the other maps mean nothing when empty.
+      if (data && k === 'body') {
+        out[k] = v;
+        continue;
+      }
+      const c = data ? v : clean(v);
       if (!isEmpty(c)) out[k] = c;
     }
     return out as T;

@@ -137,6 +137,30 @@ describe('pipelines page model (VM-990)', () => {
     });
   });
 
+  it('keeps empty values the user wrote: env, headers, JSON body, workflow inputs, conditions (VM-2582)', () => {
+    const steps = [
+      { name: 'a', target: { node: {} }, run: 'x', env: { DEBUG: '', MODE: 'fast' } },
+      { name: 'b', target: { node: {} }, run: 'x', env: parseKv('ONLY=') },
+      {
+        name: 'c',
+        target: {
+          http: { method: 'POST', url: 'https://x.example.com', headers: { 'X-A': '' }, body: { note: '', tags: [] } },
+        },
+      },
+      { name: 'd', target: { http: { url: 'https://x.example.com', body: {} } } },
+      { name: 'e', target: { git: { action: 'run_ci', workflow: 'ci.yml', ref: 'main', inputs: { tag: '' } } } },
+    ] as PipelineStep[];
+    const rules = { if: { 'data.label': '', 'data.to': ['', 'done'] } };
+    const d = { ...draftOf(pipeline), steps, rollback_steps: [steps[0]!], rules };
+    const body = saveBody(d);
+    expect(body.steps).toEqual(steps);
+    expect(body.rollback_steps).toEqual([steps[0]]);
+    expect(body.rules).toEqual(rules);
+    // The YAML view keeps them too, and adding or removing an empty variable is an edit.
+    expect(sameDraft(draftFromDoc(JSON.parse(JSON.stringify(yamlDoc(d))), false), d)).toBe(true);
+    expect(sameDraft({ ...d, steps: [{ ...steps[0]!, env: { MODE: 'fast' } }, ...steps.slice(1)] }, d)).toBe(false);
+  });
+
   it('switches a step’s target, keeping the command between command targets', () => {
     const s: PipelineStep = { name: 'a', target: { node: {} }, run: 'make' };
     expect(withTargetKind(s, 'ssh')).toEqual({ name: 'a', target: { ssh: { host: '' } }, run: 'make' });
