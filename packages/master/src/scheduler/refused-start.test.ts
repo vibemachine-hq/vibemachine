@@ -1,5 +1,5 @@
-// One refused start does not end the project's turn in the scheduler's pass (VM-2301): lanes name their node and nodes
-// allow or cap modes, so the other lanes, the main stream and the other modes still start; a refused dev start's slot goes
+// One refused start does not end the project's turn in the scheduler's pass (VM-2301): a start can need one node and
+// nodes allow or cap modes, so the other lanes, the main stream and the other modes still start; a refused dev start's slot goes
 // to the next stream. Real RunService placement, LaneService and scheduler over node records.
 import { randomBytes } from 'node:crypto';
 import { resolveConfig, type ConfigOverrides, type Project } from '@vibem/shared';
@@ -19,6 +19,7 @@ let mdb: MasterDatabase;
 let runs: RunService;
 let lanes: LaneService;
 let now: number;
+const boundTo = new Map<string, string>();
 const MIN = 60_000;
 
 const node = (name: string, over: Record<string, unknown> = {}) => {
@@ -56,6 +57,13 @@ beforeEach(() => {
       ofTask: (t: never) => lanes.laneOfTask(t),
     } as never,
   });
+  // Lanes that placement refuses while others start: their starts name a node.
+  boundTo.clear();
+  const start = runs.start.bind(runs);
+  runs.start = (p, body, actor, opts) => {
+    const need = opts?.lane ? boundTo.get(opts.lane.id) : undefined;
+    return start(p, need ? { ...body, node: need } : body, actor, opts);
+  };
   mdb.repos.config.put({ cluster: { max_parallel_runs: 8 } } as never);
 });
 afterEach(() => mdb.close());
@@ -76,18 +84,26 @@ const project = (workflow: object) =>
   mdb.repos.projects.create({ slug: 'demo', name: 'Demo', config_overrides: { workflow } } as never) as Project;
 const task = (p: Project, title: string, over: object = {}) =>
   mdb.repos.tasks.create({ project_id: p.id, title, status: 'ready', ...over } as never);
-const openLane = (p: Project, name: string, taskId: string, over: object = {}) =>
-  lanes.open(
+/**
+ * `needs`: the only node that takes its starts (a preferred node refuses nothing, VM-2539); such lanes share a model of
+ * their own, so their starts are equal to each other but not to the other streams'.
+ */
+const openLane = (p: Project, name: string, taskId: string, over: object = {}, needs?: string) => {
+  const lane = lanes.open(
     p,
     {
       name,
       tasks: [taskId],
       owned_paths: [`packages/${name.toLowerCase()}/**`],
       justification: 'disjoint files',
+      ...(needs ? { model: 'claude-opus-5-6' } : {}),
       ...over,
     },
     { actor: 'owner', kind: 'owner' },
   );
+  if (needs) boundTo.set(lane.id, needs);
+  return lane;
+};
 /** What the first passes of the next hour started. */
 async function hour(s: Scheduler) {
   const started: string[] = [];
@@ -99,7 +115,7 @@ async function hour(s: Scheduler) {
 }
 
 it.each(['direct', 'parallel'] as const)(
-  'a lane whose node is away does not stop the other lane and the main stream (%s)',
+  'a lane bound to a node that is away does not stop the other lane and the main stream (%s)',
   async (mode) => {
     node('pi');
     const gpu = node('gpu-box', { status: 'cordoned' });
@@ -107,7 +123,7 @@ it.each(['direct', 'parallel'] as const)(
     const train = task(p, 'train the model');
     const web = task(p, 'web page');
     const main = task(p, 'main work');
-    const a = openLane(p, 'Model', train.id, { node: gpu.name });
+    const a = openLane(p, 'Model', train.id, {}, gpu.name);
     const b = openLane(p, 'Web', web.id);
     const got = await hour(scheduler());
     expect(
@@ -148,6 +164,33 @@ it('parallel: a further test session over the node limit for test runs does not 
   expect(got.map((r) => r.mode)).toEqual(['dev']);
 });
 
+it.each([
+  ['cordoned', { status: 'cordoned' }],
+  ['full', { capacity: { max_runs: 0 } }],
+  ['removed', null],
+])("a lane's preferred node that is %s leaves the choice to the scheduler (VM-2539)", async (_what, over) => {
+  const pi = node('pi');
+  const box = node('gpu-box', over ?? {});
+  const p = project({ mode: 'parallel', max_dev_runs: 2 });
+  const a = openLane(p, 'Model', task(p, 'train the model').id, { node: 'gpu-box' });
+  if (!over) mdb.repos.nodes.delete(box.id);
+  const pass = await scheduler().tick();
+  expect(pass.started.map((x) => mdb.repos.runs.get(x.run)!)).toEqual([
+    expect.objectContaining({ lane_id: a.id, node_id: pi.id }),
+  ]);
+});
+
+it("a lane's preferred node takes its run while it can (VM-2539)", async () => {
+  node('a-first');
+  const box = node('z-last');
+  const p = project({ mode: 'parallel', max_dev_runs: 2 });
+  openLane(p, 'Model', task(p, 'train the model').id, { node: 'z-last' });
+  const [run] = (await scheduler().tick()).started.map((x) => mdb.repos.runs.get(x.run)!);
+  expect(run!.node_id).toBe(box.id);
+  // Only a node the start names is pinned: a setup retry may move this one.
+  expect(run!.stamps.node_pinned).toBeUndefined();
+});
+
 it('control: without a node of its own for the lane every stream starts', async () => {
   node('pi');
   node('gpu-box', { status: 'cordoned' });
@@ -171,8 +214,8 @@ it.each(['direct', 'parallel'] as const)(
     const tune = task(p, 'tune the model');
     const web = task(p, 'web page');
     task(p, 'main work');
-    openLane(p, 'Model', train.id, { node: gpu.name });
-    openLane(p, 'Tune', tune.id, { node: gpu.name });
+    openLane(p, 'Model', train.id, {}, gpu.name);
+    openLane(p, 'Tune', tune.id, {}, gpu.name);
     const c = openLane(p, 'Web', web.id);
     mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode, max_dev_runs: 1 } } } as never);
     const pass = await scheduler().tick();
@@ -188,8 +231,8 @@ it("equal starts are tried once; the owner's item of a refused lane stays while 
   const train = task(p, 'train the model');
   const tune = task(p, 'tune the model');
   const main = task(p, 'main work');
-  openLane(p, 'Model', train.id, { node: gpu.name });
-  openLane(p, 'Tune', tune.id, { node: gpu.name });
+  openLane(p, 'Model', train.id, {}, gpu.name);
+  openLane(p, 'Tune', tune.id, {}, gpu.name);
   const tried: unknown[] = [];
   const spy = Object.create(runs) as RunService;
   spy.start = (...args: Parameters<RunService['start']>) => {

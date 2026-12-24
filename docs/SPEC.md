@@ -2969,7 +2969,7 @@ dev|test|merge] [--global]`.
   its setup has not failed yet — its provider, its resources (automatic limits are the new node's again), runtime,
   the mode's and task's labels, devices and GPUs, the scheduler's per-node caps, and a fresh account there — and moves
   when one fits (system log `setup retry moves from <a> to node <b>`); else, or when the start named the node (by hand,
-  the lane's node, a danger session: `stamps.node_pinned`), it stays on its node (`no other node fits the setup
+  a danger session: `stamps.node_pinned`), it stays on its node (`no other node fits the setup
   retry, it stays on <a>: <why per node>`).
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
@@ -7426,7 +7426,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `max_dev_runs` 1 apply no such filter. The dev harness
   asks runs to give the tasks they file `--paths`. `GET /scheduler` shows the stream as `auto`.
 - **Lane** = name + task set (explicit tasks, or milestone/label filter) + **owned paths** (globs) + optional model/
-  node preferences. The controller justifies independence (no task deps across lanes, disjoint owned paths from the
+  node preferences (a preferred node that is gone or cannot take the run leaves the choice to placement, VM-2539; a
+  task that needs a certain node says so by its requirement labels). The controller justifies independence (no task deps across lanes, disjoint owned paths from the
   repo map, §17.17) and records it as a decision; overlapping paths are refused.
 - Each lane run works in its own worktree/branch (§17.6); merges into `merge_to` are **serialized** by the master;
   a lane run touching paths outside its lane gets a warning in its summary, a conflict → merge task (priority 0) that
@@ -7445,7 +7446,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   and/or all of the labels), so new matching tasks join it. Opening or changing a lane is refused (409, `details.reason`)
   when lanes are off (`lanes_disabled`), the owner-set number of open lanes is reached (`lane_limit`), a task is in
   another open lane or owned paths overlap (`lane_overlap`), or an unfinished task depends on one of another lane
-  (`lane_dependency`); a new set without open tasks or an unknown/finished task is 400 (a change that keeps the set, such as
+  (`lane_dependency`); a new set without open tasks or an unknown/finished task is 400, as is a preferred node that
+  does not exist (VM-2539; the stored one is not checked again: it may be gone since) (a change that keeps the set, such as
   a rename or another model, node or owned paths, is not refused for an idle lane, VM-2079). Path overlap is conservative and compared
   segment by segment (task VM-300): `**` overlaps everything below it; a literal segment meets a wildcard one only when
   it matches (`SearchPage.tsx` vs `NodesPage*` disjoint), two wildcard segments when their literal prefixes are

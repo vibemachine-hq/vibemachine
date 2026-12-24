@@ -884,7 +884,6 @@ export class RunService {
       } else if (task && mode === 'dev') lane = this.opts.lanes?.ofTask(task);
       if (mode !== 'dev') lane = undefined;
     }
-    if (lane?.node && !body.node) body = { ...body, node: lane.node };
     // A repo planned without a git provider has no remote: the node could not clone it (task 276).
     const noRemote = (this.opts.repos.repos?.list(project.id) ?? []).filter((r) => !r.remote.trim());
     if (noRemote.length > 0) {
@@ -978,6 +977,40 @@ export class RunService {
         );
       }
     }
+    // Where the run goes for a provider: the node the start named, else the lane's preferred node, else any node. A
+    // preference never holds the lane (VM-2539): a node that is gone or refuses the run leaves the choice to placement.
+    let preferredNote: string | null = null;
+    const placeOn = (provider: Provider, accountNames: readonly string[] | undefined, pin: string | undefined) => {
+      const on = (nodeRef: string | undefined) =>
+        this.place(
+          project,
+          provider,
+          nodeRef,
+          wantedResources,
+          nodeCaps,
+          runtime,
+          placementLabels,
+          windowsTz,
+          force,
+          interactive?.mode ?? mode,
+          fullAccess,
+          devices,
+          gpu,
+          accountNames,
+          undefined,
+          pin,
+        );
+      preferredNote = null;
+      if (body.node || !lane?.node) return on(body.node);
+      try {
+        return on(lane.node);
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        const why = err.message.replace(/^no node can take the run: /, '');
+        preferredNote = `the preferred node ${lane.node} of lane ${lane.key} cannot take the run: ${why}`;
+        return on(undefined);
+      }
+    };
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
     // A dev run started for a research or design task (VM-1839) gets the model rules of its task type (VM-1840).
     const profileMode: ScheduledMode = mode;
@@ -1024,24 +1057,7 @@ export class RunService {
           : {}),
         usable: (provider, pin) => {
           try {
-            this.place(
-              project,
-              provider,
-              body.node,
-              wantedResources,
-              nodeCaps,
-              runtime,
-              placementLabels,
-              windowsTz,
-              force,
-              interactive?.mode ?? mode,
-              fullAccess,
-              devices,
-              gpu,
-              opts.variant?.accounts,
-              undefined,
-              pin,
-            );
+            placeOn(provider, opts.variant?.accounts, pin);
             return true;
           } catch {
             return false;
@@ -1052,24 +1068,7 @@ export class RunService {
     if (profile.waiting) {
       let why = '';
       try {
-        this.place(
-          project,
-          profile.provider,
-          body.node,
-          wantedResources,
-          nodeCaps,
-          runtime,
-          placementLabels,
-          windowsTz,
-          force,
-          mode,
-          fullAccess,
-          devices,
-          gpu,
-          undefined,
-          undefined,
-          profile.account,
-        );
+        placeOn(profile.provider, undefined, profile.account);
       } catch (err) {
         why = err instanceof Error ? err.message.replace(/^no node can take the run: /, '') : String(err);
       }
@@ -1082,22 +1081,9 @@ export class RunService {
         ...(lane ? { lane: lane.key } : {}),
       });
     }
-    const { node, account, explain, resources, overcommit, accountReason } = this.place(
-      project,
+    const { node, account, explain, resources, overcommit, accountReason } = placeOn(
       profile.provider,
-      body.node,
-      wantedResources,
-      nodeCaps,
-      runtime,
-      placementLabels,
-      windowsTz,
-      force,
-      interactive?.mode ?? mode,
-      fullAccess,
-      devices,
-      gpu,
       opts.variant?.accounts,
-      undefined,
       profile.account,
     );
     const preview: RunPreview = {
@@ -1136,6 +1122,7 @@ export class RunService {
       resources,
       overcommit,
       accountReason,
+      preferredNote: preferredNote as string | null,
     };
   }
 
@@ -1150,6 +1137,7 @@ export class RunService {
     const { body, config, cfgMode, fullAccess, task, taskIds, choice, mode, lane, gpu, runtime } = checked;
     const { designVariant, runProfile, profile, node, account, explain, resources, overcommit, accountReason } =
       checked;
+    const { preferredNote } = checked;
     const interactive = opts.interactive;
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
     // Full machine access (task VM-36): Docker runs are container root; host runs keep `run_as` (the run user gets sudo).
@@ -1213,7 +1201,7 @@ export class RunService {
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
           ...(overcommit ? { overcommit } : {}),
-          // A node the start named (by hand, the lane's or a danger session's): automatic setup retries keep it.
+          // A node the start named (by hand or a danger session's): automatic setup retries keep it.
           ...(body.node ? { node_pinned: true } : {}),
         },
       }) as Run;
@@ -1251,6 +1239,9 @@ export class RunService {
         `node ${node.name}; ${profile.provider} ${profile.model} (${profile.effort})` +
         `${account ? `; account ${account.name}` : ''}${asRoot ? '; as root' : ''}${profile.reason ? ` — ${profile.reason}` : ''}`,
     });
+    if (preferredNote) {
+      this.opts.runLog?.record(run.id, { step: 'placement', state: 'info', detail: preferredNote.slice(0, 500) });
+    }
     // Only a choice among several candidates is worth a log line (one usable account or a pin is in the stamp).
     if (accountReason?.compared) {
       this.opts.runLog?.record(run.id, {

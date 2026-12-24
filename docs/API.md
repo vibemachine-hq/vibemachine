@@ -577,6 +577,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   tasks, set on open and PATCH (`null` clears), validated like a task's (see the task `run_profile` above); a task's
   own profile replaces it entirely. Separate from the lane's preferred `model`. CLI: `--account`, `--run-model`,
   `--effort`, `--allow-fallback|--no-allow-fallback` (`none` clears a field).
+- `node` (open and PATCH) is a preference: an unknown name is 400 `validation_failed` (`body.node`), the answer carries
+  the node's name, and a run whose preferred node cannot take it goes to any other node (VM-2539).
 - Opening needs `workflow.max_dev_runs` > 1 (owner-only config; was `parallel.dev_runs`, VM-1723, before that `parallel.max_lanes`, VM-1642; `details.dev_runs` names it), at most that many open lanes. 409 with `details.reason`: `lanes_disabled`,
   `lane_limit` (both with `details.dev_runs`), `lane_overlap` (`details.tasks` or `details.paths`), `lane_dependency`, `lane_closed`, `workshop`.
 - Runs: `POST /projects/:id/runs {lane}` starts a dev run in an open lane (409 `lane_closed` / `lane_mode`); runs
