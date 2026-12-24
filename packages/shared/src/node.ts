@@ -19,6 +19,7 @@ export {
   projectNetworkName,
 } from './config/network.js';
 export {
+  COMMAND_LINE_MAX,
   DOCKER_LOGS_MAX_BYTES,
   MasterToNodeMessage,
   NODE_EXEC_MEMORY_DEFAULT_MB,

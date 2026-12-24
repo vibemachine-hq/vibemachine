@@ -57,7 +57,7 @@ describe('node-exec LineSink UTF-8 across chunks', () => {
     expect(lines()).toBe('世\uFFFD');
   });
 
-  it.each(['', '\n'])('a very long line is not split inside an emoji (line end %j)', (end) => {
+  it.each(['', '\n'])('a very long line comes whole (line end %j)', (end) => {
     const got: string[] = [];
     const sink = new LineSink(
       'stdout',
@@ -68,8 +68,7 @@ describe('node-exec LineSink UTF-8 across chunks', () => {
     const text = 'x' + '😀'.repeat(3000);
     sink.write(Buffer.from(text + end, 'utf8'));
     sink.end();
-    expect(got.map((l) => l.length)).toEqual([3999, 2002]);
-    expect(got.join('')).toBe(text);
+    expect(got).toEqual([text]);
   });
 });
 

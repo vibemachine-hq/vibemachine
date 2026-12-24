@@ -45,6 +45,7 @@ import type {
 } from '@vibem/shared';
 import {
   MasterToNodeMessage,
+  COMMAND_LINE_MAX,
   REDACTED,
   NodeUpdateOffer,
   NODE_HEARTBEAT_INTERVAL_MS,
@@ -1104,12 +1105,8 @@ export class NodeAgent {
       const exec = this.opts.exec;
       const { type: _t, request_id: requestId, ...input } = msg;
       const abort = new AbortController();
-      // The node's own token never leaves in a command's output (`cat` of its config, `env` of a root shell).
-      const token = this.opts.token;
       const out: NodeExecOutput = (stream, lines) => {
-        if (this.ws !== ws || ws.readyState !== OPEN) return;
-        const clean = token && token.length >= 8 ? lines.map((l) => l.split(token).join(REDACTED)) : lines;
-        this.send({ type: 'command.progress', request_id: requestId, percent: null, lines: clean, stream });
+        if (this.ws === ws && ws.readyState === OPEN) this.sendOutput(requestId, stream, lines);
       };
       if (exec) this.execs.set(requestId, abort);
       void this.command(
@@ -1333,11 +1330,8 @@ export class NodeAgent {
     }
     const { request_id: requestId, type: _t, ...input } = msg;
     const abort = new AbortController();
-    const token = this.opts.token;
     const out: NodeExecOutput = (stream, lines) => {
-      if (this.ws !== ws || ws.readyState !== OPEN) return;
-      const clean = token && token.length >= 8 ? lines.map((l) => l.split(token).join(REDACTED)) : lines;
-      this.send({ type: 'command.progress', request_id: requestId, percent: null, lines: clean, stream });
+      if (this.ws === ws && ws.readyState === OPEN) this.sendOutput(requestId, stream, lines);
     };
     if (tm) this.tmExecs.set(requestId, abort);
     void this.command(
@@ -1346,6 +1340,32 @@ export class NodeAgent {
       tm && (() => tm.exec(input, out, abort.signal).finally(() => this.tmExecs.delete(requestId))),
       no,
     );
+  }
+
+  /** Sends output lines of a command; a line too long for one message goes in pieces (`continues`). */
+  private sendOutput(request_id: string, stream: 'stdout' | 'stderr', lines: string[]): void {
+    // The node's own token never leaves in a command's output (`cat` of its config, `env` of a root shell).
+    const token = this.opts.token;
+    const clean = token && token.length >= 8 ? lines.map((l) => l.split(token).join(REDACTED)) : lines;
+    const send = (part: string[], continues = false) =>
+      this.send({
+        type: 'command.progress',
+        request_id,
+        percent: null,
+        lines: part,
+        stream,
+        ...(continues ? { continues } : {}),
+      });
+    let batch: string[] = [];
+    for (const line of clean) {
+      let at = 0;
+      for (; line.length - at > COMMAND_LINE_MAX; at += COMMAND_LINE_MAX) {
+        send([...batch, line.slice(at, at + COMMAND_LINE_MAX)], true);
+        batch = [];
+      }
+      batch.push(line.slice(at));
+    }
+    if (batch.length) send(batch);
   }
 
   private startTestMachineCopy(

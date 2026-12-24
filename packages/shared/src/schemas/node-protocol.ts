@@ -357,6 +357,8 @@ export const NodeRegistryTestMessage = z.object({
 });
 export type NodeRegistryTestMessage = z.infer<typeof NodeRegistryTestMessage>;
 
+/** Characters of one line in a `command.progress`; the node sends a longer line in pieces. */
+export const COMMAND_LINE_MAX = 64 * 1024;
 /**
  * Node → master (protocol 30): progress of a long command (`node.exec`) before its `command.result` — log lines and
  * an optional percentage. The master forwards them to the job; unknown request ids are dropped.
@@ -365,9 +367,11 @@ export const NodeCommandProgressMessage = z.object({
   type: z.literal('command.progress'),
   request_id: z.string().min(1).max(64),
   percent: z.number().min(0).max(100).nullable(),
-  lines: z.array(z.string().max(64 * 1024)).max(200),
+  lines: z.array(z.string().max(COMMAND_LINE_MAX)).max(200),
   /** Output lines of a `node.exec` (protocol 35, task VM-347): which stream they came from. Absent = progress lines. */
   stream: z.enum(['stdout', 'stderr']).optional(),
+  /** The last of `lines` goes on in the next message of its stream (a line over {@link COMMAND_LINE_MAX}, VM-2342). */
+  continues: z.boolean().optional(),
 });
 export type NodeCommandProgressMessage = z.infer<typeof NodeCommandProgressMessage>;
 

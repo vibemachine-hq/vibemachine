@@ -17,6 +17,7 @@ import {
 import type { NodeAgentMemoryMonitor } from './agent-memory.js';
 import type { NodeThermalMonitor } from './thermal.js';
 import type { NodeResourceHistory } from './resource-history.js';
+import type { OnExecOutput } from './exec-output.js';
 import type { NodeUpdateMonitor } from './updates.js';
 import {
   MasterToNodeMessage as MasterToNodeMessageSchema,
@@ -223,7 +224,7 @@ interface Pending {
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
   /** `command.progress` of a long command (protocol 30, task VM-277); `stream` for `node.exec` output (VM-347). */
-  progress?: (percent: number | null, lines: string[], stream?: 'stdout' | 'stderr') => void;
+  progress?: (percent: number | null, lines: string[], stream?: 'stdout' | 'stderr', continues?: boolean) => void;
 }
 
 interface Connection {
@@ -926,7 +927,7 @@ export class NodeService {
   async exec(
     nodeId: string,
     input: { command: string; as: NodeExecAs; timeout_s: number; memory_mb: number; cwd?: string | undefined },
-    opts: { onOutput?: (stream: 'stdout' | 'stderr', lines: string[]) => void; signal?: AbortSignal } = {},
+    opts: { onOutput?: OnExecOutput; signal?: AbortSignal } = {},
   ): Promise<NodeExecResult> {
     let requestId: string | undefined;
     const onAbort = () => {
@@ -954,7 +955,7 @@ export class NodeService {
           };
         },
         // Output lines (`stream` set); a node never sends progress lines without one for an exec.
-        (_percent, lines, stream) => opts.onOutput?.(stream ?? 'stdout', lines),
+        (_percent, lines, stream, continues) => opts.onOutput?.(stream ?? 'stdout', lines, continues),
       );
     } finally {
       opts.signal?.removeEventListener('abort', onAbort);
@@ -2061,7 +2062,7 @@ export class NodeService {
     nodeId: string,
     timeoutMs: number,
     message: (requestId: string) => MasterToNodeMessage,
-    onOutput?: (stream: 'stdout' | 'stderr', lines: string[]) => void,
+    onOutput?: OnExecOutput,
   ): Promise<NodeCommandResultMessage> {
     return this.request<NodeCommandResultMessage>(
       nodeId,
@@ -2069,7 +2070,7 @@ export class NodeService {
       'test machines',
       timeoutMs,
       message,
-      onOutput ? (_percent, lines, stream) => onOutput(stream ?? 'stdout', lines) : undefined,
+      onOutput ? (_percent, lines, stream, continues) => onOutput(stream ?? 'stdout', lines, continues) : undefined,
     );
   }
 
@@ -2881,7 +2882,7 @@ export class NodeService {
       return;
     }
     if (msg.type === 'command.progress') {
-      conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines, msg.stream);
+      conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines, msg.stream, msg.continues);
       return;
     }
     if (msg.type === 'docker.result' || msg.type === 'command.result') {

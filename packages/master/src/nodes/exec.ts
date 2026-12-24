@@ -11,10 +11,8 @@
  */
 import {
   NODE_EXEC_JOB,
-  NODE_EXEC_LOG_PREFIX,
   NODE_EXEC_MEMORY_DEFAULT_MB,
   NODE_EXEC_PROTOCOL,
-  NODE_EXEC_TAIL_MAX,
   NODE_EXEC_DEFAULT_S,
   nodeSetting,
   type Job,
@@ -27,7 +25,8 @@ import {
 } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import { prefixedLogLines, type JobContext, type JobService } from '../jobs/service.js';
+import type { JobContext, JobService } from '../jobs/service.js';
+import { ExecOutput } from './exec-output.js';
 import type { NodeService } from './service.js';
 
 /** Commands one node runs at once (a stuck command should not pile up more). */
@@ -52,19 +51,6 @@ export interface NodeExecInput {
   timeout_s: number;
   memory_mb: number;
   cwd?: string | undefined;
-}
-
-/** Keeps the last `max` characters of a stream. */
-class Tail {
-  private text = '';
-  constructor(private readonly max: number) {}
-  add(line: string): void {
-    this.text += `${line}\n`;
-    if (this.text.length > this.max * 2) this.text = this.text.slice(-this.max);
-  }
-  value(): string {
-    return this.text.length > this.max ? this.text.slice(-this.max) : this.text;
-  }
 }
 
 export class NodeExecs {
@@ -149,7 +135,10 @@ export class NodeExecs {
   }
 
   private async run(ctx: JobContext, node: Node, input: NodeExecInput, actor: string): Promise<JsonObject> {
-    const tails = { stdout: new Tail(NODE_EXEC_TAIL_MAX), stderr: new Tail(NODE_EXEC_TAIL_MAX) };
+    const output = new ExecOutput(
+      (line) => ctx.log(line),
+      (text) => this.redact(text),
+    );
     const shown = this.redact(input.command);
     ctx.log(`$ ${shown}`);
     ctx.log(
@@ -161,16 +150,12 @@ export class NodeExecs {
     try {
       result = await this.deps.nodes.exec(node.id, input, {
         signal: ctx.signal,
-        onOutput: (stream, lines) => {
-          for (const line of lines) {
-            for (const l of prefixedLogLines(NODE_EXEC_LOG_PREFIX[stream], line)) ctx.log(l);
-            tails[stream].add(line);
-          }
-        },
+        onOutput: output.add,
       });
     } catch (err) {
       failure = err instanceof Error ? err.message : String(err);
     }
+    output.end();
     const outcome = result
       ? (result.error ?? (result.exit_code !== null ? `exit ${result.exit_code}` : `killed (${result.signal ?? '?'})`))
       : `not run: ${failure}`;
@@ -183,8 +168,8 @@ export class NodeExecs {
       node_id: node.id,
       node_name: node.name,
       as: input.as,
-      stdout_tail: this.redact(tails.stdout.value()),
-      stderr_tail: this.redact(tails.stderr.value()),
+      stdout_tail: output.tail('stdout'),
+      stderr_tail: output.tail('stderr'),
     };
     if (result.exit_code !== 0 || result.error) {
       // The job fails, but its result (exit code, output tail) is what the caller reads: keep it in the error too.
