@@ -3,16 +3,22 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import type { ConnectionResult } from '../../ui/connectionTest.js';
 import { ROUTE_AFTER_ADD, routeToPatch } from './model.js';
 import { EFFECTIVE_CONFIG_KEY, RouteAfterAdd } from './RouteAfterAdd.js';
 
-function render(routes: Record<string, string[]>) {
+function render(routes: Record<string, string[]>, result?: ConnectionResult) {
   const c = new QueryClient();
   c.setQueryData(EFFECTIVE_CONFIG_KEY, { version: 3, effective: { notifications: { routes } } });
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location="/integrations/notifications">
-        <RouteAfterAdd id="01JINT00000000000000000009" name="ntfy-phone" onClose={() => undefined} />
+        <RouteAfterAdd
+          id="01JINT00000000000000000009"
+          name="ntfy-phone"
+          onClose={() => undefined}
+          {...(result ? { result } : {})}
+        />
       </StaticRouter>
     </QueryClientProvider>,
   );
@@ -41,6 +47,18 @@ describe('routing right after Add (VM-2194)', () => {
     expect(html).toContain('Send these here');
     expect(html).toContain('Skip');
     expect(html).toContain('href="/settings/notifications"');
+  });
+
+  it('after a failed test it says so and still offers the events (VM-2676)', () => {
+    const failed = { ok: false, summary: 'Connection refused', checks: [], tested_at: null };
+    const html = render({}, failed);
+    expect(html).toContain('Connection refused');
+    expect(html).toContain('ntfy-phone is saved all the same');
+    expect(box(html, 'Run failed')).toBe('checked');
+    expect(html).toContain('Send these here');
+    // A test that could not tell is no failure; a passed one needs no word.
+    expect(render({}, { ...failed, not_tested: true })).not.toContain('saved all the same');
+    expect(render({}, { ...failed, ok: true })).not.toContain('Connection refused');
   });
 
   it('an event already routed to it shows ticked and fixed', () => {
