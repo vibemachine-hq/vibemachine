@@ -219,7 +219,11 @@ describe('registry role on the registry providers of SPEC §17.44.5', () => {
     await facet.repositories('team/');
     expect(seen).toEqual(['/api/v2.0/projects/team/repositories']);
     // A pull uses the read-only robot with the secret the dialog stores for it (VM-2883).
-    expect(facet.login({ pullOnly: true })).toEqual({ username: 'robot$team+pull', password: 'pull-robot-not-real' });
-    expect(facet.login({})).toEqual({ username: 'robot$team+ci', password: TOKEN });
+    const use = { sub: 'node', repos: [], ttlMs: 60_000 };
+    expect(facet.login({ ...use, pullOnly: true })).toEqual({
+      username: 'robot$team+pull',
+      password: 'pull-robot-not-real',
+    });
+    expect(facet.login(use)).toEqual({ username: 'robot$team+ci', password: TOKEN });
   });
 });
