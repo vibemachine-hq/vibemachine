@@ -248,7 +248,16 @@ async function acquireMasterLocks(
   return locks;
 }
 
-/** Closes on SIGTERM/SIGINT; exits non-zero if graceful shutdown takes longer than the timeout. */
+/** The end of the shutdown time kept for the close hooks: requests still in flight are cut off before it (VM-2415). */
+const SHUTDOWN_HOOKS_MS = 10_000;
+/** How often connections are cut off from then on (a request may still arrive until the server closes). */
+const SHUTDOWN_CUT_MS = 250;
+
+/**
+ * Closes on SIGTERM/SIGINT; exits non-zero if graceful shutdown takes longer than the timeout. Long answers (a git
+ * pack, an MCP call, a long poll) may end until {@link SHUTDOWN_HOOKS_MS} before it (at most half of it), then their
+ * connections are closed, so that the close hooks run and the database closes in order.
+ */
 export function installShutdown(master: RunningMaster, timeoutMs: number, exit = process.exit): void {
   const onSignal = (signal: NodeJS.Signals) => {
     master.app.log.info({ signal }, 'shutting down');
@@ -257,6 +266,17 @@ export function installShutdown(master: RunningMaster, timeoutMs: number, exit =
       exit(1);
     }, timeoutMs);
     timer.unref();
+    const cut = () => {
+      master.app.server.closeAllConnections();
+      setTimeout(cut, SHUTDOWN_CUT_MS).unref();
+    };
+    setTimeout(
+      () => {
+        master.app.log.warn('shutdown: closing the connections of requests still in flight');
+        cut();
+      },
+      timeoutMs - Math.min(SHUTDOWN_HOOKS_MS, timeoutMs / 2),
+    ).unref();
     master.close().then(
       () => exit(0),
       (err: unknown) => {

@@ -7082,3 +7082,10 @@ reads answer. Inbox and notice entries follow `GET /inbox` (its own and task-lin
 `inbox.read_project`), messages into other sessions follow `runs.read`. Such entries are left out, not reduced; a page
 is filled with older ones. The WebSocket needs `activity.read` like the feed; denied while a stream is open, it closes
 with `4403`.
+
+### 2026-12-24 — A request in flight does not hold up the master's shutdown (VM-2415)
+
+A closing master stops its job runners first, then answers every `GET /confirmations/:id?wait=` with the state it has
+(approved calls being executed still get 3 s to end). Other long answers (git packs, MCP calls, long polls) may end
+until 10 s before `VIBEM_SHUTDOWN_TIMEOUT_MS` (at most half of it before); then their connections are closed, so that
+the close hooks run and the database and the lock are released in order.
