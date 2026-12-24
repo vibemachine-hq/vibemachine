@@ -374,7 +374,7 @@ palette still jumps to Activity, Jobs and History by name.
   state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
   (wrapping); "default → merge target · path"; "direct · n mirrors"; Edit, Remove (not on the workspace repo) and a
   chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
-  credential, push rules, the integration segmented `direct | pull request` with issue sync, and the mirrors. Below:
+  credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, and the mirrors. Below:
   reviews, the SSH deploy key and the **Commit identity** card.
 - **PR review** (`PRReview`): breadcrumb project / task / PR #, status pills (awaiting review, checks passed);
   title + branch line; three panes: `FileList`, diff with an inline draft comment, right column with

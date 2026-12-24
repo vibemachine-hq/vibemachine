@@ -47,6 +47,7 @@ export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
 export { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from './key-prefix.js';
 export * from './format/ui-shots.js';
 export { deployKeyPage, genericRemoteInfo, isSshRemoteUrl, repoSshKeyName } from './format/generic-remote.js';
+export { agentBranchPatternProblem, EXAMPLE_RUN_ID, isRunBranch, runBranchName } from './format/run-branch.js';
 export { reserveExplanation } from './schemas/node-reserve.js';
 export {
   ACCOUNT_PLAN_PATTERN,

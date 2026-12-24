@@ -32,8 +32,10 @@ import { repoNameFromUrl } from '../FirstProjectFields.js';
 import { RepoAccess } from './RepoAccess.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
 import {
+  DEFAULT_RUN_BRANCH,
   integrationBlock,
   issueSyncBlock,
+  pushRuleProblems,
   repoBody,
   repoForm,
   repoHosting,
@@ -41,11 +43,14 @@ import {
   WEBHOOK_KINDS,
   WEBHOOK_PING_WAIT_S,
   webhookPingText,
+  type PushRuleField,
   type RepoForm,
 } from './model.js';
 import { ReviewsCard } from './Reviews.js';
 import { projectRolesKey } from '../integrations/model.js';
 import { MirrorsSection } from './Mirrors.js';
+import { PushRules } from './PushRules.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { useMe } from '../../auth/AuthGate.js';
 
 export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
@@ -381,6 +386,7 @@ export function ReposPage({ project }: { project: Project }) {
         <RepoDialog
           project={project}
           repo={editing.repo}
+          workspace={repos.find((r) => r.role === 'workspace')}
           onClose={(saved) => {
             setEditing(null);
             setWarned(saved?.warnings?.length ? saved : null);
@@ -542,7 +548,7 @@ function RepoRow({
               </Field>
             ) : null}
             {r.push_allow.length || r.push_deny.length ? (
-              <Field label="Push">
+              <Field label="Push remotes">
                 <span className={mono}>
                   {[
                     r.push_allow.length ? `allow ${r.push_allow.join(', ')}` : '',
@@ -680,20 +686,27 @@ export const ADDABLE_ROLES = ['code', 'reference'] as const;
 
 /** Repo dialog fields that show a refusal at their input (VM-2096). */
 const REPO_FIELDS = new Set(['name', 'remote', 'default_branch', 'merge_to', 'path']);
+/** The same for the push rules, which only show in expert mode (VM-2831). */
+const PUSH_FIELDS = new Set<string>(['push_allow', 'push_deny', 'agent_branch_pattern'] satisfies PushRuleField[]);
 
-function RepoDialog({
+export function RepoDialog({
   project,
   repo,
+  workspace,
   onClose,
 }: {
   project: Project;
   repo: Repo | null;
+  /** The project's workspace repo: its branch pattern names the run branches of every repo. */
+  workspace?: Repo | undefined;
   onClose: (saved?: Repo) => void;
 }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<RepoForm>(repoForm(repo));
   const set = <K extends keyof RepoForm>(k: K, v: RepoForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const body = repoBody(form, repo);
+  const scope = useMe().data?.scope;
+  const problems = repo ? pushRuleProblems(form, repo) : {};
   const save = useMutation({
     mutationFn: () =>
       repo
@@ -724,6 +737,7 @@ function RepoDialog({
   // The refused field (VM-2096) gets the reason under its input, not only at the dialog's end (far below on a phone).
   const refused = error ? errorField(save.error) : null;
   const shownAt = refused && (refused !== 'name' || !repo) && REPO_FIELDS.has(refused) ? refused : null;
+  const pushRefused = refused && repo && PUSH_FIELDS.has(refused) ? (refused as PushRuleField) : null;
   const at = (field: string) =>
     shownAt === field ? (
       <span role="alert" className="block text-[12px] text-red">
@@ -739,7 +753,12 @@ function RepoDialog({
           <Button onClick={() => onClose()}>Cancel</Button>
           <Button
             kind="primary"
-            disabled={!form.name.trim() || save.isPending || (repo !== null && Object.keys(body).length === 0)}
+            disabled={
+              !form.name.trim() ||
+              save.isPending ||
+              Object.keys(problems).length > 0 ||
+              (repo !== null && Object.keys(body).length === 0)
+            }
             onClick={() => save.mutate()}
           >
             {repo ? 'Save' : 'Add'}
@@ -860,7 +879,21 @@ function RepoDialog({
             ) : null}
           </div>
         )}
-        {error && !shownAt ? <ErrorLine>{error}</ErrorLine> : null}
+        {repo ? (
+          <ExpertOnly>
+            <PushRules
+              repo={repo}
+              form={form}
+              set={set}
+              workspacePattern={
+                repo.role === 'workspace' ? null : (workspace?.agent_branch_pattern ?? DEFAULT_RUN_BRANCH)
+              }
+              problems={pushRefused && error ? { [pushRefused]: error, ...problems } : problems}
+              refused={scope && scope !== 'owner' ? 'Only the owner changes what runs may push.' : null}
+            />
+          </ExpertOnly>
+        ) : null}
+        {error && !shownAt && !pushRefused ? <ErrorLine>{error}</ErrorLine> : null}
       </div>
     </Dialog>
   );

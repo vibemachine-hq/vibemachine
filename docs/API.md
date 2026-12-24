@@ -375,7 +375,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   `.atom`, reference repo without remote; 409: name taken). A code repo without `remote` is created in the git
   provider as `<slug>-<name>`, or `<slug>-<name>-<hash6>` when that name is taken (409 when both are taken / 503
   provider down — nothing is left behind); without a provider it stays without a remote. Branch names follow git
-  ref rules; `agent_branch_pattern` must contain `{run}`. `PATCH` (role is immutable; the workspace repo stays at
+  ref rules; `agent_branch_pattern` must contain `{run}` once and give a branch name
+  of letters, digits, `.`, `_`, `/` and `-` (VM-2831). `push_allow` / `push_deny` are names of git remotes, not branches. `PATCH` (role is immutable; the workspace repo stays at
   ".") and `DELETE` honour `If-Match`; `DELETE` keeps the remote repository and refuses the workspace repo (409).
   Events `repo.created|updated|deleted`; `repo.pushed {repo_id, repo, branch, before, after}` when polling a generic
   remote (task 334, every `git.poll_minutes`, default 5, 0 = off), a provider repo's push webhook (task VM-784) or a
