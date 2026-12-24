@@ -442,9 +442,26 @@ export class McpService {
           .filter(([, v]) => (hasRef(v) ? clean(v) : v).includes(REDACTED))
           .map(([key]) => `${field}.${key}`),
       );
-      if (lost.length) {
-        const why = `would hold ${REDACTED}: give the value alone, or {{secret:NAME}} for a stored secret`;
-        skipped.push({ name: raw.name, reason: `${lost.join(', ')} ${why}` });
+      const reasons = lost.length
+        ? [`${lost.join(', ')} would hold ${REDACTED}: give the value alone, or {{secret:NAME}} for a stored secret`]
+        : [];
+      // Everything else is stored as text without secret references, so a stored secret there cannot work (VM-2903).
+      const plain = Object.entries({
+        command: raw.command,
+        args: raw.args,
+        url: raw.url,
+        tool_allowlist: raw.tool_allowlist,
+        'an env name': Object.keys(raw.env ?? {}),
+        'a header name': Object.keys(raw.headers ?? {}),
+      })
+        .filter(([, v]) => [v ?? []].flat().some((text) => text.includes(REDACTED)))
+        .map(([field]) => field);
+      if (plain.length)
+        reasons.push(
+          `${plain.join(', ')} would hold ${REDACTED}: a stored secret works only as an env or header value`,
+        );
+      if (reasons.length) {
+        skipped.push({ name: raw.name, reason: reasons.join('; ') });
         continue;
       }
       const input: McpServerCreate = { ...raw, ...(req.project !== undefined ? { project: req.project } : {}) };

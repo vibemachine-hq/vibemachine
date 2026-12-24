@@ -380,22 +380,45 @@ describe('MCP import (task 136)', () => {
     it('is a secret under any key, and nowhere else in the catalog or the answer', async () => {
       vault.put({ name: 'OTHER', value: KNOWN, project_ids: [] });
       const res = await load({
-        a: { command: 'a-mcp', args: ['--key', KNOWN], env: { WORKSPACE: KNOWN } },
+        a: { command: 'a-mcp', env: { WORKSPACE: KNOWN } },
         b: { type: 'http', url: `https://b.example.com/${KNOWN}` },
         [`${KNOWN} x`]: { command: 'c' },
         d: { type: KNOWN },
         e: { command: 'e-mcp', env: { MIXED: '${HOST}/' + KNOWN } },
       });
       expect(res.text).not.toContain(KNOWN);
-      expect(res.body.created).toEqual(['a', 'b']);
-      expect(res.body.servers[0]).toMatchObject({
-        args: ['--key', '[REDACTED]'],
-        env: { WORKSPACE: '{{secret:MCP_A_WORKSPACE}}' },
-      });
+      expect(res.body.created).toEqual(['a']);
+      expect(res.body.servers[0]).toMatchObject({ env: { WORKSPACE: '{{secret:MCP_A_WORKSPACE}}' } });
       expect(vault.reveal('MCP_A_WORKSPACE')).toBe(KNOWN);
-      expect(res.body.skipped.map((s) => s.name)).toEqual(['[REDACTED] x', 'd', 'e']);
-      expect(res.body.skipped[2]!.reason).toMatch(/^env\.MIXED would hold \[REDACTED\]/);
+      expect(res.body.skipped.map((s) => s.name)).toEqual(['[REDACTED] x', 'd', 'b', 'e']);
+      expect(res.body.skipped[3]!.reason).toMatch(/^env\.MIXED would hold \[REDACTED\]/);
       expect((await call('GET', '/mcp')).text).not.toContain(KNOWN);
+    });
+
+    it('a server that would hold [REDACTED] in its url, args, command, tools or a key is skipped (VM-2903)', async () => {
+      vault.put({ name: 'OTHER', value: KNOWN, project_ids: [] });
+      const servers = {
+        url: { type: 'http', url: `https://mcp.example.com/${KNOWN}` },
+        args: { command: 'x', args: ['--key', KNOWN], env: { MIXED: '${HOST}/' + KNOWN } },
+        command: { command: `/opt/${KNOWN}/x` },
+        env: { command: 'x', env: { [KNOWN]: '1' } },
+        fine: { command: 'x', args: ['--stdio'] },
+      };
+      for (const dry_run of [true, false]) {
+        const res = await load(servers, { dry_run });
+        expect(res.text).not.toContain(KNOWN);
+        expect(res.body.servers.map((s) => s.name)).toEqual(['fine']);
+        const why = 'would hold [REDACTED]: a stored secret works only as an env or header value';
+        expect(res.body.skipped).toEqual([
+          { name: 'url', reason: `url ${why}` },
+          { name: 'args', reason: expect.stringMatching(/^env\.MIXED would hold .*; args would hold /) },
+          { name: 'command', reason: `command ${why}` },
+          { name: 'env', reason: `an env name ${why}` },
+        ]);
+      }
+      const toml = `[mcp_servers.tools]\ncommand = "x"\nenabled_tools = ["${KNOWN}"]\n`;
+      expect((await load(toml)).body.skipped[0]!.reason).toMatch(/^tool_allowlist would hold/);
+      expect((await call('GET', '/mcp')).text).not.toContain('[REDACTED]');
     });
 
     it('a snippet that does not parse does not quote it', async () => {
