@@ -806,16 +806,13 @@ export class McpService {
           skipped.push(`${field}.${k}`);
           continue;
         }
-        let value = v;
         let ok = true;
-        for (const m of v.matchAll(MCP_SECRET_REF)) {
-          const secret = secure && this.deps.vault ? this.reveal(m[1]!) : undefined;
-          if (secret === undefined) {
-            ok = false;
-            break;
-          }
-          value = value.replace(m[0], secret);
-        }
+        // A function, in one pass: `$$` or `$&` in a secret is text, not a replacement pattern (VM-2325).
+        const value = v.replace(MCP_SECRET_REF, (ref, name: string) => {
+          const secret = ok && secure && this.deps.vault ? this.reveal(name) : undefined;
+          if (secret === undefined) ok = false;
+          return secret ?? ref;
+        });
         if (ok) out[k] = value;
         else skipped.push(`${field}.${k}`);
       }
