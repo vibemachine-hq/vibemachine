@@ -59,7 +59,7 @@ import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
 import { applyNodeCeilings } from './node-ceilings.js';
 import { runNodeMounts } from '../nodes/mounts.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
-import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
+import { ALREADY_ACTIVE, ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import {
@@ -96,7 +96,7 @@ import { dangerRepoPlan, type DangerRepoPlan } from './danger-repos.js';
 import { hostAdminBlock } from './host-admin.js';
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
-import type { DeviceService } from '../nodes/devices.js';
+import type { DeviceService, RunDevice } from '../nodes/devices.js';
 import { liveLayers, PermissionService } from '../auth/permissions.js';
 import { permissionsSummary } from './permissions-summary.js';
 import { READ_PROXY_PREFIX, type GitReadProxy } from '../git/read-proxy.js';
@@ -485,12 +485,23 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** The devices the run's tasks require (`requirements.devices` labels, task 519) and its GPUs (VM-271), locked for it. */
   private attachDevices(run: Run, payload: NodeRunStartMessage['run']): void {
-    if (!this.opts.devices || !run.node_id) return;
+    try {
+      const devices = this.lockDevices(run);
+      if (devices.length) payload.devices = devices;
+    } catch (err) {
+      // The devices were locked and the GPU was taken: nothing starts, so nothing stays locked (VM-2446).
+      this.opts.devices?.release(run.id);
+      throw err;
+    }
+  }
+
+  private lockDevices(run: Run): RunDevice[] {
+    if (!this.opts.devices || !run.node_id) return [];
     const labels = (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
     const devices = this.opts.devices.acquire(run.id, run.node_id, labels, run.project_id);
     // GPUs the run asked for (task VM-271): chosen and locked (exclusive) or counted (shared) on its node.
     const gpus = this.opts.devices.acquireGpus?.(run.id, run.node_id, run.resources?.gpu, run.project_id) ?? [];
-    if (devices.length || gpus.length) payload.devices = [...devices, ...gpus];
+    return [...devices, ...gpus];
   }
 
   /** Whether the node's channel is up now (VM-2014); unknown (no NodeService) counts as not connected. */
@@ -570,6 +581,9 @@ export class NodeRunDispatcher implements RunDispatcher {
     } catch (err) {
       // The start failed (VM-688): its git credentials go and its tokens are revoked, or they stayed for good.
       this.endGit(run.id);
+      // So do its devices (VM-2446): a kept session sleeps on without them. Not when the node runs it after all.
+      const active = ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err));
+      if (!active && this.opts.repos.runs.get(run.id)?.status !== 'running') this.opts.devices?.release(run.id);
       throw err;
     }
   }
@@ -660,6 +674,18 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status) || run.status === 'running') return;
     // A session kept on a usage limit starts again (VM-1677): the same run continued, not a new start (VM-2040).
     const resumed = !!run.started_at;
+    // The node did start it and only its answer was late: the devices given back then are its own again (VM-2446).
+    if (run.status === 'idle') {
+      try {
+        this.lockDevices(run);
+      } catch (err) {
+        this.opts.runLog?.record(run.id, {
+          step: 'session',
+          state: 'warn',
+          detail: `the session started late, its devices are not locked for it: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
     const apply = () => {
       const updated = this.opts.repos.runs.update(run.id, {
         status: 'running',

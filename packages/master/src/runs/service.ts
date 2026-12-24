@@ -2365,7 +2365,8 @@ export class RunService {
         // The node was not reachable: the session stays resumable. A node already running it (a resume from
         // elsewhere) keeps it: the run is not idle (VM-1296).
         if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
-          this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
+          // Only from `starting`: the node may have reported it running before its answer got lost (VM-2446).
+          this.opts.repos.runs.updateIfStatus(run.id, ['starting'], { status: 'idle', reason: run.reason });
         }
         throw err instanceof HttpError
           ? err
@@ -3988,7 +3989,11 @@ export class RunService {
       );
     } catch (err) {
       if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
-        this.opts.repos.runs.update(now.id, { status: 'idle', reason: now.reason, account_id: now.account_id });
+        this.opts.repos.runs.updateIfStatus(now.id, ['starting'], {
+          status: 'idle',
+          reason: now.reason,
+          account_id: now.account_id,
+        });
       }
       throw err;
     }
