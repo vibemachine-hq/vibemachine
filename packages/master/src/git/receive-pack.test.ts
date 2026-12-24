@@ -207,8 +207,8 @@ describe('file names and secrets in pushes on a base the remote has (VM-1029, VM
     const rules = { branch: 'vibem/run-1', maxBlobBytes: 1 << 20 };
 
     const full = git(repo, ['pack-objects', '--stdout', '--revs'], `${head}\n^${base}\n`);
-    expect([...(await checkPush(request(base, head, full), rules)).values()][0]).toBe(
-      'refused by the push checks: deploy/.env.deploy: looks like a secret (rule private-key)',
+    expect([...(await checkPush(request(base, head, full), rules)).values()][0]).toMatch(
+      /^refused by the push checks: deploy\/\.env\.deploy: looks like a secret \(rule private-key\)\. A fake test value/,
     );
     const thinPack = git(repo, ['pack-objects', '--stdout', '--revs', '--thin'], `${head}\n^${base}\n`);
     expect((await parsePack(thinPack, limits)).thin.length).toBeGreaterThan(0); // the file really travels as a thin delta

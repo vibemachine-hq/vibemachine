@@ -211,6 +211,33 @@ describe('Scheduler (task 48)', () => {
     expect((await s.tick()).started.map((x) => x.project)).toEqual(['fresh', 'low']);
   });
 
+  it('slice fairness: a run past slice_hours counts although a parallel one ended a while ago (VM-2310)', async () => {
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 2, slice_hours: 4 } });
+    const big = project('big', { priority: 1 });
+    mdb.repos.projects.update(big.id, {
+      config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 2 } },
+    } as never);
+    project('small', { priority: 5 });
+    const ran = (from: number, to: number | null) => {
+      const r = mdb.repos.runs.create({
+        project_id: big.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      });
+      mdb.repos.runs.update(r.id, {
+        status: to === null ? 'running' : 'succeeded',
+        started_at: new Date(now + from * HOUR).toISOString(),
+        ...(to === null ? {} : { ended_at: new Date(now + to * HOUR).toISOString() }),
+      } as never);
+    };
+    ran(-6, null);
+    ran(-5, -0.5);
+    expect((await scheduler().tick()).started.map((r) => r.project)).toEqual(['small']);
+  });
+
   it('slice fairness: a project that ran back to back past slice_hours yields to a waiting one', async () => {
     node('pi', 5);
     const busy = project('busy', { priority: 0 });
@@ -531,18 +558,26 @@ describe('device tasks (VM-2)', () => {
 describe('streakMs', () => {
   const at = (h: number) => new Date(Date.UTC(2026, 10, 26, 12) + h * HOUR).toISOString();
   const T = Date.UTC(2026, 10, 26, 12);
+  const run = (s: number, e: number | null) => ({
+    created_at: at(s),
+    started_at: at(s),
+    ended_at: e === null ? null : at(e),
+  });
   it('measures back-to-back runs up to now and resets after a gap', () => {
-    const run = (s: number, e: number | null) => ({
-      created_at: at(s),
-      started_at: at(s),
-      ended_at: e === null ? null : at(e),
-    });
     expect(streakMs([], T)).toBe(0);
     expect(streakMs([run(-3, -2), run(-2, null)], T)).toBe(3 * HOUR);
     // A gap over 10 min splits stretches.
     expect(streakMs([run(-5, -4), run(-2, -0.05)], T)).toBe(2 * HOUR);
     // Last run ended long ago: no stretch.
     expect(streakMs([run(-5, -1)], T)).toBe(0);
+  });
+
+  it('parallel runs count together (VM-2310): a run still going leaves no gap', () => {
+    // The run started last ended half an hour ago, the longer one goes on.
+    expect(streakMs([run(-6, null), run(-5, -0.5)], T)).toBe(6 * HOUR);
+    // A short run that ended long ago lies between the two active ones.
+    expect(streakMs([run(-6, null), run(-5, -4), run(-1, null)], T)).toBe(6 * HOUR);
+    expect(streakMs([run(-6, null), run(-1, null)], T)).toBe(6 * HOUR);
   });
 });
 
@@ -2538,5 +2573,55 @@ describe('limit pacing: one dev run at a time near a window limit, L tasks held 
     configure({});
     window(0.5);
     expect(service().next(p.id, 'dev').task?.key).toBe(big.key);
+  });
+});
+
+describe('the status names the current reason of a wait (VM-2309)', () => {
+  const slot = 'waits for a free slot (max_parallel_runs)';
+  const reasonOf = (s: Scheduler, slug: string) => s.status().projects.find((p) => p.slug === slug)!.reason;
+
+  it('a refusal whose cause is gone gives way to the free slot, and is not back when the slot frees', async () => {
+    setGlobal({ cluster: { max_parallel_runs: 1 } });
+    const pi = node('pi', 8);
+    mdb.repos.nodes.update(pi.id, { status: 'cordoned' } as never);
+    project('a', { priority: 5 });
+    const b = project('b', { priority: 1, work: false });
+    const s = scheduler();
+    await s.tick();
+    expect(reasonOf(s, 'a')).toMatch(/^dev run cannot start: no node can take the run: pi: cordoned/);
+    mdb.repos.nodes.update(pi.id, { status: 'ready' } as never);
+    mdb.repos.tasks.create({ project_id: b.id, title: 'work' } as never);
+    expect((await s.tick()).started.map((r) => r.project)).toEqual(['b']);
+    expect(reasonOf(s, 'a')).toBe(`dev run ${slot}`);
+    now += 3 * HOUR;
+    expect((await s.tick()).skipped).toBe('full');
+    expect(reasonOf(s, 'a')).toBe(`dev run ${slot}`);
+    endRun('b');
+    expect(reasonOf(s, 'a')).toMatch(/^dev run starts on the next pass/);
+  });
+
+  it('the same for the project and its lanes with equal priorities', async () => {
+    setGlobal({ cluster: { max_parallel_runs: 1 } });
+    const pi = node('pi', 8);
+    node('box', 8);
+    mdb.repos.nodes.update(pi.id, { status: 'cordoned', labels: { site: 'attic' } } as never);
+    const a = project('a');
+    mdb.repos.projects.update(a.id, {
+      config_overrides: {
+        workflow: { mode: 'parallel', max_dev_runs: 2 },
+        placement: { dev: { require: { site: 'attic' } } },
+      },
+    } as never);
+    project('b');
+    const lane = { id: '01MAEX0000000000000000LANE', key: 'web', name: 'Web', project_id: a.id, paused: null } as never;
+    const s = scheduler({ lanes: { open: (id) => (id === a.id ? [lane] : []), hasDevWork: () => true } });
+    const first = await s.tick();
+    expect(first.refused.map((r) => r.project)).toEqual(['a']);
+    expect(first.started.map((r) => r.project)).toEqual(['b']);
+    mdb.repos.nodes.update(pi.id, { status: 'ready' } as never);
+    expect((await s.tick()).skipped).toBe('full');
+    const entry = s.status().projects.find((p) => p.slug === 'a')!;
+    expect(entry.reason).toBe(`dev run ${slot}`);
+    expect(entry.streams?.map((x) => `${x.stream}: ${x.reason}`)).toEqual([`web: ${slot}`, `auto: ${slot}`]);
   });
 });

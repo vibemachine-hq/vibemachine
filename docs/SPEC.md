@@ -846,7 +846,8 @@ agent_branch_pattern (default "vibem/run-{run}"; `{run}` once, the workspace rep
   commits; when the path runs through commits the upstream already has, e.g. a fast-forward to `merge_to` after a
   per-task merge, the master fetches the pack's boundary commits from the upstream into a commits-only cache,
   `<data>/git-proxy-ancestry`, and accepts the push when the old commit is their ancestor, VM-1999), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
-  (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys), each blob scanned whole: the
+  (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys) outside a line with the inline marker
+  `secret-scan: allow` or `gitleaks:allow` (a private key: its BEGIN line; VM-2316), each blob scanned whole: the
   proxy adds `no-thin` to the receive-pack advertisement so git sends full objects, and refuses a pack that still holds
   thin deltas (VM-1271); files are unpacked, scanned and dropped one at a time, one pack at a time, a file over the blob
   limit is only hashed for its name, and a push that unpacks to more than 8 GiB, or whose commits, trees and delta bases
@@ -3468,7 +3469,7 @@ sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424)
   variant runs (`stamps.design_variant`, VM-2302: a slot of their own, §6.2.1; the node's `max_runs` counts them).
   Candidates: active projects without an active run (one run per project), not cooling down (hook for §6.4 stalls, task 49), inside
   `schedule.work_windows` (owner time zone), whose §6.2 choice has work. Order: yielding projects last when others
-  wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
+  wait (a *stretch* of back-to-back runs — gaps < 10 min, none while any run of the project is active — reached `slice_hours`), then project priority, then least
   recently run (never-run first). A run kept on a usage limit (§6.4) that could go on now is ordered like its project and
   resumed on its turn, before the project's new runs; its waiting time uses up no slice (VM-2357). Starts go through the normal run start (actor `scheduler`, placement + accounts)
   and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is
@@ -3477,7 +3478,7 @@ sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424)
   global config does not set it, then the switch wins; `VIBEM_SCHEDULER_LOCK=off` is a hard lock (the switch shows
   "locked by environment", config explain marks the leaf with `env_override`). `GET /scheduler` reports the effective
   state and, per project, why a run is active, starts next, has no work or waits (paused, taken over, cooldown, work
-  window, no node, refused start with its reason, no free slot); the UI shows a "Scheduler is off" banner with Turn on
+  window, no node, no free slot, else the start the last pass refused with its reason; VM-2309); the UI shows a "Scheduler is off" banner with Turn on
   on the Dashboard and project pages, and the project's reason. Test masters never schedule.
 
 - **Runs that cannot start** (task VM-117): run limits are checked on save — a config patch changing `resources.*` whose
@@ -3512,7 +3513,8 @@ sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424)
   manual start does not count). Only the owner's answer applies a fix; a fix that worked resolves the item (a stream
   still stuck starts a new episode), one that failed reopens it with the error in its thread. The item resolves itself
   when a run of its mode/lane starts or its work stops waiting for a node (gone, or a run of it is active); open
-  items of episodes that ended while the master was down are resolved on the first pass after start.
+  items of episodes that ended while the master was down are resolved on the first pass after start. A pass that runs out
+  of free slots before it tries the work ends no episode: the item and its waiting time go on (VM-2309).
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
@@ -7236,7 +7238,7 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   policy `auto` runs at once; `ask` (default) opens a non-blocking inbox question "Run runbook X now?" (created by
   `schedule:<id>`, never auto-resolved) with **Run now** (starts it), **Skip this time** (recorded on the schedule as
   skipped) and **Ask again in 24 h** (the schedule's next fire moves to 24 h from now unless its regular time is sooner;
-  the cron cadence resumes after it). A fire while the question is still open adds a note to its thread instead of a
+  the cron cadence resumes after it; saved settings and a master restart keep it, VM-2298). A fire while the question is still open adds a note to its thread instead of a
   second question. The schedule's inputs are checked like a run when it is saved (400 unknown/missing input) and again
   at every fire (a runbook changed since fails the fire visibly instead of asking); a Run answer that still cannot
   start notes `Runbook start failed: <reason>` in the question's thread (task 460). **Trigger "device came online"**
@@ -8303,7 +8305,9 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   the integration the GitHub App itself: the secret is the App's private key (PEM), settings `app_id` and `owner`
   (required in the dialog; the organisation or user the App is installed on), optional `app_installation_id`. Every
   git call uses an installation token minted from it (all the installation may do, cached in memory until five
-  minutes before GitHub's one-hour expiry); nodes clone as `x-access-token`; repos are created only in an
+  minutes before GitHub's one-hour expiry). Without `app_installation_id` the installation found on `owner` is only
+  remembered: when GitHub no longer knows it (the App was uninstalled and installed again) it is looked up again, Test
+  always looks it up, and a cached token GitHub answers 401 to is replaced (VM-2315). Nodes clone as `x-access-token`; repos are created only in an
   organisation; `/user` is never called. Test names the App and the installation (`<slug> (App installation <id> on
   <account>)`); capabilities follow `GET /app/installations/:id` permissions (`contents` read/write → repos, push,
   merge; `administration: write` → repo create/delete, rulesets, deploy keys; `pull_requests: write`;

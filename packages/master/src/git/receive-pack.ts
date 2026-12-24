@@ -10,7 +10,8 @@
  *   proxy then asks the upstream whether the old commit is an ancestor of the pack's {@link boundaryCommits} and passes
  *   the confirmed refs in {@link PushRules.fastForward};
  * - no blob over the size limit and no well-known secret shape (the token patterns of {@link SECRET_RULES}), named by
- *   the file's path in the pushed trees.
+ *   the file's path in the pushed trees; a value on a line with an allow marker is a known fake and passes, as in the
+ *   merge and mirror scans ({@link hasAllowMarker}, VM-2316).
  * - no Git LFS pointer whose contents the repo's LFS server lacks (VM-2888: {@link pushedLfsPointers}, asked by the proxy).
  * Rejections answer in git's own `report-status` format (side-band when the client asked for it), so `git push` prints
  * the reason per ref.
@@ -19,6 +20,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { createInflate, gunzipSync, inflateSync } from 'node:zlib';
 import { lfsPointer, type LfsPointer } from './lfs-upstream.js';
+import { hasAllowMarker, SCAN_ALLOW_MARKERS } from './mirror-scan.js';
 
 export const ZERO_SHA = '0000000000000000000000000000000000000000';
 
@@ -507,12 +509,22 @@ export const SECRET_RULES: readonly { rule: string; pattern: RegExp }[] = [
   { rule: 'aws-access-key', pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
 ];
 
+/** The first rule a value of the file matches on a line without an allow marker (a private key: its BEGIN line). */
 function findSecret(data: Buffer): string | undefined {
   // Binary blobs (a NUL in the first 8 KiB) are not scanned, like git's own diff heuristic.
   if (data.subarray(0, 8192).includes(0)) return undefined;
   // The shapes are ASCII: latin1 finds the same as utf8 and takes one byte per byte whatever the content.
   const text = data.toString('latin1');
-  return SECRET_RULES.find((r) => r.pattern.test(text))?.rule;
+  return SECRET_RULES.find(({ pattern }) => {
+    let lineEnd = -1; // of the last line looked at: it is read once, however many matches it holds
+    for (const m of text.matchAll(new RegExp(pattern, 'g'))) {
+      if (m.index < lineEnd) continue;
+      const end = text.indexOf('\n', m.index);
+      lineEnd = end < 0 ? text.length : end;
+      if (!hasAllowMarker(text.slice(text.lastIndexOf('\n', m.index) + 1, lineEnd))) return true;
+    }
+    return false;
+  })?.rule;
 }
 
 export interface PushRules extends PackLimits {
@@ -534,6 +546,9 @@ export interface PushRules extends PackLimits {
 export async function readRequestPack(req: ReceivePackRequest, limits: PackLimits): Promise<ParsedPack> {
   return req.pack ? parsePack(req.pack, limits) : { objects: new Map(), thin: [], oversized: [] };
 }
+
+/** What a refusal for a secret shape adds: the way out for a fake test value. */
+const ALLOW_HINT = `. A fake test value passes with a comment "${SCAN_ALLOW_MARKERS[0]} (fake)" on its line, in every pushed commit that has it (amend or squash the commits)`;
 
 /** The refusal of a push that does not show the old commit under the new one. */
 export const NON_FAST_FORWARD =
@@ -582,6 +597,7 @@ export async function checkPush(
   const { objects, thin, oversized } = await pack();
   const paths = blobPaths(objects);
   const problems: string[] = [];
+  let secrets = false;
   // A thin delta (its base is an object the upstream has) cannot be judged: its result is only known from the base,
   // so a secret whose distinctive part is copied from the base would pass (VM-1271). The proxy advertises `no-thin`
   // ({@link withNoThin}), so git sends full objects; a pack that still holds thin deltas is refused for them. With a blob
@@ -600,11 +616,14 @@ export async function checkPush(
   for (const [sha, obj] of objects) {
     if (obj.type !== 'blob') continue;
     if (over(obj)) problems.push(tooBig(nameOf(sha), obj.size));
-    else if (obj.secret) problems.push(`${nameOf(sha)}: looks like a secret (rule ${obj.secret})`);
+    else if (obj.secret) {
+      problems.push(`${nameOf(sha)}: looks like a secret (rule ${obj.secret})`);
+      secrets = true;
+    }
   }
   for (const { size, base } of oversized) problems.push(tooBig(`another version of ${nameOf(base)}`, size));
   if (problems.length) {
-    const reason = `refused by the push checks: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? `; … ${problems.length - 5} more` : ''}`;
+    const reason = `refused by the push checks: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? `; … ${problems.length - 5} more` : ''}${secrets ? ALLOW_HINT : ''}`;
     for (const c of req.commands) refused.set(c.ref, reason);
   }
   return refused;

@@ -83,6 +83,7 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
         token: () =>
           cfg.auth.method === 'app' ? this.runTokens.installationToken(cfg) : (cfg.auth.secret ?? undefined),
         app: () => cfg.auth.method === 'app',
+        tokenRefused: (token) => this.runTokens.forgetToken(token),
         // The installation's permissions for the provider test (VM-1420), asked with the App's JWT.
         describeApp: () => this.runTokens.describe(cfg),
         ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),

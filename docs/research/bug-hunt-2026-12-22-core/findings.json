@@ -1518,8 +1518,8 @@
   "verification": "\n1. Rewrote the repro to use the real runbook service and the real run service instead of a stub. The question opens, the answer is refused with the paused-project message, and the same steps in an active project start the session. Read the sibling for scheduled runbooks, which VM-2019 fixed; the device path was left out. Stays at 3: it needs a paused project and a device trigger, and there is a workaround.\n2. Rewrote the repro to go through the API of a real master: run the schedule, answer the question, then save an unrelated setting, save a setting of another project, or restart. All three lose the 24 hours; the earlier version called the recalculation directly. This service keeps no other state in memory. Stays at 3: it needs a postponed question and a change within a day, and the regular time still comes.",
   "dup_check": "\n1. `vibem task similar` over all tasks and the December bug list: VM-2019 (done) made the rule and fixed scheduled runbooks only. No open task.\n2. `vibem task similar` over all tasks and the December bug list: nothing on the postponed question; VM-2039 and VM-2019 (done) touch the same service. No open task.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-device-runbook-run-now-paused.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-snooze-lost.test.ts"
+   "packages/master/test/runbook-run-now-paused.test.ts",
+   "packages/master/test/schedule-snooze.test.ts"
   ],
   "paths": [
    "packages/master/src/runbooks/service.ts",
@@ -1769,8 +1769,8 @@
   "size": "S",
   "where": "packages/master/src/scheduler/service.ts:602 (settleWaits ends every episode the pass did not touch) with :502 (`if (free <= 0) break;` leaves the remaining candidates untried); :922-933 (status() asks `reported`, which only a start clears (:511), before `full`); :999 (addStreams: `streamRefused` of a lane, the same while passes are skipped as `full`)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-placement-wait-ends-when-slots-fill.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-status-shows-old-refusal.test.ts"
+   "packages/master/src/scheduler/placement-wait.test.ts",
+   "packages/master/src/scheduler/service.test.ts"
   ],
   "fail": "The item: AssertionError: expected { status: 'resolved', context: 'Recovered after 17 min: the work no longer waits for a node.' } to deeply equal { status: 'open', context: null } (another project's run took the last slot; the task is still ready and fits no node), and expected [] to deeply equal [ 'Dev runs wait for a node in heavy' ] (80 minutes with a short run of the other project every ten: never raised)\nThe status, three hours after the node is ready again: expected 'dev run waits for a free slot (max_parallel_runs)', received 'dev run cannot start: no node can take the run: pi: cordoned' (the same for the lane of the project)\nControls pass: passes that find every slot taken before they start leave the item open; a project that was never refused shows the free slot as its reason.",
   "reach": "The item: the waiting project is tried after another one, because it has a lower priority (all projects have the same one until the owner changes it), because its last run is newer, or as a later lane of the same project. A run of the other one takes the last slot (`cluster.max_parallel_runs`, default 2) and the pass ends there. The status: any refused start (node cordoned, offline or full, usage limit) whose cause goes away while other runs fill the cluster; this needs no priority. Both repros run the real scheduler and placement.",
@@ -1825,7 +1825,7 @@
   "size": "S",
   "where": "packages/master/src/scheduler/service.ts:1466 (streakMs: `now - endOf(sorted[0])` looks only at the run started last, and the walk back over runs sorted by start breaks at the first gap, even when an older run spans it); used for `yields` (:382, :472) and yielding() (:1448)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-slice-forgets-older-active-run.test.ts"
+   "packages/master/src/scheduler/service.test.ts"
   ],
   "fail": "AssertionError: expected { streak: 0, started: [ 'big' ] } to deeply equal { streak: 21600000, started: [ 'small' ] } (a run of `big` active for 6 h, its second run ended 30 min ago, slice_hours 4, `small` waits)\nAssertionError: expected 3600000 to be 21600000 (a run active for 6 h, a short one that ended 4 h ago, a new one since 1 h: the stretch reads 1 h)\nControls pass: with the second run ended 5 min ago the streak is 6 h and `small` starts; without the short run in between the stretch is 6 h.",
   "reach": "A project with two or more runs at the same time and a second project that waits for a slot. The runs of the first differ in length, as they normally do: one goes on for hours, another ended more than ten minutes ago (the other project had that slot in between), or a new one started after such a gap. The scheduler asks for this number in every pass.",
@@ -1919,7 +1919,7 @@
   "priority": "3",
   "where": "packages/master/src/git/github-app.ts:124-134 (GitHubAppTokens.installationId keeps the id in this.installations for the life of the process); used by installationToken (:172), mint (:209) and describe (:140), none of which drops it on a 404. packages/master/src/extensions.ts:96 creates the adapter once at the start of the master, so nothing else clears it.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/hook-github-app-reinstalled.test.ts"
+   "packages/master/src/git/github-app-reinstalled.test.ts"
   ],
   "fail": "2 failed, 1 passed (the control: a master started after the reinstall).\nAssertionError: expected 'GitHub refused an installation token …' to be 'ghs_of_88' (:52)\nAssertionError: expected 'the GitHub App has no installation 77' to be '88' (:58, the integration's Test)",
   "reach": "1. A GitHub integration that signs in as an App (or has an App for per-run tokens) without the optional 'App installation id'; the dialog says 'empty = looked up from the owner'. The id is looked up once. 2. The owner uninstalls the App from the organisation and installs it again, for example after a mistake. GitHub creates a new installation with an id of its own. Changing the App's repositories or permissions does not do this. 3. When the last token has run out, at most 55 minutes later, every request names the old installation and GitHub answers 404.",
@@ -1976,8 +1976,8 @@
   "size": "S",
   "where": "packages/master/src/git/receive-pack.ts:310 findSecret, called by checkPush (:387): it tests the whole file against the patterns and never looks at the line. The other two scans drop marked lines (packages/master/src/git/mirror-scan.ts:34 hasAllowMarker, used at :322 for the merge scan and the mirror scan). The same check serves pushes of agents and of nodes (packages/master/src/git/read-proxy.ts:1155 servePush).",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/git-push-check-ignores-marker.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/git-push-check-ignores-marker-node.test.ts"
+   "packages/master/src/git/push-allow-marker.test.ts",
+   "packages/master/test/push-allow-marker-node.test.ts"
   ],
   "fail": "Push check: 1 failed, 1 passed (the control: an unmarked token is refused).\nAssertionError: expected [ Array(1) ] to deeply equal [] (received \"refused by the push checks: auth.test.ts: looks like a secret (rule github-token)\")\nThe node's push, a real git push against the real proxy: 1 failed, 1 passed (the control).\nAssertionError: expected { pushed: false, …(1) } to deeply equal { pushed: true, reason: undefined } (reason: \"refused by the push checks: auth.test.ts: looks like a secret (rule github-token)\")",
   "reach": "1. An agent writes a test with a fake token in the shape of a real one (a GitHub or AWS key, a JWT, a private key) and adds the comment `secret-scan: allow (fake)`, as the platform's run prompt says. 2. Its `git push` is refused, and so is every later push of the branch, because the commit stays in it. 3. In a project on a GitHub App or with an SSH remote `vibem run push` and the push after the run go through the same check and are refused as well. With other git access the node pushes directly and is not checked.",
