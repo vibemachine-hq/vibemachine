@@ -265,8 +265,8 @@ export function vulnScanRunner(opts: VulnScanOptions): JobRunner {
       src.env,
     );
     const sha = (await exec(['-C', cache, 'rev-parse', `refs/heads/${branch}`])).trim();
-    const files = (await exec(['-C', cache, 'ls-tree', '-r', '--name-only', sha]))
-      .split('\n')
+    const files = (await exec(['-C', cache, 'ls-tree', '-r', '-z', '--name-only', sha]))
+      .split('\0')
       .filter((p) => p && isLockfile(p) && !p.split('/').includes('node_modules'))
       .slice(0, MAX_LOCKFILES);
     const base = { repo: repo.name, branch, sha, lockfiles: files, scanner: version };

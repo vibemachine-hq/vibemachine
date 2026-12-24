@@ -1202,7 +1202,8 @@ export class AccountService {
   observe(run: Pick<Run, 'id' | 'account_id' | 'project_id' | 'node_id'>, ev: AgentEvent): void {
     if (!run.account_id) return;
     if (ev.kind === 'result') {
-      this.nodeLoginOk(run);
+      // A failed session may never have reached the provider: it proves nothing about the login (VM-2289).
+      if (ev.ok) this.nodeLoginOk(run);
       // A successful result proves the limit is gone (task VM-452); an error result says nothing about it. Not while
       // the provider still reports a full window (VM-738): a late result of a run that finished before the limit.
       // A sibling run's result proves nothing either (VM-1796): its turn may have ended just before the limit.

@@ -794,7 +794,7 @@
   "priority": "3",
   "where": "packages/master/src/app.ts:3759-3765 (recoverPending runs at start, before a node can connect) and :4000 (the shutdown closes the node connections while merges run); packages/master/src/runs/merge.ts:353-365 and :408-416 (the restart mark is removed after every attempt, also a failed one) and :556-561 (an unreachable node counts as a failed merge)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rst-node-merge-at-master-restart.test.ts"
+   "packages/master/src/runs/node-merge-restart.test.ts"
   ],
   "fail": "Two tests fail, the control (with the node connected the merge runs there) passes. Crash before the merge: expected { merges: 1, events: ['run.merged'], pending: 0 }, received { merges: 0, events: ['run.merge_failed'], pending: 0 }. Shutdown during the merge: expected merges: 2 and ['run.merged'], received merges: 1 and ['run.merge_failed', 'run.merge_failed'].",
   "reach": "1. A project repo is an https remote with its own credential, not connected through a Git provider integration. Its run branches are merged by the node the run was on. 2. A run ends; its merge runs or waits in the project's queue. 3. The master restarts. On a normal shutdown the connection to the node closes first and the merge fails. After a crash the new master finds the merge by its mark, but runs it before any node can connect, so it fails too. In both cases the mark is removed and nothing tries again.",
