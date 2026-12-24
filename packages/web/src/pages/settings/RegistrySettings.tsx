@@ -36,6 +36,37 @@ export function registryKindOf(i: Pick<Integration, 'provider'> | null | undefin
   return i.provider === 'gitea' ? 'gitea' : 'external';
 }
 
+/** The host of a URL without `www.`, null for none or a broken one. */
+function hostOf(url: string | null): string | null {
+  try {
+    return url ? new URL(url).hostname.toLowerCase().replace(/^www\./, '') : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where the images of a row go, as the registry service maps it (`registry/of-row.ts`): GHCR and Docker Hub rows store
+ * no URL, a GitHub's or GitLab's is not its registry's (VM-2885). Null = no address known.
+ */
+export function registryUrlOf(i: Pick<Integration, 'provider' | 'url' | 'settings'>): string | null {
+  switch (i.provider) {
+    case 'ghcr':
+      return 'https://ghcr.io';
+    case 'github':
+      return !i.url || hostOf(i.url) === 'github.com' ? 'https://ghcr.io' : null;
+    case 'dockerhub':
+      return 'https://docker.io';
+    case 'gitlab': {
+      const own = i.settings.registry_url;
+      if (typeof own === 'string' && own.trim()) return own.trim();
+      return !i.url || hostOf(i.url) === 'gitlab.com' ? 'https://registry.gitlab.com' : null;
+    }
+    default:
+      return i.url;
+  }
+}
+
 const KIND_HINT: Record<RegistryKindOf, string> = {
   builtin:
     "VibeMachine's own registry, served by the master on its port over TLS with its internal CA: nothing to set up, and no machine needs insecure-registries.",
@@ -125,7 +156,7 @@ export function RegistrySettings({
       editing.edit(REGISTRY_ROLE, { kind: 'set', value: next });
     else editing.undo(REGISTRY_ROLE);
   };
-  const httpHost = kind === 'external' ? httpRegistryHost(selected?.url) : null;
+  const httpHost = kind === 'external' ? httpRegistryHost(selected && registryUrlOf(selected)) : null;
   const source = pending ? null : (row?.source ?? 'default');
   return (
     <Card>
@@ -211,7 +242,7 @@ function inheritedName(row: ConfigRow | undefined): string | null {
 function RowSummary({ i }: { i: Integration }) {
   const ns = i.settings.registry_namespace ?? i.settings.namespace ?? i.settings.owner ?? i.settings.project;
   const parts: [string, string][] = [
-    ['URL', i.url ?? '—'],
+    ['URL', registryUrlOf(i) ?? '—'],
     ['Namespace', typeof ns === 'string' && ns ? ns : 'default'],
     ['Login', i.auth.username ?? 'from the token'],
   ];
