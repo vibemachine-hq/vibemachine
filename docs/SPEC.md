@@ -5509,6 +5509,10 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    when shown; never two event-caused loads of a query at a time; the last event of a burst always gets a load that
    starts after it. `run.event` and `run.log` refetch no list: transcripts and logs take them from the socket, the Stop
    button follows the turn they start or end, and tokens and cost of live runs are polled (run page 10 s, lists 30 s).
+   A connection that goes silent without being closed (sleep, VPN or NAT change, VM-2728) is noticed by the page: the
+   master sends it an `alive` message with every ping (30 s, asked for with `alive=1`), and after 60 s without any
+   message, or when the browser comes back online, the page says "reconnecting" and opens a new connection, resuming
+   with `since_seq`.
 4. **Extension interfaces.** `ProviderAdapter`, `Runtime`, `GitProvider`, `NotificationChannel`, `TriggerSource`,
    `ArtifactStore`, `ContextProvider`, `IntegrationStrategy` are TypeScript interfaces in `packages/shared` with a
    registry (built-ins registered at startup; capability flags per implementation). Core code depends only on the

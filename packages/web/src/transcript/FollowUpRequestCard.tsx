@@ -47,15 +47,48 @@ export function FollowUpRequestCard({ request }: { request: ChatRequest }) {
 }
 
 /**
+ * A schedule's clock is the viewer's: the same time on the wall at `at` (so `Europe/Kiev` and `Europe/Kyiv` are one).
+ * An unknown zone is not.
+ */
+function sameClock(at: Date, timeZone: string): boolean {
+  const o = { dateStyle: 'short', timeStyle: 'short' } as const;
+  try {
+    return at.toLocaleString('en-GB', { ...o, timeZone }) === at.toLocaleString('en-GB', o);
+  } catch {
+    return false;
+  }
+}
+
+/** The next time of a cron in the schedule's own zone: `Mon 28 Dec`, with the clock when the words do not name it. */
+function nextTime(at: Date, timeZone: string, withClock: boolean): string {
+  const o: Intl.DateTimeFormatOptions = {
+    ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    ...(withClock ? { hour: '2-digit', minute: '2-digit' } : {}),
+  };
+  try {
+    return at.toLocaleString('en-GB', { ...o, timeZone }).replace(/^(\w+),/, '$1');
+  } catch {
+    return fullTime(at.toISOString());
+  }
+}
+
+/**
  * The condition as the owner reads it (VM-1261): times in the page's one format (`9 Dec 2026, 13:47`, the viewer's
- * zone) and a cron as words (`every Monday at 09:00 (Europe/Kyiv)`, like Automations › Schedules) with its next time.
- * The agent keeps `followUpWhenText` (UTC, the raw expression).
+ * zone) and a cron as words with its next time, both in the schedule's zone, which is named only when its clock is not
+ * the viewer's (VM-2816): `every Monday at 09:00, next Mon 28 Dec`. The agent keeps `followUpWhenText` (UTC, the raw
+ * expression).
  */
 export function followUpWhenLabel(when: ChatRequestFollowUpSpec['when']): string {
   if (when.on === 'time') return `at ${fullTime(when.at)}`;
   if (when.on === 'cron') {
     const words = describeCron(when.cron) ?? `cron ${when.cron}`;
-    return `${words}${when.tz ? ` (${when.tz})` : ''}${when.at ? `, next ${fullTime(when.at)}` : ''}`;
+    const tz = when.tz ?? 'UTC';
+    const at = when.at ? new Date(when.at) : null;
+    const zone = sameClock(at ?? new Date(), tz) ? '' : ` (${tz})`;
+    return `${words}${zone}${at ? `, next ${nextTime(at, tz, !/ at \d\d:\d\d$/.test(words))}` : ''}`;
   }
   return followUpWhenText(when);
 }

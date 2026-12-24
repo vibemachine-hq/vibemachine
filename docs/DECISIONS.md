@@ -7255,3 +7255,9 @@ Danger mode's repos, companion repo and host rules must be set before it is turn
 its settings" while it is off, not removed. The line under a changed field keeps its Revert (owner request, VM-1751)
 unless the row's Reset does the same, that is when the layer had no value before the change. The limits per kind of
 session stay the one block under the guard level that VM-2824 made of them.
+
+### 2026-12-24 — The event stream says it is alive, when asked (VM-2728)
+
+A page cannot see WebSocket ping frames, so the master sends `{type: "alive"}` with each ping to clients that connect
+with `alive=1`; others (scripts, runs) see only events, as before. The page gives up a silent connection only after its
+master sent one `alive`, so a page kept open over a downgrade to an older master does not reconnect every minute.

@@ -3,9 +3,9 @@ import { LONG_PRESS_MS, TOUCH_SLOP } from './dnd.js';
 
 /**
  * A touch long press on a row (tasks VM-47, VM-2825), and the click that follows it, which the caller swallows. Moving
- * the finger first (scrolling) cancels it.
+ * the finger first (scrolling) cancels it. `onLong` gets the place and the row's element.
  */
-export function useLongPress<T>(onLong: (item: T, x: number, y: number) => void) {
+export function useLongPress<T>(onLong: (item: T, x: number, y: number, el: HTMLElement) => void) {
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const fired = useRef(false);
   const cancel = useCallback(() => {
@@ -19,14 +19,14 @@ export function useLongPress<T>(onLong: (item: T, x: number, y: number) => void)
         fired.current = false;
         if (e.pointerType !== 'touch') return;
         cancel();
-        const { clientX: x, clientY: y } = e;
+        const { clientX: x, clientY: y, currentTarget: el } = e;
         press.current = {
           x,
           y,
           timer: setTimeout(() => {
             press.current = null;
             fired.current = true;
-            onLong(item, x, y);
+            onLong(item, x, y, el);
           }, LONG_PRESS_MS + 100),
         };
       },

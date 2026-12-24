@@ -16,6 +16,7 @@ import {
   ATTACHMENT_TOTAL_MAX_MB,
 } from '../schemas/attachment.js';
 import { PROVIDERS, providerName } from '../schemas/common.js';
+import { ROLE_LABELS, type PermissionRole } from '../permissions-catalog.js';
 import { BACKUP_PARTS } from './enums.js';
 import { MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './mode-defaults.js';
 import {
@@ -3054,6 +3055,13 @@ const CONTEXT_KIND_WORDS: Readonly<Record<string, string>> = {
   global_controller: 'Controller',
 };
 
+/** A permission role inside a label (VM-2771): `workshop_chat` → "workshop chats", `global_controller` → "the Controller". */
+function roleWords(role: string): string {
+  if (role === 'global_controller') return 'the Controller';
+  if (role === 'project_controller') return 'the project controller';
+  return ROLE_LABELS[role as PermissionRole]?.toLowerCase() ?? role;
+}
+
 /** Metadata of a concrete config path with `{n}` placeholders filled in; undefined when no pattern matches. */
 export function settingMeta(path: string): SettingMeta | undefined {
   const key = settingPattern(path);
@@ -3061,7 +3069,11 @@ export function settingMeta(path: string): SettingMeta | undefined {
   const meta = SETTINGS_META[key] as SettingMeta;
   const captured = matchSettingPattern(key, path) ?? [];
   // The kinds of session in words (VM-2780): the raw key `global_controller` is the Controller.
-  const words = key.startsWith('context_limits.') ? captured.map((c) => CONTEXT_KIND_WORDS[c] ?? c) : captured;
+  const words = /^(context_limits|vibem_mcp)\./.test(key)
+    ? captured.map((c) => CONTEXT_KIND_WORDS[c] ?? c)
+    : /^permissions(_until)?\./.test(key)
+      ? captured.map(roleWords)
+      : captured;
   const control =
     meta.control.kind === 'model' && meta.control.providerPath
       ? { ...meta.control, providerPath: fill(meta.control.providerPath, captured) }
