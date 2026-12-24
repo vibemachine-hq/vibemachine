@@ -220,9 +220,11 @@ export function previewProxy(logins: LiveLogins) {
       if (tunnelSocket) tunnelSocket.send(Buffer.from(data), isBinary);
       else queued.push({ data: Buffer.from(data), binary: isBinary });
     });
-    socket.on('close', (code: number) =>
-      tunnelSocket?.close(code >= 1000 && code < 5000 && code !== 1005 && code !== 1006 ? code : 1000),
-    );
+    let closeCode = 1000;
+    socket.on('close', (code: number) => {
+      if (code >= 1000 && code < 5000 && code !== 1005 && code !== 1006) closeCode = code;
+      tunnelSocket?.close(closeCode);
+    });
     t.tunnel
       .ws({
         runId: t.runId,
@@ -238,7 +240,8 @@ export function previewProxy(logins: LiveLogins) {
             if (live()) socket.send(binary ? data : data.toString('utf8'));
           };
           ts.onClose = (code) => socket.close(code !== undefined && code !== 1005 && code !== 1006 ? code : 1000);
-          if (!live()) return ts.close(1000);
+          // The browser left (VM-2323) or its login ended while the tunnel opened.
+          if (!live()) return ts.close(closeCode);
           for (const q of queued.splice(0)) ts.send(q.data, q.binary);
         },
         (err: unknown) => socket.close(1011, (err as Error).message.slice(0, 120)),
