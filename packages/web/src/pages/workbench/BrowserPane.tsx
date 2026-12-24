@@ -15,6 +15,7 @@ import { ArrowLeft, ArrowRight, Camera, Info, Maximize2, Plus, RotateCw, X } fro
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { EmptyState, Note, Pill } from '../../ui/kit.js';
+import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../../ui/EntityLink.js';
 import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button } from '../controls.js';
 import { SessionMenu } from '../controller/SessionMenu.js';
@@ -103,7 +104,11 @@ export function BrowserPane({ project }: { project: Project }) {
                 ))}
               </select>
             ) : (
-              <span className="min-w-0 truncate text-tx2">{session.node_name}</span>
+              <span className={`${ENTITY_TRUNCATE} text-tx2`}>
+                <EntityLink to={{ kind: 'node', id: session.node_id }} className={ENTITY_HIT}>
+                  {session.node_name}
+                </EntityLink>
+              </span>
             )
           }
           menu={

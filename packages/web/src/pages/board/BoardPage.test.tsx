@@ -345,6 +345,10 @@ describe('task board (task 63)', () => {
     expect(byStatus.indexOf('Checkout: apply VAT')).toBeLessThan(byStatus.indexOf('Idea: gift cards'));
     expect(byStatus.indexOf('Idea: gift cards')).toBeLessThan(byStatus.indexOf('Product schema'));
     expect(render('/projects/shop/board?view=list&mode=test')).toContain('No task matches');
+    // VM-2825: a check box per row and one for all shown (the filter applies); no action bar before one is ticked.
+    expect(html).toContain('aria-label="Select SH-2"');
+    expect(html).toContain('aria-label="Select all 6 shown tasks"');
+    expect(html).not.toContain('task-bulk-bar');
   });
 
   it('empty project and loading states', () => {

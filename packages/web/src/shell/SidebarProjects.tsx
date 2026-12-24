@@ -23,12 +23,12 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../lib/api.js';
 import { openInboxByProject } from '../lib/inbox.js';
-import { LONG_PRESS_MS, TOUCH_SLOP, usePointerDrag } from '../ui/dnd.js';
+import { usePointerDrag } from '../ui/dnd.js';
+import { useLongPress } from '../ui/longPress.js';
 import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
 import { LATEST_RUNS_KEY, latestRunPerProject, useProjects } from '../ui/projects.js';
 import { SHORT_QUERY, useMediaQuery } from '../ui/media.js';
@@ -238,51 +238,6 @@ interface MenuState {
 }
 
 const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}`;
-
-/**
- * A touch long press on a row (task VM-47): opens the item menu where the browser has no long-press context menu (iOS),
- * and swallows the click that follows it. Moving the finger first (scrolling) cancels it.
- */
-function useLongPress<T>(onLong: (item: T, x: number, y: number) => void) {
-  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
-  const fired = useRef(false);
-  const cancel = useCallback(() => {
-    if (press.current) clearTimeout(press.current.timer);
-    press.current = null;
-  }, []);
-  useEffect(() => cancel, [cancel]);
-  return {
-    bind: (item: T) => ({
-      onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
-        fired.current = false;
-        if (e.pointerType !== 'touch') return;
-        cancel();
-        const { clientX: x, clientY: y } = e;
-        press.current = {
-          x,
-          y,
-          timer: setTimeout(() => {
-            press.current = null;
-            fired.current = true;
-            onLong(item, x, y);
-          }, LONG_PRESS_MS + 100),
-        };
-      },
-      onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
-        const p = press.current;
-        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > TOUCH_SLOP) cancel();
-      },
-      onPointerUp: cancel,
-      onPointerCancel: cancel,
-    }),
-    /** True (once) when the click belongs to a long press that opened the menu. */
-    consumeClick: () => {
-      const was = fired.current;
-      fired.current = false;
-      return was;
-    },
-  };
-}
 
 export function SidebarProjects({
   pathname,
