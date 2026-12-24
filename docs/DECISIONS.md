@@ -6976,3 +6976,11 @@ is not ours. A task made of an entry waits in the backlog even when the owner ma
 it to ready. Rules that refuse every push (`update`, `pull_request`, `merge_queue`) without bypass actors "refuse" merges;
 all others "may", because GitHub names bypass actors by id only and some rules depend on the commit. The rules are read
 when a repo is opened, not for every row: each ruleset costs a call.
+
+### 2026-12-24 — The native uninstall stops the host-runtime sessions (VM-2922)
+
+`vibem-run-*` units outlive the services on purpose (a restarted node takes them over), so the uninstaller stops them
+itself, also without `--purge`: nothing would watch them any more. It goes by the state files in the install's node
+data, not by the unit name pattern, because another install on the machine may have sessions of its own. Without
+`--purge` the state files stay, so the node of a reinstall reports how the sessions ended. A session that survives
+SIGKILL is named and makes the uninstall exit 1.

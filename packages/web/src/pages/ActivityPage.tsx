@@ -9,7 +9,18 @@ import type { ActivityEvent, Project } from '@vibem/shared';
 import { useMemo, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary, shortId, splitIds } from '../ui/format.js';
-import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  Chip,
+  EmptyState,
+  ErrorLine,
+  Note,
+  Pill,
+  QueryRefreshError,
+  toneVar,
+  type Tone,
+} from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
@@ -535,7 +546,10 @@ export interface ActivityFeedProps {
   projectId?: string | undefined;
   /** Page size; the compact feed defaults to 8, the page to 100. */
   limit?: number | undefined;
-  /** Dashboard variant: no paging, a one-line empty note instead of the page empty state. */
+  /**
+   * Dashboard variant: no paging, a one-line empty note instead of the page empty state. A failed refresh keeps the
+   * rows without a line of its own: the page around it has many queries and says it once.
+   */
   compact?: boolean | undefined;
   /** Type prefixes to keep (`task`, `run`, …). */
   types?: readonly string[] | undefined;
@@ -575,13 +589,16 @@ export function ActivityFeed({
   );
 
   if (q.isPending) return <Note>Loading activity…</Note>;
-  if (q.isError) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
+  if (!q.data) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
+  // A failed refresh keeps the rows (VM-2914); a failed "Load older" says so at its button.
+  const failed = compact || q.isFetchNextPageError ? null : <QueryRefreshError what="the activity" q={q} />;
   const events = simple ? live.items.filter(shownInSimple).slice(0, compact ? shown : undefined) : live.items;
   if (events.length === 0) {
     return compact ? (
       <Note>No activity yet.</Note>
     ) : (
       <div className="px-4 pb-6">
+        {failed}
         {onClearFilters ? (
           <EmptyState title="No activity matches these filters">
             <button type="button" className="text-blue hover:underline" onClick={onClearFilters}>
@@ -598,6 +615,7 @@ export function ActivityFeed({
   }
   return (
     <div className="relative min-w-0" {...live.hoverProps}>
+      {failed}
       <HeldItems count={live.held} onShow={live.release} />
       {groupByDay(events).map((g) => (
         <section key={g.day} aria-label={g.day} className="min-w-0">
@@ -620,7 +638,10 @@ export function ActivityFeed({
         </section>
       ))}
       {!compact && q.hasNextPage ? (
-        <div className="border-t border-bd px-4 py-3 text-center">
+        <div className="flex flex-col items-center gap-2 border-t border-bd px-4 py-3">
+          {q.isFetchNextPageError ? (
+            <ErrorLine>{`Could not load older activity: ${errorMessage(q.error)}`}</ErrorLine>
+          ) : null}
           <button
             type="button"
             onClick={() => void q.fetchNextPage()}
@@ -706,8 +727,9 @@ export function ActivityPage() {
           </button>
         ) : null}
       </div>
-      {/* Phones: clip with a margin so the 44 px hit areas of the edge links stay whole (VM-367). */}
-      <Card className="overflow-hidden max-md:overflow-clip max-md:[overflow-clip-margin:22px]">
+      {/* Clip, not hidden: the refresh line sticks to the page (VM-2914). Phones: with a margin so the 44 px hit areas of
+          the edge links stay whole (VM-367). */}
+      <Card className="overflow-clip max-md:[overflow-clip-margin:22px]">
         <CardHeader
           title="Activity"
           right={

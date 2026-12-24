@@ -57,6 +57,7 @@ data=/var/lib/vibemachine
 etc=/etc/vibemachine
 bin=/usr/local/bin
 unitdir=/etc/systemd/system
+sudoersdir=/etc/sudoers.d
 # The operating system and user id (test hooks VIBEM_INSTALL_OS, VIBEM_INSTALL_UID: the macOS paths are tested on Linux
 # with stand-in commands, scripts/native-macos-check.sh).
 os="${VIBEM_INSTALL_OS:-$(uname -s)}"
@@ -309,6 +310,67 @@ if [ "$uninstall" = 1 ]; then
   if [ -n "$conf" ]; then inst_role="$(conf_get ROLE)"; fi
   if [ -z "$inst_role" ] && [ ! -f "$etc/vibemachine.env" ] && [ -f "$etc/vibemachine-node.env" ]; then inst_role=node; fi
 
+  # Stops the host-runtime sessions of this install (VM-2922): transient units vibem-run-* that outlive the services, so
+  # that a restarted node takes them over again. Only units with a state file in this install's node data; sessions of
+  # another install on the machine go on. By name and ActiveState, not LoadState: after a daemon-reload a running unit
+  # can be `error` (VM-2889). The state files stay for a reinstall, whose node then reports how the sessions ended.
+  stop_sessions() {
+    _ss_units=""
+    while IFS= read -r _ss_d; do
+      [ -n "$_ss_d" ] || continue
+      for _ss_f in "$_ss_d"/runtime/host/units/vibem-run-*.json; do
+        [ -f "$_ss_f" ] || continue
+        _ss_u="$(basename "$_ss_f" .json)"
+        case "$_ss_u" in *[!a-z0-9-]*) continue ;; esac
+        case " $_ss_units " in *" $_ss_u "*) ;; *) _ss_units="$_ss_units $_ss_u" ;; esac
+      done
+    done <<EOF
+$data/node
+$data/node/data
+$(cat "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null | sed -n 's/^VIBEM_NODE_DATA=//p')
+EOF
+    [ -n "$_ss_units" ] || return 0
+    _ss_left="$(sessions_running $_ss_units)"
+    if [ -n "$_ss_left" ]; then
+      echo "stopping the running sessions:$_ss_left"
+      for _ss_u in $_ss_left; do systemctl stop --no-block "$_ss_u.service" >/dev/null 2>&1 || true; done
+      # 10 s to end by themselves, then SIGKILL.
+      _ss_i=0
+      while [ "$_ss_i" -lt 20 ]; do
+        _ss_left="$(sessions_running $_ss_left)"
+        [ -n "$_ss_left" ] || break
+        if [ "$_ss_i" -ge 10 ]; then
+          for _ss_u in $_ss_left; do
+            systemctl kill --signal=SIGKILL "$_ss_u.service" >/dev/null 2>&1 || true
+            systemctl stop --no-block "$_ss_u.service" >/dev/null 2>&1 || true
+          done
+        fi
+        sleep 1
+        _ss_i=$((_ss_i + 1))
+      done
+      _ss_left="$(sessions_running $_ss_left)"
+      for _ss_u in $_ss_left; do
+        echo "warning: the session $_ss_u still runs (systemctl kill --signal=SIGKILL $_ss_u.service)" >&2
+        failed=1
+      done
+    fi
+    for _ss_u in $_ss_units; do
+      case " $_ss_left " in *" $_ss_u "*) continue ;; esac
+      systemctl reset-failed "$_ss_u.service" >/dev/null 2>&1 || true
+      # Passwordless sudo of a session with full machine access (VM-36).
+      rm -f "$sudoersdir/vibem-full-$_ss_u"
+    done
+  }
+  # Which of the units run; one that systemd gives no answer about counts as running.
+  sessions_running() {
+    for _sr_u in "$@"; do
+      case "$(systemctl show -p ActiveState "$_sr_u.service" 2>/dev/null)" in
+        ActiveState=inactive | ActiveState=failed) ;;
+        *) printf ' %s' "$_sr_u" ;;
+      esac
+    done
+  }
+
   # A service user this install created goes with --purge (VM-670); a user that existed before is never removed.
   created_user=""
   created_run_user=""
@@ -327,6 +389,8 @@ if [ "$uninstall" = 1 ]; then
     fi
     rm -f "$unitdir/$u.service"
   done
+  # After the services: a running node would start new ones.
+  if [ "$mac" = 0 ] && systemd_up; then stop_sessions; fi
   if [ "$mac" = 0 ] && systemd_up; then systemctl daemon-reload || true; fi
   for c in vibem vibem-master vibem-node; do
     # Only our own wrappers.

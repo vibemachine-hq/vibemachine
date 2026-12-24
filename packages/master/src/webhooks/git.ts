@@ -29,6 +29,7 @@ import { ciFailureLine, fileCiFailure, noteTask, publishCiFailed, type CiFailure
 import { actionsJobOf } from '../git/ci-logs.js';
 import { ciRunTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { ownMergeShas } from '../git/poll.js';
+import { runBranchMatcher } from '../git/ref-events.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { CiWorkflowRuns } from '../git/ci-workflow-runs.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -521,8 +522,8 @@ export class GitWebhooks {
       });
     }
     if (branches.length > 0) {
-      const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
-      const watched = branches.filter((p) => !(runPrefix && p.branch.startsWith(runPrefix)));
+      const isRun = runBranchMatcher(this.opts.repos, repo);
+      const watched = branches.filter((p) => !isRun(p.branch));
       if (watched.length === 0) {
         return tags.length > 0
           ? { status: 202, body: { accepted: true, action: 'tag' } }

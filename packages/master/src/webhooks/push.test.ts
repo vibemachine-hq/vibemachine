@@ -1,7 +1,7 @@
 // Push webhooks (task VM-784): a branch push to a provider repo publishes repo.pushed like the generic-remote poller;
 // run branches, tags, no-op pushes and VibeMachine's own merge commits do not.
 import { createHmac } from 'node:crypto';
-import type { Repo } from '@vibem/shared';
+import { EXAMPLE_RUN_ID, type Repo } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -87,7 +87,7 @@ describe('push webhooks (task VM-784)', () => {
     });
     await push({ ref: 'refs/heads/feature', before: ZERO, after: sha('c') });
     await push({ ref: 'refs/heads/feature', before: sha('c'), after: ZERO });
-    expect(await push({ ref: 'refs/heads/vibem/run-01X', before: ZERO, after: sha('d') })).toMatchObject({
+    expect(await push({ ref: `refs/heads/vibem/run-${EXAMPLE_RUN_ID}`, before: ZERO, after: sha('d') })).toMatchObject({
       body: { accepted: false, reason: 'run branch' },
     });
     // A tag is no branch push: it is reported as repo.tagged (pipeline tag triggers, VM-989).
@@ -102,6 +102,26 @@ describe('push webhooks (task VM-784)', () => {
     ]);
     expect(pushed()[0]!.summary).toBe(`code: main moved on the git server (${sha('b').slice(0, 12)})`);
     expect(pushed()[2]!.summary).toBe('branch feature of code was deleted on the git server');
+  });
+
+  it('run branches of a code repo are told by the workspace repo’s pattern (VM-2932)', async () => {
+    mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'ws',
+      role: 'workspace',
+      agent_branch_pattern: '{run}-team',
+    });
+    const h = hooks();
+    const push = (branch: string) =>
+      deliver(h, 'gitea', 'push', {
+        repository: { name: 'shop-code' },
+        ref: `refs/heads/${branch}`,
+        before: ZERO,
+        after: sha('d'),
+      });
+    expect((await push(`${EXAMPLE_RUN_ID}-team`)).body).toMatchObject({ accepted: false, reason: 'run branch' });
+    expect((await push('my-team')).body).toMatchObject({ accepted: true, action: 'push' });
+    expect(pushed().map((e) => (e as { branch?: string }).branch)).toEqual(['my-team']);
   });
 
   it('a push of one of our recent merge commits is not reported (after the settle wait)', async () => {
@@ -120,7 +140,12 @@ describe('push webhooks (task VM-784)', () => {
       actor: 'system',
       project_id: projectId,
       summary: 'merged',
-      data: { repo: 'code', branch: 'vibem/run-01X', base: 'main', result: { status: 'merged', sha: sha('f') } },
+      data: {
+        repo: 'code',
+        branch: `vibem/run-${EXAMPLE_RUN_ID}`,
+        base: 'main',
+        result: { status: 'merged', sha: sha('f') },
+      },
     });
     await deliver(h, 'gitea', 'push', {
       ref: 'refs/heads/main',
@@ -213,7 +238,7 @@ describe('push webhooks (task VM-784)', () => {
           { old: ref('branch', 'main', sha('1')), new: ref('branch', 'main', sha('2')) },
           { old: null, new: ref('branch', 'topic', sha('3')) },
           { old: ref('branch', 'gone', sha('4')), new: null },
-          { old: null, new: ref('branch', 'vibem/run-01X', sha('5')) },
+          { old: null, new: ref('branch', `vibem/run-${EXAMPLE_RUN_ID}`, sha('5')) },
           { old: null, new: ref('tag', 'v4', sha('6')) },
           { old: ref('tag', 'v0', sha('7')), new: null },
         ],
@@ -230,7 +255,7 @@ describe('push webhooks (task VM-784)', () => {
     ]);
     const runOnly = await deliver(h, 'bitbucket', 'repo:push', {
       repository: { full_name: 'acme/shop-code' },
-      push: { changes: [{ old: null, new: ref('branch', 'vibem/run-01Y', sha('8')) }] },
+      push: { changes: [{ old: null, new: ref('branch', `vibem/run-${EXAMPLE_RUN_ID}`, sha('8')) }] },
     });
     expect(runOnly.body).toMatchObject({ accepted: false, reason: 'run branch' });
     const tagOnly = await deliver(h, 'bitbucket', 'repo:push', {

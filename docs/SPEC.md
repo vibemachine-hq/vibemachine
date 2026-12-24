@@ -226,7 +226,9 @@ one project.
   `--uninstall` keeps data and settings, `--purge` removes them and the `--user` system user the install created
   (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670). Both take the paths
   from `install.conf` unless an option gives them, keep it as `uninstalled.conf` while the data stays, and remove by
-  name what the installer and the services made; a directory with other files stays (VM-2371). Without a running
+  name what the installer and the services made; a directory with other files stays (VM-2371). Both stop the
+  host-runtime sessions (`vibem-run-*` units with a state file in the install's node data) after the services: stop,
+  SIGKILL after 10 s, their sudoers drop-ins removed (VM-2922). Without a running
   systemd it installs and prints
   how to start. Guide: `docs/INSTALL-NATIVE.md`; test: `scripts/native-install-it.sh`.
   `vibem self-update --to <bundle url|file> [--sha256 <hex>]` (task VM-583, part B, root): sha256 required (the
@@ -7034,7 +7036,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   `pullRequests`.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.
   Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
-  and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
+  and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches — told in every repo by the
+  workspace repo's `agent_branch_pattern` with a run id, plus chats' `vibem/chat-<id>` and salvaged ones, VM-2932 — and commits of recent
   `task.merged`, `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
   push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads. SSH remotes are polled
   too (VM-964): `git ls-remote` over SSH with the repo's key (its own vault key, else the project's deploy key) and the
