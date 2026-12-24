@@ -14,6 +14,8 @@ import {
   patchBody,
   requirementsBody,
   routeSentence,
+  taskKey,
+  withTaskKeys,
   type FormField,
   type RequirementsForm,
 } from './model.js';
@@ -141,6 +143,57 @@ describe('New task › More fields in both modes (VM-2199)', () => {
     for (const opt of ['P0 urgent', '>P1<', '>P2<', '>P3<']) expect(expert, opt).toContain(opt);
     expect(expert).not.toContain('Check before done');
     expect(expert).not.toContain('Ready to start');
+  });
+});
+
+describe('dependencies in another project (VM-2533)', () => {
+  const FAR = '01MAFF1VT28YSYYE5A0HJ8ACS5';
+  const NEAR = '01MAFF1VT28YSYYE5A0HJ8ACS6';
+  const near = { id: NEAR, key: 'BUL-3' } as Task;
+  const task = {
+    id: 'T',
+    key: 'BUL-9',
+    project_id: 'P1',
+    title: 'x',
+    description: '',
+    acceptance: [],
+    labels: [],
+    depends_on: [FAR, NEAR],
+    parent_id: null,
+    requirements: {},
+  } as unknown as Task;
+  const html = (known: boolean) => {
+    const client = new QueryClient();
+    if (known) client.setQueryData(taskKey(FAR), { id: FAR, key: 'SHO-1' } as Task);
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <TaskFormDialog
+          project={{ id: 'P1', slug: 'bulk' } as Project}
+          task={task}
+          all={[task, near]}
+          milestones={[]}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+          openMore
+        />
+      </QueryClientProvider>,
+    );
+  };
+
+  it('Edit task shows the key of a task that is not on this board; the id only until it is known', () => {
+    expect(html(true)).toContain('value="SHO-1, BUL-3"');
+    expect(html(true)).not.toContain(FAR);
+    expect(html(false)).toContain(`value="${FAR}, BUL-3"`);
+  });
+
+  it('a key that arrives late is no edit, also beside text typed meanwhile', () => {
+    const keyOf = (id: string) => (id === FAR ? 'SHO-1' : undefined);
+    const opened = { ...EMPTY_FORM, depends_on: `${FAR}, BUL-3`, parent: FAR };
+    const before = withTaskKeys(opened, keyOf);
+    expect(before).toMatchObject({ depends_on: 'SHO-1, BUL-3', parent: 'SHO-1' });
+    expect(patchBody(before, withTaskKeys({ ...opened, title: 'New' }, keyOf))).toEqual({ title: 'New' });
+    const typed = withTaskKeys({ ...opened, depends_on: `${FAR}, BUL-3, BUL-4` }, keyOf);
+    expect(patchBody(before, typed)).toEqual({ depends_on: ['SHO-1', 'BUL-3', 'BUL-4'] });
   });
 });
 

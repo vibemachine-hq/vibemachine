@@ -8,7 +8,7 @@
  * ones most tasks leave alone sit under More fields, which counts what is set there (VM-2745). Expert mode, new tasks
  * (VM-2827): Start in › Later, when… makes it a follow-up, another Project makes it a request there.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   codeChangeHint,
   GPU_VENDORS,
@@ -58,6 +58,7 @@ import {
   TEST_RUN_LABEL,
   taskKey,
   upsert,
+  withTaskKeys,
   type FormField,
   type RequirementsForm,
   type TaskForm,
@@ -122,6 +123,18 @@ function useProjectModes(projectId: string): Record<string, Partial<TaskTypeRout
     staleTime: 60_000,
   });
   return (config.data as { task_types?: Record<string, Partial<TaskTypeRouting>> } | null | undefined)?.task_types;
+}
+
+/** The keys of tasks by id, as far as they are known: from the cache (the drawer fetched them), else fetched. */
+function useTaskKeysOf(ids: readonly string[]): ReadonlyMap<string, string> {
+  const tasks = useQueries({
+    queries: [...new Set(ids)].map((id) => ({
+      queryKey: taskKey(id),
+      queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
+      staleTime: 60_000,
+    })),
+  });
+  return new Map(tasks.flatMap((q) => (q.data ? [[q.data.id, q.data.key] as const] : [])));
 }
 
 /** The mode line under the type and the code-change hint of a side-mode type (VM-1618); nothing until it is known. */
@@ -291,12 +304,20 @@ export function TaskFormDialog({
   const modes = useProjectModes(project.id);
   const accounts = useProfileAccounts();
   const id = useId();
-  const keyOf = (tid: string) => all.find((t) => t.id === tid)?.key;
-  const [base, setBase] = useState<{ task: Task | null; form: TaskForm }>(() => ({
+  const localKey = (tid: string) => all.find((t) => t.id === tid)?.key;
+  const [opened, setBase] = useState<{ task: Task | null; form: TaskForm }>(() => ({
     task,
-    form: task ? formOf(task, keyOf) : initial,
+    form: task ? formOf(task, localKey) : initial,
   }));
-  const [form, setForm] = useState<TaskForm>(base.form);
+  const [typed, setForm] = useState<TaskForm>(opened.form);
+  // Dependencies of other projects are not on this board: their keys come from the tasks themselves (VM-2533). Both
+  // the opened and the edited form get them, so a key that arrives late is no change of the owner's.
+  const otherKeys = useTaskKeysOf(
+    opened.task ? [...opened.task.depends_on, opened.task.parent_id ?? ''].filter((x) => x && !localKey(x)) : [],
+  );
+  const keyOf = (tid: string) => localKey(tid) ?? otherKeys.get(tid);
+  const base = { task: opened.task, form: withTaskKeys(opened.form, keyOf) };
+  const form = withTaskKeys(typed, keyOf);
   const [filed, setFiled] = useState<Task | null>(null);
   const [invalid, setInvalid] = useState<{ field: FormField; message: string } | null>(null);
   const title = useRef<HTMLTextAreaElement>(null);

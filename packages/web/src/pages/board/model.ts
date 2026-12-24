@@ -877,6 +877,12 @@ const sameRequirements = (a: RequirementsForm, b: RequirementsForm) =>
 /** Task types whose runs may be allowed to file ready tasks (VM-2826). */
 export const FILES_TASKS_TYPES: ReadonlySet<TaskType> = new Set(['research', 'design']);
 
+/** The form with the task ids left in Depends on and Parent as keys, where `keyOf` knows them (VM-2533). */
+export function withTaskKeys(f: TaskForm, keyOf: (id: string) => string | undefined): TaskForm {
+  const keyed = (text: string) => text.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, (id) => keyOf(id) ?? id);
+  return { ...f, depends_on: keyed(f.depends_on), parent: keyed(f.parent) };
+}
+
 /** Form state of an existing task; `keyOf` turns dependency / parent ids into keys (falls back to the id). */
 export function formOf(t: Task, keyOf: (id: string) => string | undefined = () => undefined): TaskForm {
   return {
