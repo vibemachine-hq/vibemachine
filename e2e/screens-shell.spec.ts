@@ -1130,7 +1130,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/nodes/${id}`);
     await settle(page);
-    await page.getByRole('button', { name: /^More for .*: rename, remove$/ }).click();
+    await page.getByRole('button', { name: /^More for .*: rename, .*remove$/ }).click();
     await page.getByRole('menuitem', { name: 'Remove node…' }).click();
     await check(page, w, info, 'dialog-remove-node', sw(0));
     await page.keyboard.press('Escape');

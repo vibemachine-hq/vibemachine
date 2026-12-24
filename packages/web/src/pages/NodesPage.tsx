@@ -74,6 +74,8 @@ import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
 import { shortRun } from './runs/model.js';
 import { EntityLink } from '../ui/EntityLink.js';
 import { useHoldReload } from '../lib/update.js';
+import { useSimple } from '../ui/uiMode.js';
+import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -1262,6 +1264,8 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const [confirm, setConfirm] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [deletingLogins, setDeletingLogins] = useState(false);
+  const simple = useSimple();
   const held = heldCordon(n);
   const action = useMutation({
     mutationFn: (a: 'cordon' | 'uncordon' | 'drain' | 'finish') =>
@@ -1320,15 +1324,36 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
           {/* At the right end of its row: the menu opens to the left. */}
           <div className="max-lg:ml-auto">
             <RowMenu
-              label={`More for ${n.name}: rename, remove`}
+              label={`More for ${n.name}: rename, ${simple ? '' : 'delete logins, '}remove`}
               items={[
                 { label: 'Rename…', onSelect: () => setRenaming(true) },
+                ...(simple
+                  ? []
+                  : [
+                      {
+                        label: 'Delete account logins on this machine…',
+                        danger: true,
+                        onSelect: () => setDeletingLogins(true),
+                      },
+                    ]),
                 { label: 'Remove node…', danger: true, onSelect: () => setRemoving(true) },
               ]}
             />
           </div>
           {renaming ? <RenameNode node={n} onClose={() => setRenaming(false)} /> : null}
-          <RemoveNode node={n} asked={removing} setAsked={setRemoving} />
+          <RemoveNode
+            node={n}
+            asked={removing}
+            setAsked={setRemoving}
+            {...(simple ? {} : { onDeleteLogins: () => setDeletingLogins(true) })}
+          />
+          {deletingLogins ? (
+            <DeleteLoginsDialog
+              node={n}
+              connected={nodeState(n) !== 'unreachable'}
+              onClose={() => setDeletingLogins(false)}
+            />
+          ) : null}
         </div>
         <NodeFacts node={n} />
       </div>
@@ -1465,11 +1490,14 @@ function RemoveNode({
   node: n,
   asked,
   setAsked: setOpen,
+  onDeleteLogins,
 }: {
   node: Node;
   /** Chosen in the header's ⋮ menu. */
   asked: boolean;
   setAsked: (open: boolean) => void;
+  /** Opens "Delete account logins" (VM-2830); absent in simple mode. */
+  onDeleteLogins?: () => void;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -1608,6 +1636,18 @@ function RemoveNode({
                   offline or older node keeps its data. Docker images stay.
                 </p>
               )}
+              {mode === 'keep' && onDeleteLogins ? (
+                <p className="flex flex-wrap items-center gap-x-1.5">
+                  Its account logins stay on the machine too:
+                  <button
+                    type="button"
+                    onClick={onDeleteLogins}
+                    className="text-start text-blue hover:underline max-md:min-h-11"
+                  >
+                    delete them first…
+                  </button>
+                </p>
+              ) : null}
               <label className="flex flex-col gap-1">
                 <span>
                   Type <b className="break-all font-mono">{n.name}</b> to confirm

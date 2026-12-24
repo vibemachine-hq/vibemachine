@@ -1472,7 +1472,7 @@ channel (`latest`, `stable`, `off`) is updated by hand.
 [--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
 when the node's protocol, version or build commit differs from the master's, when the master refused it for a
 protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, from its inventory); `force` updates
-anyway without waiting for active runs, `reinstall` (VM-2570, the UI's *Update anyway*) updates anyway and waits for them. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
+anyway without waiting for active runs, `reinstall` (VM-2570, the UI's *Update anyway*) updates anyway and waits for them. `force` on an update that already waits for runs starts that same job at once (VM-2830; the UI lists the runs it waits for, with *Start at once*). The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
 the published refs the master runs itself, `VIBEM_IMAGE` and `VIBEM_RUN_IMAGE` (GHCR, digest-pinned, multi-arch,
 pulled anonymously); nothing is looked up or built in a registry. A master on a local (unpublished) build answers 409
 `local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; only runs the node cannot re-adopt (an attached browser session, an interactive session
@@ -6680,7 +6680,9 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   first stdin line (base64 of `export NAME='value'` lines); the run image's entrypoint evaluates that line and execs
   the command with the rest of stdin, so the values exist only in the session's process env (images extending
   `vibemachine-run` must keep its entrypoint). `POST /nodes/:id/wipe-accounts` (`vibem node wipe-accounts`) sends
-  `accounts.wipe`; the node removes every `accounts/<id>/` not held by a session.
+  `accounts.wipe`; the node removes every `accounts/<id>/` not held by a session. The accounts leave that node at
+  once and forget their login's state there. *UI (VM-2830, expert mode):* the node's ⋮ menu and Remove node › *Delete
+  account logins*: the list, the typed node name, then what was deleted and what a session still holds.
 
 ### 17.31 Provider test kit (run without a subscription) (owner 2026-11-25)
 All tests of VibeMachine itself run **without provider subscriptions or API keys**:
@@ -7491,6 +7493,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   owner-only prerequisites as a checklist, a one-time bootstrap line (Copy), then the machine as soon as its probe
   registers (hardware line, online/offline) and **Start provisioning**, which opens the session page; *Manual*: a
   single-use join token and the Docker command of docs/INSTALL-NODE.md (pinned to the CA when the master has TLS).
+  *Valid for* (VM-2830, expert mode): a join token 1 hour, 1 day or 7 days; a bootstrap line 1 hour only (the longer ones
+  are shown disabled with the reason). Both say until when they are valid; an expired one offers a new one.
 - **Safety rules** (hard, enforced by the probe where possible, plus the skill): never cut remote access (SSH, VPN,
   the master link) — firewall/network/SSH changes and anything that can lock the owner out need explicit approval and
   keep a rollback; disk formatting/partitioning, kernel/bootloader/driver changes need explicit approval per step;
