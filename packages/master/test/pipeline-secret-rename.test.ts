@@ -1,10 +1,7 @@
 /**
- * VM-2222: renaming a vault secret rewrites the pipelines that name it as a new version (VM-2190), but a pipeline run
- * reads its definition at the version it was created with: a run that waits (approval, window, queue) and every rerun of
- * an earlier run then fail with "secret <old name> not found", although the secret exists under its new name. So does
- * a new run after the pipeline was put back to its version from before the rename.
- * Expected: API.md PATCH /secrets/:name "every reference follows in the same transaction: … pipeline secret refs
- * (VM-2190)"; DECISIONS 2026-11-30 (VM-105) old names resolve through the newest `secret.renamed` event.
+ * A renamed vault secret and pipelines on an older version (task VM-2296): a run reads its definition at the version it
+ * was created with, so a waiting run, a rerun and a pipeline put back to an older version still name the secret by its
+ * former name. The name resolves through the `secret.renamed` event.
  */
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -12,15 +9,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PipelineRun } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { shellTarget, type ShellTarget } from '../../../../packages/master/test/pipeline-targets.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
+import { shellTarget, type ShellTarget } from './pipeline-targets.js';
 
 const VALUE = 'deploy-secret-value-0001'; // secret-scan: allow (fake)
 let db: MasterDatabase;
@@ -111,10 +108,37 @@ describe('a secret rename and pipeline runs', () => {
     const id = (made.body as { id?: string }).id ?? db.repos.pipelines.list()[0]!.id;
     const back = await call('POST', '/history/revert', owner, { entity: 'pipeline', id, version: 1 });
     expect(back.status, JSON.stringify(back.body)).toBe(200);
+    // It is not reported as missing, and the renamed secret counts as used.
+    expect((await call('GET', `/pipelines/${id}`, owner)).body['missing_secrets']).toEqual([]);
+    const secrets = (await call('GET', '/secrets', owner)).body['items'] as { name: string; used_by: object[] }[];
+    expect(secrets.find((x) => x.name === 'SHOP_TOKEN')?.used_by).toMatchObject([{ kind: 'pipeline', id }]);
     const run = (await call('POST', '/pipelines/deploy/run?project=shop', owner, {})).body as unknown as PipelineRun;
     await ended(run.id);
     const after = db.repos.pipelineRuns.get(run.id)!;
     expect({ status: after.status, error: after.error }).toEqual({ status: 'succeeded', error: null });
+  });
+
+  it('a new secret under the former name is the one used; the project scope is that of the renamed secret', async () => {
+    expect((await add('approval: false')).status).toBe(201);
+    const first = (await call('POST', '/pipelines/deploy/run?project=shop', owner, {})).body as unknown as PipelineRun;
+    await ended(first.id);
+    const rerun = async () => {
+      const again = await call('POST', `/pipeline-runs/${first.id}/rerun`, owner, { from_step: 'up' });
+      expect(again.status, JSON.stringify(again.body)).toBe(202);
+      await ended(String(again.body['id']));
+      return db.repos.pipelineRuns.get(String(again.body['id']))!;
+    };
+    expect((await call('PATCH', '/secrets/WEB_TOKEN', owner, { name: 'SHOP_TOKEN' })).status).toBe(200);
+    const other = db.repos.projects.create({ slug: 'other', name: 'Other' });
+    const scoped = { name: 'SHOP_TOKEN', value: VALUE, project_ids: [other.id] };
+    expect((await call('POST', '/secrets', owner, scoped)).status).toBe(201);
+    expect((await rerun()).error).toContain('is not allowed for this project');
+    // A value of another length: the step's length check fails when it is the one used.
+    const taken = { name: 'WEB_TOKEN', value: 'another-longer-secret-value-0002' }; // secret-scan: allow (fake)
+    expect((await call('POST', '/secrets', owner, taken)).status).toBe(201);
+    const run = await rerun();
+    expect(run.status).toBe('failed');
+    expect(run.error).not.toMatch(/not found|not allowed/);
   });
 
   it('control: a new run after the rename uses the new name', async () => {

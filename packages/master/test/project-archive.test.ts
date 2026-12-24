@@ -94,12 +94,12 @@ async function seed(): Promise<{ project: Project; tasks: Task[]; memory: Memory
     await call<Task>('POST', '/projects/sync-music/tasks', {
       title: 'Conflict resolution',
       parent_id: parent.key,
-      depends_on: [parent.key],
     })
   ).body;
   expect(child.parent_id).toBe(parent.id);
   // Stored without the API's redaction: the export's own guard must catch it.
-  src.db.repos.tasks.update(child.id, { handoff: `use ${SECRET_VALUE} to deploy` });
+  // The dependency too: the API refuses a wait for the own parent (VM-2305), but older projects can hold one.
+  src.db.repos.tasks.update(child.id, { handoff: `use ${SECRET_VALUE} to deploy`, depends_on: [parent.id] });
   const d1 = (
     await call<Memory>('POST', '/projects/sync-music/memory', { kind: 'decision', title: 'Use REST', body: 'Simple.' })
   ).body;

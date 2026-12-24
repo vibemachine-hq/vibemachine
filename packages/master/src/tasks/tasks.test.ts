@@ -72,31 +72,33 @@ describe('tasks CRUD (task 19)', () => {
       attempts: 0,
       max_attempts: 3,
     });
+    const epic = await add({ title: 'Epic' });
     const b = await add({
       title: 'Second',
       depends_on: ['SM-1'],
-      parent_id: a.id,
+      parent_id: epic.id,
       milestone_id: m.id,
       status: 'backlog',
     });
     expect(b).toMatchObject({
-      key: 'SM-2',
+      key: 'SM-3',
       depends_on: [a.id],
-      parent_id: a.id,
+      parent_id: epic.id,
       milestone_id: m.id,
       status: 'backlog',
     });
-    expect((await call('GET', '/tasks/SM-2')).body).toMatchObject({ id: b.id });
-    expect((await call('GET', `/tasks/${b.id}`)).body).toMatchObject({ key: 'SM-2' });
+    expect((await call('GET', '/tasks/SM-3')).body).toMatchObject({ id: b.id });
+    expect((await call('GET', `/tasks/${b.id}`)).body).toMatchObject({ key: 'SM-3' });
     expect((await call('GET', '/tasks/SM-99')).status).toBe(404);
-    expect(events().map((e) => e.type)).toEqual(['task.created', 'task.created']);
+    expect(events().map((e) => e.type)).toEqual(['task.created', 'task.created', 'task.created']);
     expect(events()[0]?.data).toMatchObject({ task: { key: 'SM-1' } });
   });
 
   it('accepts task refs in bodies case-insensitively; a bad ref names the format (task 208)', async () => {
     const a = await add({ title: 'First' });
-    const b = await add({ title: 'Second', depends_on: ['sm-1'], parent_id: 'sm-1' });
-    expect(b).toMatchObject({ depends_on: [a.id], parent_id: a.id });
+    const b = await add({ title: 'Second', depends_on: ['sm-1'] });
+    expect(b).toMatchObject({ depends_on: [a.id] });
+    expect(await add({ title: 'Part', parent_id: 'sm-1' })).toMatchObject({ parent_id: a.id });
     const c = await add({ title: 'Third' });
     const patched = await call<Task>('PATCH', `/tasks/${c.key}`, { depends_on: [' sm-2 ', a.id.toLowerCase()] });
     expect(patched.status, JSON.stringify(patched.body)).toBe(200);
@@ -144,16 +146,18 @@ describe('tasks CRUD (task 19)', () => {
 
   it('patches fields and deletes, cleaning dependencies and children', async () => {
     const a = await add({ title: 'A' });
-    const b = await add({ title: 'B', depends_on: [a.key], parent_id: a.key });
+    const b = await add({ title: 'B', depends_on: [a.key] });
+    const part = await add({ title: 'Part', parent_id: a.key });
     // A status needs a reason (task VM-344).
     expect((await call('PATCH', `/tasks/${a.key}`, { title: 'A2', status: 'done' })).status).toBe(400);
     const patched = await call<Task>('PATCH', `/tasks/${a.key}`, { title: 'A2', priority: 0, labels: ['x'] });
     expect(patched.body).toMatchObject({ title: 'A2', priority: 0, status: 'ready', labels: ['x'] });
     expect((await call('DELETE', `/tasks/${a.key}`)).status).toBe(200);
     expect((await call('GET', `/tasks/${a.key}`)).status).toBe(404);
-    expect((await call('GET', `/tasks/${b.key}`)).body).toMatchObject({ depends_on: [], parent_id: null });
+    expect((await call('GET', `/tasks/${b.key}`)).body).toMatchObject({ depends_on: [] });
+    expect((await call('GET', `/tasks/${part.key}`)).body).toMatchObject({ parent_id: null });
     // Keys are never reused.
-    expect((await add({ title: 'C' })).key).toBe('SM-3');
+    expect((await add({ title: 'C' })).key).toBe('SM-4');
     expect(events().map((e) => e.type)).toContain('task.deleted');
     expect((await call('DELETE', `/tasks/${b.key}`, undefined, runToken('dev'))).status).toBe(403);
   });

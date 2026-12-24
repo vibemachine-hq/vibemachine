@@ -1440,7 +1440,7 @@
   "size": "S",
   "where": "packages/master/src/pipelines/executor.ts:985 (reveal asks the vault for exactly the name in the definition); :788 and :918 a run uses the pipeline version it was created with; packages/master/src/app.ts (rename source of pipelines) rewrites only the current version",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/integ-secret-rename-pipeline-run.test.ts"
+   "packages/master/test/pipeline-secret-rename.test.ts"
   ],
   "fail": "Three tests: a run that waits for approval, a rerun, a pipeline put back to its first version. AssertionError: expected { status: 'failed', …(1) } to deeply equal { status: 'succeeded', error: null }, error \"secret WEB_TOKEN not found\". The control, a new run after the rename, passes.",
   "reach": "1. A pipeline uses the secret WEB_TOKEN. A run of it waits for an approval, for its time window or for another run, or an earlier run has ended. 2. The owner renames the secret. The pipeline gets a new version with the new name. 3. The waiting run starts, or the owner reruns the earlier run, or puts the pipeline back to an older version. All of these use the old version, which still says WEB_TOKEN, and the vault is asked for exactly that name.",
@@ -1660,7 +1660,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/service.ts:3336 (reaches follows only depends_on), used by resolveDeps:3320; resolveParent:3351 (follows only parent_id); waitForDesign:1431 (adds the dependency without a check, called at :1356 and :1940)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-container-dependency-deadlock.test.ts"
+   "packages/master/src/tasks/waits-cycle.test.ts"
   ],
   "fail": "Four rows over the HTTP API, each: AssertionError: expected 'accepted, nothing can ever start: no actionable dev task: DEM-1 has open subtasks DEM-2 (ready); DEM-2 waits for DEM-1 (ready)' to match /^refused$|^accepted, a task can start$/\nRows: a new subtask that depends on its parent; a subtask that depends on a task waiting for the parent; PATCH parent_id of a task that depends on that parent; a design with for_task_id X and depends_on X.\nControl passes: a plain A<->B cycle answers 400.",
   "reach": "POST /projects/:id/tasks or PATCH /tasks/:id by the owner, a controller or a run that may file tasks, for example an agent that files a follow-up of a large task as its subtask and also names the task as a dependency. A parent with open subtasks is a container (VM-108): it is not given out and cannot go to review until they are done, so it waits for them as for a dependency. A read-only look at this installation found no such loop among its 2234 tasks, therefore priority 3.",

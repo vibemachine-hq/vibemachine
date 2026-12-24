@@ -23,15 +23,19 @@ export function missingPipelineSecrets(def: Def, vault: { get(name: string): unk
   return pipelineSecretNames(def).filter((n) => !vault.get(n));
 }
 
-/** `used_by` entries of the pipelines (`slugOf`: a project id's slug). */
+/**
+ * `used_by` entries of the pipelines (`slugOf`: a project id's slug). A former name counts for the secret it was renamed
+ * to (`renamedTo`, VM-2296): a pipeline put back to an older version still uses it.
+ */
 export function* pipelineSecretUses(
   pipelines: readonly Pipeline[],
   slugOf: (projectId: string) => string | undefined,
+  renamedTo?: (name: string) => string | undefined,
 ): Iterable<SecretReference> {
   for (const p of pipelines) {
     const where = p.project_id ? (slugOf(p.project_id) ?? p.project_id) : 'global';
-    for (const secret of pipelineSecretNames(p)) {
-      yield { secret, kind: 'pipeline', id: p.id, label: `pipeline ${p.name} (${where})` };
+    for (const name of pipelineSecretNames(p)) {
+      yield { secret: renamedTo?.(name) ?? name, kind: 'pipeline', id: p.id, label: `pipeline ${p.name} (${where})` };
     }
   }
 }
