@@ -4,7 +4,7 @@
  * the node purge hook) and the DB rows, while an external remote is only unlinked; controllers get 403; the plan lists
  * exactly what goes.
  */
-import type { ActivityEvent, DeletionPlan, Job, Project } from '@vibem/shared';
+import type { ActivityEvent, DeletionPlan, Job, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -163,6 +163,35 @@ describe('delete project with trash (task 452)', () => {
     expect((purgedEvent[0]!.data as { repos_deleted: string[] }).repos_deleted).toEqual([
       repoName(workspaceRepo.remote),
     ]);
+  });
+
+  it('the purge frees tasks of other projects that wait or depend on its tasks (VM-2360)', async () => {
+    await setup();
+    await call('POST', '/projects', { name: 'Blog' });
+    const task = async (project: string, title: string, extra: object = {}) =>
+      (await call<Task>('POST', `/projects/${project}/tasks`, { title, ...extra })).body;
+    const asking = await task('blog', 'needs a feed');
+    const { request } = (
+      await call<{ request: Task }>('POST', '/projects/blog/requests', {
+        to_project: 'shop',
+        title: 'A feed',
+        ref_task: asking.key,
+      })
+    ).body;
+    const dependent = await task('blog', 'after the feed', { depends_on: [request.id] });
+    expect(mdb.repos.tasks.get(asking.id)).toMatchObject({ status: 'waiting', waiting_on: request.id });
+
+    await call('DELETE', '/projects/shop', { confirm: 'shop' });
+    // Still restorable: nothing is given up yet.
+    expect(mdb.repos.tasks.get(asking.id)?.status).toBe('waiting');
+    const res = await call<{ job_id: string }>('POST', '/projects/shop/purge');
+    expect((await waitJob(res.body.job_id)).status).toBe('succeeded');
+
+    expect(mdb.repos.tasks.get(asking.id)).toMatchObject({ status: 'ready', waiting_on: null });
+    expect(mdb.repos.tasks.get(asking.id)?.handoff).toBe(
+      `Request ${request.key} was deleted: project Shop was deleted; decide how to continue without it.`,
+    );
+    expect(mdb.repos.tasks.get(dependent.id)?.depends_on).toEqual([]);
   });
 
   it('refuses the internal project, a project with live runs, and restore/purge outside the trash', async () => {

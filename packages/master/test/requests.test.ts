@@ -34,6 +34,8 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
+  // A run steered off its task hears it in a `setImmediate` of the app, which reads the database.
+  await new Promise((r) => setImmediate(r));
   await app.close();
   mdb.close();
 });
@@ -218,6 +220,58 @@ describe('cross-project requests', () => {
     // Nothing half-created: only the one successful request exists in sync-lib.
     const libTasks = (await call<{ items: Task[] }>('GET', '/projects/sync-lib/tasks')).body.items;
     expect(libTasks.filter((t) => t.type === 'request').map((t) => t.title)).toEqual(['first']);
+  });
+
+  it('a project in the trash takes no requests and no bulk ops (VM-2360)', async () => {
+    const dev = runToken(app1);
+    const own = await startedTask(dev);
+    const libTask = (await call<Task>('POST', '/projects/sync-lib/tasks', { title: 'lib task' })).body;
+    mdb.repos.projects.update(lib.id, { status: 'deleted' });
+    const res = await call<{ error: { details: { reason: string } } }>(
+      'POST',
+      '/projects/sync-app/requests',
+      { to_project: 'sync-lib', title: 'x', ref_task: own.key },
+      dev,
+    );
+    expect([res.status, res.body.error.details.reason]).toEqual([409, 'project_deleted']);
+    expect((await getTask(own.key)).status).toBe('in_progress');
+
+    const bulk = await call<{ results: { ok: boolean; error?: { code: string } }[] }>(
+      'POST',
+      '/tasks/bulk',
+      {
+        ops: [
+          { op: 'create', project_id: lib.id, task: { title: 'x' } },
+          { op: 'update', id: libTask.id, patch: { title: 'y' } },
+          { op: 'delete', id: libTask.id },
+          { op: 'create', project_id: app1.id, task: { title: 'goes on' } },
+        ],
+      },
+      tokens.create({ scope: 'controller:global' }).secret,
+    );
+    expect(bulk.body.results.map((r) => r.error?.code ?? r.ok)).toEqual(['conflict', 'conflict', 'conflict', true]);
+    expect(mdb.repos.tasks.list(lib.id).map((t) => t.title)).toEqual(['lib task']);
+  });
+
+  it('only the run that holds a task lets it wait; a controller may, and the run is told (VM-2360)', async () => {
+    const holder = runToken(app1);
+    const own = await startedTask(holder);
+    const ask = (bearer: string) =>
+      call<ErrorBody>(
+        'POST',
+        '/projects/sync-app/requests',
+        { to_project: 'sync-lib', title: 'x', ref_task: own.key },
+        bearer,
+      );
+    const refused = await ask(runToken(app1));
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'taken_by_run']);
+    expect(mdb.repos.tasks.list(lib.id)).toEqual([]);
+    expect((await getTask(own.key)).status).toBe('in_progress');
+
+    expect((await ask(tokens.create({ scope: `controller:${app1.id}` }).secret)).status).toBe(201);
+    expect((await getTask(own.key)).status).toBe('waiting');
+    const run = mdb.repos.runs.list({ project_id: app1.id }).find((r) => r.task_ids.includes(own.id))!;
+    expect(run.stamps.withdrawn_task_ids).toEqual([own.id]);
   });
 
   it('requests count against the run tasks_created guard', async () => {

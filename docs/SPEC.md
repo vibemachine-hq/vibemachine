@@ -1351,7 +1351,8 @@ master (its heartbeat's `agent_memory.with_master`), `node` for every other node
 column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
-cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
+cordon`; survives reconnects and mismatches, also when the node was offline meanwhile, VM-2364), `drain` (kept the
+same way; a node refused for its protocol while still `draining` becomes `cordoned` with it), `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
 that update when it ends, also when the node is offline then. An update cordon nothing owns any more is lifted by the
 master (VM-2260): at its start `update_plan`, and `image_update` without a queued or running job, the latter also with
 every auto-update tick. A `node.update` job that a master shutdown queued again keeps its cordon and waits up to 10 min
@@ -1377,7 +1378,8 @@ VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule. A nod
 (its active runs go on) that goes silent is swept to `unreachable` like a ready one, keeping its `cordon_reason`, so
 its runs are lost after the grace (VM-4) and it comes back `cordoned` (VM-1278). The master's own cordons
 (`protocol_mismatch`, node updates) are not swept: a mismatched node reconnects without heartbeats, an updating one
-restarts. The node stays `cordoned`, but its runs are lost after the same grace since its last heartbeat (VM-2359): it
+restarts. Nor is an owner's or a drain's cordon while the master keeps refusing the node's protocol (last try at most
+5 min ago, VM-2364). The node stays `cordoned`, but its runs are lost after the same grace since its last heartbeat (VM-2359): it
 may have died during the update, or be refused until someone updates it.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,

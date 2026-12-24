@@ -9,7 +9,8 @@
  *   3. master files: artifacts, transcripts, the mirror cache;
  *   4. secrets used only by this project (and its deploy key); shared ones lose the project;
  *   5. database rows (the project row cascades to repos, tasks, milestones, runs, inbox, memory, prompts, schedules,
- *      automations, artifacts, skills; project-only MCP entries and entity history are removed).
+ *      automations, artifacts, skills; project-only MCP entries and entity history are removed); tasks of other
+ *      projects that wait on its requests are released first.
  * Activity events and usage buckets stay (audit and cost history). Events: `project.deleted`, `project.restored`,
  * `project.purged`.
  */
@@ -83,6 +84,8 @@ export interface ProjectTrashOptions {
   /** Transcript files of runs. */
   transcripts?: { remove(runId: string): void };
   nodePurge?: NodePurge;
+  /** Settles what tasks of other projects lose with the project's tasks (TaskService.projectPurged, VM-2360). */
+  tasksPurged?: (project: Pick<Project, 'id' | 'name'>) => void;
   now?: () => number;
 }
 
@@ -412,6 +415,7 @@ export class ProjectTrash {
       for (const m of this.repos.mcpCatalog.list()) {
         if (m.scope === 'project' && m.project_id === project.id) this.repos.mcpCatalog.delete(m.name);
       }
+      this.opts.tasksPurged?.(project);
       this.repos.projects.delete(project.id);
       this.repos.history.purgeProject(project.id);
       this.opts.events?.publish({
