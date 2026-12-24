@@ -731,7 +731,8 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
 
 /**
  * Copies a directory tree (files, dirs, symlinks; other types skipped). In every directory an `objects` entry goes
- * last (git: refs before objects). Files that vanish during the copy are skipped (retention, git repacks).
+ * last (git: refs before objects), a repo's `lfs` just before it (VM-2901: its contents come before the ref that needs
+ * them). Files that vanish during the copy are skipped (retention, git repacks).
  */
 async function copyTree(
   src: string,
@@ -751,7 +752,8 @@ async function copyTree(
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw err;
   }
-  entries.sort((a, b) => Number(a.name === 'objects') - Number(b.name === 'objects') || a.name.localeCompare(b.name));
+  const late = (name: string) => (name === 'objects' ? 2 : name === 'lfs' ? 1 : 0);
+  entries.sort((a, b) => late(a.name) - late(b.name) || a.name.localeCompare(b.name));
   for (const e of entries) {
     signal?.throwIfAborted();
     const r = rel ? `${rel}/${e.name}` : e.name;

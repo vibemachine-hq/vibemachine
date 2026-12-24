@@ -273,10 +273,11 @@ one project.
   marker. The run start (task 42) sets `as_root` from the config, publishes the audit event and passes `root` to the
   adapter; a real container-root smoke is documented there.
   Implemented (task 466, the `host` runtime itself; selection/placement in task 467, `run_user`/`setup.sh` in 468):
-  `HostRuntime` (`packages/node/src/host/runtime.ts`) starts `systemd-run --unit vibem-run-<id> --service-type=exec
-  --wait --pipe --expand-environment=no` (systemd would expand `$`/`%` in a prompt otherwise); systemd < 254 (Debian 12,
-  Ubuntu 22.04) has no such option, so there every `$` of the command line is escaped as `$$` instead (`%` is not
-  expanded in a transient unit's command line; `systemctl --version` read once, VM-714). The container path
+  `HostRuntime` (`packages/node/src/host/runtime.ts`) starts `systemd-run --unit vibem-run-<id>
+  --service-type=exec`. The unit's command line is only `/bin/sh /vibem/run.sh`: the wrapper, the stdin relay and the
+  run's argv are in that staged file (VM-2889). In the command line systemd would expand `$` in a prompt, and systemd
+  252 could not read the transient unit back after a `daemon-reload` (package updates do one): `LoadState=error`, the
+  limits lost to `systemctl`, though the kernel's cgroup kept them. The container path
   layout is kept: mounts are `BindPaths=`/`BindReadOnlyPaths=` in the unit's mount namespace, top-level targets
   missing on the host (`/vibem`, `/nix`) get a `TemporaryFileSystem=` first (only the empty top directory appears on
   the host), `files` are staged in the node state dir and bound read-only, `/tmp` is private, `HOME` is a tmpfs
@@ -2363,7 +2364,7 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    that name: a unit gone without one was cut off (a reboot), never exit 0. A `systemctl` call that failed says nothing
    about the unit (VM-2418): the node asks again, takes the unit for running meanwhile, and repeats a signal of a stop
    until systemd took it. Whether a unit runs is its `ActiveState`; its `LoadState` can turn `error` while it runs (a
-   `daemon-reload` on systemd 252).
+   `daemon-reload` on systemd 252, units started before VM-2889).
    The adoption state of a host run names its unit and the byte offsets of both files the transcript has
    (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
    workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
@@ -5163,7 +5164,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   counts and bytes) and copies of: the database (a SQLite online backup, consistent while the master writes;
   always `vibemachine.db`), the vault key `master.key` when it lives in the data dir (a key from `VIBEM_MASTER_KEY` /
   `VIBEM_MASTER_KEY_FILE` is not copied: `vault_key: external`, the owner keeps it), `tls/` (the internal CA nodes
-  pin), `git/` (built-in git hosting; refs are copied before objects, so every ref finds its objects), `artifacts/`,
+  pin), `git/` (built-in git hosting; refs are copied before objects, so every ref finds its objects, and Git LFS contents, copied after them), `artifacts/`,
   `transcripts/` (config `backups.transcripts`, default on; the transcript search index is in the database),
   `registry/` (config `backups.registry`, default off: large, rebuildable), `doctor.json` and the in-process node's
   identity and settings (`node/*.json`, `accounts/`, `config/`, `skills/`, `mcp/`). Disposable parts stay out:
@@ -5973,7 +5974,7 @@ keeps only its own, never the archived project's. A pipeline that arrives switch
 this version cannot read refuse the import with 400 naming the paths, on a dry run too, before anything is created;
 names this master lacks do not.
 Repo history (task VM-774): `?repos` / `--repos` / the Export dialog's "Repo history" adds a `git bundle` (branches and
-tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
+tags, base64) of every repo import would provision anew, with its Git LFS contents (VM-2901); the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
 passes `--remote`). Import verifies each bundle and pushes it into the repo provisioned for it instead of the template
 seed, before the branches are protected; a failed push undoes the project like any provisioning failure.
@@ -7053,6 +7054,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     token the provider issued for a run (its project's repos; read or write); `main`/`merge_to` are protected by a
     pre-receive hook (only the owner/master moves them). Merges and seeding run in the bare repos. Backups (task 101)
     must include `<data>/git`.
+    Git LFS (task VM-2901): the batch API and basic transfers at `/git/<name>.git/info/lfs/objects/…` with the same
+    credentials (a download needs read, an upload write). A repo's contents live in its own directory
+    (`<name>.git/lfs/objects`), so backups hold them and they go with the repo; one is stored only when its SHA-256
+    and size match, and is not removed when no commit points to it any more. Project archives carry them with the
+    repo history, inside its size cap. No lock API. A mirror push sends the pointers, not the contents.
   - `generic` — any URL (GitHub, GitLab, Bitbucket, Forgejo, a plain ssh/https server, …) **without** using a provider
     API: credentials from the vault (https token or user/password) or an **SSH deploy key per project** generated by
     the master (public key shown to the owner to add on the remote; `known_hosts` pinned on first connect, changes

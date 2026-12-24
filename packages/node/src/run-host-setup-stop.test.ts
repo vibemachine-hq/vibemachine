@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter } from '@vibem/agent-adapters';
-import { HostRuntime, type HostCommands } from './host/runtime.js';
+import { HostRuntime } from './host/runtime.js';
 import { HostSetups } from './host/setup.js';
 import { Containers, fakeSystemd, recorder, run, RUN, until, within, world, type World } from '../test/run-harness.js';
 
@@ -18,28 +18,13 @@ afterEach(async () => {
   await w.close();
 });
 
-/** The fake systemd with the unit's read-only file binds: a staged file's path in the command becomes its source. */
-const withBinds = (commands: HostCommands): HostCommands => ({
-  spawn: (argv) => commands.spawn(argv),
-  run: (argv) => {
-    if (argv[0] !== 'systemd-run') return commands.run(argv);
-    const binds = new Map(
-      argv
-        .filter((a) => a.startsWith('BindReadOnlyPaths='))
-        .map((a) => a.slice('BindReadOnlyPaths='.length).split(':') as [string, string])
-        .map(([source, target]) => [target, source]),
-    );
-    return commands.run(argv.map((a) => binds.get(a) ?? a));
-  },
-});
-
 async function stopDuring(host_setup: string, kill = false) {
   const rec = recorder();
   const adapter = Object.assign(new ClaudeCodeAdapter(), {
     command: () => ({ argv: ['/bin/sh', '-c', 'exec sleep 600'], env: {} }),
   });
   const ex = w.executor(new Containers(), {
-    hostRuntime: new HostRuntime({ stateDir: join(w.tmp, 'host'), commands: withBinds(systemd.commands), pollMs: 10 }),
+    hostRuntime: new HostRuntime({ stateDir: join(w.tmp, 'host'), commands: systemd.commands, pollMs: 10 }),
     hostSetups: new HostSetups(join(w.tmp, 'setups')),
     adapters: { claude: adapter } as never,
   });

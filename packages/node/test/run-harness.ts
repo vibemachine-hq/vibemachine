@@ -18,7 +18,7 @@ import type {
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import { AccountLocks, NodeDataDir } from '../src/data-dir.js';
 import { RunExecutor, type RunChannel, type RunExecutorOptions, type RunStart } from '../src/runs.js';
-import { HOST_IO_DIR, parseSystemdVersion, type HostCommands } from '../src/host/runtime.js';
+import { HOST_SCRIPT, type HostCommands } from '../src/host/runtime.js';
 import type { PreparedWorkspace } from '../src/workspace.js';
 
 export const RUN = '01M8A0000000000000000000R1';
@@ -362,14 +362,25 @@ export const result = (t: string, session = 'S1') =>
   JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: t, session_id: session });
 
 /**
+ * What a fake systemd runs for a unit's properties: the staged script ({@link HOST_SCRIPT}) read at its source, with
+ * every word that is the target of a bind (the io dir, staged files) replaced by its source on this machine.
+ */
+export function unitCommand(props: readonly string[]): string[] {
+  const binds = props
+    .map((p) => /^Bind(?:ReadOnly)?Paths=(.*?):(.*)$/.exec(p))
+    .filter((m) => m !== null)
+    .map((m) => ({ source: m[1]!, target: m[2]! }));
+  let script = readFileSync(binds.find((b) => b.target === HOST_SCRIPT)!.source, 'utf8');
+  for (const b of binds) script = script.replaceAll(`'${b.target}'`, () => `'${b.source}'`);
+  return ['/bin/sh', '-c', script];
+}
+
+/**
  * A fake systemd: `systemd-run` starts the unit's command locally with the -E env, its stdout and stderr appended to
  * the unit's StandardOutput/StandardError files and `/vibem/io` mapped to its BindPaths source; `systemctl show`
  * reports the process (running, failed with its status, gone after exit 0). `systemctl kill` sends the signal.
  */
-export function fakeSystemd(
-  show: (unit: string, live: boolean) => Partial<Record<string, string>> = () => ({}),
-  version = '',
-) {
+export function fakeSystemd(show: (unit: string, live: boolean) => Partial<Record<string, string>> = () => ({})) {
   const calls: string[][] = [];
   const units = new Map<
     string,
@@ -388,13 +399,7 @@ export function fakeSystemd(
       if (argv[i] === '-p') props.push(argv[i + 1]!);
     }
     const prop = (k: string) => props.find((p) => p.startsWith(`${k}=`))?.slice(k.length + 1);
-    const io = props.find((p) => p.startsWith('BindPaths=') && p.endsWith(`:${HOST_IO_DIR}`));
-    const ioDir = io?.slice('BindPaths='.length, -`:${HOST_IO_DIR}`.length);
-    const old = (parseSystemdVersion(version) ?? 999) < 254;
-    const cmd = argv
-      .slice(at + 1)
-      .map((a) => (old ? a.replaceAll('$$', '$') : a))
-      .map((a) => (a === HOST_IO_DIR && ioDir ? ioDir : a));
+    const cmd = unitCommand(props);
     const out = openSync(prop('StandardOutput')!.replace(/^append:/, ''), 'a');
     const err = openSync(prop('StandardError')!.replace(/^append:/, ''), 'a');
     const child = spawn(cmd[0]!, cmd.slice(1), {
@@ -452,7 +457,6 @@ export function fakeSystemd(
         startUnit(argv);
         return { code: 0, stdout: '', stderr: '' };
       }
-      if (argv[1] === '--version') return { code: 0, stdout: version, stderr: '' };
       if (argv[1] === 'kill') {
         const sig = (argv.find((a) => a.startsWith('--signal=')) ?? '--signal=SIGTERM').slice('--signal='.length);
         killUnit(argv.at(-1)!.replace(/\.service$/, ''), (sig.startsWith('SIG') ? sig : `SIG${sig}`) as NodeJS.Signals);

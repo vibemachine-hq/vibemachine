@@ -7149,6 +7149,16 @@ Any redirect now fails the execution or the gate job, with the new address in th
 and the pipelines' http step. This includes 307 and 308, which keep the POST and used to work: the signed message would
 go to an address the owner never entered. Such a webhook needs its final address as the URL.
 
+### 2026-12-24 — A host run's command is a staged script, not the unit's command line (VM-2889)
+
+The wrapper, the stdin relay and the argv were passed to `systemd-run` as text of several lines. systemd 252 writes
+them into the transient unit file unescaped and cannot read the file back after a `daemon-reload`. The unit then runs
+on as `LoadState=error`, and systemd no longer knows its limits and `OOMPolicy`. Checked on Debian 12: the cgroup kept
+the limits, also after a `daemon-reexec`. The script is now a file bound at `/vibem/run.sh` like the run's other files,
+and the command line is `/bin/sh /vibem/run.sh`. It has no `$` or `%`, so `--expand-environment=no` and the `$$`
+escaping for systemd < 254 (VM-714) are gone, and the node no longer asks for systemd's version. Environment values with
+line breaks stay unit properties: systemd escapes those correctly.
+
 ### 2026-12-24 — Work a sleeping session could not push outlives the session's end (VM-2869)
 
 VM-2283 kept the session dir of a run that ended with a failed push, but not that of a session that went idle with one
@@ -7157,6 +7167,14 @@ while the session sleeps: the next turn pushes anyway, and the master gives an i
 kept session do not apply to one with such work, because the dir is the only copy; it stays until the session ends.
 A stop that did not reach the node is repeated when the node connects: waiting for its next restart could take longer
 than the 7 days in which the master still gives credentials.
+
+### 2026-12-24 — The built-in git server stores Git LFS files in the repo's directory (VM-2901)
+
+The task allowed a sentence in the docs instead. Serving LFS was small, since the runs' proxy already speaks it, and the
+built-in git is the default: a project on it could not use LFS at all. The contents live in `<name>.git/lfs` instead of
+one shared store: nothing has to be counted or cleaned across repos, and backups, sizes and removal cover them without
+code of their own. The price is that two repos with the same file keep it twice. Contents no commit points to any more
+stay, as git objects do on this server (`gc.auto 0`).
 
 ### 2026-12-24 — A pinned `ci:` follow-up waits for a rerun in progress (VM-2893)
 
