@@ -22,6 +22,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, type Tone } from '../ui/kit.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { useGoneProjectName, useProjectMap, useProjects } from '../ui/projects.js';
+import { bringActiveIntoView } from '../ui/scroll.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { SHEET_FIELD, Sheet } from '../ui/Sheet.js';
 import { ExpertOnly } from '../ui/simple.js';
@@ -452,9 +453,8 @@ export function SearchPage() {
   // An active chip beyond the edge (Files opened by a link) scrolls into view.
   const chipRow = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (phone) {
-      chipRow.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-    }
+    // Sideways only: the page keeps the place Back put it at (VM-2612).
+    if (phone && chipRow.current) bringActiveIntoView(chipRow.current, '[aria-pressed="true"]');
   }, [phone, inFiles]);
   const filterCount = (project ? 1 : 0) + (sinceId && !inFiles ? 1 : 0);
   const selectClass =
