@@ -211,8 +211,8 @@ export const Task = named(
     run_profile: RunProfile.nullable(),
     /**
      * Why the task's run profile keeps it from starting (VM-1911): its pinned account or provider cannot take a run
-     * and the profile allows no fallback. Set when a start for it is refused, cleared when a run starts for it or the
-     * profile changes; null (or absent) = nothing holds it.
+     * and the profile allows no fallback. Set when a start for it is refused, cleared when a run starts for it, the
+     * profile changes or the task leaves `ready` (another run took it, it was cancelled …; VM-2497); null (or absent) = nothing holds it.
      */
     run_wait: TaskRunWait.nullable().optional(),
     owner_review: z.boolean(),

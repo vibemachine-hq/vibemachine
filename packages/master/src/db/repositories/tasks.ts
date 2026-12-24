@@ -309,6 +309,8 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
       if (!hasKeys(values)) return this.get(id);
       // Only a cancelled task doubles another (VM-2826): any other status drops the link in the same version.
       if (values.status !== undefined && values.status !== 'cancelled') values.duplicate_of = null;
+      // Whoever took it or ended it: a run profile keeps only a ready task from starting (VM-2497).
+      if (values.status !== undefined && values.status !== 'ready') values.run_wait = null;
       const row = db
         .update(tasks)
         .set({ ...values, ...bump(), updated_at: now() })
