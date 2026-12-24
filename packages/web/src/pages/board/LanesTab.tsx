@@ -363,7 +363,7 @@ function LaneSettings({
   });
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (patch) save.mutate(patch);
+    if (patch && !save.isPending) save.mutate(patch);
   };
   const newerNote = (k: keyof LaneForm) =>
     newer[k] !== undefined && newer[k] !== form[k] ? (

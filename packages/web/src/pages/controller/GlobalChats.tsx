@@ -398,7 +398,7 @@ function RenameDialog({ chat, onClose, onDone }: { chat: ControllerChat; onClose
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (title.trim()) rename.mutate();
+          if (title.trim() && title.trim() !== chat.title && !rename.isPending) rename.mutate();
         }}
         className="flex flex-col gap-2 text-[13px]"
       >
