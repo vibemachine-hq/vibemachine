@@ -1,11 +1,13 @@
 import { createECDH, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NodeWatchdogConfigMessage } from '@vibem/shared';
 import { generateVapidKeys, type PushTransport } from '@vibem/shared/webpush';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
+import { listenOnTestPort } from '../../master/test/ports.js';
+import { fetchHttp, MasterWatchdog, type WatchdogHttp } from './watchdog.js';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -282,4 +284,26 @@ describe('master-down watchdog (task VM-144)', () => {
     t.wd.onState('connected');
     expect((await t.wd.pending())[0]!.pushed).toEqual(['webpush']);
   });
+});
+
+it('a redirect is a failed send: it is not followed as a GET without the message (VM-2399)', async () => {
+  const seen: string[] = [];
+  let server!: Server;
+  const port = await listenOnTestPort((p) => {
+    server = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      res.setHeader('connection', 'close');
+      res.writeHead(req.url === '/' ? 301 : 200, { location: '/web' }).end();
+    });
+    return new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(p, '127.0.0.1', resolve);
+    });
+  });
+  try {
+    expect(await fetchHttp(`http://127.0.0.1:${port}`, { headers: {}, body: '{}' })).toMatchObject({ status: 301 });
+    expect(seen).toEqual(['POST /']);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
 });

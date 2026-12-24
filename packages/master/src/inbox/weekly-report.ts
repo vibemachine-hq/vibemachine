@@ -6,8 +6,9 @@
  * controller are down.
  *
  * - When: `notifications.weekly_report` `day` at `time` (owner timezone). Inside the quiet hours it waits until they
- *   end; a master that was down at that minute catches up later the same day. One item per project and report day
- *   (`dedup_key` `report:<project id>:<YYYY-MM-DD>`). The period is the 7 days before the report.
+ *   end, on the next day when they end after midnight (VM-2395); a master that was down at that minute catches up later
+ *   the same day. One item per project and report day (`dedup_key` `report:<project id>:<YYYY-MM-DD>`, the day that was
+ *   set). The period is the 7 days before the report.
  * - Who: projects that are active (status `active`, not internal, not in the trash, not dormant) and whose effective
  *   config (global + project layer) has the report on. A project with nothing to say (nothing done, decided, spent or
  *   stuck) gets none.
@@ -20,6 +21,7 @@ import {
   localDayOfWeek,
   localMinuteOfDay,
   ownerTimeZone,
+  parseTimeRange,
   parseUiShot,
   resolveConfig,
   WEEKDAYS,
@@ -42,6 +44,8 @@ export const REPORT_OPTION = 'read';
 export const REPORT_TTL_MS = 7 * 24 * 60 * 60_000;
 /** The period of a report: the week before it. */
 export const REPORT_WEEK_MS = 7 * 24 * 60 * 60_000;
+/** The calendar day before a `YYYY-MM-DD` day. */
+const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 export const reportKey = (projectId: string, day: string) => `report:${projectId}:${day}`;
 /** Lines listed per list before "… and N more" (short enough for a phone). */
 const LIST_MAX = 6;
@@ -241,6 +245,22 @@ export function reportable(p: Project): boolean {
 export function localWeekday(ts: number, timeZone: string): Weekday {
   // localDayOfWeek: 0 = Sunday; WEEKDAYS starts on Monday.
   return WEEKDAYS[(localDayOfWeek(ts, timeZone) + 6) % 7]!;
+}
+
+/**
+ * The minute of the day a report set to `time` is due, and whether that is on the day after the set one (VM-2395): the
+ * quiet hours began on the set day before `time` and end after midnight.
+ */
+export function reportDue(time: string, quietHours: string | null): { minute: number; nextDay: boolean } {
+  const [h, m] = time.split(':').map(Number) as [number, number];
+  const minute = h * 60 + m;
+  try {
+    const quiet = quietHours ? parseTimeRange(quietHours) : null;
+    if (quiet && quiet.start > quiet.end && minute >= quiet.start) return { minute: quiet.end, nextDay: true };
+  } catch {
+    // an invalid range never silences anything
+  }
+  return { minute, nextDay: false };
 }
 
 /** `Mon 7 Dec` in the owner's timezone. */
@@ -471,10 +491,12 @@ export class WeeklyReport {
     }
     // Day and time are owner settings (the global layer); a project layer may turn the report off for its project.
     const { day: weekday, time } = global.notifications.weekly_report;
-    if (localWeekday(now, tz) !== weekday) return [];
-    const [h, m] = time.split(':').map(Number) as [number, number];
-    if (localMinuteOfDay(now, tz) < h * 60 + m) return [];
-    const day = localDay(now, tz);
+    const due = reportDue(time, global.schedule.quiet_hours);
+    const today = WEEKDAYS.indexOf(localWeekday(now, tz));
+    if (WEEKDAYS[(today + (due.nextDay ? 6 : 0)) % 7] !== weekday) return [];
+    if (localMinuteOfDay(now, tz) < due.minute) return [];
+    // The key keeps the day that was set, so a changed time or quiet hours give no second report.
+    const day = due.nextDay ? dayBefore(localDay(now, tz)) : localDay(now, tz);
     const created: InboxItem[] = [];
     for (const p of this.repos.projects.list()) {
       if (!reportable(p)) continue;

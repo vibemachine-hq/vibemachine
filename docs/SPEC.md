@@ -1218,7 +1218,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   (tokens when the usage has no price); **Decisions** — memory decisions added in the week; **Screenshots** — the UI
   shots (task VM-1777 names, the test run's or the dev run's after shot, desktop first, one per task and screen, at
   most 8) of the done tasks as artifact links the inbox shows as thumbnails. Due at `notifications.weekly_report.day`
-  and `.time` (owner timezone); inside the quiet hours it waits until they end; a master down at that minute catches up
+  and `.time` (owner timezone); inside the quiet hours it waits until they end (the next day when they end after
+  midnight, VM-2395); a master down at that minute catches up
   later the same day; one per project and report day (`dedup_key` `report:<project id>:<YYYY-MM-DD>`). A project with
   nothing done, decided, spent or stuck gets none. Low urgency, option `read` (the default); resolves itself after 7
   days and the project's next report resolves the previous unread one. A calm push deep-links to it on the channels of
@@ -3584,7 +3585,8 @@ event's `data.placement`.
   capacity.max_temp_c` or Pi "throttled now" it is hot — placement refuses it, and every running docker run on it
   gets half its CPU limit (the owner's live limit if set; at least 0.5) through run control (`run.control`, actor
   `thermal`, audited). Runs that start while hot are throttled too. When the node is 5 °C below its limit and not
-  throttled, the runs get their limits back (unless the owner changed them meanwhile). Each change is a `node.thermal`
+  throttled, the runs get their limits back (unless the owner changed them meanwhile). The limit to give back is stored
+  on the run, so this also holds when the master restarts while the node is hot (VM-2388). Each change is a `node.thermal`
   event (`state hot|cool`, temperature, runs). Host runs have no live limits and are left alone.
 
 ## 9. Accounts and limits
@@ -3685,8 +3687,9 @@ event's `data.placement`.
   the workspace repo are shared, and every chat's branch is merged when its session ends, as before. Events nobody
   addressed (inbox cards, health items, notices, Telegram) go to the main chat; a session's chat requests, follow-ups
   and their answers return to its chat (to the main chat once it is closed). An idle chat sleeps like any controller
-  session and resumes on its next message; messages held for a usage limit wait per chat. A chat is closed with
-  `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed.
+  session and resumes on its next message; messages held for a usage limit wait per chat, a new
+  chat's first message too; one refused for another reason (no node, budget) leaves no chat behind (VM-2397). A chat
+  is closed with `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed.
   `PATCH /controller/chats/:chat` (VM-2117) renames a chat (the main one too: its title lives in its own `main` row)
   or makes it the main chat: its sessions and held messages swap with the main chat's in one transaction, so the
   history follows the title, the id `main` stays the main chat's and the former main chat can be closed; a refresh
@@ -3702,7 +3705,8 @@ event's `data.placement`.
   `sleep infinity`, label `vibem.share`) with one read-write mount of the project's sessions dir and the shared node
   mounts, and runs each session as a `docker exec` of the run entrypoint in it (own worktree cwd, own session dir,
   secrets on stdin as before). The holder's memory and pids limits are the sum of its live sessions' (container
-  update); a stop sends INT to the session's process and then KILL to every process of that run id in the holder;
+  update); a stop sends INT to the session's process and then KILL to every process of that run id in the holder
+  (also when the session ended by itself, VM-2396: its background processes go with it);
   the exit code comes from the exec; the holder is removed when its last session ends. A session falls back to a
   container of its own when its mounts, devices, egress rules, root shell, Docker-in-run or session files do not fit
   the live holder. Known limits: run control (pause, live limit changes), run-monitor stats, terminals and tunnels
@@ -3948,7 +3952,7 @@ event's `data.placement`.
   the chat's composer when the owner answers a widget (text, questions, form, owner action, plan, diff — never a secret
   or login) goes with the answer as the **owner's note** (`note`; the window says so while text is typed): stored in
   the answer, shown under it in the window and as the last line of the answer row, delivered on the summary line
-  (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session; an ended (refreshed,
+  (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session, from the moment the refresh is asked for (VM-2363: a session whose node has not confirmed the stop yet is over, so answers, fired follow-ups and messages start the chat's next session, the main chat's when the chat was closed); an ended (refreshed,
   stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
   project's other controller sessions, and the controller page shows them in a box above the current session ("N
   requests from earlier sessions wait"; each chat of the global controller only its own sessions' ones, the main chat
@@ -8475,8 +8479,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider
   `refs`). Built-in adapters `webpush` (auth `none`, no URL; sends through the push service's subscriptions and VAPID
   keys, at most two answer buttons, gone devices reported as `expired`; Test = VAPID keys readable + devices
-  subscribed), `ntfy` (URL, preset ntfy.sh, setting `topic`, auth `none`/`token`/`basic`; one JSON publish with
-  priority high 5 / normal 3 / low 2, click URL and up to three `http` actions POSTing the signed answer link) and
+  subscribed), `ntfy` (URL, preset ntfy.sh, setting `topic`, auth `none`/`token`/`basic`; one JSON publish, a
+  redirect is a failed send that names the new address (VM-2399), with priority high 5 / normal 3 / low 2, click URL and up to three `http` actions POSTing the signed answer link) and
   `telegram` (auth `token` = the bot token, setting `chat_id`; one HTML `sendMessage` with one inline button per
   action, `refs` = the message id). The built-in channels of §11 (web push and, since VM-1693, the `ntfy`/`telegram` rows themselves) keep their
   own senders: the push service reads the row's url, settings and auth and sends through the facet, so

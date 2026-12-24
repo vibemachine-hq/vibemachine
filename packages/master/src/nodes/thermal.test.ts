@@ -1,7 +1,9 @@
 // Thermal policy (task VM-3): a simulated temperature on the heartbeat lowers the CPU of the node's running runs,
 // once per episode, and restores it after the node cooled down by the hysteresis.
 import type { Node, NodeHeartbeat, Run, RunControlAction } from '@vibem/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { MasterDatabase } from '../db/index.js';
+import { memoryDb } from '../../test/db.js';
 import { NodeThermalMonitor, thermalCpus, thermalState } from './thermal.js';
 
 const NODE = { id: 'N1', name: 'pi', capacity: { max_temp_c: 80 } } as unknown as Node;
@@ -24,7 +26,11 @@ function setup(runs: Partial<Run>[]) {
   const events: { type: string; summary?: string; data?: unknown }[] = [];
   const monitor = new NodeThermalMonitor({
     repos: {
-      runs: { list: (f: { node_id?: string; status?: string }) => list.filter((r) => r.status === f.status) },
+      runs: {
+        list: (f: { node_id?: string; status?: string }) => list.filter((r) => r.status === f.status),
+        thermalLimits: () => new Map(),
+        setThermalLimit: () => undefined,
+      },
     } as never,
     events: { publish: (e: never) => void events.push(e) } as never,
     control: async (run: Run, a: RunControlAction, actor: string) => {
@@ -92,5 +98,109 @@ describe('thermal policy setting (task VM-134)', () => {
     expect(thermalState(refuse, hb(85), true)).toBe('cool');
     const off = { ...NODE, settings: { thermal_policy: 'off' } } as Node;
     expect(thermalState(off, hb(95, '0x4'), false)).toBe('same');
+  });
+});
+
+describe('thermal policy across a master restart (VM-2388)', () => {
+  let db: MasterDatabase;
+  beforeEach(() => {
+    db = memoryDb();
+  });
+  afterEach(() => db.close());
+
+  function world() {
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' } as never);
+    const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64', capacity: { max_temp_c: 80 } } as never) as Node;
+    const run = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: node.id,
+      resources: { limits: { cpus: 4, memory_mb: 4096, pids: 1024, disk_gb: 20 } },
+    } as never) as Run;
+    const calls: number[] = [];
+    const errors: unknown[] = [];
+    const link = { down: false };
+    const setCpus = (cpus: number) =>
+      db.repos.runs.update(run.id, {
+        control: { paused_at: null, max_run_minutes: null, memory_mb: null, cpus },
+      } as never);
+    /** A master process: its own monitor on the same database; `control` stores the limit as RunService.control does. */
+    const master = () => {
+      const monitor = new NodeThermalMonitor({
+        repos: db.repos,
+        control: async (_run, a) => {
+          if (link.down) throw new Error('node offline');
+          if (a.action !== 'limits') return;
+          calls.push(a.cpus!);
+          setCpus(a.cpus!);
+        },
+        onError: (err) => errors.push(err),
+      });
+      return (temperature: number) => monitor.onHeartbeat(node, hb(temperature));
+    };
+    const cpus = () => (db.repos.runs.get(run.id) as Run).control?.cpus ?? 4;
+    return { run, node, master, cpus, setCpus, calls, errors, link };
+  }
+
+  it('gives the limit back when the node cooled down while the master restarted', async () => {
+    const w = world();
+    await w.master()(84);
+    expect(w.cpus()).toBe(2);
+    expect(db.repos.runs.get(w.run.id)).not.toHaveProperty('thermal_cpus');
+    const beat = w.master();
+    await beat(70);
+    await beat(65);
+    expect(w.calls).toEqual([2, 4]);
+    expect(db.repos.runs.thermalLimits(w.node.id).size).toBe(0);
+  });
+
+  it('does not halve again on a node still hot after the restart, and gives the full limit back later', async () => {
+    const w = world();
+    await w.master()(84);
+    const beat = w.master();
+    await beat(85);
+    await beat(78);
+    expect(w.cpus()).toBe(2);
+    await beat(70);
+    expect(w.calls).toEqual([2, 4]);
+  });
+
+  it("keeps the owner's change made during the episode", async () => {
+    const w = world();
+    await w.master()(84);
+    w.setCpus(1);
+    const beat = w.master();
+    await beat(85);
+    await beat(70);
+    expect(w.calls).toEqual([2]);
+    expect(w.cpus()).toBe(1);
+    expect(db.repos.runs.thermalLimits(w.node.id).size).toBe(0);
+  });
+
+  it('a limit that could not be given back is not halved in the next episode, and is given back after it', async () => {
+    const w = world();
+    const beat = w.master();
+    await beat(84);
+    w.link.down = true;
+    await beat(70);
+    expect(w.errors).toHaveLength(1);
+    w.link.down = false;
+    await beat(84);
+    expect(w.cpus()).toBe(2);
+    await beat(70);
+    expect(w.calls).toEqual([2, 4]);
+  });
+
+  it('a lowering that never reached the run is tried again by the next master', async () => {
+    const w = world();
+    db.repos.runs.setThermalLimit(w.run.id, 4);
+    const beat = w.master();
+    await beat(84);
+    await beat(70);
+    expect(w.calls).toEqual([2, 4]);
   });
 });

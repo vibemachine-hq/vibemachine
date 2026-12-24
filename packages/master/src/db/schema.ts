@@ -615,6 +615,12 @@ export const runs = sqliteTable(
      */
     stop_requested: text('stop_requested'),
     /**
+     * The CPU limit the thermal policy gives back once the node cooled down (VM-2388): survives a master restart; null =
+     * not lowered. Not in `control`, which every control call replaces with the node's answer. Internal, like
+     * `stop_requested`.
+     */
+    thermal_cpus: real('thermal_cpus'),
+    /**
      * The summary of a dev/test/merge/research/design run (`vibem summary` or the one VibeMachine generates after it,
      * VM-1925): kept on the run, not in memory. Internal: only `GET /runs/:id` carries it. Controller and chat
      * summaries stay memory `run_summary`.

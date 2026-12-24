@@ -38,7 +38,16 @@ export interface NtfyTransport {
   ): Promise<{ status: number; body: string }>;
 }
 
-/** The real transport; `auth` is the full `Authorization` header (Bearer token or Basic). */
+/** Where a redirect leads, without its query (a login page's may echo the request) or a login in the URL. */
+function redirectTarget(from: string, location: string | null): string {
+  const to = location && URL.canParse(location, from) ? new URL(location, from) : null;
+  return to ? `${to.origin}${to.pathname}`.replace(/\/+$/, '') : 'another address';
+}
+
+/**
+ * The real transport; `auth` is the full `Authorization` header (Bearer token or Basic). A redirect is not followed
+ * (VM-2399): fetch would repeat a 301/302/303 as a GET without the message and take the web page's 200 for a delivery.
+ */
 export function fetchNtfyTransport(fetchFn: FetchLike = (url, init) => fetch(url, init)): NtfyTransport {
   return {
     async publish(server, body, auth) {
@@ -46,8 +55,14 @@ export function fetchNtfyTransport(fetchFn: FetchLike = (url, init) => fetch(url
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(auth ? { authorization: auth } : {}) },
         body: JSON.stringify(body),
+        redirect: 'manual',
         signal: AbortSignal.timeout(15_000),
       });
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel();
+        const to = redirectTarget(server, res.headers.get('location'));
+        return { status: res.status, body: `it redirects to ${to}; set the server's final address as the URL` };
+      }
       return { status: res.status, body: res.ok ? (await res.body?.cancel(), '') : (await res.text()).slice(0, 300) };
     },
   };

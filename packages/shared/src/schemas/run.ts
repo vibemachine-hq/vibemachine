@@ -348,7 +348,8 @@ export const RunStamps = named(
      * A stop that could not reach the run's node (VM-2014): the node was disconnected (its agent restarting for an
      * update, or not reconnected yet after a master restart). The run keeps running with the stop pending and the
      * master sends it when the node reports the session again (or on the next 30 s tick); a node that stays away past
-     * the unreachable grace loses the run as before. `kill` = the stop was a kill. Absent when none is pending.
+     * the unreachable grace loses the run as before. A controller refresh stores it for the moment its stop is on
+     * the way (VM-2363). `kill` = the stop was a kill. Absent when none is pending.
      */
     stop_pending: z
       .object({
