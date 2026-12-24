@@ -2275,7 +2275,9 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    the context is the workspace's `.vibemachine/` directory; the cache key is 16 hex chars of sha256 over the base
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
    `:latest`) with labels `vibem.project`, `vibem.cache-key`, `vibem.base-id`; without a Dockerfile the run uses
-   `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to the caller.
+   `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to every run
+   that waits. The build works on a copy of the context and belongs to no single run: a stopped run stops waiting at
+   once, the build goes on for the others and ends when all of them were stopped (VM-2495).
    With a registry (task VM-208, §17.40) the node pulls `<registry>/<namespace>/<project>-run:<key>` before building
    (trusted only with the matching `vibem.cache-key` label) and pushes its build there, so another node pulls instead
    of rebuilding; a missing base image is pulled as `<registry>/<namespace>/vibemachine-run:<master version>` (a local
@@ -2932,7 +2934,7 @@ dev|test|merge] [--global]`.
   `project.setup_held {reason, item_id, runs}` + one `blocked` inbox item (non-blocking; the error, a fix hint; options
   `resume` / `wait`) instead of a new failing run every few seconds. The hold ends when the owner answers (anything but
   `wait`) or dismisses the item, resumes the project, or a run of the project gets past setup (a manual run after the
-  fix); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
+  fix, not a run kept on a usage limit that resumes: it was set up before, VM-2485); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
   stall item for the same runs (one item per cause, VM-1806). `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
   A post-run push the remote refuses for auth/permission (VM-2182, `runs/push-denied.ts`: a read-only token or deploy
@@ -7107,7 +7109,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   the remote's origin. Repos with a credential are never provisioned, protected or given provider tokens; post-run
   merges of them are node-side (task 333).
   Owner keys (task VM-833): on an SSH remote `repo.credential` names a vault secret with the owner's own SSH private
-  key (unencrypted OpenSSH or PEM; checked on save), used instead of the project deploy key by the master's SSH bridge
+  key (unencrypted OpenSSH or PEM; checked on save; line ends and other white space of the file do not matter, VM-2500), used instead of the project deploy key by the master's SSH bridge
   and master-side merges; like the deploy key it never leaves the master. The Repos page card and `vibem repo show`
   say what such a generic remote authenticates with and what it does not get (pull requests and issue sync, repo
   creation, per-run tokens, branch protection, push events: polled only over http(s) with a credential).
@@ -7515,7 +7517,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   active run). `GET /scheduler` lists per project `waits[]` — why the chosen mode, or a due test behind a pending
   merge, does not start — and appends them to `reason`: "merge waits: test run 3KQ9ZX running", "merge waits: merges
   of ended runs are in flight", "test waits: merge pending (15 tasks in review)", "test waits: merge run 7PQ2RS
-  running", "test waits: dev run … running (a test session runs alone)".
+  running", "test waits: dev run … running (a test session runs alone)". A run kept on a usage limit counts here as in a
+  pass (VM-2485): while nothing can start beside it the project is `waiting` with "dev run 3KQ9ZX waits for its usage
+  limit until <time>", else the line follows the reason; its stream shows the same.
 - Parallel test sessions (task VM-333, owner 2026-12-01; `workflow.max_merge_test_runs`, config global/project,
   integer 1–8, **default 2** since VM-1723, 1 = one session at a time as above; owner-only like `workflow.max_dev_runs`, controllers only
   under the `allow_all` preset): when a test is due, the scheduler starts up to `test_sessions` test sessions of

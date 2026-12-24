@@ -16,7 +16,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import type { RegistryAccess } from '@vibem/shared';
@@ -124,8 +124,16 @@ export class ImageBuildError extends Error {
 /** `vibem-project-<slug>` — image names start with `vibem-` like every other VibeMachine Docker object. */
 export const projectImageName = (slug: string) => `vibem-project-${slug.toLowerCase()}`;
 
+/** A build (or registry pull) that every run waiting for the image shares; no single run owns it (VM-2495). */
+interface SharedJob {
+  result: Promise<EnsuredImage>;
+  /** Fires when every run that waited has been stopped. */
+  abort: AbortController;
+  waiting: Set<EnsureImageInput>;
+}
+
 export class ProjectImages {
-  private readonly inflight = new Map<string, Promise<EnsuredImage>>();
+  private readonly inflight = new Map<string, SharedJob>();
 
   constructor(private readonly docker: DockerImages) {}
 
@@ -133,10 +141,8 @@ export class ProjectImages {
   async ensure(input: EnsureImageInput): Promise<EnsuredImage> {
     const base = input.baseImage ?? RUN_BASE_IMAGE;
     const contextDir = join(input.workspaceDir, '.vibemachine');
-    const dockerfile = join(contextDir, 'Dockerfile');
     const files = await contextFiles(contextDir);
     const registry = input.registry && this.docker.pull && this.docker.push && this.docker.tag ? input.registry : null;
-    const say = (line: string) => input.onLine?.(line);
     // Run start (VM-302): nothing to add to the base = nothing to ask Docker (a node without the docker CLI included).
     if (input.skipTemplate && (!files.some((f) => f.path === 'Dockerfile') || templateOnly(files))) {
       return { image: base, cacheKey: null, built: false };
@@ -151,17 +157,26 @@ export class ProjectImages {
     const cacheKey = cacheKeyOf(files, baseInfo.id);
     const name = projectImageName(input.projectSlug);
     const image = `${name}:${cacheKey}`;
-    // Two runs of a project starting together share one build.
+    // Two runs of a project starting together share one build; stopping one of them leaves it to the other (VM-2495).
     const pending = this.inflight.get(image);
-    if (pending) return pending.then((r) => ({ ...r, built: false }));
-    const job = (async (): Promise<EnsuredImage> => {
+    if (pending) {
+      input.onLine?.(`waiting for ${image}, which another run of the project is building`);
+      return { ...(await this.wait(image, pending, input)), built: false };
+    }
+    const abort = new AbortController();
+    const waiting = new Set<EnsureImageInput>();
+    const { signal } = abort;
+    const say = (line: string) => {
+      for (const w of waiting) w.onLine?.(line);
+    };
+    const work = async (): Promise<EnsuredImage> => {
       const existing = await this.docker.inspect(image);
       if (existing?.labels[IMAGE_LABELS.cacheKey] === cacheKey) return { image, cacheKey, built: false };
       const remote = registry ? registryRunImage(registry, cacheKey) : null;
       if (registry && remote) {
         // Another node built this key already: pull it instead of building (task VM-208).
         try {
-          await this.docker.pull!(remote, loginOf(registry), input.signal);
+          await this.docker.pull!(remote, loginOf(registry), signal);
           const pulled = await this.docker.inspect(remote);
           if (pulled?.labels[IMAGE_LABELS.cacheKey] !== cacheKey) {
             throw new Error(`${remote} carries no ${IMAGE_LABELS.cacheKey}=${cacheKey} label`);
@@ -171,7 +186,7 @@ export class ProjectImages {
           say(`pulled ${remote} from the registry (no build)`);
           return { image, cacheKey, built: false, pulled: true };
         } catch (err) {
-          if (input.signal?.aborted) throw new ImageBuildError(`pulling ${remote} was aborted`, []);
+          if (signal.aborted) throw new ImageBuildError(`pulling ${remote} was aborted`, []);
           say(`not in the registry (${(err as Error).message}); building ${image}`);
         }
       }
@@ -180,12 +195,15 @@ export class ProjectImages {
       // happens to be on this node: a rewritten copy of the Dockerfile outside the context.
       const original = files.find((f) => f.path === 'Dockerfile')!.content.toString('utf8');
       const rebased = rebaseDockerfile(original, base);
-      const tmp = rebased !== original ? await mkdtemp(join(tmpdir(), 'vibem-dockerfile-')) : null;
-      if (tmp) await writeFile(join(tmp, 'Dockerfile'), rebased);
+      const tmp = await mkdtemp(join(tmpdir(), 'vibem-image-'));
       try {
+        // A copy: the checkout it comes from goes away with its run, which may be stopped before the build ends.
+        const context = join(tmp, 'context');
+        await cp(contextDir, context, { recursive: true, verbatimSymlinks: true });
+        if (rebased !== original) await writeFile(join(tmp, 'Dockerfile'), rebased);
         await this.docker.build({
-          contextDir,
-          dockerfile: tmp ? join(tmp, 'Dockerfile') : dockerfile,
+          contextDir: context,
+          dockerfile: join(rebased !== original ? tmp : context, 'Dockerfile'),
           tags: [image, `${name}:latest`],
           labels: {
             ...managedLabels({ kind: 'image_build', createdBy: 'system', project: input.projectId }),
@@ -198,31 +216,53 @@ export class ProjectImages {
             if (tail.length > 50) tail.shift();
             say(line);
           },
-          ...(input.signal ? { signal: input.signal } : {}),
+          signal,
         });
       } catch (err) {
         throw new ImageBuildError(`building ${image} failed: ${(err as Error).message}`, tail);
       } finally {
-        if (tmp) await rm(tmp, { recursive: true, force: true });
+        await rm(tmp, { recursive: true, force: true });
       }
       if (!registry || !remote) return { image, cacheKey, built: true };
       // Share the build with the other nodes; a failed push only costs them a build of their own.
       try {
         await this.docker.tag!(image, remote);
-        await this.docker.push!(remote, loginOf(registry), input.signal);
+        await this.docker.push!(remote, loginOf(registry), signal);
         say(`pushed ${remote} to the registry`);
         return { image, cacheKey, built: true, pushed: true };
       } catch (err) {
         say(`pushing ${remote} failed: ${(err as Error).message}`);
         return { image, cacheKey, built: true, pushed: false };
       }
-    })();
+    };
+    const job: SharedJob = { result: work().finally(() => this.forget(image, job)), abort, waiting };
     this.inflight.set(image, job);
-    try {
-      return await job;
-    } finally {
-      this.inflight.delete(image);
-    }
+    return this.wait(image, job, input);
+  }
+
+  /** The job's result for one run, or an error as soon as that run is stopped; the last one to go ends the job. */
+  private wait(image: string, job: SharedJob, input: EnsureImageInput): Promise<EnsuredImage> {
+    job.waiting.add(input);
+    return new Promise((resolve, reject) => {
+      const stopped = () => {
+        job.waiting.delete(input);
+        reject(new ImageBuildError(`the run was stopped while it waited for ${image}`, []));
+        if (job.waiting.size > 0) return;
+        // A run that starts now builds anew instead of joining a job that ends.
+        this.forget(image, job);
+        job.abort.abort();
+      };
+      if (input.signal?.aborted) stopped();
+      else input.signal?.addEventListener('abort', stopped, { once: true });
+      job.result.then(resolve, reject).finally(() => {
+        input.signal?.removeEventListener('abort', stopped);
+        job.waiting.delete(input);
+      });
+    });
+  }
+
+  private forget(image: string, job: SharedJob): void {
+    if (this.inflight.get(image) === job) this.inflight.delete(image);
   }
 
   /**

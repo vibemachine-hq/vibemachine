@@ -102,6 +102,8 @@ export interface SchedulerOptions {
     lane: string | null,
     except: ReadonlySet<string>,
   ) => { task: string; profile: string } | null;
+  /** Until when the account of a run kept on its usage limit is limited (VM-2485), null when it is not (any more). */
+  limitedUntil?: (run: Run) => string | null;
   /** Whether any node could take a run now (connected, ready); a pass without one does nothing. */
   hasNodes?: () => boolean;
   /**
@@ -947,6 +949,10 @@ export class Scheduler {
         : null;
     const { repos } = this.opts;
     const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) => isWorkRun(r));
+    // Kept on a usage limit: no slot, but the project's active runs for its own rules, as in workPass (VM-2485).
+    const keptRuns = repos.runs
+      .list({ status: 'idle' })
+      .filter((r) => isKeptWorkRun(r) && !isVariantRun(r) && !r.pipeline_step);
     const takenOver = this.takenOver();
     const now = this.now;
     const full = active.length >= global.cluster.max_parallel_runs;
@@ -977,6 +983,10 @@ export class Scheduler {
           ...(cycle ? { cycle } : {}),
         });
       const running = active.filter((r) => r.project_id === project.id);
+      const kept = keptRuns.filter((r) => r.project_id === project.id);
+      const own = [...running, ...kept];
+      const keptText = kept.map((r) => this.keptLine(r)).join('; ');
+      const keptNote = keptText && `; ${keptText}`;
       if (running.length > 0) {
         const tests = running.filter((r) => r.mode === 'test').length;
         const beside =
@@ -998,10 +1008,11 @@ export class Scheduler {
           'running',
           parts.join(', ') +
             (beside ? ' — test running beside dev (workflow.mode parallel)' : '') +
+            keptNote +
             (held ? ` — ${held}` : ''),
         );
         if (tests > 0) projects[projects.length - 1]!.test_sessions = tests;
-        if (!held) this.addWaits(projects[projects.length - 1]!, project, running, { off, hasNodes, full });
+        if (!held) this.addWaits(projects[projects.length - 1]!, project, own, { off, hasNodes, full });
         continue;
       }
       if (project.status === 'paused') {
@@ -1055,25 +1066,34 @@ export class Scheduler {
         const blocked = [this.blockedText(project), ...this.sideBlocked(project)].filter((b): b is string => !!b);
         // Dev work held by a full review queue (VM-2126) waits, it is not idle.
         const gate = choice.inputs?.dev_work ? this.cycleGate(project) : null;
-        if (blocked.length) entry('waiting', blocked.join('; '));
-        else if (gate) entry('waiting', gate);
+        if (blocked.length) entry('waiting', blocked.join('; ') + keptNote);
+        else if (gate) entry('waiting', gate + keptNote);
+        else if (keptText) entry('waiting', keptText);
         else entry('idle', choice.reason);
-        this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
+        this.addStreams(projects[projects.length - 1]!, project, config, choice, own, full);
         continue;
       }
       // Dev chosen while the work cycle is full (VM-1873): no dev run starts until the test pass frees it.
       const gate = choice.mode === 'dev' ? this.cycleGate(project) : null;
       if (gate) {
-        entry('waiting', gate);
-        this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
+        entry('waiting', gate + keptNote);
+        this.addStreams(projects[projects.length - 1]!, project, config, choice, own, full);
+        continue;
+      }
+      // A kept run holds the project's stream or its last dev run: no pass starts anything beside it (VM-2485).
+      if (keptText && !this.startsBeside(project, config, choice, own)) {
+        const waits = this.waitsOf(project, config, choice, own);
+        entry('waiting', [keptText, ...waits].join('; '));
+        if (waits.length) projects[projects.length - 1]!.waits = waits;
+        this.addStreams(projects[projects.length - 1]!, project, config, choice, own, full);
         continue;
       }
       // The free slot first: while the cluster is full no pass tries the project, so a refusal may be out of date.
       const refused = this.passRefused.get(project.id);
       const stuck = this.stuckSince.get(project.id);
-      if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)`);
+      if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)${keptNote}`);
       else if (refused) {
-        entry('waiting', `${choice.mode} run cannot start: ${refused}`);
+        entry('waiting', `${choice.mode} run cannot start: ${refused}${keptNote}`);
         if (stuck) {
           projects[projects.length - 1]!.cannot_start = {
             reason: stuck.reason,
@@ -1081,12 +1101,12 @@ export class Scheduler {
           };
         }
       } else {
-        const waits = this.waitsOf(project, config, choice, []);
-        if (waits.some((w) => w.startsWith(`${choice.mode} waits:`))) entry('waiting', waits.join('; '));
-        else entry('ready', `${choice.mode} run starts on the next pass (${choice.reason})`);
+        const waits = this.waitsOf(project, config, choice, own);
+        if (waits.some((w) => w.startsWith(`${choice.mode} waits:`))) entry('waiting', waits.join('; ') + keptNote);
+        else entry('ready', `${choice.mode} run starts on the next pass (${choice.reason})${keptNote}`);
         if (waits.length) projects[projects.length - 1]!.waits = waits;
       }
-      this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
+      this.addStreams(projects[projects.length - 1]!, project, config, choice, own, full);
     }
     // The side slots (VM-224): their own state beside the work slot's.
     const byId = new Map(repos.projects.list().map((p) => [p.id, p]));
@@ -1105,6 +1125,34 @@ export class Scheduler {
       reason: off ?? (hasNodes ? null : 'no node is connected'),
       projects,
     };
+  }
+
+  /** A run kept on its usage limit, for the status: `dev run 3KQ9ZX waits for its usage limit until …` (VM-2485). */
+  private keptLine(run: Run): string {
+    const until = this.opts.limitedUntil?.(run) ?? null;
+    return `${runRef(run)} ${until ? `waits for its usage limit until ${until}` : 'waits to resume after its usage limit'}`;
+  }
+
+  /** Whether the next pass would start anything beside the project's `running` runs: {@link workPass}'s rules. */
+  private startsBeside(project: Project, config: Config, choice: ModeChoice, running: readonly Run[]): boolean {
+    const lanes = this.opts.lanes?.open(project.id) ?? [];
+    const { testsBeside: concurrent, auto } = workCycle(config);
+    if (!concurrent) {
+      if (running.some((r) => r.mode === 'test')) return this.moreTestSessions(project, config, running, 0) > 0;
+      if (lanes.length === 0 && !(auto && running.every((r) => r.mode === 'dev'))) return false;
+    }
+    const plan = concurrent
+      ? this.parallelStarts(project, config, choice, lanes, running)
+      : choice.phase
+        ? this.directStarts(project, choice, lanes, running, workCycle(config).devRuns)
+        : this.laneStarts(project, config, choice, lanes, running);
+    if (plan.starts.length > 0) return true;
+    const profiles =
+      !!this.opts.profileTask &&
+      (choice.mode === 'dev' || concurrent) &&
+      !(choice.phase && running.some((r) => r.mode !== 'dev')) &&
+      !this.cycleGate(project);
+    return profiles && this.profileStarts(project, config, choice.mode!, lanes, running, []).length > 0;
   }
 
   /** The wait reasons of a project with active runs (VM-506): appended to its reason and listed in `waits`. */
@@ -1154,7 +1202,10 @@ export class Scheduler {
       const push = (state: SchedulerProjectState, reason: string) =>
         streams.push({ stream: lane?.key ?? (auto ? 'auto' : 'main'), lane_id: id, state, reason });
       const own = running.filter((r) => r.lane_id === id && (r.mode === 'dev' || (id === null && r.mode === 'merge')));
-      for (const r of own) push('running', runRef(r));
+      for (const r of own) {
+        if (r.status === 'idle') push('waiting', this.keptLine(r));
+        else push('running', runRef(r));
+      }
       if (own.length > 0) {
         // The auto stream (VM-1644) may add runs beside its running ones: say whether the next one starts.
         if (id !== null || !auto) continue;
@@ -1668,6 +1719,13 @@ const canVerify = (choice: ModeChoice): boolean =>
   !!choice.inputs && !choice.inputs.test_held && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
 
 const runRef = (r: Pick<Run, 'id' | 'mode'>) => `${r.mode} run ${r.id.slice(-6).toUpperCase()}`;
+/** {@link runRef} with what the run does: a kept one (VM-2485) is not running. */
+const runState = (r: Pick<Run, 'id' | 'mode' | 'status'>) =>
+  `${runRef(r)} ${r.status === 'idle' ? 'kept on its usage limit' : 'running'}`;
+
+/** `dev run A, dev run B running`, each kept run with its own state. */
+const activeRefs = (runs: readonly Run[]) =>
+  runs.some((r) => r.status === 'idle') ? runs.map(runState).join(', ') : `${runs.map(runRef).join(', ')} running`;
 
 /**
  * The active run a merge run must wait for (VM-506): a test session or another merge run of the project, else null.
@@ -1701,7 +1759,7 @@ export function waitReasons(input: {
   const mergeRun = running.find((r) => r.mode === 'merge');
   if (choice.mode === 'merge' && !mergeRun) {
     const blocker = oneStream ? running[0]! : mergeBlocker(running);
-    if (blocker) out.push(`merge waits: ${runRef(blocker)} running${oneStream ? ' (one stream)' : ''}`);
+    if (blocker) out.push(`merge waits: ${runState(blocker)}${oneStream ? ' (one stream)' : ''}`);
     else if (merging) out.push('merge waits: merges of ended runs are in flight');
     const i = choice.inputs;
     const testDue = i !== undefined && !i.test_held && i.test_work;
@@ -1710,12 +1768,12 @@ export function waitReasons(input: {
     // The merge run is active; a due test follows it.
     const i = choice.inputs;
     if (i && !i.test_held && i.test_work) {
-      out.push(`test waits: ${runRef(mergeRun!)} running`);
+      out.push(`test waits: ${runState(mergeRun!)}`);
     }
   } else if (choice.mode === 'test' && !testing) {
-    if (mergeRun) out.push(`test waits: ${runRef(mergeRun)} running`);
+    if (mergeRun) out.push(`test waits: ${runState(mergeRun)}`);
     else if (!concurrent && running.length > 0) {
-      out.push(`test waits: ${running.map(runRef).join(', ')} running (a test session runs alone)`);
+      out.push(`test waits: ${activeRefs(running)} (a test session runs alone)`);
     } else if (merging) out.push('test waits: merges of ended runs are in flight');
   }
   return out;
