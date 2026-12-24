@@ -126,7 +126,9 @@ describe('an integration that is not the git provider of the project (VM-2270)',
     expect(
       (await api('POST', '/projects/lab/repos', { name: 'added', role: 'code', remote }, labController)).status,
     ).toBe(201);
-    expect(await read('added')).toBe(400);
+    const refused = await api('POST', '/integrations/hub/ops/pr.list', { args: { repo: 'added' } }, labController);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(`vibem repo set added --project lab --remote ${remote}`);
     const set = await api('PATCH', '/projects/lab/repos/added', { remote });
     expect(set.body.remote_trusted, JSON.stringify(set.body)).toBe(true);
     expect(await read('added')).toBe(200);

@@ -92,7 +92,9 @@ describe('repo SSH keys (VM-2176)', () => {
     });
     expect(add.status).toBe(201);
     const w = (add.body as unknown as Repo).warnings ?? [];
-    expect(w.find((x) => x.code === 'ssh_key_missing')?.message).toContain('vibem repo set lib --generate-key');
+    expect(w.find((x) => x.code === 'ssh_key_missing')?.message).toContain(
+      `vibem repo set lib --project ${project.slug} --generate-key`,
+    );
 
     const ctlAdd = await call(
       'POST',
@@ -103,6 +105,7 @@ describe('repo SSH keys (VM-2176)', () => {
     expect(ctlAdd.status).toBe(201);
     const msg = ((ctlAdd.body as unknown as Repo).warnings ?? []).find((x) => x.code === 'ssh_key_missing')?.message;
     expect(msg).toContain(`vibem chat request secret '{"name":"KEYS_OTHER_SSH","type":"ssh_private_key"`);
+    expect(msg).toContain(`vibem repo set other --project ${project.slug} --credential KEYS_OTHER_SSH`);
 
     // A key of its own: no warning; an unrelated change of a keyless ssh repo repeats none either.
     const keyed = await call('PATCH', `/projects/${project.id}/repos/lib`, { credential: 'KEYS_APP_SSH' });
