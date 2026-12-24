@@ -1,16 +1,13 @@
-// VM-2222 (core bug hunt, plcx): the setup-failure hold ends when a dev run kept on a usage limit (VM-1677) resumes.
-// The node reports it running with a new `started_at` (dispatch.onStatus), and SetupHoldMonitor.heldBy takes that for
-// a run that got past setup after the fix. Its session was set up before the hold: nothing is fixed.
-// Expected: the hold stays (setup-hold.ts: "a run of the project gets past setup (a manual run after the fix)"), as
-// for a controller or chat that wakes up (VM-1300).
+// The setup-failure hold stays when a dev run kept on a usage limit (VM-1677) resumes with a new `started_at`: its session
+// was set up before the hold, so nothing is fixed (VM-2485, found by bug hunt VM-2222; controllers and chats: VM-1300).
 import type { InboxCreate, Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { InboxService } from '../../../../packages/master/src/inbox/index.js';
-import { SetupHoldMonitor } from '../../../../packages/master/src/runs/setup-hold.js';
-import { TaskService } from '../../../../packages/master/src/tasks/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { InboxService } from '../inbox/index.js';
+import { SetupHoldMonitor } from './setup-hold.js';
+import { TaskService } from '../tasks/index.js';
+import { memoryDb } from '../../test/db.js';
 
 const IMAGE = 'image: build of .vibemachine/Dockerfile failed: exit code 1';
 /** After the hold: the test database's own clock runs behind the real one. */

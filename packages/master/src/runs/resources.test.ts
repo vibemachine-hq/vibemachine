@@ -279,7 +279,7 @@ describe('placement memory mode used (VM-1311)', () => {
     const why = 'OOM kill of run R on steamdeck at 09:40 UTC (placement.memory_oom_fallback_min 30: until 10:10 UTC)';
     const fallback = view(counting({ fallback: why }));
     expect(resourceRefusal(deck, wanted, four, false, fallback)).toBe(
-      `not enough allocatable resources (memory: 12288 MB held by 4 active runs (reserved 12288 / used 432 MB; reserved mode: ${why}) + 3072 MB > 14066 MB)`,
+      `not enough allocatable resources (memory: 12288 MB held by 4 active runs (reserved 12288 / used 432 MB, reserved mode: ${why}) + 3072 MB > 14066 MB)`,
     );
     expect(memoryAccount(four, fallback)).toMatchObject({ mode: 'reserved', fallback: why, counted_mb: 12288 });
     expect(memoryFitNote(deck, resolveRunResources(deck, wanted), [], fallback)).toBe(

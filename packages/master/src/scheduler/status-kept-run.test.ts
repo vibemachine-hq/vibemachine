@@ -1,20 +1,18 @@
-// VM-2222 (plcx): a work run kept on a usage limit (VM-1677) holds its project's stream, so the scheduler starts nothing
-// beside it (VM-2035), but `GET /scheduler` does not know kept runs: it answers "dev run starts on the next pass" for as
-// long as the limit lasts. Expected: status() makes "the same checks as a pass" (scheduler/service.ts, task 530) and says
-// why the project waits.
+// `GET /scheduler` counts a work run kept on a usage limit (VM-1677) like a pass does (VM-2035): a project whose stream it
+// holds waits for the limit and is not "about to start" (VM-2485, found by bug hunt VM-2222).
 import { randomBytes } from 'node:crypto';
 import type { Config, Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { isLimitKept } from '../../../../packages/master/src/runs/limit-resume.js';
-import { selectMode } from '../../../../packages/master/src/runs/mode.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { Scheduler } from '../../../../packages/master/src/scheduler/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { TaskService } from '../../../../packages/master/src/tasks/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { isLimitKept } from '../runs/limit-resume.js';
+import { selectMode } from '../runs/mode.js';
+import { RunService } from '../runs/service.js';
+import { Scheduler } from './service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { TaskService } from '../tasks/index.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let runs: RunService;
@@ -43,14 +41,26 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
-const scheduler = () => new Scheduler({ repos: mdb.repos, runs, selectMode: choose, now: () => now });
+const UNTIL = '2026-12-24T18:00:00.000Z';
+const scheduler = () =>
+  new Scheduler({
+    repos: mdb.repos,
+    runs,
+    selectMode: choose,
+    limitedUntil: () => UNTIL,
+    lanes: {
+      open: () => [],
+      hasDevWork: (id, lane) => new TaskService({ db: mdb }).next(id, 'dev', { lane }).task !== null,
+    },
+    now: () => now,
+  });
 
 /** A project with a ready task; with `kept` its other task is held by a dev run kept on a usage limit. */
-function project(kept: boolean): Project {
+function project(kept: boolean, workflow: object = { mode: 'direct' }): Project {
   const p = mdb.repos.projects.create({
     slug: 'a',
     name: 'a',
-    config_overrides: { workflow: { mode: 'direct' } },
+    config_overrides: { workflow },
   } as never);
   mdb.repos.tasks.create({ project_id: p.id, title: 'second', status: 'ready' } as never);
   if (kept) {
@@ -91,4 +101,38 @@ it('control: without the kept run the status says ready and the pass starts the 
   const s = scheduler();
   expect(s.status().projects[0]!.state).toBe('ready');
   expect((await s.tick()).started).toHaveLength(1);
+});
+
+const keptLine = () => {
+  const run = mdb.repos.runs.list({ status: 'idle' })[0]!;
+  return `dev run ${run.id.slice(-6).toUpperCase()} waits for its usage limit until ${UNTIL}`;
+};
+
+it('says which run waits for which limit', () => {
+  project(true);
+  expect(scheduler().status().projects[0]).toMatchObject({ state: 'waiting', reason: keptLine() });
+});
+
+it('parallel mode at max_dev_runs: the kept run fills the slot, its stream shows it', async () => {
+  project(true, { mode: 'parallel', max_dev_runs: 1 });
+  const s = scheduler();
+  expect((await s.tick()).started).toEqual([]);
+  expect(s.status().projects[0]).toMatchObject({ state: 'waiting', reason: keptLine() });
+});
+
+it('parallel mode with room: the next run starts beside the kept one, and the line names both', async () => {
+  project(true, { mode: 'parallel', max_dev_runs: 2 });
+  const s = scheduler();
+  const before = s.status().projects[0]!;
+  expect(before.state).toBe('ready');
+  expect(before.reason).toMatch(/^dev run starts on the next pass/);
+  expect(before.reason).toContain(`; ${keptLine()}`);
+  expect(before.streams).toEqual([
+    expect.objectContaining({ stream: 'auto', state: 'waiting', reason: keptLine() }),
+    expect.objectContaining({ stream: 'auto', state: 'ready' }),
+  ]);
+  expect((await s.tick()).started).toHaveLength(1);
+  const after = s.status().projects[0]!;
+  expect(after).toMatchObject({ state: 'running' });
+  expect(after.reason).toContain(`dev run; ${keptLine()}`);
 });

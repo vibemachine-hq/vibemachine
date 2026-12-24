@@ -2932,7 +2932,7 @@ dev|test|merge] [--global]`.
   `project.setup_held {reason, item_id, runs}` + one `blocked` inbox item (non-blocking; the error, a fix hint; options
   `resume` / `wait`) instead of a new failing run every few seconds. The hold ends when the owner answers (anything but
   `wait`) or dismisses the item, resumes the project, or a run of the project gets past setup (a manual run after the
-  fix); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
+  fix, not a run kept on a usage limit that resumes: it was set up before, VM-2485); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
   stall item for the same runs (one item per cause, VM-1806). `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
   A post-run push the remote refuses for auth/permission (VM-2182, `runs/push-denied.ts`: a read-only token or deploy
@@ -7510,7 +7510,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   active run). `GET /scheduler` lists per project `waits[]` — why the chosen mode, or a due test behind a pending
   merge, does not start — and appends them to `reason`: "merge waits: test run 3KQ9ZX running", "merge waits: merges
   of ended runs are in flight", "test waits: merge pending (15 tasks in review)", "test waits: merge run 7PQ2RS
-  running", "test waits: dev run … running (a test session runs alone)".
+  running", "test waits: dev run … running (a test session runs alone)". A run kept on a usage limit counts here as in a
+  pass (VM-2485): while nothing can start beside it the project is `waiting` with "dev run 3KQ9ZX waits for its usage
+  limit until <time>", else the line follows the reason; its stream shows the same.
 - Parallel test sessions (task VM-333, owner 2026-12-01; `workflow.max_merge_test_runs`, config global/project,
   integer 1–8, **default 2** since VM-1723, 1 = one session at a time as above; owner-only like `workflow.max_dev_runs`, controllers only
   under the `allow_all` preset): when a test is due, the scheduler starts up to `test_sessions` test sessions of
