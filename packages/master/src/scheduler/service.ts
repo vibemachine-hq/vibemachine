@@ -222,7 +222,8 @@ interface Candidate {
   spares: PlannedStart[];
   /**
    * Profile starts again for a slot a waiting run profile left (VM-1961): `planned` = the starts still standing, `waiting`
-   * = profiles refused this pass. Only where the pass planned profile starts at all.
+   * = profiles refused this pass. Also asked before a profile start that follows another start of the pass (VM-2478).
+   * Only where the pass planned profile starts at all.
    */
   replan?: (planned: readonly PlannedStart[], waiting: ReadonlySet<string>) => PlannedStart[];
 }
@@ -614,6 +615,20 @@ export class Scheduler {
           this.noteWait(c.project, stream, same.err, same.limit);
           useSpare(st);
           continue;
+        }
+        // Planned before the pass's other runs had their tasks (VM-2478): one linked to or overlapping theirs waits, and
+        // the slot goes to the next profile task that may run beside them.
+        if (started && st.profile && !st.lane && c.replan) {
+          const now = c.replan(
+            c.starts.filter((x) => x !== st && !refusedStarts.has(x)),
+            waiting,
+          );
+          if (!now.some((x) => x.body.task === st.body.task)) {
+            refusedStarts.add(st);
+            if (now[0]) c.starts.push(now[0]);
+            else useSpare(st);
+            continue;
+          }
         }
         let failed = false;
         try {

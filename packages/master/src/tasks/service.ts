@@ -1063,6 +1063,9 @@ export class TaskService {
    * either way) or as parent/child, or a footprint ({@link taskFootprint}: its lane's owned paths, its `paths`, the
    * paths in its text, the directories related merged tasks changed — VM-1610) overlapping one of theirs, hot files
    * ({@link hotFiles}) left out. A task without a footprint overlaps nothing.
+   *
+   * A task a run was started for counts from that start on, not only once the run began it, so the runs of one scheduler
+   * pass see each other (VM-2478). For the scheduler (no `runId`) also the task a main-stream run without one takes next.
    */
   private parallelGuard(projectId: string, runId: string | null): (t: Task) => string | null {
     const repos = this.repos;
@@ -1071,9 +1074,18 @@ export class TaskService {
       if (r.id === runId || r.ended_at || !(ACTIVE_RUN as readonly string[]).includes(r.status)) continue;
       for (const id of claimIds(r)) held.add(id);
     }
-    const others = [...held]
+    const dispatched = dispatchedFor(repos, projectId, runId ?? undefined);
+    if (runId === null) {
+      for (const r of repos.runs.list({ project_id: projectId })) {
+        if ((r.status !== 'queued' && r.status !== 'starting') || r.mode !== 'dev') continue;
+        if (r.lane_id !== null || claimIds(r).length > 0) continue;
+        const id = this.next(projectId, 'dev', { runId: r.id }).task?.id;
+        if (id) dispatched.add(id);
+      }
+    }
+    const others = [...new Set([...held, ...dispatched])]
       .map((id) => repos.tasks.get(id))
-      .filter((t): t is Task => !!t && t.status === 'in_progress');
+      .filter((t): t is Task => !!t && (t.status === 'in_progress' || (t.status === 'ready' && dispatched.has(t.id))));
     if (others.length === 0) return () => null;
     // The lane globs of a task in an open lane (lanes own their paths).
     const lanes = repos.lanes?.list(projectId, { status: 'open' }) ?? [];
