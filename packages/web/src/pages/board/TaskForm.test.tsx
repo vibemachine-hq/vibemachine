@@ -232,6 +232,8 @@ describe('requirements and May file ready tasks (VM-2826)', () => {
   it('refuses what is no requirement, at its field', () => {
     const problem = (r: RequirementsForm) => formProblem({ ...EMPTY_FORM, title: 'x', requirements: r })?.field;
     expect(problem(req({ labels: 'arm64' }))).toBe('req_labels');
+    // Half typed: no label yet, so nothing to warn about.
+    expect(requirementsBody(req({ labels: 'riscv' }))).toEqual({});
     expect(problem(req({ gpus: '0' }))).toBe('req_gpus');
     expect(problem(req({ gpus: '1', gpu_vram: 'much' }))).toBe('req_vram');
     expect(problem(req({ labels: 'arch=arm64, os=linux', gpus: '2' }))).toBeUndefined();

@@ -796,6 +796,7 @@ export function requirementsFormOf(req: TaskRequirements | null | undefined): Re
 export function requirementsBody(f: RequirementsForm): TaskRequirements {
   const labels = Object.fromEntries(
     labelList(f.labels)
+      .filter((l) => l.includes('='))
       .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()] as const)
       .filter(([k, v]) => k && v),
   );
