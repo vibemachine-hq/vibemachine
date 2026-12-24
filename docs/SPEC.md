@@ -702,7 +702,8 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
   and can be restored to its previous status until `purge_at` (`trash.retention_days`, default 7); then the
   `project_purge` job removes provider repos, node data (`project.purge`, protocol 20), master files, secrets and DB
-  rows. Archive stays the non-destructive option; the internal project cannot be deleted. Exception (task VM-1423):
+  rows. A node that is offline or could not remove everything gets the purge again when it reconnects; read-only folders
+  (Go's module cache) are removed too (VM-2456). Archive stays the non-destructive option; the internal project cannot be deleted. Exception (task VM-1423):
   a project records who created it (`created_by`: owner, a controller — `global` or its project — or a run; older
   projects from their `project.created` event, else the owner), and the global controller may trash a project **it
   created itself** that is a **workshop or archived** — throwaway workshops — as a destructive call the owner confirms
@@ -2341,6 +2342,7 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    (the io dir bound at `/vibem/io`, `StandardInput=null`), and the node polls the unit's state for its end (a unit
    that exited 0 is unloaded, which reads as exit 0; a failed one keeps its exit status or signal). Output is read
    from the files as the reader asks for it, so a stalled reader holds nothing and the command never waits for it.
+   A unit that ended before anyone read keeps its output for a late reader (VM-2459, up to 10 min).
    Since VM-2285 the unit also writes its exit code to its io dir (`exit`), which counts once systemd has no unit of
    that name: a unit gone without one was cut off (a reboot), never exit 0. A `systemctl` call that failed says nothing
    about the unit (VM-2418): the node asks again, takes the unit for running meanwhile, and repeats a signal of a stop
@@ -8253,7 +8255,9 @@ Implemented in VM-817 (API: `docs/API.md` "Integrations"; agent decisions 2026-1
 enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 - `name`: unique across all integrations (case-insensitive), 1–64 characters without `/` (the UI suggests a slug),
   renameable with the usual alias (the old name resolves through the newest `integration.renamed` event, like git
-  providers VM-46 and accounts). Names of migrated records are kept (`gitea`, `builtin`, `webpush`, `ntfy`,
+  providers VM-46 and accounts). The roles of every config layer that name it, and the Gitea a project's own registry
+  login names (`settings.git_provider`), follow the rename (VM-2454), so another integration may take the old name.
+  Names of migrated records are kept (`gitea`, `builtin`, `webpush`, `ntfy`,
   `telegram`, account names), so config values naming them stay valid; a clash between two migrated records (an
   account named like a git provider) gives the later one a `-2` suffix, recorded as a rename so its old API keeps
   resolving it.

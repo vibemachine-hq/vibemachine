@@ -61,6 +61,8 @@ import type { Repositories } from '../db/index.js';
 import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
 import { integrationByName } from './by-name.js';
+import { swapRoleNames } from './role-names.js';
+import { renameInConfig } from '../config/rename-refs.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
@@ -1064,6 +1066,9 @@ export class IntegrationService {
         this.publish('integration.renamed', next, actor, `integration renamed ${row.name} → ${rename}`, {
           from: row.name,
         });
+        // The roles that name it follow in every config layer (VM-2454).
+        const { config, projects } = this.deps.repos;
+        if (config) renameInConfig({ config, projects }, swapRoleNames(row.name, rename));
         // The external refs that name it follow, like the references of a renamed vault secret (VM-2322).
         if (next.kinds.includes('secrets')) this.deps.inline?.renameIntegration(row.name, rename);
       }

@@ -27,6 +27,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
 import { integrationLegacyState, integrations, projects } from '../db/schema.js';
+import { swapRoleNames } from './role-names.js';
 
 /** Id of the data migration (`vibem-master migrate status`). */
 export const INTEGRATIONS_MIGRATION_ID = 'VM-819-integrations';
@@ -399,10 +400,17 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     if (current !== row.migrated_key && gitDerived.has(current) && !rowFor('git_providers', current)) {
       const oldKey = `row:git_providers:${row.migrated_key}`;
       d.update(integrations).set({ migrated_key: current }).where(eq(integrations.id, row.id)).run();
+      // A project's own registry login on this Gitea names it (`registry-migration.ts`): it follows (VM-2454).
+      for (const r of repos.integrations.list()) {
+        if (r.settings.git_provider === row.migrated_key)
+          repos.integrations.update(r.id, { settings: { ...r.settings, git_provider: current } });
+      }
       if (state.has(oldKey)) dropState(oldKey);
     }
   }
 
+  /** Role names that follow a rename (VM-2454), applied with the roles below. */
+  const roleRenames: ReturnType<typeof swapRoleNames>[] = [];
   for (const x of derived) {
     const key = `row:${x.table}:${x.key}`;
     // Hashed as before VM-1358 (allowed projects `[]`, same key order), so a git row's mirror state stays valid.
@@ -453,7 +461,10 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     })!;
     d.update(integrations).set({ source: x.source }).where(eq(integrations.id, row.id)).run();
     report.updated.push(next.name);
-    if (name !== row.name) renamed(next, row.name, 'renamed through the old API');
+    if (name !== row.name) {
+      renamed(next, row.name, 'renamed through the old API');
+      roleRenames.push(swapRoleNames(row.name, name));
+    }
     setState(key, hash);
   }
 
@@ -482,6 +493,14 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
   };
   let globalDoc = globalData;
   const projectDocs = new Map<string, JsonObject>();
+  for (const swap of roleRenames) {
+    globalDoc = swap(globalDoc) ?? globalDoc;
+    for (const p of projectList) {
+      const doc = projectDocs.get(p.id) ?? p.overrides;
+      const next = isObj(doc) ? swap(doc) : null;
+      if (next) projectDocs.set(p.id, next);
+    }
+  }
   for (const r of roleValues) {
     const key = `role:${r.scope}:${r.role}`;
     const value = nameOf(r.value);
