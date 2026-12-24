@@ -8664,7 +8664,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   VM-2192: the same code) and change nothing: the Docker engine's version over TLS or SSH, a SelfSubjectAccessReview,
   Portainer's environments. Only the login counts; a step's environment, namespace and rights are its dry-run's. A
   refused token or SSH login is a revoked credential. An SSH host's key is not pinned by a test (pins stay on the
-  step). `ssh` has no adapter: pipelines take no SSH-host integrations yet, so its test is `not_tested`.
+  step). `ssh` has no adapter: pipelines take no SSH-host integrations yet, so its test is `not_tested`; its address is
+  the setting `ssh_host` (`ssh://user@host[:port]`), not a `url` (VM-2920).
 - **Health**: a periodic check every `integrations.health_minutes` (default 15; 0 = off) of each enabled integration
   that a role or an allowed project uses — the adapter's cheapest authenticated call. One failure → `degraded`, two in
   a row → `failing`, which raises one `health` inbox item per integration (key `integration:<id>`, the error, the Test

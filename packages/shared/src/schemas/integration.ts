@@ -307,6 +307,18 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       required: true,
     },
   ],
+  // The address is no `url` (http(s) without a user), as for docker (VM-2920).
+  ssh: [
+    {
+      key: 'ssh_host',
+      label: 'SSH address',
+      help:
+        'ssh://user@host[:port]. Pipelines do not use SSH hosts added here yet: ' +
+        'their SSH steps name the host and the key themselves.',
+      placeholder: 'ssh://deploy@server.example.com',
+      required: true,
+    },
+  ],
   smtp: [
     { key: 'from', label: 'Sender', help: 'Sender address the server accepts for the login.', required: true },
     {

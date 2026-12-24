@@ -341,7 +341,18 @@ export function ControllerChats({
           </select>
           {newChat}
         </div>
-        {chatId ? <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} /> : controller}
+        {chatId ? (
+          <ChatView
+            key={chatId}
+            project={project}
+            chatId={chatId}
+            title={selected?.title}
+            // Phones: the top bar or the switcher names a listed chat already (VM-2927); an older one only its title.
+            titleOnPhone={!selected}
+          />
+        ) : (
+          controller
+        )}
       </div>
       {creating ? (
         <NewChatDialog
@@ -577,7 +588,17 @@ function ChatOptionFields({ value, onChange }: { value: ChatOptions; onChange: (
   );
 }
 
-function ChatView({ project, chatId, title }: { project: Project; chatId: string; title: string | undefined }) {
+function ChatView({
+  project,
+  chatId,
+  title,
+  titleOnPhone = true,
+}: {
+  project: Project;
+  chatId: string;
+  title: string | undefined;
+  titleOnPhone?: boolean;
+}) {
   const qc = useQueryClient();
   // The same query ControllerChat loads the session with: a stale or wrong id is a not-found state, never a live
   // chat with a composer (VM-402).
@@ -615,6 +636,7 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
             </h2>
           ) : undefined
         }
+        titleOnPhone={titleOnPhone}
         draftKey={`chat:${project.id}:${chatId}`}
         queryKey={['runs', chatId]}
         load={async () => (await api.ops.getRun({ params: { id: chatId } })) as Run}

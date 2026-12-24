@@ -7261,3 +7261,10 @@ session stay the one block under the guard level that VM-2824 made of them.
 A page cannot see WebSocket ping frames, so the master sends `{type: "alive"}` with each ping to clients that connect
 with `alive=1`; others (scripts, runs) see only events, as before. The page gives up a silent connection only after its
 master sent one `alive`, so a page kept open over a downgrade to an older master does not reconnect every minute.
+
+### 2026-12-24 — An SSH host keeps its address in `settings.ssh_host` (agent decision, VM-2920)
+
+An integration's `url` is http(s) without credentials (§17.44), so an SSH host could only be added with an address that
+means nothing for it. It follows the Docker host (`settings.docker_host`, VM-1157): the dialog asks for
+`ssh://user@host[:port]` and the private key, and for no URL. SSH hosts added before keep their `url`. Pipelines still
+take no SSH-host integrations; the dialog says so.

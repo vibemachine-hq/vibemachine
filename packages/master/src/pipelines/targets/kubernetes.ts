@@ -30,7 +30,7 @@ import {
 import { answerMessage, loginHttp, type LoginHttp, type LoginRequest } from './login-http.js';
 import { DEFAULT_TIMEOUT_MIN, MAX_TIMEOUT_S, type NodeTarget } from './node.js';
 import type { StepIntegration } from './portainer.js';
-import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog } from './shell.js';
+import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, unstopped } from './shell.js';
 
 export interface KubernetesTargetOptions {
   node: Pick<NodeTarget, 'runOnNode'>;
@@ -256,7 +256,7 @@ export class KubernetesTarget implements PipelineTargetRunner {
       }
       return login(
         'error',
-        `${conn.server}: ${res.message}. Fix: give the cluster's CA certificate (auth.extra.ca, or certificate-authority-data in the kubeconfig)`,
+        `${conn.server}: ${unstopped(res.message)}. Fix: give the cluster's CA certificate (auth.extra.ca, or certificate-authority-data in the kubeconfig)`,
       );
     }
     if (res.status === 401) {
@@ -274,7 +274,7 @@ export class KubernetesTarget implements PipelineTargetRunner {
     if (res.status !== 200 && res.status !== 201) {
       return login(
         'error',
-        `${conn.server} answered HTTP ${res.status}: ${answerMessage(res.body)}. Fix: check the API server's url`,
+        `${conn.server} answered HTTP ${res.status}: ${unstopped(answerMessage(res.body))}. Fix: check the API server's url`,
       );
     }
     let review: { status?: { allowed?: boolean; reason?: string } };

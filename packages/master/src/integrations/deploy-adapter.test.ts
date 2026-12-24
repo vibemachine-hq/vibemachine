@@ -138,7 +138,9 @@ describe('deploy targets as integrations (VM-2703)', () => {
     expect(kubeError).toMatch(/refused the token of integration kubernetes-contract \(HTTP 401: nope\)/);
     expect(kubeError).toMatch(/store a valid kubeconfig or service-account token in this integration/);
     const d = make('docker', { keyscan, sshBin: fakeSsh(255, '', 'Permission denied (publickey).') }, dockerSsh);
-    expect((await d.adapter.test(d.config)).error).toMatch(/refused the login of deploy with this key: /);
+    expect((await d.adapter.test(d.config)).error).toMatch(
+      /refused the login of deploy with this key: Permission denied \(publickey\)\. Fix: /,
+    );
     for (const s of [p, k, d]) expect((await s.adapter.test(s.config)).error).not.toMatch(/<secret>|<extra/);
   });
 

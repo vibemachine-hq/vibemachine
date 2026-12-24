@@ -45,7 +45,7 @@ import {
   sleep,
   type SshHostKeyPins,
 } from './host-keys.js';
-import { exportPreamble, MarkerSplitter, outputMarker, shellQuote, wrapCommand } from './shell.js';
+import { exportPreamble, MarkerSplitter, outputMarker, shellQuote, unstopped, wrapCommand } from './shell.js';
 import {
   nodeKeyScan,
   retryDelaysS,
@@ -188,7 +188,7 @@ export class SshTarget implements PipelineTargetRunner {
       if (res.code === 0) return { check: 'login', status: 'ok', detail: `logged in as ${t.user}@${t.host} (${what})` };
       const why = res.stderr.trim().split('\n').filter(Boolean).at(-1) ?? `exit code ${res.code ?? 'none'}`;
       if (CLOSED_BEFORE_LOGIN.test(res.stderr)) {
-        return { check: 'login', status: 'warn', detail: `not checked: ${why}. ${penaltyHint(t.host)}` };
+        return { check: 'login', status: 'warn', detail: `not checked: ${unstopped(why)}. ${penaltyHint(t.host)}` };
       }
       if (
         /permission denied|authentication fail|too many authentication failures|no supported authentication/i.test(
@@ -199,7 +199,7 @@ export class SshTarget implements PipelineTargetRunner {
           check: 'login',
           status: 'error',
           detail:
-            `${t.host} refused the login of ${t.user} with ${what}: ${why}. Fix: check the user and the secret` +
+            `${t.host} refused the login of ${t.user} with ${what}: ${unstopped(why)}. Fix: check the user and the secret` +
             (t.key_secret
               ? `; the key's public part must be in ~${t.user}/.ssh/authorized_keys on the host`
               : '; the host must allow password logins for this user'),
@@ -257,7 +257,7 @@ export class SshTarget implements PipelineTargetRunner {
         if (!('closedBeforeLogin' in res)) return res;
         const delay = delays[attempt];
         if (delay === undefined)
-          throw new Error(`ssh to ${t.host} failed: ${res.closedBeforeLogin}. ${penaltyHint(t.host)}`);
+          throw new Error(`ssh to ${t.host} failed: ${unstopped(res.closedBeforeLogin)}. ${penaltyHint(t.host)}`);
         ctx.log(`vibem: ${penaltyHint(t.host)}; connecting again in ${Math.round(delay / 1000)} s\n`);
         await sleep(delay, ctx.signal);
       }
@@ -378,7 +378,7 @@ export class SshTarget implements PipelineTargetRunner {
           if (/host key verification failed|identification has changed|no matching host key type/i.test(stderr))
             return reject(
               new Error(
-                `host key of ${host} changed (pinned ${fingerprint}): ${why.replace(/\.$/, '')}; not logged in. If the host was really ` +
+                `host key of ${host} changed (pinned ${fingerprint}): ${unstopped(why)}; not logged in. If the host was really ` +
                   `reinstalled, check the new key out of band and set host_key on the step`,
               ),
             );

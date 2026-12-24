@@ -492,6 +492,26 @@ export const PLAIN_EVENTS: readonly NotifyEvent[] = [
   'digest',
 ];
 
+/** What simple mode's two lists are sorted by: the edits staged when the saved values were last seen to change. */
+export interface TablePlacement {
+  saved: string;
+  pending: ConfigEditing['pending'];
+}
+
+/**
+ * The placement to sort by now (VM-2729): a row stays where it is while the page is edited, so a tick does not move it
+ * from under the finger. A save (the saved values change) or the next visit sorts anew, unsaved ticks included.
+ */
+export function tablePlacement(
+  last: TablePlacement | null,
+  rows: readonly ConfigRow[],
+  pending: ConfigEditing['pending'],
+): TablePlacement {
+  const keys = new Set(notificationTableKeys(rows));
+  const saved = JSON.stringify(rows.filter((r) => keys.has(r.path)).map((r) => [r.path, r.value]));
+  return last?.saved === saved ? last : { saved, pending };
+}
+
 export function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const phone = useMediaQuery(PHONE_QUERY);
   const lookup = useIntegrations();
@@ -501,6 +521,11 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
     (configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? [];
   const routed = new Set(NOTIFY_EVENTS.flatMap((e) => routeOf(e)));
   const shown = notifyColumns(integrations, routed);
+  const [last, setLast] = useState<TablePlacement | null>(null);
+  const placement = tablePlacement(last, rows, editing.pending);
+  if (placement !== last) setLast(placement);
+  /** A key's value the lists are sorted by. */
+  const placed = (path: string) => configValue(rows, { ...editing, pending: placement.pending }, path);
   const toggle = (e: NotifyEvent, col: NotifyColumn, on: boolean) => {
     const value = routeOf(e);
     stageValue(
@@ -567,11 +592,13 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
       />
     );
   // Simple mode (VM-2206): the six events most owners route; the others and "Approve from here" on demand, unless
-  // one is ticked (in use rows always show).
+  // one was ticked when the lists were sorted (in use rows always show).
   const plain = useKitMode() === 'simple';
-  const events = plain ? NOTIFY_EVENTS.filter((e) => PLAIN_EVENTS.includes(e) || routeOf(e).length > 0) : NOTIFY_EVENTS;
+  const inUse = (e: NotifyEvent) => ((placed(`notifications.routes.${e}`) as string[] | undefined) ?? []).length > 0;
+  const events = plain ? NOTIFY_EVENTS.filter((e) => PLAIN_EVENTS.includes(e) || inUse(e)) : NOTIFY_EVENTS;
   const more = plain ? NOTIFY_EVENTS.filter((e) => !events.includes(e)) : [];
-  const approvalsShown = !plain || allowed.length > 0;
+  const approvalsShown =
+    !plain || shown.some((c) => c.answers !== null && c.off === null && placed(`${APPROVALS}.${c.answers}`) === true);
   const phoneEvent = (e: NotifyEvent) => (
     <li
       key={e}

@@ -22,8 +22,12 @@ const chat = (id: string, created_at: string, status = 'stopped') =>
 const A = '01JCHAT0000000000000000001';
 const B = '01JCHAT0000000000000000002';
 
-function render(path: string, chats: Run[]) {
+function render(path: string, chats: Run[], open?: Run) {
   const c = new QueryClient();
+  if (open) {
+    c.setQueryData(['runs', open.id, 'exists', P], true);
+    c.setQueryData(['runs', open.id], open);
+  }
   c.setQueryData(chatsKey(P), chats);
   const chatId = new URL(path, 'http://x').searchParams.get('chat') ?? undefined;
   return renderToString(
@@ -64,6 +68,15 @@ describe('Controller tab chats (VM-1444)', () => {
       ),
     );
     expect(html).toMatch(/<option value="01JCHAT0000000000000000001" selected="">/);
+  });
+
+  it('phones name the open chat once: no title row for a listed chat, one for an older chat (VM-2927)', () => {
+    const open = chat(A, '2026-12-10T01:00:00Z');
+    const titleRow = (html: string) => /data-testid="chat-title" class="([^"]*)"/.exec(html)?.[1];
+    expect(titleRow(render(`/projects/shop/controller?chat=${A}`, [open], open))).toContain('max-md:hidden');
+    const older = titleRow(render(`/projects/shop/controller?chat=${A}`, [], open));
+    expect(older).toBeDefined();
+    expect(older).not.toContain('max-md:hidden');
   });
 
   it('says what a chat is when there is none yet', () => {

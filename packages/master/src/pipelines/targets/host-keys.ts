@@ -14,6 +14,7 @@
  *   a backoff longer than the default penalty, and the error names PerSourcePenalties/MaxStartups as the likely cause.
  */
 import { lineFingerprint, sshKeyScan, type KeyScan } from '../../git/ssh.js';
+import { unstopped } from './shell.js';
 
 /** One pin of a pipeline for host:port: the fingerprint and, when recorded, the key itself. */
 export interface HostKeyPin {
@@ -271,7 +272,7 @@ export class HostKeys {
           return []; // no key of this type
         }
         const delay = delays[attempt];
-        if (delay === undefined) throw new Error(`${message}. ${penaltyHint(host)}`, { cause: err });
+        if (delay === undefined) throw new Error(`${unstopped(message)}. ${penaltyHint(host)}`, { cause: err });
         q.log?.(`vibem: ${penaltyHint(host)}; key scan again in ${Math.round(delay / 1000)} s\n`);
         await sleep(delay, q.signal);
       }
