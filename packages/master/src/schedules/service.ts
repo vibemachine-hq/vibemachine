@@ -277,9 +277,9 @@ export class ScheduleService {
   }
 
   /**
-   * Moves every next fire to the owner's current timezone (start, `config.changed`); schedules that lost their next fire
-   * get one again. A next fire that already passed is kept, so the following tick still makes the one catch-up fire
-   * for the time the master was down (task 459). A next fire before the regular one is a question's "Ask again in
+   * Moves every next fire to the owner's current timezone (start, `config.changed`, an import); schedules without a
+   * next fire (lost, or just imported: VM-2414) get one. A next fire that already passed is kept, so the following
+   * tick still makes the one catch-up fire for the time the master was down (task 459). A next fire before the regular one is a question's "Ask again in
    * 24 h" and is kept (VM-2298), unless it is only the regular time of the timezone before the change.
    */
   recompute(): void {
