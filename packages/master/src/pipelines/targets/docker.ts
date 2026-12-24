@@ -39,7 +39,7 @@ import type {
   PipelineTargetRunner,
 } from '../targets.js';
 import type { NodeTarget } from './node.js';
-import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, shellQuote } from './shell.js';
+import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, shellQuote, unstopped } from './shell.js';
 import {
   CLOSED_BEFORE_LOGIN,
   HostKeys,
@@ -389,7 +389,7 @@ export class DockerTarget implements PipelineTargetRunner {
         return {
           check: 'login',
           status: 'error',
-          detail: `logged in as ${who}, but docker could not reach its engine: ${why}. Fix: let ${endpoint.user} use Docker on the host (the docker group) and check that the engine runs`,
+          detail: `logged in as ${who}, but docker could not reach its engine: ${unstopped(why)}. Fix: let ${endpoint.user} use Docker on the host (the docker group) and check that the engine runs`,
         };
       }
       if (res.code === 127 || /docker: (?:command )?not found/i.test(res.stderr)) {
@@ -403,7 +403,7 @@ export class DockerTarget implements PipelineTargetRunner {
         return {
           check: 'login',
           status: 'error',
-          detail: `${endpoint.host} refused the login of ${endpoint.user} with key ${conn.key}: ${why}. Fix: add the key's public part to ~${endpoint.user}/.ssh/authorized_keys on the host, or check the user in the url`,
+          detail: `${endpoint.host} refused the login of ${endpoint.user} with key ${conn.key}: ${unstopped(why)}. Fix: add the key's public part to ~${endpoint.user}/.ssh/authorized_keys on the host, or check the user in the url`,
         };
       }
       if (SSH_UNREACHABLE.test(res.stderr) || CLOSED_BEFORE_LOGIN.test(res.stderr)) {
@@ -460,7 +460,7 @@ export class DockerTarget implements PipelineTargetRunner {
     return {
       check: 'login',
       status: 'error',
-      detail: `${endpoint.dockerHost} refused the TLS login: ${res.message}. Fix: check ca_secret, cert_secret and key_secret (the client certificate must be signed by the CA the engine trusts, the engine's by the CA given)`,
+      detail: `${endpoint.dockerHost} refused the TLS login: ${unstopped(res.message)}. Fix: check ca_secret, cert_secret and key_secret (the client certificate must be signed by the CA the engine trusts, the engine's by the CA given)`,
     };
   }
 

@@ -6,6 +6,11 @@
  */
 import { randomBytes } from 'node:crypto';
 
+/** Another program's message without its final period, for a sentence of ours to follow it (VM-2924: `(publickey).. Fix:`). */
+export function unstopped(text: string): string {
+  return text.trimEnd().replace(/\.+$/, '');
+}
+
 /** A POSIX shell word for any text: `'…'` with embedded quotes closed and escaped. */
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;

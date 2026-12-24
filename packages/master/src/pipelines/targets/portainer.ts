@@ -25,7 +25,7 @@ import {
 } from '../targets.js';
 import { answerMessage, loginHttp, type LoginHttp } from './login-http.js';
 import { DEFAULT_TIMEOUT_MIN, MAX_TIMEOUT_S, type NodeTarget } from './node.js';
-import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog } from './shell.js';
+import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, unstopped } from './shell.js';
 
 /** What the target needs of an integration (never the token's value). */
 export interface PortainerIntegration {
@@ -193,7 +193,7 @@ export class PortainerTarget implements PipelineTargetRunner {
         {
           check: 'login',
           status: 'error',
-          detail: `${row.url}: ${res.message}. Fix: give Portainer a certificate the step's curl trusts, or use the url it is served under`,
+          detail: `${row.url}: ${unstopped(res.message)}. Fix: give Portainer a certificate the step's curl trusts, or use the url it is served under`,
         },
       ];
     }
@@ -211,7 +211,7 @@ export class PortainerTarget implements PipelineTargetRunner {
         {
           check: 'login',
           status: 'error',
-          detail: `GET /api/endpoints of ${row.url} answered HTTP ${res.status}: ${answerMessage(res.body)}. Fix: check the integration's url (Portainer's address, without /api)`,
+          detail: `GET /api/endpoints of ${row.url} answered HTTP ${res.status}: ${unstopped(answerMessage(res.body))}. Fix: check the integration's url (Portainer's address, without /api)`,
         },
       ];
     }
