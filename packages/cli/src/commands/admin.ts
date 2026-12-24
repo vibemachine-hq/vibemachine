@@ -830,7 +830,10 @@ export const adminCommands: Command[] = [
         ...r.repos.map(
           (x) =>
             `  ${x.name}  ${x.remote || '(no remote)'}  ${x.hosted ? 'hosted' : 'not hosted'}` +
-            (x.provider_access_before && !x.hosted ? '  BLOCKS the move' : ''),
+            (x.provider_access_before && !x.hosted ? '  BLOCKS the move' : '') +
+            (x.hosted && !x.provider_access && x.remote_trusted === false
+              ? `  no access: the owner did not set its remote (vibem repo set ${x.name} --remote ${x.remote})`
+              : ''),
         ),
         `  provider links ${r.dry_run ? 'to drop' : 'dropped'}: ${r.links_removed}`,
         ...(r.blocking.length ? [`blocking: ${r.blocking.join(', ')} (not hosted by ${r.to})`] : []),

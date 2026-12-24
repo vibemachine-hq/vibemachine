@@ -116,3 +116,46 @@ describe('vibem schedule with a runbook action (task 465)', () => {
     expect(show.out.join('\n')).toContain(id);
   });
 });
+
+describe('a global schedule by name (VM-2501)', () => {
+  const event = ['--cron', '@weekly', '--do', 'event'];
+  const idOf = (r: { out: string[] }) => /^added (\S+)/.exec(r.out[0]!)![1]!;
+
+  it('show, set, run and rm find it without a project and with one', async () => {
+    m.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const id = idOf(await vibem(['schedule', 'add', 'smoke', '--global', ...event]));
+    for (const p of [[], ['-p', 'shop']]) {
+      const show = await vibem(['schedule', 'show', 'smoke', ...p]);
+      expect(show.err).toEqual([]);
+      expect(show.out.join('\n')).toContain(id);
+    }
+    expect((await vibem(['schedule', 'run', 'smoke'])).out).toEqual(['smoke: succeeded']);
+    expect((await vibem(['schedule', 'set', 'smoke', '--name', 'nightly'])).code).toBe(0);
+    for (const p of [[], ['-p', 'shop']]) {
+      const old = await vibem(['schedule', 'show', 'smoke', ...p]);
+      expect(old.out.join('\n')).toContain(id);
+      expect(old.err.join('\n')).toContain('schedule smoke was renamed to nightly');
+    }
+    expect((await vibem(['schedule', 'rm', 'nightly'])).code).toBe(0);
+    expect(m.db.repos.schedules.get(id)).toBeUndefined();
+  });
+
+  it("the project's schedule comes first; without a project its name is refused", async () => {
+    m.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const own = idOf(await vibem(['schedule', 'add', 'smoke', '-p', 'shop', ...event]));
+    const refused = await vibem(['schedule', 'show', 'smoke']);
+    expect(refused.code).not.toBe(0);
+    expect(refused.err.join('\n')).toContain('give the project with -p <slug>');
+    const global = idOf(await vibem(['schedule', 'add', 'smoke', '--global', ...event]));
+    const show = async () => (await vibem(['schedule', 'show', 'smoke', '-p', 'shop'])).out.join('\n');
+    expect(await show()).toContain(own);
+    expect((await vibem(['schedule', 'show', 'smoke'])).out.join('\n')).toContain(global);
+    // Renamed away in the project: the global one has the name now. A project's rename says nothing without -p.
+    expect((await vibem(['schedule', 'set', own, '--name', 'other'])).code).toBe(0);
+    expect(await show()).toContain(global);
+    expect((await vibem(['schedule', 'rm', global])).code).toBe(0);
+    expect(await show()).toContain(own);
+    expect((await vibem(['schedule', 'show', 'smoke'])).code).not.toBe(0);
+    expect((await vibem(['schedule', 'show', 'nope', '-p', 'shop'])).err.join('\n')).toContain('not found in shop');
+  });
+});

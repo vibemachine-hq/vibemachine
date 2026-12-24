@@ -76,6 +76,16 @@ describe('Move to another provider (VM-2832)', () => {
     expect(view({ result: result({}) })).toContain('Every repo is ready.');
   });
 
+  it('says which repo stays without access and what connects it (VM-2856)', () => {
+    const html = view({
+      result: result({
+        repos: [{ ...repo, name: 'lib', hosted: true, provider_access_before: false, remote_trusted: false }],
+      }),
+    });
+    expect(html).toContain('is on work, but gets no access: you did not set its remote.');
+    expect(html).toContain(`vibem repo set lib --remote ${repo.remote}`);
+  });
+
   it('shows a failed check, and why someone else than the owner may not move it', () => {
     expect(view({ error: 'work could not be asked about app' })).toMatch(/role="alert"[^>]*>work could not be asked/);
     const button = (scope: string) => {
