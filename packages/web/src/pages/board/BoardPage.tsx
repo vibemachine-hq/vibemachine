@@ -1373,7 +1373,8 @@ function Kanban({
     : all;
   const [chosen, setChosen] = useState<string | null>(null);
   const active = phoneColumn(views, chosen);
-  const inView = useGroupInView(isPhone, views.map((v) => v.column.id).join('|'));
+  const marked = useGroupInView(isPhone, views.map((v) => v.column.id).join('|')) ?? active;
+  const tabs = useMarkedTabInView(marked);
   const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
   // Phones (VM-1629): the card's ⋮ and a long press released on the spot open its Move/Run sheet.
   const [menuFor, setMenuFor] = useState<Task | null>(null);
@@ -1436,6 +1437,7 @@ function Kanban({
       className="flex min-h-60 flex-col gap-2"
     >
       <div
+        ref={tabs}
         role="tablist"
         aria-label="Board columns"
         // The page's sticky line on phones (VM-1627): the column tabs stay at the top of #main (inside its 12 px
@@ -1447,8 +1449,8 @@ function Kanban({
             key={v.column.id}
             type="button"
             role="tab"
-            aria-selected={v.column.id === (inView ?? active)}
-            tabIndex={rovingTabIndex(views, i, (x) => x.column.id === (inView ?? active))}
+            aria-selected={v.column.id === marked}
+            tabIndex={rovingTabIndex(views, i, (x) => x.column.id === marked)}
             onClick={() => {
               setChosen(v.column.id);
               if (v.column.target === 'done' && phoneDone === 'folded') setPhoneDone('latest');
@@ -1462,8 +1464,8 @@ function Kanban({
             }}
             // Phones show one column: a card dragged onto a tab moves to that column.
             data-drop-zone={v.column.id}
-            className={`inline-flex h-11 min-w-0 max-md:rounded-md flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
-              v.column.id === (inView ?? active) ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
+            className={`inline-flex h-11 min-w-max max-md:rounded-md flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
+              v.column.id === marked ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
             } ${
               dragging && dnd.drag?.hit?.zone === v.column.id && dropFor(dragging, v.column)?.ok
                 ? 'bg-ac/15 outline-2 outline-ac'
@@ -1581,6 +1583,19 @@ function useGroupInView(on: boolean, key: string): string | null {
     };
   }, [on, key]);
   return on ? id : null;
+}
+
+/** Phones: more column tabs than fit (Classic) scroll sideways; the marked one is kept in view. The page never moves. */
+function useMarkedTabInView(marked: string | undefined): RefObject<HTMLDivElement | null> {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const tab = row.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!row.current || !tab) return;
+    const [r, t] = [row.current.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (t.left < r.left) row.current.scrollLeft -= r.left - t.left;
+    else if (t.right > r.right) row.current.scrollLeft += t.right - r.right;
+  }, [marked]);
+  return row;
 }
 
 /** Column geometry of the desktop board (px): `md:min-w-[200px]`, the collapsed `w-11`, `gap-3`. */
