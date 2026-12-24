@@ -76,14 +76,23 @@ describe('Move to another provider (VM-2832)', () => {
     expect(view({ result: result({}) })).toContain('Every repo is ready.');
   });
 
-  it('says which repo stays without access and what connects it (VM-2856)', () => {
-    const html = view({
-      result: result({
-        repos: [{ ...repo, name: 'lib', hosted: true, provider_access_before: false, remote_trusted: false }],
-      }),
-    });
+  it('says which repo stays without access and what connects it (VM-2856, VM-2962)', () => {
+    const lib = { ...repo, name: 'lib', hosted: true, provider_access_before: false, remote_trusted: false };
+    const app = { ...repo, name: 'app', hosted: true, provider_access_before: true, provider_access: true };
+    const html = view({ result: result({ repos: [app, lib], project: { slug: 'shop' } as unknown as Project }) });
+    expect(html).toMatch(/role="status"[^>]*>The project can move, but lib stays without access to work\./);
+    expect(html).not.toContain('Every repo is ready.');
     expect(html).toContain('is on work, but gets no access: you did not set its remote.');
-    expect(html).toContain(`vibem repo set lib --remote ${repo.remote}`);
+    // The command on its own with a Copy button; it is the only place with the repo's address.
+    const command = `vibem repo set lib --project shop --remote ${repo.remote}`;
+    expect(html).toMatch(new RegExp(`<code[^>]*>${command}</code>`));
+    expect(html).toContain(`aria-label="Copy ${command}"`);
+    expect(html.match(new RegExp(`>${repo.remote}<`, 'g'))).toHaveLength(1);
+    // A blocked move says so first.
+    const infra = { ...repo, name: 'infra', hosted: false, provider_access_before: true };
+    const blocked = view({ result: result({ repos: [lib, infra], blocking: ['infra'] }) });
+    expect(blocked).toContain('nothing can be moved yet.');
+    expect(blocked).not.toContain('The project can move');
   });
 
   it('shows a failed check, and why someone else than the owner may not move it', () => {

@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMe } from '../../auth/AuthGate.js';
 import { api, errorMessage } from '../../lib/api.js';
+import { CommandLine } from '../../ui/CommandLine.js';
 import { plural } from '../../ui/format.js';
 import { PROVIDER_KIND, useGitProviders } from '../../ui/git.js';
 import { ErrorLine } from '../../ui/kit.js';
@@ -171,10 +172,13 @@ export function MoveProviderView({
   );
 }
 
+/** On the new provider, but without its access: the owner did not set the remote (VM-2856). */
+function staysWithoutAccess(r: ProjectGitProviderMoveRepo): boolean {
+  return r.hosted && !r.provider_access && r.remote_trusted === false;
+}
+
 function repoState(r: ProjectGitProviderMoveRepo, to: string): string {
-  if (r.hosted && !r.provider_access && r.remote_trusted === false) {
-    return `is on ${to}, but gets no access: you did not set its remote. To connect it: vibem repo set ${r.name} --remote ${r.remote}`;
-  }
+  if (staysWithoutAccess(r)) return `is on ${to}, but gets no access: you did not set its remote. To connect it, run:`;
   if (r.hosted) return `is on ${to}`;
   if (r.provider_access_before) return `is not on ${to}; it keeps its address but loses the provider's access`;
   return 'keeps its own address and credential';
@@ -182,12 +186,18 @@ function repoState(r: ProjectGitProviderMoveRepo, to: string): string {
 
 function MoveCheck({ result }: { result: ProjectGitProviderMoveResult }) {
   const blocking = new Set(result.blocking);
+  const noAccess = result.repos.filter((r) => !blocking.has(r.name) && staysWithoutAccess(r));
+  const slug = result.project?.slug;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="move-check">
       {blocking.size ? (
         <ErrorLine className="[overflow-wrap:anywhere]">
           {`${result.blocking.join(', ')} ${blocking.size === 1 ? 'is' : 'are'} not on ${result.to}: nothing can be moved yet.`}
         </ErrorLine>
+      ) : noAccess.length ? (
+        <p role="status" className="text-yellow [overflow-wrap:anywhere]">
+          {`The project can move, but ${noAccess.map((r) => r.name).join(', ')} ${noAccess.length === 1 ? 'stays' : 'stay'} without access to ${result.to}.`}
+        </p>
       ) : (
         <p role="status" className="text-green">
           Every repo is ready.
@@ -203,7 +213,14 @@ function MoveCheck({ result }: { result: ProjectGitProviderMoveResult }) {
               ) : (
                 <span>{repoState(r, result.to)}</span>
               )}
-              <span className="block font-mono text-[12px] text-tx3">{r.remote || 'no remote'}</span>
+              {noAccess.includes(r) ? (
+                // The command names the remote.
+                <CommandLine
+                  command={`vibem repo set ${r.name}${slug ? ` --project ${slug}` : ''} --remote ${r.remote}`}
+                />
+              ) : (
+                <span className="block font-mono text-[12px] text-tx3">{r.remote || 'no remote'}</span>
+              )}
             </li>
           ))}
         </ul>
