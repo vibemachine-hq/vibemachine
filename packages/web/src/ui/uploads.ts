@@ -6,7 +6,7 @@
 import type { AttachmentDraft, UploadResult } from './attachmentsModel.js';
 
 type Upload =
-  | { state: 'running'; fraction: number }
+  | { state: 'running'; fraction: number; abort: AbortController }
   | { state: 'done'; result: UploadResult }
   | { state: 'failed'; message: string };
 
@@ -27,22 +27,32 @@ export function subscribeUploads(cb: () => void): () => void {
   return () => void listeners.delete(cb);
 }
 
-/** Follows the upload of draft `id`; settles with it and never rejects. */
+/** Follows the upload of draft `id`; settles with it (null: failed or cancelled) and never rejects. */
 export async function trackUpload(
   id: string,
-  start: (onProgress: (fraction: number) => void) => Promise<UploadResult>,
+  start: (onProgress: (fraction: number) => void, signal: AbortSignal) => Promise<UploadResult>,
 ): Promise<UploadResult | null> {
-  set(id, { state: 'running', fraction: 0 });
+  const abort = new AbortController();
+  set(id, { state: 'running', fraction: 0, abort });
   try {
     const result = await start((fraction) => {
-      if (uploads.get(id)?.state === 'running') set(id, { state: 'running', fraction });
-    });
+      if (uploads.get(id)?.state === 'running') set(id, { state: 'running', fraction, abort });
+    }, abort.signal);
+    if (abort.signal.aborted) return null;
     set(id, { state: 'done', result });
     return result;
   } catch (err) {
+    if (abort.signal.aborted) return null;
     set(id, { state: 'failed', message: err instanceof Error ? err.message : String(err) });
     return null;
   }
+}
+
+/** The file was removed from its message (VM-2636): its upload stops, and nothing is said about it any more. */
+export function cancelUpload(id: string): void {
+  const upload = uploads.get(id);
+  uploads.delete(id);
+  if (upload?.state === 'running') upload.abort.abort();
 }
 
 /** A large file without its upload yet. */

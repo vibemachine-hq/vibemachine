@@ -98,11 +98,16 @@ export interface UploadResult {
   size: number;
 }
 
-/** Uploads a file with progress (0…1); rejects with the master's message. Swappable for tests. */
-export type Uploader = (file: Blob, name: string, onProgress: (fraction: number) => void) => Promise<UploadResult>;
+/** Uploads a file with progress (0…1) until `signal` aborts; rejects with the master's message. Swappable for tests. */
+export type Uploader = (
+  file: Blob,
+  name: string,
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal,
+) => Promise<UploadResult>;
 
 /** `POST /api/v1/uploads` with XMLHttpRequest (fetch has no upload progress); the body is streamed by the browser. */
-export const xhrUpload: Uploader = (file, name, onProgress) =>
+export const xhrUpload: Uploader = (file, name, onProgress, signal) =>
   new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/v1/uploads?name=${encodeURIComponent(name)}`);
@@ -127,6 +132,7 @@ export const xhrUpload: Uploader = (file, name, onProgress) =>
     };
     xhr.onerror = () => reject(new Error(`${name} could not be uploaded: the connection to the master failed.`));
     xhr.onabort = () => reject(new Error(`The upload of ${name} was cancelled.`));
+    signal.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.send(file);
   });
 

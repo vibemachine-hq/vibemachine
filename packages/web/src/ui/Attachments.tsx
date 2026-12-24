@@ -33,6 +33,7 @@ import { idbStore, isSentFile, registerComposer, type DraftAttachmentStore } fro
 import { useGlobalEffectiveConfig } from './slots.js';
 import {
   applyUploads,
+  cancelUpload,
   restoreDrafts,
   subscribeUploads,
   trackUpload,
@@ -51,6 +52,7 @@ export interface ComposerAttachments {
   /** Over the count/total limits: the message cannot be sent like this. */
   problem: string | null;
   add(files: readonly File[], pasted?: boolean): Promise<void>;
+  /** Takes a file out of the message; an upload still running is cancelled (VM-2636). */
   remove(id: string): void;
   /**
    * Replaces an image with its annotated version (VM-1004): the PNG goes through the same preparation (limits,
@@ -176,10 +178,12 @@ export function useComposerAttachments(
           if (uploading(draft)) {
             // Uploaded at once with progress (task VM-2106); a failure removes the chip and says why.
             uploads.push(
-              trackUpload(draft.id, (onProgress) => upload(file, draft.name, onProgress)).then(async (res) => {
-                // The composer may be gone: the stored draft gets the upload too, for after a reload.
-                if (res) await store?.update(draft.id, (d) => uploadedDraft(d, res)).catch(() => undefined);
-              }),
+              trackUpload(draft.id, (onProgress, signal) => upload(file, draft.name, onProgress, signal)).then(
+                async (res) => {
+                  // The composer may be gone: the stored draft gets the upload too, for after a reload.
+                  if (res) await store?.update(draft.id, (d) => uploadedDraft(d, res)).catch(() => undefined);
+                },
+              ),
             );
           }
         } catch (err) {
@@ -201,7 +205,10 @@ export function useComposerAttachments(
     error,
     problem: draftsProblem(drafts, limits),
     add,
-    remove: (id) => setDrafts((prev) => prev.filter((d) => d.id !== id)),
+    remove: (id) => {
+      cancelUpload(id);
+      setDrafts((prev) => prev.filter((d) => d.id !== id));
+    },
     replace: async (id, file) => {
       // Annotation is for images, which always travel inline.
       const next = await prepareFile(file, limits);
@@ -209,6 +216,7 @@ export function useComposerAttachments(
       setDrafts((prev) => prev.map((d) => (d.id === id ? annotated : d)));
     },
     clear: () => {
+      for (const d of drafts) cancelUpload(d.id);
       setDrafts([]);
       setError(null);
     },
