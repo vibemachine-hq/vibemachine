@@ -858,7 +858,8 @@ export function IntegrationDialog({
       }
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
       // A notify channel just added gets nothing until routed (VM-2194): the dialog goes on with its routing.
-      if (test.ok && !entry && dialogSaysRouteIt(tab.kind, null)) setRouteStep({ id: saved.id, name: saved.name });
+      // Also when the test failed (VM-2676): which events it gets does not depend on whether the server answers now.
+      if (!entry && dialogSaysRouteIt(tab.kind, null)) setRouteStep({ id: saved.id, name: saved.name, result: test });
       // Closed when it works, when the owner already saved it knowing the draft failed ("Add anyway"), or when the test
       // could not tell (VM-2703: no failure; the card says why).
       else if (defaultProblem === null && (test.ok || test.not_tested || conn.failed)) onClose();
@@ -875,7 +876,7 @@ export function IntegrationDialog({
     result: ConnectionResult;
     defaultProblem: string | null;
   } | null>(null);
-  const [routeStep, setRouteStep] = useState<{ id: string; name: string } | null>(null);
+  const [routeStep, setRouteStep] = useState<{ id: string; name: string; result: ConnectionResult } | null>(null);
   // A refused save's settings problems go under their fields, the rest below the form (VM-1340).
   const saveErrs = save.error
     ? settingErrorsOf(
@@ -1069,7 +1070,7 @@ export function IntegrationDialog({
       ) : null}
     </fieldset>
   ) : null;
-  if (routeStep) return <RouteAfterAdd id={routeStep.id} name={routeStep.name} onClose={onClose} />;
+  if (routeStep) return <RouteAfterAdd {...routeStep} onClose={onClose} />;
   if (afterSave) {
     return (
       <Dialog
