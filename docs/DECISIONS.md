@@ -7173,3 +7173,11 @@ Before a completion older than the follow-up counts, the master now asks the hos
 again, and waits for that attempt if so. A host that cannot be read is asked three times, 2.5 min apart; then the
 recorded completion counts, as before. Once a rerun is known, a host that is away no longer ends the wait. At the
 follow-up's expiry the session gets the recorded attempt with a note that the run is still being run again.
+
+### 2026-12-24 — git-lfs in runs reaches a TLS master (VM-2902)
+
+Two causes. git-lfs looks a CA up by host only, so the one set for the proxy's path was not found; it is now also set for
+the master's host and port. This hit container runs too, not only host runs. And git-lfs does not know
+`http.curloptResolve`: host runs now use the master's own address when its certificate names it, which works with any
+git version, and keep the pinned name otherwise. A relay on the node would have covered an address outside the
+certificate as well, but it is one more server with run tokens; the owner can add the address to `VIBEM_PUBLIC_HOSTS`.

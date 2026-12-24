@@ -2546,6 +2546,9 @@ export function sessionGitConfig(
           `[http ${q(proxyCa.url)}]`,
           `\tsslCAInfo = ${q(proxyCa.caFile)}`,
           ...(proxyCa.resolve ? [`\tcurloptResolve = ${q(proxyCa.resolve)}`] : []),
+          // git-lfs looks the CA up by host only, never by a URL with a path (VM-2902).
+          `[http ${q(`${new URL(proxyCa.url).origin}/`)}]`,
+          `\tsslCAInfo = ${q(proxyCa.caFile)}`,
         ]
       : []),
   ].join('\n')}\n`;

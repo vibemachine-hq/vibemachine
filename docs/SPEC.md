@@ -873,8 +873,10 @@ agent_branch_pattern (default "vibem/run-{run}"; `{run}` once, the workspace rep
   storage) must not be local to the master or link-local. Transfers are piped and take no slot of the limits below. The
   lock API is not served. A push that brings an LFS pointer whose contents the repo's LFS server lacks, or whose server
   has no LFS, is refused by name like the other push checks, also with `--no-verify` or without the git-lfs hook; so are
-  pointers to a server only `.lfsconfig` names. Host-runtime runs that reach a TLS master by `http.curloptResolve` cannot
-  use git-lfs itself (it does not know that setting): their node uploads after the run.
+  pointers to a server only `.lfsconfig` names. Host-runtime runs use git-lfs where
+  the master's certificate names the address their node reaches it by (VM-2902); else git gets there by
+  `http.curloptResolve`, which git-lfs does not know: their node uploads after the run, and downloads fail until the
+  address is in `VIBEM_PUBLIC_HOSTS`.
   **Proxy load (task VM-857).** Fetch requests and answers are piped both ways with backpressure (never a whole pack in
   memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
   first read from the upstream at full speed into a spool (the first 4 MiB in memory, the rest in a 0600 temp file
@@ -6808,10 +6810,10 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   without checking the host name, like the node — so an address outside the certificate (the egress sidecar's TCP
   forward on restricted networks) works. git checks host names, so every master certificate also carries the fixed
   name `vibem-master` (task VM-580; an older certificate is re-issued for it on start) and a run's git fetches the read
-  proxy as `https://vibem-master:<port>/git-proxy/…`, trusting the CA for that URL only (`http.<url>.sslCAInfo` in the
-  session git config): in restricted runs `vibem-master` is a network alias of the egress sidecar (port 3100, its TCP
+  proxy as `https://vibem-master:<port>/git-proxy/…`, trusting the CA for the master only (`http.<url>.sslCAInfo` in the
+  session git config, and for the master's host and port, where git-lfs looks for it; VM-2902): in restricted runs `vibem-master` is a network alias of the egress sidecar (port 3100, its TCP
   forward to the master; in `NO_PROXY`), in `full` runs an `/etc/hosts` entry for the master's address as the node
-  resolves it, in host-runtime runs (no `/etc/hosts` of their own; task VM-660) `http.<url>.curloptResolve` in the
+  resolves it, in host-runtime runs the master's own address when the certificate names it (VM-2902), else (no `/etc/hosts` of their own; task VM-660) `http.<url>.curloptResolve` in the
   session git config pinning `vibem-master:<port>` to that address (loopback included: host runs share the host's
   network). The node reads the served certificate's names before a run (cached 10 min) and keeps the plain port of
   the same master — with a line in its log — when the name is missing, a container run's master address is loopback
