@@ -1105,11 +1105,13 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   is then picked by the next merge run, whose merged branch unpauses the lanes as usual.
 
 ### 4.4 Milestone
-`id, project_id, key (M0…), title, acceptance, order, status (open|done), checked ({at, by, note} | null)`. Done when
+`id, project_id, key (M0…), title, acceptance, order, status (open|done), checked ({at, by, note} | null),
+failed_check ({at, by, note} | null)`. Done when
 all its tasks are done and a test run checked the milestone acceptance (task 21): the status is derived — recomputed
 whenever a task of the milestone changes or a check is recorded (cancelled tasks don't count; new work or a failed
-check reopens it; changed acceptance criteria clear the check). Events `milestone.created|updated|deleted|checked|
-done|reopened`.
+check reopens it; changed acceptance criteria clear the check). `failed_check` is the last check when it failed
+(VM-2602): the milestone shows when, by whom and with which note until a check passes or the criteria change.
+Events `milestone.created|updated|deleted|checked|done|reopened`.
 
 ### 4.5 Inbox item
 ```

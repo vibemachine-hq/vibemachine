@@ -63,10 +63,11 @@ export function breakdownText(m: MilestoneView, b: Breakdown | undefined): strin
 /** The row's status line under the name. */
 export function statusLine(m: MilestoneView, info: Pick<RowInfo, 'breakdown' | 'pace'>): string {
   if (isFinished(m)) return m.checked ? `done · checked ${ago(m.checked.at)}` : 'done';
-  if (progressOf(m).total === 0) return 'no tasks yet';
-  if (nothingLeft(m)) return 'nothing left · acceptance not checked';
+  const failed = m.failed_check ? 'last check failed' : '';
+  if (progressOf(m).total === 0) return [failed, 'no tasks yet'].filter(Boolean).join(' · ');
+  if (nothingLeft(m)) return `nothing left · ${failed || 'acceptance not checked'}`;
   const rest = breakdownText(m, info.breakdown);
-  return [rest, info.pace ? `pace ${info.pace}` : ''].filter(Boolean).join(' · ');
+  return [failed, rest, info.pace ? `pace ${info.pace}` : ''].filter(Boolean).join(' · ');
 }
 
 /** The stacked progress bar (6 px): done green, then review, in progress… ("to do" is the empty track). */
@@ -424,6 +425,9 @@ function MilestoneRow({
           <p className="mt-1">
             <CheckedMeta project={project} m={m} />
           </p>
+          {m.failed_check?.note ? (
+            <p className="line-clamp-4 break-words whitespace-pre-line text-tx">{m.failed_check.note}</p>
+          ) : null}
           <div className="mt-2 flex flex-wrap gap-2">
             <Link
               to={boardHref(project, `milestone=${encodeURIComponent(m.id)}`)}
@@ -441,8 +445,9 @@ function MilestoneRow({
 }
 
 export function CheckedMeta({ project, m }: { project: Project; m: MilestoneView }) {
-  if (!m.checked) return <span className="text-tx3">Acceptance not checked yet</span>;
-  const by = m.checked.by;
+  const check = m.checked ?? m.failed_check;
+  if (!check) return <span className="text-tx3">Acceptance not checked yet</span>;
+  const by = check.by;
   const who = by.startsWith('run:') ? (
     <Link
       className="font-mono text-blue hover:underline"
@@ -453,17 +458,25 @@ export function CheckedMeta({ project, m }: { project: Project; m: MilestoneView
   ) : (
     <span>{actorLabel(by)}</span>
   );
+  if (!m.checked) {
+    return (
+      <span className="text-tx2">
+        <X size={12} className="mr-1 inline text-red" aria-hidden="true" />
+        <span className="font-semibold text-red">Last check failed</span> · by {who} · {ago(check.at)}
+      </span>
+    );
+  }
   return (
     <span className="text-tx2">
       <Check size={12} className="mr-1 inline text-green" aria-hidden="true" />
-      Checked by {who} · {ago(m.checked.at)}
+      Checked by {who} · {ago(check.at)}
     </span>
   );
 }
 
 /**
  * "Check acceptance…" (VM-1443): the criteria, an optional note and the verdict — Record pass sets the check (the
- * milestone is done once its tasks are), Record failure clears it.
+ * milestone is done once its tasks are), Record failure clears it and stays on the milestone with its note.
  */
 export function CheckDialog({ m, onClose }: { m: MilestoneView; onClose: () => void }) {
   const client = useQueryClient();
@@ -507,7 +520,7 @@ export function CheckDialog({ m, onClose }: { m: MilestoneView; onClose: () => v
       )}
       <p className="mb-2 text-[12px] text-tx2">
         A pass marks the acceptance as checked: the milestone is done once all its tasks are done too. A failure clears
-        the last check, so it stays (or goes back to) open.
+        the last pass, so it stays (or goes back to) open and shows your note.
       </p>
       <label htmlFor={id} className="mb-1 block text-[12px] text-tx2">
         Note (optional)
