@@ -16,6 +16,7 @@ import { useId, useRef, useState, type CSSProperties, type ReactNode } from 'rea
 import { api } from '../lib/api.js';
 import { Segmented } from '../pages/controls.js';
 import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
+import { LoadError } from './kit.js';
 
 const FIELD =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
@@ -359,45 +360,57 @@ export function SecretField({
               onChange={(e) => setFilter(e.target.value)}
             />
           </span>
-          <ul
-            role="listbox"
-            aria-label={`Vault secrets for ${label}`}
-            className="max-h-44 min-w-0 overflow-y-auto rounded-md border border-bd bg-s1"
-          >
-            {secrets.isLoading ? (
-              <li className="px-2.5 py-2 text-tx3">Loading…</li>
-            ) : matches.length === 0 ? (
-              <li className="px-2.5 py-2 text-tx3">
-                {list.length ? 'No secret matches.' : 'The vault is empty: paste the value instead.'}
-              </li>
-            ) : (
-              matches.map((s) => {
-                const selected = s.name === picked;
-                const users = usedByText(s);
-                return (
-                  <li
-                    key={s.name}
-                    role="option"
-                    aria-selected={selected}
-                    tabIndex={0}
-                    onClick={() => !disabled && onChange({ secret: s.name })}
-                    onKeyDown={(e) => {
-                      if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
-                        e.preventDefault();
-                        onChange({ secret: s.name });
-                      }
-                    }}
-                    className={`flex min-w-0 cursor-pointer flex-col px-2.5 py-1.5 max-md:py-2.5 ${
-                      selected ? 'bg-s3 text-tx' : 'hover:bg-s2'
-                    }`}
-                  >
-                    <span className="truncate font-mono text-[12px]">{s.name}</span>
-                    {users ? <span className="truncate text-[11px] text-tx3">{`used by ${users}`}</span> : null}
-                  </li>
-                );
-              })
-            )}
-          </ul>
+          {secrets.error && list.length === 0 ? (
+            // Not "the vault is empty": what it holds is not known (VM-2554).
+            <div className="min-w-0 rounded-md border border-bd bg-s1 [overflow-wrap:anywhere]">
+              <LoadError
+                what="the vault secrets"
+                error={secrets.error}
+                retrying={secrets.isFetching}
+                onRetry={() => void secrets.refetch()}
+              />
+            </div>
+          ) : (
+            <ul
+              role="listbox"
+              aria-label={`Vault secrets for ${label}`}
+              className="max-h-44 min-w-0 overflow-y-auto rounded-md border border-bd bg-s1"
+            >
+              {secrets.data === undefined ? (
+                <li className="px-2.5 py-2 text-tx3">Loading…</li>
+              ) : matches.length === 0 ? (
+                <li className="px-2.5 py-2 text-tx3">
+                  {list.length ? 'No secret matches.' : 'The vault is empty: paste the value instead.'}
+                </li>
+              ) : (
+                matches.map((s) => {
+                  const selected = s.name === picked;
+                  const users = usedByText(s);
+                  return (
+                    <li
+                      key={s.name}
+                      role="option"
+                      aria-selected={selected}
+                      tabIndex={0}
+                      onClick={() => !disabled && onChange({ secret: s.name })}
+                      onKeyDown={(e) => {
+                        if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
+                          e.preventDefault();
+                          onChange({ secret: s.name });
+                        }
+                      }}
+                      className={`flex min-w-0 cursor-pointer flex-col px-2.5 py-1.5 max-md:py-2.5 ${
+                        selected ? 'bg-s3 text-tx' : 'hover:bg-s2'
+                      }`}
+                    >
+                      <span className="truncate font-mono text-[12px]">{s.name}</span>
+                      {users ? <span className="truncate text-[11px] text-tx3">{`used by ${users}`}</span> : null}
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+          )}
         </div>
       )}
       {hint ? <span className="text-tx3">{hint}</span> : null}

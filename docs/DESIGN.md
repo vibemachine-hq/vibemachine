@@ -179,6 +179,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ToolPick` | catalog row for selection: checkbox, name, ★ recommended pill, description, source tag (npm/nix/mcp), size; grouped by category on s2 header rows; running size total |
 | `SessionsTable` | device + "this device" pill, IP, last activity, expiry, Sign out; "Sign out all others" danger action |
 | `DangerBanner` | global full-width `--red` bar under the top bar: warning icon, bold label, what is on + remaining time, white "Turn off now" |
+| `SignOutFailedBanner` | red-tinted bar under the top bar after a failed Sign out: the reason, "You are still signed in on this device.", Try again and dismiss; unsent drafts stay until the session ends |
 | `Switch` (danger) | red when on (`--red` track, white knob); only inside the Danger zone |
 | `RevealOnce` | accent-bordered box "Copy it now — shown once" with the secret value, Copy and dismiss |
 | `CapabilityBadge` | outlined micro badge (repos, scoped tokens, PRs, webhooks); missing = dashed, struck through, tx3 |

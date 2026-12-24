@@ -353,6 +353,59 @@ describe('a default edit saves what the page shows (VM-2530)', () => {
     expect(saved).toEqual(shown);
   });
 
+  describe('an exception of a lower layer survives a default that had the same value (VM-2979)', () => {
+    const LOW = 'inbox.auto_resolve_minutes.default.low';
+    const NEVER = { inbox: { auto_resolve_minutes: { default: { low: null } } } };
+    const save = (layers: Layers, layer: Layer, key: string, value: unknown): Layers => {
+      const pending = editDefault(layers, layer, key, set(value));
+      const { shown, saved } = shownAndSaved(layers, layer, key, pending);
+      expect(saved).toEqual(shown);
+      return { ...layers, [layer]: applyMergePatch(layers[layer] ?? {}, buildPatch(pending)) };
+    };
+    const valuesOf = (layers: Layers, key: string) =>
+      foldModeRows(rowsOf(layers))
+        .folded.get(key)!
+        .modes.map((m) => m.value);
+
+    it('auto-resolve off, saved, on again: proposals and blocked items stay at never', () => {
+      const off = save({}, 'global', LOW, null);
+      expect(valuesOf(off, LOW)).toEqual([null, null, null, null]);
+      expect(valuesOf(save(off, 'global', LOW, 1440), LOW)).toEqual([1440, 1440, null, null]);
+    });
+
+    it.each<[string, Layers, Layer]>([
+      ['a stored default alone', { global: NEVER }, 'global'],
+      ['the platform turned it off, the project on', { global: NEVER }, 'project'],
+    ])('the kept kinds are listed before the save: %s', (_name, layers, layer) => {
+      const pending = editDefault(layers, layer, LOW, set(60));
+      const { rows, folded } = foldModeRows(rowsOf(layers), pending, null, layer);
+      const paths = rows.map((r) => r.path);
+      expect(paths).toContain('inbox.auto_resolve_minutes.proposal.low');
+      expect(paths).toContain('inbox.auto_resolve_minutes.blocked.low');
+      expect(shownAndSaved(layers, layer, LOW, pending).saved).toEqual({
+        question: 60,
+        decision: 60,
+        proposal: null,
+        blocked: null,
+      });
+      // Undoing the default leaves nothing staged.
+      pending.delete(LOW);
+      apply(pending, unstageModeDefault(folded.get(LOW)!, pending));
+      expect(pending.size).toBe(0);
+    });
+
+    it('a kind the owner changed follows the default', () => {
+      const all = { inbox: { auto_resolve_minutes: { default: { low: 1440 } } } };
+      expect(valuesOf(save({ global: all }, 'global', LOW, 60), LOW)).toEqual([60, 60, 60, 60]);
+    });
+
+    it("a platform exception (test: no network) outlives the project's default of the same value", () => {
+      const layers: Layers = { global: { network: { test: { policy: 'none' } } } };
+      const none = save(layers, 'project', POLICY, 'none');
+      expect(valuesOf(save(none, 'project', POLICY, 'allowlist'), POLICY)).toEqual(['allowlist', 'none', 'allowlist']);
+    });
+  });
+
   it.each<[string, Layers]>([
     [
       'named modes',
