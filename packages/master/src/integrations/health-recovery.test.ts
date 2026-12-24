@@ -1,21 +1,16 @@
 /**
- * VM-2222: two recoveries of integration health that never happen.
- * 1. An integration whose credential lacks a scope its role needs (VM-2187: `degraded` while it answers) fails two
- *    checks in an outage and answers again: its "Integration X is failing" item stays open for ever, because the item is
- *    resolved only at state `ok`. Expected: SPEC §17.44.3 the next success resolves the item.
- * 2. A failed notification send that the owner's passing Test cleared (VM-2188) still counts: after one failed check
- *    the channel stays degraded although every later check passes, and a second blip, however late, makes it `failing`.
- *    Expected: "a full Test clears a failed send" (service.ts healthAfter, API.md), so a passing check recovers it.
+ * Integration health recovers (VM-2295, SPEC §17.44.3): the next good check closes the "is failing" item, also while a
+ * missing scope keeps the integration degraded, and a failed send that a passing Test settled no longer counts.
  */
-import { ExtensionRegistry, integrationHealthKey } from '../../../../packages/shared/src/index.js';
-import { FakeIntegrationAdapter } from '../../../../packages/shared/src/testing/index.js';
+import { ExtensionRegistry, integrationHealthKey } from '@vibem/shared';
+import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/index.js';
-import { IntegrationService } from '../../../../packages/master/src/integrations/service.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { InlineSecrets, SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/index.js';
+import { healthAfter, IntegrationService } from './service.js';
+import { Redactor } from '../redact.js';
+import { InlineSecrets, SecretVault } from '../secrets/index.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let git: FakeIntegrationAdapter;
@@ -125,5 +120,25 @@ describe('integration health recovers', () => {
     clock += 3 * 86_400_000;
     await check(ch.id);
     expect({ state: service.get(ch.id).health.state, items: openKeys() }).toEqual({ state: 'degraded', items: [] });
+  });
+
+  it('a failed send after the Test counts again: a passing check does not clear it', async () => {
+    const ch = service.create({ name: 'phone', provider: 'fakenotify', url: 'https://notify.example.com' }, 'owner');
+    service.noteDelivery('phone', { ok: false, error: '403' });
+    await service.test(ch.id, 'owner');
+    expect(service.get(ch.id).health.delivery).toMatchObject({ ok: false, settled_at: '2026-12-22T10:00:00.000Z' });
+    service.noteDelivery('phone', { ok: false, error: '403' });
+    await check(ch.id);
+    expect(service.get(ch.id).health.state).toBe('degraded');
+    expect(service.get(ch.id).health.delivery?.settled_at).toBeUndefined();
+  });
+
+  it('a channel a Test made ok before the time stamp existed recovers too', () => {
+    const at = '2026-12-22T10:00:00.000Z';
+    const delivery = { at, ok: false, error: '403' };
+    const before = { state: 'ok', error: null, checked_at: at, since: at, failures: 0, delivery } as const;
+    const blip = healthAfter(before, { ok: false, error: 'timeout' }, at, 'check');
+    expect(blip.state).toBe('degraded');
+    expect(healthAfter(blip, { ok: true }, at, 'check')).toMatchObject({ state: 'ok', failures: 0 });
   });
 });

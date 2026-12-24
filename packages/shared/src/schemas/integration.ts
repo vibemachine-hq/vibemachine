@@ -688,9 +688,18 @@ export const IntegrationHealth = named(
     failures: z.int().min(0),
     /**
      * Notify integrations (VM-2188): the last notification sent through it and whether it arrived. A failed send counts
-     * as a failed check; while the last send failed, a passing health check does not clear it, only a later send.
+     * as a failed check; while the last send failed, a passing health check does not clear it, only a later send or a
+     * full Test. `settled_at`: when such a Test settled the failed send, which then no longer counts (VM-2295).
      */
-    delivery: z.object({ at: z.string(), ok: z.boolean(), error: z.string().nullable() }).nullable().optional(),
+    delivery: z
+      .object({
+        at: z.string(),
+        ok: z.boolean(),
+        error: z.string().nullable(),
+        settled_at: z.string().optional(),
+      })
+      .nullable()
+      .optional(),
   }),
 );
 export type IntegrationHealth = z.infer<typeof IntegrationHealth>;

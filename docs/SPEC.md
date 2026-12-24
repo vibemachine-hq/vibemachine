@@ -8528,7 +8528,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `failing` with the `integration:<id>` item, pushed as `health` over the other channels), a later delivered send (or
   a passing Test without missing scopes) resolves it. `health.delivery {at, ok, error}` keeps the last send; while it
   failed, a passing periodic check keeps the state (the service answers, but may still refuse the notifications, e.g.
-  an ntfy token that cannot publish). Settings › Notifications shows the last delivery per channel column (web push:
+  an ntfy token that cannot publish). A Test that resolves it settles the failed send (`delivery.settled_at`,
+  VM-2295): a later failed check recovers with the next passing one. Settings › Notifications shows the last delivery per channel column (web push:
   from its devices) and names failed ones; the integration card shows it as "Last delivery".
 - **Events: webhooks or polling (task VM-859, owner 2026-12-06)**. A master on a LAN gets no webhooks from github.com,
   gitlab.com, Bitbucket Cloud or Codeberg, and the owner wants no tunnel. Git integrations of `github`, `gitlab`,
