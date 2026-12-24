@@ -127,7 +127,7 @@ removes that line and creates the run user `vibem`), for a machine without Docke
 Upgrades keep the install's user (`install.conf`): an install made as `root` before VM-1665 stays `root` with its host
 runtime as it was. To move it to the system user, run the newer bundle's `install.sh --user vibemachine` (or `--native
 --user vibemachine` through the one line): the user is created, `/var/lib/vibemachine/master` and `…/node` are
-chowned to it, the units get `User=vibemachine`. Docker runs need the `docker` group (added when Docker is there);
+chowned to it, its group may read the settings files, the units get `User=vibemachine`. Docker runs need the `docker` group (added when Docker is there);
 host-runtime runs stop, as a service user cannot start them.
 
 The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep

@@ -1218,7 +1218,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   (tokens when the usage has no price); **Decisions** — memory decisions added in the week; **Screenshots** — the UI
   shots (task VM-1777 names, the test run's or the dev run's after shot, desktop first, one per task and screen, at
   most 8) of the done tasks as artifact links the inbox shows as thumbnails. Due at `notifications.weekly_report.day`
-  and `.time` (owner timezone); inside the quiet hours it waits until they end; a master down at that minute catches up
+  and `.time` (owner timezone); inside the quiet hours it waits until they end (the next day when they end after
+  midnight, VM-2395); a master down at that minute catches up
   later the same day; one per project and report day (`dedup_key` `report:<project id>:<YYYY-MM-DD>`). A project with
   nothing done, decided, spent or stuck gets none. Low urgency, option `read` (the default); resolves itself after 7
   days and the project's next report resolves the previous unread one. A calm push deep-links to it on the channels of
