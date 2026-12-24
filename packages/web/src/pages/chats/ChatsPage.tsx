@@ -12,7 +12,15 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
-import { DRAFT_DOT_CLASS, dropDraft, newChatDraft, useDraft, useHasDraft } from '../../ui/drafts.js';
+import {
+  afterSend,
+  DRAFT_DOT_CLASS,
+  dropDraft,
+  keepDraft,
+  newChatDraft,
+  useDraft,
+  useHasDraft,
+} from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
 import { usePhoneFrame } from '../../ui/media.js';
 import { useKitMode } from '../../ui/simple.js';
@@ -406,7 +414,12 @@ function WorkshopStart({
           ...(force ? { force: true } : {}),
         },
       })) as Run,
-    onSuccess: (run) => {
+    onMutate: () => ({ text, files: att.ids() }),
+    onSuccess: async (run, _force, sent) => {
+      // What was typed or added while the chat started goes on in its composer (VM-2584).
+      const left = afterSend(text, sent.text);
+      const files = att.drafts.filter((d) => !sent.files.includes(d.id));
+      if (left.trim() || files.length) await keepDraft(`chat:${project.id}:${run.id}`, left, files);
       setText('');
       void dropDraft(target);
       void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
@@ -708,6 +721,8 @@ function NewChatDialog({
               value={text}
               rows={3}
               maxLength={20_000}
+              // The dialog closes with the start: nothing typed meanwhile may go with it (VM-2584).
+              disabled={start.isPending}
               onChange={(e) => setText(e.target.value)}
               onPaste={att.onPaste}
               placeholder="What should it look at? Paste or drop screenshots and files here."
@@ -716,7 +731,7 @@ function NewChatDialog({
           </label>
           <AttachmentTray att={att} />
           <div className="flex gap-2">
-            <AttachButtons att={att} />
+            <AttachButtons att={att} disabled={start.isPending} />
           </div>
         </div>
         <p className="text-tx3">
