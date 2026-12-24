@@ -769,7 +769,7 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
     },
   };
 
-  it('a card shows how changes arrive and the budget; mirrored git rows get the Webhooks and polling list', () => {
+  it('a card shows how changes arrive and the budget; a mirrored git row has no card', () => {
     const cloud: Integration = {
       ...base,
       id: '01JINT00000000000000000009',
@@ -787,8 +787,8 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
     expect(html).toContain('polling every 5 min');
     expect(html).toContain('400 of 5,000 requests left · resets ');
     expect(html).toContain('polling waits for the reset');
-    expect(html).toContain('aria-label="Webhooks and polling"');
-    expect(html).toContain('webhooks (they arrive, no polling)');
+    // Its events are in the details of its Git providers row (VM-2789).
+    expect(html).not.toContain('webhooks (they arrive, no polling)');
   });
 
   it('texts, the Poll every check and the settings sent', () => {

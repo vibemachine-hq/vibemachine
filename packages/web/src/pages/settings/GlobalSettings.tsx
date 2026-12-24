@@ -360,6 +360,15 @@ export function GlobalSettings() {
   );
 }
 
+/** The rows of one config group. */
+export const configGroupRows = (rows: readonly ConfigRow[], keyName: string): ConfigRow[] =>
+  sectionRows(
+    rows,
+    GLOBAL_CONFIG_SECTIONS.find((x) => x.key === keyName)!,
+    GLOBAL_CONFIG_SECTIONS,
+    DEDICATED_PREFIXES,
+  );
+
 /** The key table of one config group beside the explain panel. */
 export function ConfigGroup({
   rows,
@@ -380,7 +389,7 @@ export function ConfigGroup({
     <ConfigSectionPanel
       title={title ?? s.label}
       hint="Global overrides apply to every project"
-      rows={sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES).filter(
+      rows={configGroupRows(rows, keyName).filter(
         (r) => !exclude.some((p) => r.path === p || r.path.startsWith(`${p}.`)),
       )}
       allRows={rows}

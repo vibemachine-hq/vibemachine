@@ -14,7 +14,6 @@ import type {
   ConfigDocument,
   Integration,
   IntegrationCreate,
-  IntegrationEvents,
   IntegrationPatch,
   IntegrationProviderInfo,
   IntegrationTestResult,
@@ -25,9 +24,10 @@ import type {
 import { INTEGRATION_EVENT_MODES, POLLED_PROVIDERS, type IntegrationEventMode } from '@vibem/shared';
 import { Pencil, PlugZap, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useActiveInView } from '../../ui/scroll.js';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { ago, clock, fullTime } from '../../ui/format.js';
+import { ago, fullTime } from '../../ui/format.js';
 import { Card, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
@@ -39,6 +39,7 @@ import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { AddAccountDialog } from '../AccountAdd.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
 import { AddHeader } from './AddHeader.js';
+import { EventsRows } from './EventsRows.js';
 import { LegacyPanel } from './LegacyPanels.js';
 import { McpForAgents } from './McpForAgents.js';
 import { PermissionsList } from './PermissionsList.js';
@@ -50,16 +51,12 @@ import {
   allowedText,
   dialogSaysRouteIt,
   notifyEventsOf,
-  webhookText,
   EVENT_MODE_HINT,
   EVENT_MODE_LABEL,
   pollSecondsProblem,
   pollSettings,
-  budgetText,
-  budgetTone,
   cardsFor,
   credentialText,
-  eventsText,
   externalRefAllowed,
   extraSecretFieldsOf,
   extraSecretsPatch,
@@ -185,11 +182,6 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
       {/* The MCP catalog brings the same header with its own menu and first step (VM-1087, VM-2784). */}
       {tab.path === 'mcp' ? null : <AddHeader text={tab.blurb} label={tab.addLabel} onAdd={add} />}
       {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
-      {tab.kind === 'git' && q.data ? (
-        <MirroredEvents
-          rows={all.filter((i) => i.events && i.enabled && i.migrated_from !== null && i.kinds.includes('git'))}
-        />
-      ) : null}
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
@@ -261,24 +253,21 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
 export const EXPERT_TABS: ReadonlySet<string> = new Set(['registry', 'trackers', 'deploy', 'mcp']);
 
 function IntegrationTabs({ tab, counts }: { tab: IntegrationTab; counts: Record<string, number> | null }) {
-  // On a phone the strip scrolls: keep the open tab in view.
-  const active = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    const el = active.current;
-    const strip = el?.parentElement;
-    if (!el || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    strip.scrollLeft = Math.max(0, el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2);
-  }, [tab]);
+  // On a phone the strip scrolls: keep the open tab in view, also when the counts arrive and widen it (VM-2785).
+  const row = useActiveInView<HTMLElement>(tab.path);
   const simple = useKitMode() === 'simple';
   return (
-    <nav aria-label="Integration kinds" className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}>
+    <nav
+      ref={row}
+      aria-label="Integration kinds"
+      className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}
+    >
       {INTEGRATION_TABS.filter((t) => !simple || !EXPERT_TABS.has(t.path) || t.path === tab.path).map((t) => {
         const on = t.path === tab.path;
         const c = counts?.[t.path];
         return (
           <Link
             key={t.path}
-            ref={on ? active : undefined}
             to={`/integrations/${t.path}`}
             aria-current={on ? 'page' : undefined}
             className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:py-3 ${
@@ -1261,83 +1250,5 @@ export function IntegrationDialog({
         </form>
       )}
     </Dialog>
-  );
-}
-
-/**
- * How a git integration gets its changes and its API budget (VM-859): two rows of a card's `<dl>` (webhooks or the
- * poll interval with the last poll, and the remaining rate limit, yellow when low), plus the last poll error.
- */
-function EventsRows({ events: e }: { events: IntegrationEvents }) {
-  const budget = budgetText(e.rate_limit, clock);
-  const hooks = webhookText(e, (iso) => ago(iso));
-  const tip = [
-    e.last_poll_at ? `last poll ${fullTime(e.last_poll_at)}` : null,
-    e.next_poll_at ? `next ${fullTime(e.next_poll_at)}` : null,
-    e.last_webhook_at ? `last webhook ${fullTime(e.last_webhook_at)}` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  return (
-    <>
-      <dt className="text-tx3">Events</dt>
-      <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]" title={tip || undefined}>
-        {eventsText(e)}
-        {e.last_error ? <span className="block text-yellow">{e.last_error}</span> : null}
-      </dd>
-      {hooks ? (
-        <>
-          <dt className="text-tx3">Webhooks</dt>
-          <dd className={`min-w-0 [overflow-wrap:anywhere] ${TONE_TEXT[hooks.tone]}`} data-testid="webhook-line">
-            {hooks.text}
-          </dd>
-        </>
-      ) : null}
-      {budget && e.rate_limit ? (
-        <>
-          <dt className="text-tx3">API budget</dt>
-          <dd
-            className={`min-w-0 [overflow-wrap:anywhere] ${TONE_TEXT[budgetTone(e.rate_limit)]}`}
-            title={`reported ${fullTime(e.rate_limit.observed_at)}`}
-          >
-            {budget}
-            {e.rate_limit.low ? ' · polling waits for the reset' : ''}
-          </dd>
-        </>
-      ) : null}
-    </>
-  );
-}
-
-const TONE_TEXT: Partial<Record<string, string>> = {
-  red: 'text-red',
-  yellow: 'text-yellow',
-  tx2: 'text-tx2',
-  tx3: 'text-tx3',
-};
-
-/**
- * Webhooks or polling of the git integrations the Git panel lists (rows mirrored from git providers have no card,
- * VM-1038), so their API budget shows too (VM-859).
- */
-function MirroredEvents({ rows }: { rows: readonly Integration[] }) {
-  if (!rows.length) return null;
-  return (
-    <Card>
-      <h2 className="border-b border-bd px-4 py-2 text-[13px] font-[650]">Webhooks and polling</h2>
-      <ul className="divide-y divide-bd" aria-label="Webhooks and polling">
-        {rows.map((i) => (
-          <li key={i.id} className="min-w-0 px-4 py-2">
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
-              <dt className="text-tx3">Provider</dt>
-              <dd className="min-w-0 truncate font-mono text-tx2" title={i.name}>
-                {i.name}
-              </dd>
-              <EventsRows events={i.events!} />
-            </dl>
-          </li>
-        ))}
-      </ul>
-    </Card>
   );
 }

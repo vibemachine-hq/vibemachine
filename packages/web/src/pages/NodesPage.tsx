@@ -23,7 +23,8 @@ import {
   TEST_NODE_RUN_LABEL,
 } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Plus } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useActiveInView } from '../ui/scroll.js';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
@@ -841,16 +842,11 @@ function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
   const updates = n.last_heartbeat?.system?.updates?.count ?? 0;
   const count = (path: NodeTab): number | null =>
     path === 'runs' ? (n.runs_resources?.runs.length ?? 0) : path === 'devices' ? n.devices.length : null;
-  // On a phone the strip scrolls: keep the open tab (System, Logs) in view.
-  const active = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    const el = active.current;
-    const strip = el?.parentElement;
-    if (!el || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    strip.scrollLeft = Math.max(0, el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2);
-  }, [tab]);
+  // On a phone the strip scrolls: keep the open tab (System, Logs) in view, also when a count widens it.
+  const row = useActiveInView<HTMLElement>(tab);
   return (
     <nav
+      ref={row}
       aria-label="Node sections"
       className={`-mx-4 mt-2 -mb-3 flex gap-1 overflow-x-auto border-t border-bd px-4 ${SCROLL_FADE}`}
     >
@@ -860,7 +856,6 @@ function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
         return (
           <Link
             key={t.path}
-            ref={on ? active : undefined}
             to={`/nodes/${encodeURIComponent(n.id)}${t.path === 'overview' ? '' : `/${t.path}`}`}
             aria-current={on ? 'page' : undefined}
             // Phones: a full 44 px tab (VM-1822): the scrolling row clips the VM-367 hit area of a 39 px one.

@@ -417,6 +417,11 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       const shop = (await (await page.request.get(`${base()}/api/v1/projects/shop`)).json()) as { id: string };
       expect((await integration())?.allowed_projects).toEqual([shop.id]);
       await shot(page, info, 'git-provider-limited');
+      // A click on the row opens its details with the test (VM-2789).
+      await row.getByRole('button', { name: `Details of ${name}` }).click();
+      await expect(row.getByRole('list', { name: 'Capabilities' })).toBeVisible();
+      await expect(row.getByRole('button', { name: `Test ${name}` })).toBeVisible();
+      await row.getByRole('button', { name: `Details of ${name}` }).click();
       // Edit: the stored choice is checked; back to all projects.
       await row.getByRole('button', { name: `Edit ${name}` }).click();
       await expect(dialog.getByRole('checkbox', { name: 'Shop', exact: true })).toBeChecked();
