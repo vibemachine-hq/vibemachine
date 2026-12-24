@@ -343,15 +343,30 @@ describe('mirror form (VM-870)', () => {
 describe('webhook install result (VM-2195)', () => {
   it('says whether the test delivery came', () => {
     const url = 'https://vm.example.com/api/v1/webhooks/gitea/shop';
-    expect(webhookPingText('received', url)).toEqual({
+    const said = (ping: 'received' | 'not_received' | 'sent' | 'not_sent' | undefined, kind = 'gitea') =>
+      webhookPingText({ ping, url, repos: [{ status: 'created' }, { status: 'failed' }] }, kind);
+    expect(said('received')).toEqual({
       tone: 'green',
       text: 'Test delivery received: the git server reaches VibeMachine.',
     });
-    const lost = webhookPingText('not_received', url);
+    const lost = said('not_received');
     expect(lost.tone).toBe('red');
     expect(lost.text).toContain(`cannot reach ${url}`);
-    expect(webhookPingText('sent', url).tone).toBe('tx3');
-    expect(webhookPingText('not_sent', url).text).toContain('sends no test delivery');
-    expect(webhookPingText(undefined, url).text).toContain('sends no test delivery');
+    expect(said('sent').tone).toBe('tx3');
+    expect(said('not_sent', 'gitlab').text).toContain('sends no test delivery');
+    expect(said(undefined, 'bitbucket').text).toContain('sends no test delivery');
+    // Gitea and GitHub have one: this one failed.
+    expect(said('not_sent').text).toContain('could not be sent');
+  });
+
+  it('says nothing about deliveries when no webhook was installed (VM-2557)', () => {
+    const said = (...statuses: ('failed' | 'skipped')[]) =>
+      webhookPingText({ ping: 'not_sent', url: 'https://x', repos: statuses.map((status) => ({ status })) }, 'gitea');
+    expect(said('failed', 'skipped')).toEqual({
+      tone: 'red',
+      text: 'No webhook is installed. Fix the reason above, then install again.',
+    });
+    expect(said('skipped').text).toContain('no repo on the git provider');
+    expect(said().text).toContain('no repo on the git provider');
   });
 });

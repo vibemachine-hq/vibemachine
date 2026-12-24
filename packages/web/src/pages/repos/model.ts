@@ -4,7 +4,7 @@
  * remote); in an edit an emptied field stores the default its placeholder names, and an emptied remote is refused
  * (VM-2555).
  */
-import type { Repo, RepoMirror, RepoRole } from '@vibem/shared';
+import type { GitWebhookInstallResult, Repo, RepoMirror, RepoRole } from '@vibem/shared';
 import {
   agentBranchPatternProblem,
   genericRemoteInfo,
@@ -535,14 +535,27 @@ export const WEBHOOK_KINDS: ReadonlySet<string> = new Set(['gitea', 'forgejo', '
 /** How long Install webhooks waits for the provider's test delivery (VM-2195). */
 export const WEBHOOK_PING_WAIT_S = 20;
 
+/** Provider kinds with a harmless test delivery (`GitProvider.pingWebhook`). */
+const PING_KINDS: ReadonlySet<string> = new Set(['gitea', 'forgejo', 'github']);
+
 /**
- * What the install's test delivery says (VM-2195): the tone of the line and its text. `url` is the hook URL the git
- * server was given.
+ * What the install says after its repo lines (VM-2195): the tone of the line and its text. Without an installed hook
+ * there is no delivery to talk about (VM-2557). `r.url` is the hook URL the git server was given, `kind` its provider.
  */
 export function webhookPingText(
-  ping: 'received' | 'not_received' | 'sent' | 'not_sent' | undefined,
-  url: string,
+  r: {
+    ping?: GitWebhookInstallResult['ping'];
+    url: string;
+    repos: readonly Pick<GitWebhookInstallResult['repos'][number], 'status'>[];
+  },
+  kind: string,
 ): { tone: 'green' | 'red' | 'tx3'; text: string } {
+  const { ping, url } = r;
+  if (!r.repos.some((x) => x.status === 'created' || x.status === 'updated')) {
+    return r.repos.some((x) => x.status === 'failed')
+      ? { tone: 'red', text: 'No webhook is installed. Fix the reason above, then install again.' }
+      : { tone: 'tx3', text: 'No webhook is installed: this project has no repo on the git provider.' };
+  }
   switch (ping) {
     case 'received':
       return { tone: 'green', text: 'Test delivery received: the git server reaches VibeMachine.' };
@@ -559,7 +572,9 @@ export function webhookPingText(
     default:
       return {
         tone: 'tx3',
-        text: 'This git server sends no test delivery: the integration card shows the next real delivery.',
+        text: PING_KINDS.has(kind)
+          ? 'The test delivery could not be sent: the integration card shows the next real delivery.'
+          : 'This git server sends no test delivery: the integration card shows the next real delivery.',
       };
   }
 }

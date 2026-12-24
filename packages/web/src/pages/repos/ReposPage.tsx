@@ -239,7 +239,7 @@ function WebhooksLine({ project }: { project: Project }) {
   });
   if (!g || !WEBHOOK_KINDS.has(g.kind)) return null;
   const r = install.data;
-  const ping = r ? webhookPingText(r.ping, r.url) : null;
+  const ping = r ? webhookPingText(r, g.kind) : null;
   const baseErr = base.trim() && !/^https?:\/\/[^\s/@]+(?:\/[^\s@]*)?$/.test(base.trim()) ? 'An http(s) URL.' : null;
   return (
     <div className="flex min-w-0 flex-col gap-1.5 text-[12px] text-tx2" aria-label="Webhooks">
