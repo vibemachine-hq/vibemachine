@@ -195,7 +195,12 @@ curl -fsSL …/install.sh | sudo sh -s -- --native     # system services running
   `~/Library/VibeMachine-native` (`app/` with `current` and `previous`, `data/`, `etc/` with the settings and
   `install.conf`, `bin/` with `vibem`, `vibem-master`, `vibem-node`: add it to your `PATH`), the jobs
   `com.vibemachine.master` / `com.vibemachine.node` are in `~/Library/LaunchAgents` and run in your login session
-  (`gui/<uid>`; `user/<uid>` over SSH without a login). They start at login, not at boot.
+  (`gui/<uid>`). They start at login, not at boot.
+- **Without root over SSH, nobody logged in on the Mac:** the jobs go into `user/<uid>` with `LimitLoadToSessionType`
+  `Background` (launchd refuses them there otherwise). They keep running after the SSH session ends, and later updates
+  leave them in that domain. Whether they come back by themselves after a restart of the Mac has not been checked: for
+  a Mac nobody logs in to, install with sudo (starts at boot). To move the jobs into your login session, log in, then
+  run `install.sh --uninstall --native` (keeps the data) and install again.
 - **With sudo:** LaunchDaemons in `/Library/LaunchDaemons` (domain `system`, start at boot) running as the hidden
   system user `vibemachine` (created with `dscl`, id below 500) or `--user <existing user>`; paths as on Linux
   (`/opt/vibemachine`, `/var/lib/vibemachine`, `/etc/vibemachine`, `/usr/local/bin`). `--user root --allow-root-runs`
@@ -238,7 +243,7 @@ sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vi
 
 The paths are the ones the install was made with (`install.conf`), also when they were moved; an option such as `--data`
 overrides one. With the settings, the commands and the services all moved, add `--etc <dir>`. Services and commands of another install in
-the same directories stay, named in the output. After an `--uninstall`
+the same directories stay, named in the output, and with `--purge` so do the system users they need. After an `--uninstall`
 without `--purge` the paths stay in `/etc/vibemachine/uninstalled.conf`, so a bundle's `install.sh --uninstall --purge`
 still finds the data. Sessions of the host runtime that still run are stopped (10 s to end, then killed), with and
 without `--purge`. Only what VibeMachine made is removed: a directory that holds other files stays and is named.

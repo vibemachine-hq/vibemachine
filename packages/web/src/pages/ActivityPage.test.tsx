@@ -6,7 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { actorLabel } from '../ui/format.js';
-import { PROJECTS_KEY } from '../ui/projects.js';
+import { PROJECTS_KEY, trashKey } from '../ui/projects.js';
 import {
   ACTIVITY_GROUPS,
   ActivityFeed,
@@ -341,6 +341,43 @@ describe('summaries show short ids and readable failures (VM-1243)', () => {
     expect(html).toContain(`chat request <span class="font-mono text-[0.92em]" title="${req}">w4tcqvac</span>`);
     expect(html).toContain(`created for integration <span class="font-mono text-[0.92em]" title="${integ}">`);
     expect(html).not.toContain('integration:');
+  });
+});
+
+describe('rows about something that is gone (VM-2546)', () => {
+  it('have no link: a deleted task, run or milestone and an unknown node', () => {
+    const task = { type: 'task.created', data: {}, task_id: 'T1' };
+    expect(activityLink(task, 'shop')?.label).toBe('task');
+    expect(activityLink({ ...task, gone: ['task'] }, 'shop')).toBeNull();
+    expect(activityLink({ ...task, type: 'task.deleted' }, 'shop')).toBeNull();
+    expect(activityLink({ type: 'run.ended', data: {}, run_id: 'R1', gone: ['run'] }, 'shop')).toBeNull();
+    const milestone = { type: 'milestone.updated', data: { id: 'M1' } };
+    expect(activityLink({ ...milestone, gone: ['milestone'] }, 'shop')).toBeNull();
+    // A run outlives its task: the row still opens the run.
+    expect(
+      activityLink({ type: 'run.ended', data: {}, run_id: 'R1', task_id: 'T1', gone: ['task'] }, 'shop')?.label,
+    ).toBe('run');
+    const node = { type: 'node.joined', data: {}, node_id: 'N1' };
+    expect(activityLink(node, undefined, false, new Set(['N2']))).toBeNull();
+    expect(activityLink(node, undefined, false, new Set(['N1']))?.href).toBe('/nodes/N1');
+  });
+
+  it('name their project, in the trash or deleted; only events without one are global', () => {
+    const client = new QueryClient();
+    client.setQueryData([...PROJECTS_KEY, 'with-internal'], [{ id: P, slug: 'shop', name: 'Shop' }]);
+    client.setQueryData(trashKey, [{ id: 'P-TRASH', slug: 'hunt', name: 'Hunt Gone' }]);
+    const html = (project_id: string | null) => {
+      client.setQueryData(
+        activityKey({ limit: 100 }),
+        pages([ev({ type: 'task.created', summary: 'made', project_id })]),
+      );
+      return render(<ActivityFeed />, client);
+    };
+    expect(html('P-TRASH')).toMatch(/<span title="Hunt Gone"[^>]*>Hunt Gone<\/span>/);
+    expect(html('P-TRASH')).not.toContain('global');
+    expect(html('P-PURGED')).toContain('>deleted project</span>');
+    expect(html(null)).toMatch(/>global<\/span>/);
+    expect(html(P)).toContain('href="/projects/shop"');
   });
 });
 

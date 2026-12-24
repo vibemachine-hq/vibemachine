@@ -4,7 +4,8 @@ import type { Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { confirmsDeletion, dbSummary, DeleteProjectCard, TrashList, trashKey } from './DeleteProject.js';
+import { confirmsDeletion, dbSummary, DeleteProjectCard, TrashList } from './DeleteProject.js';
+import { trashKey } from '../../ui/projects.js';
 
 const project = {
   id: 'P1',
