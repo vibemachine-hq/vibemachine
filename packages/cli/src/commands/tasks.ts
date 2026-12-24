@@ -1560,6 +1560,25 @@ export const taskCommands: Command[] = [
     },
   },
   {
+    path: ['history', 'actors'],
+    summary: 'who changed something since a time (the actors `history undo` takes)',
+    options: {
+      since: { type: 'string', value: '<iso|10m|2h|1d>', description: 'start of the range (required)' },
+      until: { type: 'string', value: '<iso|10m|2h|1d>', description: 'end of the range (default now)' },
+    },
+    async run(ctx) {
+      const since = timeArg(ctx, 'since');
+      if (!since) throw new UsageError('missing --since', ctx.command);
+      const until = timeArg(ctx, 'until');
+      const res = await ctx.call('getHistoryActors', { query: { since, ...(until ? { until } : {}) } });
+      ctx.print(res, () =>
+        res.items.length
+          ? res.items.map((a) => line(a.actor, `${a.changes} change${a.changes === 1 ? '' : 's'}`, a.last_at))
+          : ['nobody changed anything in this range'],
+      );
+    },
+  },
+  {
     path: ['history', 'undo'],
     summary: "undo an actor's changes since a time (preview unless --apply)",
     options: {

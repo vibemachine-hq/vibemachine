@@ -25,6 +25,9 @@ export function registerHistoryRoutes(
   registerRoute(api, routes.diffHistory, deps, ({ query, principal }) =>
     history.diff(query.entity, query.id, query.from, query.to, grantOf(principal)),
   );
+  registerRoute(api, routes.getHistoryActors, deps, ({ query, principal }) =>
+    history.actors(query.since, query.until, grantOf(principal)),
+  );
   registerRoute(api, routes.revertHistory, deps, ({ body, principal, ifMatch }) =>
     history.revert(
       body.entity,

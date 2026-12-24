@@ -151,6 +151,8 @@ import {
 } from '../schemas/push.js';
 import { OwnerPreferences, OwnerPreferencesPatch } from '../schemas/preferences.js';
 import {
+  HistoryActors,
+  HistoryActorsQuery,
   HistoryDiff,
   HistoryDiffQuery,
   HistoryEntry,
@@ -2294,6 +2296,15 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     query: HistoryDiffQuery,
     response: HistoryDiff,
+  },
+  getHistoryActors: {
+    method: 'GET',
+    path: '/history/actors',
+    summary: 'Everyone who changed something in a time range (the actors an undo takes)',
+    tags: ['history'],
+    scopes: [O, C],
+    query: HistoryActorsQuery,
+    response: HistoryActors,
   },
   revertHistory: {
     method: 'POST',
