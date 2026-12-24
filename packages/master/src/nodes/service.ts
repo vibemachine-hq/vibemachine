@@ -2536,7 +2536,14 @@ export class NodeService {
     this.seenAt.set(result.node.id, this.now());
     // A re-registered node may still be connected with its old token: drop that socket.
     this.connections.get(result.node.id)?.socket.close(NODE_WS_CLOSE.replaced, 'node re-registered');
-    this.publish('node.status', result.node, `node ${result.node.name} ${result.rejoined ? 're-joined' : 'joined'}`);
+    // The token's id tells a used token from a revoked one, which is gone from the list as well (VM-2569).
+    this.publish(
+      'node.status',
+      result.node,
+      `node ${result.node.name} ${result.rejoined ? 're-joined' : 'joined'}`,
+      'system',
+      { join_token_id: granted.token.id },
+    );
     return {
       node: { ...result.node, status: this.shownStatus(result.node) },
       token: result.token,
@@ -3383,7 +3390,13 @@ export class NodeService {
     socket.send(JSON.stringify(msg));
   }
 
-  private publish(type: 'node.status', node: Node, summary: string, actor = 'system'): void {
+  private publish(
+    type: 'node.status',
+    node: Node,
+    summary: string,
+    actor = 'system',
+    more: { join_token_id?: string } = {},
+  ): void {
     this.opts.events?.publish({
       type,
       actor,
@@ -3394,6 +3407,7 @@ export class NodeService {
         name: node.name,
         status: node.status,
         ...(node.cordon_reason ? { cordon_reason: node.cordon_reason } : {}),
+        ...more,
       } as never,
     });
   }

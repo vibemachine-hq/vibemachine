@@ -26,7 +26,7 @@ import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
 import { fullTime, until } from '../../ui/format.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { AddAccountDialog } from '../AccountAdd.js';
-import { joinTokensQuery, NotJoinedHints, notJoinedYet } from '../JoinTokensCard.js';
+import { NotJoinedHints, notJoinedYet, useTokenEnd } from '../JoinTokensCard.js';
 import { useNow } from '../../ui/activity.js';
 import { loginConfirmed } from '../AccountLogins.js';
 
@@ -236,7 +236,7 @@ export function validUntil(expiresAt: string | null, now: number): string {
     : `Valid until ${fullTime(expiresAt)} (${until(expiresAt, now)})`;
 }
 
-/** In place of a line that ran out: when it did, and a new one with the same name and validity. */
+/** In place of a line that ran out or was revoked: which of the two, and a new one with the same name and validity. */
 export function ExpiredLine({
   what,
   expiresAt,
@@ -244,14 +244,18 @@ export function ExpiredLine({
   onRenew,
 }: {
   what: 'bootstrap line' | 'join command';
-  expiresAt: string;
+  /** When it ran out; null = its token was revoked (VM-2569). */
+  expiresAt: string | null;
   pending: boolean;
   onRenew: () => void;
 }) {
   return (
     <div role="status" data-testid="line-expired" className="flex flex-wrap items-center gap-2 text-[13px]">
       <p className="min-w-0 flex-1 basis-48 text-yellow">
-        This {what} expired on {fullTime(expiresAt)}. It no longer works.
+        {expiresAt === null
+          ? `The token of this ${what} was revoked.`
+          : `This ${what} expired on ${fullTime(expiresAt)}.`}{' '}
+        It no longer works.
       </p>
       <Button kind="primary" disabled={pending} onClick={onRenew}>
         Create a new one
@@ -460,19 +464,20 @@ export const QEMU_CHECK = [
   'docker pull -q alpine   # restores the native alpine tag',
 ].join('\n');
 
-/** Whether the created token is used up: it left the unused list. */
-function useJoined(created: NodeJoinTokenCreated | undefined): boolean {
-  const q = useQuery({ ...joinTokensQuery, refetchInterval: 10_000, enabled: created !== undefined });
-  return created !== undefined && q.data !== undefined && !q.data.some((t) => t.id === created.token.id);
-}
-
 /**
- * Whether the node of the created token joined (task VM-2196): the token leaves the unused list when it does. After a
- * few minutes without it, "not joined yet" with what to check on the machine.
+ * Whether the node of the created token joined (task VM-2196). After a few minutes without it, "not joined yet" with
+ * what to check on the machine.
  */
-export function JoinProgress({ created, masterUrl }: { created: NodeJoinTokenCreated; masterUrl: string }) {
+export function JoinProgress({
+  created,
+  joined,
+  masterUrl,
+}: {
+  created: Pick<NodeJoinTokenCreated, 'token'>;
+  joined: boolean;
+  masterUrl: string;
+}) {
   const now = useNow(15_000);
-  const joined = useJoined(created);
   if (joined) {
     return (
       <p role="status" className="text-[12px]" style={{ color: 'var(--green)' }}>
@@ -509,12 +514,13 @@ function Manual() {
         body: { ...(name.trim() ? { name: name.trim() } : {}), expires_in_s: VALID_FOR[valid] },
       }) as Promise<NodeJoinTokenCreated>,
     // The Nodes page lists unused join tokens (task VM-186).
-    // Awaited: an older list lacks the new token, which would read as "joined".
     onSuccess: () => qc.invalidateQueries({ queryKey: ['tokens'] }),
   });
   const created = create.data;
-  const joined = useJoined(created);
-  const expired = !!created && !joined && lineExpired(created.token.expires_at, now);
+  const end = useTokenEnd(created?.token);
+  const joined = end === 'joined';
+  const revoked = end === 'revoked';
+  const over = !!created && !joined && (revoked || lineExpired(created.token.expires_at, now));
   const origin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;
   return (
     <div className="flex flex-col gap-4">
@@ -546,10 +552,10 @@ function Manual() {
             </Button>
             {simple ? null : <ValidForField value={valid} onChange={setValid} />}
           </form>
-        ) : expired ? (
+        ) : over ? (
           <ExpiredLine
             what="join command"
-            expiresAt={created.token.expires_at!}
+            expiresAt={revoked ? null : created.token.expires_at}
             pending={create.isPending}
             onRenew={() => create.mutate()}
           />
@@ -568,14 +574,14 @@ function Manual() {
         )}
         {create.error ? <Note tone="red">{errorMessage(create.error)}</Note> : null}
       </Section>
-      {created && !expired ? (
+      {created && !over ? (
         <Section n={2} title="Run on the new machine">
           <CommandBlock text={manualCommand(origin, created)} label="join command" wrap="words" />
           {joinWarning(origin, created) ? <Note tone="yellow">{joinWarning(origin, created)}</Note> : null}
-          <JoinProgress created={created} masterUrl={joinMasterUrl(origin, created)} />
+          <JoinProgress created={created} joined={joined} masterUrl={joinMasterUrl(origin, created)} />
         </Section>
       ) : null}
-      {created && !expired ? (
+      {created && !over ? (
         <Section n={3} title="Optional: foreign-architecture test containers">
           <p className="text-[13px] text-tx2">
             Recommended: QEMU emulation lets runs test linux/amd64 containers on an arm64 machine (and the other way
@@ -609,7 +615,13 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
   });
   const usable = accounts.data ? accounts.data.some((a) => a.enabled !== false && loginConfirmed(a)) : null;
-  const method = picked ?? defaultMethod(usable);
+  // Chosen once, when the accounts are known: a later change of them does not take the method away (VM-2569).
+  const [opened, setOpened] = useState<Method | null>(usable === null ? null : defaultMethod(usable));
+  if (opened === null && usable !== null) setOpened(defaultMethod(usable));
+  const method = picked ?? opened ?? defaultMethod(usable);
+  // A method once shown stays mounted: its one-time line is not shown again by the master.
+  const [seen, setSeen] = useState<readonly Method[]>([method]);
+  if (!seen.includes(method)) setSeen([...seen, method]);
   return (
     <Dialog title="Add node" onClose={onClose} wide anchor="top" actions={<Button onClick={onClose}>Close</Button>}>
       <div className="flex flex-col gap-4">
@@ -629,7 +641,16 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
             <Button onClick={() => setAdding(true)}>Add account</Button>
           </div>
         ) : null}
-        {method === 'autonomous' ? <Autonomous onClose={onClose} /> : <Manual />}
+        {seen.includes('autonomous') ? (
+          <div hidden={method !== 'autonomous'}>
+            <Autonomous onClose={onClose} />
+          </div>
+        ) : null}
+        {seen.includes('manual') ? (
+          <div hidden={method !== 'manual'}>
+            <Manual />
+          </div>
+        ) : null}
       </div>
       {adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null}
     </Dialog>

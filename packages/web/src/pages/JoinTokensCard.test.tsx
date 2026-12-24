@@ -2,7 +2,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { expiryLabel, JOIN_TOKENS_KEY, JoinTokensCard, notJoinedYet } from './JoinTokensCard.js';
+import {
+  expiryLabel,
+  JOIN_TOKENS_KEY,
+  JoinTokensCard,
+  notJoinedYet,
+  tokenEnd,
+  tokenEndKey,
+  useTokenEnd,
+} from './JoinTokensCard.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 
@@ -42,6 +50,29 @@ describe('join tokens card', () => {
     expect(html).toContain('garage nuc — узел');
     expect(html).toContain('aria-label="Revoke garage nuc — узел"');
     expect(html).not.toContain('No unused join tokens');
+  });
+
+  it('a token joined or was revoked only when the activity says so; a list without it alone says nothing (VM-2569)', () => {
+    const joined = { type: 'node.status', data: { node_id: 'N1', status: 'ready', join_token_id: 'T1' } };
+    const revoked = { type: 'token.revoked', data: { id: 'T2', scope: 'join' } };
+    const other = { type: 'node.status', data: { node_id: 'N2', status: 'unreachable' } };
+    expect(tokenEnd('T1', [other, revoked, joined])).toBe('joined');
+    expect(tokenEnd('T2', [other, revoked, joined])).toBe('revoked');
+    expect(tokenEnd('T3', [other, revoked, joined])).toBeNull();
+
+    const end = (fill: (qc: QueryClient) => void) => {
+      const qc = new QueryClient();
+      fill(qc);
+      const Probe = () => <i>{String(useTokenEnd({ id: 'T1', created_at: '2026-12-01T11:00:00Z' }))}</i>;
+      return renderToString(
+        <QueryClientProvider client={qc}>
+          <Probe />
+        </QueryClientProvider>,
+      );
+    };
+    // The list was loaded before the token was made.
+    expect(end((qc) => qc.setQueryData(JOIN_TOKENS_KEY, []))).toBe('<i>null</i>');
+    expect(end((qc) => qc.setQueryData(tokenEndKey('T1'), 'joined'))).toBe('<i>joined</i>');
   });
 
   it('a live token unused for 5 min is "not joined yet" (VM-2196)', () => {
