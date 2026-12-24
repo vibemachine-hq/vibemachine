@@ -1,7 +1,7 @@
 // VM-2635: an upload outlives the composer that started it; one a reload cut off is named, never dropped silently.
 import { describe, expect, it } from 'vitest';
 import type { AttachmentDraft, UploadResult } from './attachmentsModel.js';
-import { applyUploads, restoreDrafts, subscribeUploads, trackUpload } from './uploads.js';
+import { applyUploads, cancelUpload, restoreDrafts, subscribeUploads, trackUpload } from './uploads.js';
 
 const big = (id: string, extra: Partial<AttachmentDraft> = {}): AttachmentDraft => ({
   id,
@@ -18,11 +18,13 @@ function start(id: string) {
   let progress!: (fraction: number) => void;
   let resolve!: (r: UploadResult) => void;
   let reject!: (e: Error) => void;
-  const settled = trackUpload(id, (onProgress) => {
+  let signal!: AbortSignal;
+  const settled = trackUpload(id, (onProgress, s) => {
     progress = onProgress;
+    signal = s;
     return new Promise((res, rej) => ((resolve = res), (reject = rej)));
   });
-  return { settled, progress, resolve, reject };
+  return { settled, progress, resolve, reject, signal };
 }
 
 describe('uploads outlive their composer (VM-2635)', () => {
@@ -70,5 +72,32 @@ describe('uploads outlive their composer (VM-2635)', () => {
       /^c1\.log, c2\.log were not uploaded: .* Attach them again\.$/,
     );
     expect(restoreDrafts(kept).lost).toBeNull();
+  });
+});
+
+describe('a file removed while it uploads (VM-2636)', () => {
+  it('aborts the request; a late failure, progress or result is not reported', async () => {
+    const failing = start('gone');
+    const late = start('late');
+    const other = start('other');
+    cancelUpload('gone');
+    cancelUpload('late');
+    expect([failing.signal.aborted, late.signal.aborted, other.signal.aborted]).toEqual([true, true, false]);
+    failing.progress(0.5);
+    failing.reject(new Error('The upload of gone.log was cancelled.'));
+    late.resolve({ id: 'U3', size: 8 });
+    expect(await Promise.all([failing.settled, late.settled])).toEqual([null, null]);
+    const drafts = [big('gone'), big('late'), big('other')];
+    expect(applyUploads(drafts)).toEqual({ drafts, failed: [] });
+  });
+
+  it('a finished upload is forgotten without an abort; an unknown id is fine', async () => {
+    const up = start('done');
+    up.resolve({ id: 'U4', size: 8 });
+    await up.settled;
+    cancelUpload('done');
+    cancelUpload('never');
+    expect(up.signal.aborted).toBe(false);
+    expect(applyUploads([big('done')]).drafts[0]?.upload_id).toBeUndefined();
   });
 });
