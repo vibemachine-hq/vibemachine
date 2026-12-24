@@ -6885,6 +6885,14 @@ Owner (2026-12-23): Cordon asks nothing, because one click on Uncordon undoes it
 also on an unreachable node, whose status stays `unreachable` while the cordon is held (VM-557). The node page shows a
 second pill `cordoned` and the button Uncordon then. Drain… asks first; Rename and Remove node… are in the ⋮ menu.
 
+### 2026-12-24 — Force starts a waiting node update at once; a bootstrap line stays at one hour (VM-2830)
+
+`POST /nodes/:id/image-update {force: true}` answered 409 `update_running` while an update waited for the node's runs, so
+the only way on was to cancel it and start again. It now makes that same job stop waiting; at every other step the 409
+stays. "Valid for" in Add node offers 1 hour, 1 day and 7 days for a join token. The bootstrap line keeps its limit of one
+hour (SPEC §17.36), because it is fetched over plain HTTP and gives root on the machine: the longer ones are shown
+disabled with the reason.
+
 ### 2026-12-24 — The owner sends and closes failure diagnoses (VM-2828)
 
 The Failures fold of the Runs page needs two things the API lacked. `POST /diagnoses/:id/send` (owner only) sends a held

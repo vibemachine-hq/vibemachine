@@ -1107,6 +1107,8 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
           .first()
           .click();
       }
+      // The first step of Add MCP server asks which kind it is (VM-2784).
+      if (name === 'dialog-mcp-add-server') await page.getByRole('button', { name: /^Server in the run/ }).click();
       await check(page, w, info, name, sw(1));
     }
   });
@@ -1128,7 +1130,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/nodes/${id}`);
     await settle(page);
-    await page.getByRole('button', { name: /^More for .*: rename, remove$/ }).click();
+    await page.getByRole('button', { name: /^More for .*: rename, .*remove$/ }).click();
     await page.getByRole('menuitem', { name: 'Remove node…' }).click();
     await check(page, w, info, 'dialog-remove-node', sw(0));
     await page.keyboard.press('Escape');

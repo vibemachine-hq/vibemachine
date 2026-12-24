@@ -253,13 +253,13 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Provider').selectOption('gitlab.com');
-      await expect(dialog.getByLabel('URL')).toHaveValue('https://gitlab.com');
+      await expect(dialog.getByLabel('URL', { exact: true })).toHaveValue('https://gitlab.com');
       await expect(dialog.getByLabel(/^Group/)).toBeVisible();
       await shot(page, info, 'git-provider-add-gitlab');
       await dialog.getByLabel('Provider').selectOption('github');
-      await expect(dialog.getByLabel('URL')).toHaveValue('https://github.com');
+      await expect(dialog.getByLabel('URL', { exact: true })).toHaveValue('https://github.com');
       await dialog.getByLabel(/^Name/).fill(`gh-${p}`);
-      await dialog.getByLabel('URL').fill(`https://${ghHost}`);
+      await dialog.getByLabel('URL', { exact: true }).fill(`https://${ghHost}`);
       await dialog.getByLabel('Token value').fill(`ghp_e2e_${p}_0123456789`);
       await expect(dialog).toContainText('delete_repo');
       await shot(page, info, 'git-provider-add-github');
@@ -280,7 +280,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await page.getByRole('button', { name: 'Add git provider' }).click();
       await dialog.getByLabel('Provider').selectOption('gitlab.com');
       await dialog.getByLabel(/^Name/).fill(`gl-${p}`);
-      await dialog.getByLabel('URL').fill(`https://gitlab-${p}.example.test`);
+      await dialog.getByLabel('URL', { exact: true }).fill(`https://gitlab-${p}.example.test`);
       await dialog.getByLabel(/^Group/).fill('team/sub');
       await dialog.getByLabel('Token value').fill(`glpat-e2e-${p}-0123456789`);
       await dialog.getByRole('button', { name: 'Add', exact: true }).click();
@@ -398,7 +398,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await dialog.getByLabel('Provider').selectOption('gitea');
       await expect(dialog.getByLabel(/^Name/)).toHaveValue(/^gitea-home/);
       await dialog.getByLabel(/^Name/).fill(name);
-      await dialog.getByLabel('URL').fill('http://gitea.invalid:3000');
+      await dialog.getByLabel('URL', { exact: true }).fill('http://gitea.invalid:3000');
       await dialog.getByLabel(/token value/i).fill('fake-gitea-token-0123456789abcdef'); // secret-scan: allow (fake)
       await dialog.getByRole('checkbox', { name: 'Shop', exact: true }).check();
       await shot(page, info, 'git-provider-projects');

@@ -41,6 +41,12 @@ export interface ConfigIssue {
 
 export type ConfigValidation<T> = { ok: true; value: T } | { ok: false; errors: ConfigIssue[] };
 
+/**
+ * Records with free keys that get an explain entry of their own while they are empty (VM-2824), so a client can show the
+ * setting with its default `{}`; with entries only their leaves are listed.
+ */
+const EMPTY_RECORD_ENTRIES: ReadonlySet<string> = new Set(['gate_hooks']);
+
 /** Provenance of one leaf of the effective config (`vibem config get --effective --explain`). */
 export interface ConfigExplainEntry {
   path: string;
@@ -1808,6 +1814,10 @@ export function resolveConfig(layers: ConfigLayers = {}): EffectiveConfig {
 
   const explain: ConfigExplainEntry[] = [];
   const walk = (node: unknown, path: string): void => {
+    if (EMPTY_RECORD_ENTRIES.has(path) && isPlainObject(node) && Object.keys(node).length === 0) {
+      explain.push({ path, value: node, source: 'default', overridden: [] });
+      return;
+    }
     if (path !== '' && !isMergeable(path, node)) {
       const hist = sources.get(path) ?? [];
       const last = hist[hist.length - 1];

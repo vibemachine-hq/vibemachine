@@ -3,10 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { PREFERENCES_KEY } from '../../ui/pins.js';
 import { JOIN_TOKENS_KEY } from '../JoinTokensCard.js';
 import {
   AddNodeDialog,
   defaultMethod,
+  ExpiredLine,
+  lineExpired,
+  validUntil,
   bootstrapLine,
   certWarning,
   isLoopbackOrigin,
@@ -155,6 +159,45 @@ describe('Add node dialog (task 422)', () => {
     expect(signed).toMatch(/role="radio" aria-checked="true"[^>]*>Autonomous/);
     expect(signed).toContain('Autonomous (recommended)');
     expect(signed).not.toContain('Autonomous needs a signed-in AI account');
+  });
+
+  it('"Valid for": all three for a join token, one hour for the bootstrap line with the reason (VM-2830)', () => {
+    const render = (accounts: unknown[], ui_mode = 'expert') => {
+      const client = new QueryClient();
+      client.setQueryData(['accounts', 'list'], accounts);
+      client.setQueryData(PREFERENCES_KEY, { ui_mode });
+      return renderToString(
+        <QueryClientProvider client={client}>
+          <StaticRouter location="/nodes">
+            <AddNodeDialog onClose={() => undefined} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    const option = (html: string, label: string) => new RegExp(`<button[^>]*>${label}</button>`).exec(html)?.[0] ?? '';
+    const signed = [{ id: 'A2', name: 'c', secret: 'S', state: 'ok', nodes: [], node_states: {} }];
+    const manual = render([]);
+    expect(option(manual, '1 hour')).toContain('aria-checked="true"');
+    expect(option(manual, '7 days')).not.toContain('disabled=""');
+    const line = render(signed);
+    expect(option(line, '1 hour')).toContain('aria-checked="true"');
+    expect(option(line, '1 day')).toContain('disabled=""');
+    expect(line).toContain('valid for 1 hour at most');
+    expect(render([], 'simple')).not.toContain('Valid for');
+  });
+
+  it('says until when a line is valid; an expired one offers a new one (VM-2830)', () => {
+    const now = Date.parse('2026-12-24T10:00:00Z');
+    expect(validUntil('2026-12-24T11:00:00Z', now)).toMatch(/^Valid until 24 Dec 2026, .* \(in 1 h\)$/);
+    expect(validUntil(null, now)).toBe('Valid until it is used');
+    expect(lineExpired('2026-12-24T10:00:01Z', now)).toBe(false);
+    expect(lineExpired('2026-12-24T10:00:00Z', now)).toBe(true);
+    expect(lineExpired(null, now)).toBe(false);
+    const html = renderToString(
+      <ExpiredLine what="join command" expiresAt="2026-12-24T10:00:00Z" pending={false} onRenew={() => undefined} />,
+    ).replaceAll('<!-- -->', '');
+    expect(html).toContain('This join command expired on 24 Dec 2026');
+    expect(html).toContain('Create a new one');
   });
 
   it('the manual join says joined once the token is used, else "not joined yet" with hints after 5 min (VM-2196)', () => {

@@ -166,7 +166,7 @@ export interface NodeServiceOptions {
   events?: EventBus;
   now?: () => number;
   /** Account registry: node-local logins from heartbeats (task 41). */
-  accounts?: Pick<AccountService, 'syncNodeLogins'>;
+  accounts?: Pick<AccountService, 'syncNodeLogins'> & Partial<Pick<AccountService, 'nodeLoginsWiped'>>;
   /** Device registry: what the node discovered, from heartbeats (task 518). */
   devices?: Pick<DeviceService, 'sync'>;
   /** Sweep interval of `start()` (default 10 s). */
@@ -995,6 +995,8 @@ export class NodeService {
       });
     }
     const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    // The accounts show it at once, not with the next heartbeat (VM-2830).
+    this.opts.accounts?.nodeLoginsWiped?.(node.id, ids(res.result?.removed));
     this.opts.events?.publish({
       type: 'node.accounts_wiped',
       actor: 'owner',

@@ -87,6 +87,28 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
     await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
     await expect(dialog).toHaveCount(0);
   });
+  await step(page, 'add node: a join line that is valid for 1 hour, at 1280 and 390 px (VM-2830)', async () => {
+    const viewport = page.viewportSize()!;
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base()}/nodes`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Add node' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('radio', { name: 'Manual' }).click();
+      const valid = dialog.getByRole('radiogroup', { name: 'Valid for' });
+      await valid.getByRole('radio', { name: '7 days' }).click();
+      await valid.getByRole('radio', { name: '1 hour' }).click();
+      const created = page.waitForResponse((r) => r.url().endsWith('/api/v1/nodes/tokens'));
+      await dialog.getByRole('button', { name: 'Create join token' }).click();
+      expect((await created).request().postDataJSON()).toEqual({ expires_in_s: 3600 });
+      await expect(dialog.getByText(/Valid until .+ \(in (1 h|\d+ min)\)/)).toBeVisible();
+      await expect(dialog.getByLabel('join command', { exact: true })).toContainText('VIBEM_JOIN_TOKEN=');
+      await check(page, w, info, `add-node-valid-1h-${width}`);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+    }
+    await page.setViewportSize(viewport);
+  });
   await step(
     page,
     'add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)',
@@ -828,7 +850,7 @@ test('nodes: list, join tokens, problems, node update and packages', async ({ pa
 
 /** An action in the ⋮ menu of the node page's header (VM-2786). */
 async function nodeMenu(page: Page, item: 'Rename…' | 'Remove node…') {
-  await page.getByRole('button', { name: /^More for .*: rename, remove$/ }).click();
+  await page.getByRole('button', { name: /^More for .*: rename, .*remove$/ }).click();
   await page.getByRole('menuitem', { name: item }).click();
 }
 

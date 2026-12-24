@@ -64,11 +64,15 @@ export const NodeUpdateState = named(
 );
 export type NodeUpdateState = z.infer<typeof NodeUpdateState>;
 
+/** Progress of a `node.update` job while it waits for the node's active runs (VM-2830): the UI lists them then. */
+export const NODE_UPDATE_WAITING_PERCENT = 20;
+
 /** `POST /nodes/:id/image-update` (task VM-448). */
 export const NodeUpdateRequest = named(
   'NodeUpdateRequest',
   z.strictObject({
-    /** Update even when nothing differs, and without waiting for running runs to end (they are lost). */
+    /** Update even when nothing differs, and without waiting for running runs to end (they are lost). While an
+     * update of the node already waits for its runs, that one starts at once (VM-2830). */
     force: z.boolean().optional(),
     /** Update even when nothing differs, but wait for running runs as usual (VM-2570; implied by `force`). */
     reinstall: z.boolean().optional(),
