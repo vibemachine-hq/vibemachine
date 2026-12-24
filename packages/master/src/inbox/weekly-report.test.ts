@@ -16,6 +16,7 @@ import { InboxService } from './service.js';
 import {
   localWeekday,
   renderWeeklyReport,
+  reportDue,
   reportKey,
   spendLine,
   WeeklyReport,
@@ -189,6 +190,40 @@ describe('weekly report (task VM-1778)', () => {
     expect(r.tick()).toEqual([]);
     at('2026-12-14T10:00:00.000Z');
     expect(r.tick()).toHaveLength(1);
+  });
+
+  it('a time in the quiet hours before midnight comes when they end on the next day, once (VM-2395)', () => {
+    const p = busyWeek();
+    const set = (time: string, quiet_hours: string) =>
+      db.repos.config.put({
+        schedule: { timezone: 'Europe/Lisbon', quiet_hours },
+        notifications: { weekly_report: { enabled: true, day: 'sun', time } },
+      });
+    set('22:30', '22:00-07:00');
+    const r = reporter();
+    const came: string[] = [];
+    for (at('2026-12-13T21:00:00.000Z'); t < Date.parse('2026-12-15T09:00:00.000Z'); t += 1_800_000) {
+      for (const item of r.tick()) came.push(`${new Date(t).toISOString().slice(0, 16)} ${item.dedup_key}`);
+    }
+    // Sunday the 13th's report, on Monday morning.
+    expect(came).toEqual([`2026-12-14T07:00 ${reportKey(p.id, '2026-12-13')}`]);
+    // Not again when the master restarts, also with the time moved out of the quiet hours.
+    at('2026-12-14T08:00:00.000Z');
+    expect(reporter().tick()).toEqual([]);
+    set('18:00', '22:00-07:00');
+    at('2026-12-13T19:00:00.000Z');
+    expect(reporter().tick()).toEqual([]);
+  });
+
+  it.each([
+    ['09:00', '23:00-08:00', 540, false],
+    ['23:00', '23:00-08:00', 480, true],
+    ['23:30', '23:00-00:00', 0, true],
+    ['02:00', '23:00-08:00', 120, false],
+    ['23:30', '12:00-23:45', 1410, false],
+    ['23:30', null, 1410, false],
+  ])('a report at %s with quiet hours %s is due at minute %i (next day: %s)', (time, quiet, minute, nextDay) => {
+    expect(reportDue(time, quiet)).toEqual({ minute, nextDay });
   });
 
   it('is off globally or for one project, and skips inactive projects and ones with nothing to say', () => {

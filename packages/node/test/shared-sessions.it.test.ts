@@ -80,10 +80,16 @@ describe.skipIf(!enabled)('shared session container (VM-2121)', () => {
     });
     // A: an interactive session that answers each line until it is stopped.
     const a = await runtime.start(
-      spec(A, 'echo "a:ready"; while read l; do echo "a:$l"; done; echo a:eof; sleep 600', true),
+      spec(
+        A,
+        'setsid sleep 4321 >/dev/null 2>&1 & echo "a:ready"; while read l; do echo "a:$l"; done; echo a:eof; sleep 600',
+        true,
+      ),
     );
     // B: reads its stdin, then waits for a file A cannot see, then exits 3.
-    const b = await runtime.start(spec(B, 'read l; echo "b:$l"; sleep 2; echo b:bye; exit 3', false));
+    const b = await runtime.start(
+      spec(B, 'setsid sleep 4322 >/dev/null 2>&1 & read l; echo "b:$l"; sleep 2; echo b:bye; exit 3', false),
+    );
     expect(a.id).toBe(b.id);
     expect(logs.join('\n')).not.toMatch(/not in the shared session container|failed/);
 
@@ -100,6 +106,21 @@ describe.skipIf(!enabled)('shared session container (VM-2121)', () => {
       expect(Number(docker('inspect', '-f', '{{.HostConfig.Memory}}', HOLDER)) / 1024 / 1024).toBe(128);
     }
 
+    // Each left a detached process in the background.
+    const sleeps = async () =>
+      (
+        await a.exec!([
+          'sh',
+          '-c',
+          'for f in /proc/[0-9]*/cmdline; do tr "\\000" " " <"$f"; echo; done 2>/dev/null; true',
+        ])
+      )
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => /^sleep 432\d$/.test(l))
+        .sort();
+    expect(await sleeps()).toEqual(['sleep 4321', 'sleep 4322']);
+
     const aOut = lines(a);
     expect(await aOut.next()).toBe('a:ready');
     a.write!('hello\n');
@@ -113,6 +134,8 @@ describe.skipIf(!enabled)('shared session container (VM-2121)', () => {
     expect(bLines).toEqual(['b:', 'b:bye']);
     expect(bExit.exitCode).toBe(3);
     expect(bExit.killed).toBe(false);
+    // B's background process went with it (VM-2396), A's goes on.
+    expect(await sleeps()).toEqual(['sleep 4321']);
     a.write!('still\n');
     expect(await aOut.next()).toBe('a:still');
     expect(docker('ps', '--format', '{{.Names}}').split('\n')).toContain(HOLDER);

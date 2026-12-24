@@ -354,6 +354,9 @@ describe('project export / import', () => {
     const rest = mem.find((m) => m.title === 'Use REST')!;
     const grpc = mem.find((m) => m.title === 'Use gRPC')!;
     expect(rest.superseded_by).toBe(grpc.id);
+    const restBefore = src.db.repos.memory.list(project.id).find((m) => m.title === 'Use REST')!;
+    expect(restBefore.superseded_at).not.toBeNull();
+    expect(rest.superseded_at).toBe(restBefore.superseded_at);
     expect(grpc.task_ids).toEqual([p2.id]);
 
     // Prompts with every version.

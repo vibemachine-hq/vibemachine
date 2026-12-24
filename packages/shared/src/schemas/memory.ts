@@ -37,6 +37,8 @@ export const Memory = named(
     source: MemorySource,
     created_at: Timestamp,
     superseded_by: Ulid.nullable(),
+    /** VM-2387: since when it has been superseded; null = it is not (or unknown, in an older export). */
+    superseded_at: Timestamp.nullable(),
     /**
      * VM-1595: when the entry went stale (null = current). A stale entry is out of run prompts and relevant memory
      * but still listed with `include_stale` and found by search. Set by VibeMachine (its linked tasks finished, its

@@ -190,7 +190,7 @@ one project.
   that section) and writes the notes (the section + install line + image refs) and the assets
   `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, `SHA256SUMS`; `scripts/github-release.sh` waits
   for that tag's Images run, from the push or started by hand on the tag (fails if none succeeded or it takes over
-  120 min) and creates the GitHub Release (stable →
+  120 min; failed macOS bundle jobs alone only give a warning, VM-2391) and creates the GitHub Release (stable →
   `--latest`, which install.sh's default version and the update check's notes read; `-rc.N` → pre-release; a rerun
   replaces notes and assets). `workflow_dispatch` with a tag and `dry_run` (default on) prints everything and
   publishes nothing; with `dry_run` off it finishes a failed release without a new tag (VM-2219, RELEASING.md).
@@ -1218,7 +1218,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   (tokens when the usage has no price); **Decisions** — memory decisions added in the week; **Screenshots** — the UI
   shots (task VM-1777 names, the test run's or the dev run's after shot, desktop first, one per task and screen, at
   most 8) of the done tasks as artifact links the inbox shows as thumbnails. Due at `notifications.weekly_report.day`
-  and `.time` (owner timezone); inside the quiet hours it waits until they end; a master down at that minute catches up
+  and `.time` (owner timezone); inside the quiet hours it waits until they end (the next day when they end after
+  midnight, VM-2395); a master down at that minute catches up
   later the same day; one per project and report day (`dedup_key` `report:<project id>:<YYYY-MM-DD>`). A project with
   nothing done, decided, spent or stuck gets none. Low urgency, option `read` (the default); resolves itself after 7
   days and the project's next report resolves the previous unread one. A calm push deep-links to it on the channels of
@@ -1840,7 +1841,7 @@ refused turns the account `invalid` as usual.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
-controller|system), created_at, superseded_by, stale_at, stale_reason, keep, until, until_task_id, lane_id,
+controller|system), created_at, superseded_by, superseded_at, stale_at, stale_reason, keep, until, until_task_id, lane_id,
 reviewed_at` (`system`
 = written by VibeMachine, e.g. a generated run summary; task 301). `run_summary` entries are the summaries of
 controller sessions and chats only: dev, test, merge, research and design runs keep theirs on the run (VM-1925, below).
@@ -1882,7 +1883,7 @@ controller sessions and chats only: dev, test, merge, research and design runs k
   summaries of a project (`run_summary` tagged `controller`) stay current; older ones go stale (`older than the newest
   N controller summaries`) when a new one is written, memory is listed or the daily `gc` job runs. Retired entries
   (superseded or stale) are deleted `memory.retired_delete_days` (default 90; empty = keep) after they were retired
-  (stale: `stale_at`; superseded: when the entry that replaced it was written) by the daily `gc` job; an entry left
+  (stale: `stale_at`; superseded: `superseded_at`, however old its replacement is, VM-2387) by the daily `gc` job; an entry left
   behind that was superseded by a deleted one is marked stale (`its newer entry was deleted`) so it does not turn
   current again. `vibem memory prune --kind <k> [--older-than <days>] [--stale] [--dry-run]` (`POST
   /projects/:id/memory/prune`, owner and controllers) is the one-shot cleanup: it lists what it selects first
@@ -3702,7 +3703,8 @@ event's `data.placement`.
   `sleep infinity`, label `vibem.share`) with one read-write mount of the project's sessions dir and the shared node
   mounts, and runs each session as a `docker exec` of the run entrypoint in it (own worktree cwd, own session dir,
   secrets on stdin as before). The holder's memory and pids limits are the sum of its live sessions' (container
-  update); a stop sends INT to the session's process and then KILL to every process of that run id in the holder;
+  update); a stop sends INT to the session's process and then KILL to every process of that run id in the holder
+  (also when the session ended by itself, VM-2396: its background processes go with it);
   the exit code comes from the exec; the holder is removed when its last session ends. A session falls back to a
   container of its own when its mounts, devices, egress rules, root shell, Docker-in-run or session files do not fit
   the live holder. Known limits: run control (pause, live limit changes), run-monitor stats, terminals and tunnels

@@ -220,3 +220,38 @@ it('0163 gives waiting deployed follow-ups the pipeline of that name in their pr
     sqlite.close();
   }
 });
+
+it('0164 dates superseded memories by the younger of the two entries (VM-2387)', () => {
+  const migrations = join(dir, 'drizzle');
+  cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+  const full = JSON.parse(readFileSync(join(migrations, 'meta', '_journal.json'), 'utf8')) as {
+    entries: { tag: string }[];
+  };
+  const { sqlite } = openDatabase({ path: join(dir, 'master.db'), migrate: false });
+  try {
+    journalUpTo(migrations, '0163_followup_pipeline', full);
+    runMigrations(sqlite, migrations);
+    sqlite
+      .prepare(
+        "INSERT INTO projects (id, slug, key_prefix, name, created_at, config_overrides) VALUES ('p1', 'shop', 'SHOP', 'shop', '2026-01-01', '{}')",
+      )
+      .run();
+    const add = sqlite.prepare(
+      "INSERT INTO memories (id, project_id, kind, title, tags, task_ids, source, created_at, superseded_by) VALUES (?, 'p1', 'decision', ?, '[]', '[]', 'owner', ?, ?)",
+    );
+    add.run('old', 'old', '2026-01-01', null);
+    add.run('new', 'new', '2026-06-01', null);
+    add.run('by-new', 'x', '2026-02-01', 'new');
+    add.run('by-old', 'y', '2026-03-01', 'old');
+    journalUpTo(migrations, '0164_memory_superseded_at', full);
+    expect(runMigrations(sqlite, migrations).applied).toEqual(['0164_memory_superseded_at']);
+    expect(sqlite.prepare('SELECT id, superseded_at AS at FROM memories ORDER BY id').all()).toEqual([
+      { id: 'by-new', at: '2026-06-01' },
+      { id: 'by-old', at: '2026-03-01' },
+      { id: 'new', at: null },
+      { id: 'old', at: null },
+    ]);
+  } finally {
+    sqlite.close();
+  }
+});
