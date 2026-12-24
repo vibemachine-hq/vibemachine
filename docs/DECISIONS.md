@@ -7248,3 +7248,9 @@ The artifact's name (lists, downloads, chat cards) takes letters of any script. 
 check it against their own `ATTACHMENT_PATH`, and an older one would refuse the whole message. A path that loses
 letters ends in a hash of the full name, so the master, the prompt and `vibem task files` get the same file without
 storing it, and the agent is told the given name beside the path. Names stored before this stay as they are.
+
+### 2026-12-24 — The event stream says it is alive, when asked (VM-2728)
+
+A page cannot see WebSocket ping frames, so the master sends `{type: "alive"}` with each ping to clients that connect
+with `alive=1`; others (scripts, runs) see only events, as before. The page gives up a silent connection only after its
+master sent one `alive`, so a page kept open over a downgrade to an older master does not reconnect every minute.

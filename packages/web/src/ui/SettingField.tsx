@@ -1861,6 +1861,21 @@ export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
 export type SettingEdit = { kind: 'set'; value: unknown; invalid?: string } | { kind: 'reset' };
 
 /**
+ * What a valid value chosen in a row's control does: a new edit, `undo` when it is the row's own value again, or `null`
+ * when the row's edit has it already. A folded default's row carries its staged value (`foldModeRows`), so the same
+ * value once more — a list entry typed twice — is no way back to the saved one (VM-3002).
+ */
+export function changeOf(
+  rowValue: unknown,
+  edit: SettingEdit | undefined,
+  value: unknown,
+): SettingEdit | 'undo' | null {
+  const same = (other: unknown) => JSON.stringify(other) === JSON.stringify(value);
+  if (edit?.kind === 'set' && same(edit.value)) return null;
+  return same(rowValue) ? 'undo' : { kind: 'set', value };
+}
+
+/**
  * One setting: label, key, help, provenance, the control and Reset. Changes go to `onEdit` (staged by the page's
  * Save bar); a value the schema refuses is staged as `invalid` with the schema's message: the control keeps the typed
  * text and the Save bar refuses to save until it is fixed or undone (task VM-282).
@@ -1946,9 +1961,10 @@ export function SettingField({
   const change = (v: unknown) => {
     const err = settingProblem(row.path, meta.control.kind, v);
     // In plain words with the unit (VM-2096): "at most 100 MB", not "Too big: expected number to be <=100".
-    if (err) onEdit({ kind: 'set', value: v, invalid: configIssueText(row.path, err) });
-    else if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
-    else onEdit({ kind: 'set', value: v });
+    if (err) return onEdit({ kind: 'set', value: v, invalid: configIssueText(row.path, err) });
+    const next = changeOf(row.value, edit, v);
+    if (next === 'undo') onUndo();
+    else if (next) onEdit(next);
   };
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
