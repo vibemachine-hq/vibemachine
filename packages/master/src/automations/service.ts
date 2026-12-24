@@ -87,6 +87,9 @@ function withSecret(then: AutomationActionInput, name: string | undefined): Auto
 export const AUTOMATION_CONSUMER = 'automations';
 const DEFAULT_WEBHOOK_TIMEOUT_S = 10;
 const HOUR_MS = 3_600_000;
+const INTERRUPTED =
+  'interrupted by a master restart: the action may or may not have taken effect, and it is not repeated. ' +
+  'Check it, and do it by hand if it is missing.';
 
 /** What conditions and placeholders can address. */
 export interface AutomationContext {
@@ -174,6 +177,8 @@ export function automationCaused(row: Pick<ActivityEvent, 'type' | 'actor'>): bo
 
 export class AutomationService {
   private readonly now: () => number;
+  /** Whether this process settled what the one before it left `running` ({@link settleInterrupted}). */
+  private settled = false;
 
   constructor(private readonly deps: AutomationServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -302,6 +307,7 @@ export class AutomationService {
 
   /** Runs every enabled rule the event matches. Never throws: a failing rule must not stall the others. */
   async onEvent(row: ActivityEvent): Promise<void> {
+    this.settleInterrupted(row);
     if (automationCaused(row)) return;
     const ctx = contextOf(row);
     for (const rule of this.deps.repos.automations.list({ enabled: true })) {
@@ -311,6 +317,27 @@ export class AutomationService {
         await this.execute(rule, row, ctx);
       } catch {
         // execute() records its own failures; anything left (a DB error) must not block the outbox
+      }
+    }
+  }
+
+  /**
+   * Executions a crashed master left `running` (VM-2447) end as failed and are reported; the action is not repeated,
+   * since it may have taken effect. Once per process, before its first own execution: the event of a cut-off action is
+   * delivered again after the restart, so there always is a first event.
+   */
+  private settleInterrupted(row: ActivityEvent): void {
+    if (this.settled) return;
+    this.settled = true;
+    const repo = this.deps.repos.automations;
+    for (const e of repo.running()) {
+      const rule = repo.get(e.automation_id);
+      if (!rule) continue;
+      const event = { seq: e.event_seq, type: e.event_type, summary: e.event_seq === row.seq ? row.summary : null };
+      try {
+        this.failed(rule, e.id, event, INTERRUPTED, e.project_id);
+      } catch {
+        // like execute(): one rule's trouble must not block the others or the outbox
       }
     }
   }

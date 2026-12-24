@@ -5589,8 +5589,9 @@ types or prefixes; `when.if` holds conditions on the event context (`data.run.mo
 fields of actions take `{{path}}` placeholders. Actions: create task, inbox item, start run (mode or the
 scheduler's choice), signed webhook. Each rule runs at most once per event (`automation_executions` is unique per
 rule and event seq), logs `automation.executed` / `automation.failed`, and failures keep one open, non-blocking inbox
-item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). No rule can
-loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
+item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). An
+action a master crash cut off is not repeated, since it may have taken effect: after the restart its execution ends as
+failed ("interrupted by a master restart") and is reported like any failure (VM-2447). No rule can loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
 `max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). Rules with a removed action are
 refused by the VM-991 migration (§17.45.8), never dropped silently.
 
@@ -7197,7 +7198,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
 #### 17.33.1 Dependency vulnerability scan (task VM-1134)
 `security.vuln_scan` (global/project, owner-only like every `security.*` key): `off` (default), `weekly` or `daily`.
 An hourly check (first run 15 min after the start) queues one `vuln_scan` master job per project repo (not reference
-repos, http(s) remotes only) and period (job key `vuln:<repo id>:<YYYY-MM-DD>` or `…:w<Monday>`). A failed or cancelled
+repos, http(s) remotes only; none for archived projects or those in the trash, VM-2450) and period (job key `vuln:<repo id>:<YYYY-MM-DD>` or `…:w<Monday>`). A failed or cancelled
 job waits for the next period. The job fetches `merge_to` shallowly into `<data>/vuln-scan-cache/<repo id>.git`,
 copies the tip's lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `go.mod`, `Cargo.lock`,
 `poetry.lock`, `Pipfile.lock`, `uv.lock`, `composer.lock`, `Gemfile.lock`, `requirements*.txt`; none under
@@ -7209,7 +7210,8 @@ default. trivy 0.77.0 is pinned in the image (sha256 per arch, `THIRD_PARTY.md`)
 (default) sends one project notice per scan (§4.5 `notice`, nothing to answer): the packages with their IDs and fixed
 versions. `tasks` files one bug task per vulnerable package and lockfile (critical = priority 0, high = 1, medium = 2,
 low = 3; labels `security`, `dependencies`), and an open task with the same title is not filed again. Job result
-`{repo, branch, sha, lockfiles, scanner, findings, by_severity, report, items}`.
+`{repo, branch, sha, lockfiles, scanner, findings, by_severity, report, items}`, or `{repo, skipped}` when the project was
+archived or deleted meanwhile.
 
 ### 17.34 Workshop projects (owner 2026-11-26)
 Project `kind: product | workshop`. **Workshop** = ad-hoc / one-off or rarely revisited work (e.g. debloating a TV over
