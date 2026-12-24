@@ -48,6 +48,7 @@ import {
 } from './model.js';
 import { ReviewsCard } from './Reviews.js';
 import { projectRolesKey } from '../integrations/model.js';
+import { MoveProvider } from './MoveProvider.js';
 import { MirrorsSection } from './Mirrors.js';
 import { PushRules } from './PushRules.js';
 import { ExpertOnly } from '../../ui/simple.js';
@@ -97,7 +98,11 @@ function ProviderLine({ project }: { project: Project }) {
   const g = useProjectGitProvider(project);
   if (!g) return null;
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2" aria-label="Git provider">
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2"
+      aria-label="Git provider"
+      role="group"
+    >
       <span className="text-tx3">provider</span>
       <span className="font-semibold text-tx">{GIT_KIND_LABEL[g.kind] ?? g.kind}</span>
       {g.name && g.name !== g.kind ? <span className="font-mono text-tx3">{g.name}</span> : null}
@@ -111,7 +116,10 @@ function ProviderLine({ project }: { project: Project }) {
       <Link to="/integrations/git" className="text-blue hover:underline">
         Integrations › Git
       </Link>
-    </p>
+      <ExpertOnly>
+        <MoveProvider project={project} />
+      </ExpertOnly>
+    </div>
   );
 }
 
