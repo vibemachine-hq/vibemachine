@@ -717,9 +717,9 @@ describe('board columns (task 535)', () => {
       collapsed: ['done'],
     });
     expect(parsePrefs('{"columns":"odd","collapsed":"done"}')).toEqual(DEFAULT_PREFS);
-    const one = toggleCollapsed(DEFAULT_PREFS, 'done');
-    expect(one.collapsed).toEqual(['done']);
-    expect(toggleCollapsed(one, 'done').collapsed).toEqual([]);
+    const one = toggleCollapsed(DEFAULT_PREFS.collapsed, 'done');
+    expect(one).toEqual(['done']);
+    expect(toggleCollapsed(one, 'done')).toEqual([]);
     expect(DEFAULT_PREFS.collapsed).toEqual([]);
   });
 

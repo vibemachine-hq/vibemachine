@@ -196,9 +196,11 @@ async function sshKeyFor(
 ): Promise<{ credential?: SecretInput; generated?: SshKeyGenerated }> {
   const ssh = remote !== undefined && isSshRemoteUrl(remote);
   const generate = async () => ({
-    generated: (await ctx.call('generateSshKey', {
-      body: { name: repoSshKeyName(ctx.project(), repo) },
-    })) as SshKeyGenerated,
+    generated: (await ctx.call(
+      'generateSshKey',
+      { body: { name: repoSshKeyName(ctx.project(), repo) } },
+      { helper: true },
+    )) as SshKeyGenerated,
   });
   if (ctx.flag('generate-key')) {
     if (!ssh) throw new UsageError('--generate-key needs an ssh remote (ssh://… or user@host:path)', ctx.command);
@@ -426,7 +428,7 @@ const projectTrash: Command[] = [
     path: ['project', 'purge'],
     summary: 'purge a project in the trash now (no restore afterwards)',
     args: [{ name: 'project', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const res = await ctx.call('purgeProject', { params: { id: ctx.arg('project')! } });
       ctx.print(res, () => [`purge job ${res.job_id} queued (vibem job show ${res.job_id})`]);
@@ -924,7 +926,9 @@ export const adminCommands: Command[] = [
       } catch (err) {
         // The key generated for it would be left unused.
         if (key.generated) {
-          await ctx.call('deleteSecret', { params: { name: key.generated.name } }).catch(() => undefined);
+          await ctx
+            .call('deleteSecret', { params: { name: key.generated.name } }, { helper: true })
+            .catch(() => undefined);
         }
         throw err;
       }
@@ -1019,7 +1023,9 @@ export const adminCommands: Command[] = [
         r = await ctx.call('updateRepo', { params: { id: ctx.project(), repo: ref }, body: body as never });
       } catch (err) {
         if (key.generated) {
-          await ctx.call('deleteSecret', { params: { name: key.generated.name } }).catch(() => undefined);
+          await ctx
+            .call('deleteSecret', { params: { name: key.generated.name } }, { helper: true })
+            .catch(() => undefined);
         }
         throw err;
       }
@@ -1081,7 +1087,7 @@ export const adminCommands: Command[] = [
   {
     path: ['git', 'sync'],
     summary: 'sync pull requests and issues with the git provider now (comments → task notes, merged → done)',
-    write: true,
+    write: 'unversioned',
     options: { project: projectOpt },
     async run(ctx) {
       const r = await ctx.call('syncGitLinks', { params: { id: ctx.project() } });
@@ -1097,7 +1103,7 @@ export const adminCommands: Command[] = [
     path: ['git', 'webhooks', 'install'],
     summary:
       "install the project's webhooks on its git provider repos: issues and reviews sync at once, CI failures become tasks (owner)",
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       'base-url': {
@@ -1130,7 +1136,7 @@ export const adminCommands: Command[] = [
   {
     path: ['git', 'key', 'rotate'],
     summary: "replace the project's SSH deploy key (add the new public key on the remotes, remove the old one)",
-    write: true,
+    write: 'unversioned',
     options: { project: projectOpt },
     async run(ctx) {
       const k = await ctx.call('rotateDeployKey', { params: { id: ctx.project() } });
@@ -1150,7 +1156,7 @@ export const adminCommands: Command[] = [
     path: ['git', 'account', 'reissue'],
     summary:
       "revoke every token of the project's machine account after a suspected leak (refused while runs are live; the next run gets fresh tokens)",
-    write: true,
+    write: 'unversioned',
     options: { project: projectOpt },
     async run(ctx) {
       const r = await ctx.call('reissueGitAccount', { params: { id: ctx.project() } });
@@ -1182,7 +1188,7 @@ export const adminCommands: Command[] = [
     path: ['git', 'known-hosts', 'accept'],
     summary: 'pin the changed host key of an SSH host (check the fingerprint with the server owner first)',
     args: [{ name: 'host', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       fingerprint: {
         type: 'string',
@@ -1204,7 +1210,7 @@ export const adminCommands: Command[] = [
     path: ['git', 'known-hosts', 'rm'],
     summary: 'forget a pinned SSH host (the next connect pins whatever it offers)',
     args: [{ name: 'host', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const res = await ctx.call('deleteKnownHost', { params: { host: ctx.arg('host') as string } });
       ctx.print(res, () => [`forgot ${ctx.arg('host') as string}`]);
@@ -1236,7 +1242,7 @@ export const adminCommands: Command[] = [
     summary:
       'add a Gitea, GitHub or GitLab instance as git provider (owner): [--kind gitea|github|gitlab], --url (GitHub/GitLab default to github.com/gitlab.com), --token - (stdin) or --token-secret <vault secret>, [--owner org]',
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       kind: { type: 'string', value: '<kind>', description: 'gitea (default), github or gitlab' },
       url: {
@@ -1354,7 +1360,7 @@ export const adminCommands: Command[] = [
     deprecated: integrationAlias('vibem integration use <name> --role repo_host --global'),
     summary: 'make a provider the default for new projects (existing projects keep theirs)',
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const g = await ctx.call('setDefaultGitProvider', { params: { name: ctx.arg('name') as string } });
       ctx.renamedHint('git provider', ctx.arg('name') as string, g.name);
@@ -1507,7 +1513,7 @@ export const adminCommands: Command[] = [
       { name: 'repo', required: true },
       { name: 'mirror', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       branch: { type: 'string', value: '<branch>', description: 'branch to push (default merge_to)' },
@@ -1548,7 +1554,7 @@ export const adminCommands: Command[] = [
       { name: 'repo', required: true },
       { name: 'mirror', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       url: { type: 'string', value: '<url>', description: 'http(s) URL of the mirror (required)' },
@@ -1592,7 +1598,7 @@ export const adminCommands: Command[] = [
       { name: 'repo', required: true },
       { name: 'mirror', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       name: { type: 'string', value: '<name>', description: 'new name' },
@@ -1644,7 +1650,7 @@ export const adminCommands: Command[] = [
       { name: 'repo', required: true },
       { name: 'mirror', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: { project: projectOpt },
     async run(ctx) {
       const name = ctx.arg('mirror') as string;
@@ -1804,7 +1810,7 @@ export const adminCommands: Command[] = [
       'permissions for the controllers until it reverts; owner password on stdin; --minutes (default 60, ' +
       '--until-off = the longest, 7 days)',
     args: [{ name: 'switch', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       ...configScope,
       minutes: { type: 'string', value: '<n>', description: 'auto-revert after n minutes (default 60)' },
@@ -1843,7 +1849,7 @@ export const adminCommands: Command[] = [
     path: ['config', 'danger', 'off'],
     summary: 'turn a danger switch off (allow_approvals | allow_security_changes | allow_all)',
     args: [{ name: 'switch', required: true }],
-    write: true,
+    write: 'unversioned',
     options: configScope,
     async run(ctx) {
       const st = await ctx.call('setDangerSwitch', {
@@ -1867,7 +1873,7 @@ export const adminCommands: Command[] = [
     summary:
       'turn danger mode on: the global controller acts as you on a host (owner password on stdin; --for 2h by ' +
       "default, at most 24h; --node <node> = its host, default the master's)",
-    write: true,
+    write: 'unversioned',
     options: {
       for: { type: 'string', value: '<2h|90m>', description: 'how long (default 2h, at most 24h)' },
       node: {
@@ -1901,7 +1907,7 @@ export const adminCommands: Command[] = [
   {
     path: ['danger', 'off'],
     summary: 'stop danger mode now',
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const st = await ctx.call('setDangerSwitch', { body: { switch: 'danger_mode', on: false } });
       ctx.print(st, () => dangerLines(st));
@@ -2019,7 +2025,7 @@ export const adminCommands: Command[] = [
   {
     path: ['secret', 'cleanup'],
     summary: 'delete auto-created secrets (from pasted values) that nothing uses any more',
-    write: true,
+    write: 'unversioned',
     args: [{ name: 'name', rest: true }],
     options: { 'dry-run': { type: 'boolean', description: 'only list them' } },
     async run(ctx) {
@@ -2110,7 +2116,7 @@ export const adminCommands: Command[] = [
     summary:
       'import a file of `vibem secret export` (passphrase on stdin or --passphrase-file); existing names are skipped unless --replace, projects matched by slug',
     args: [{ name: 'file', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       'dry-run': { type: 'boolean', description: 'only show the plan' },
       replace: { type: 'boolean', description: 'overwrite secrets that exist on this master' },

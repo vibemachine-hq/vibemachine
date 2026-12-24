@@ -353,6 +353,7 @@ import {
 } from './git/read-proxy.js';
 import { GitProxyLimiter } from './git/proxy-limiter.js';
 import { GitProxyTracer } from './git/proxy-trace.js';
+import { LfsUpstream } from './git/lfs-upstream.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
 import { httpReceivePackProbe, sshLsRemote, sshReceivePackProbe } from './git/poll.js';
 import type { ReceivePackProbe } from './git/repo-access.js';
@@ -2028,6 +2029,13 @@ export async function buildApp({
                 dir: join(env.dataDir, 'ssh-mirror'),
                 onHostKeyFailure: (remote: string) => sshHostKeyFailure(remote),
               },
+              // Their Git LFS server is the one `git-lfs-authenticate` names (VM-2967).
+              lfs: new LfsUpstream((up, command) =>
+                new SshBridge({
+                  dir: join(env.dataDir, 'ssh-bridge'),
+                  onHostKeyFailure: (remote) => sshHostKeyFailure(remote),
+                }).run(up, command),
+              ),
             }
           : {}),
       }),

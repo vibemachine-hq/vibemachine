@@ -26,8 +26,8 @@ CLI details (task 193): settings come from env (`VIBEM_API`, `VIBEM_TOKEN`, `VIB
 `vibem login` reads the owner password from stdin, creates an owner token `vibem-cli@<host>` and stores it;
 `vibem logout` revokes it. Without the password, inside the master container: `vibem-master reset-password` (stdin) and
 `vibem-master token create [--name N] [--scope S]` (SPEC §12 local recovery; task 264). Every invocation sends one `X-Request-Id` and a W3C `traceparent`; each write (POST,
-PATCH, PUT, DELETE; VM-2004) carries an `Idempotency-Key` that is reused when the CLI retries (network failure, 502–504; at most 2 retries; a command that waits polls on until its own timeout, VM-2381). Write commands
-take `--if-version <n>` (If-Match; a conflict prints the current version). List commands take `--limit`, `--cursor`,
+PATCH, PUT, DELETE; VM-2004) carries an `Idempotency-Key` that is reused when the CLI retries (network failure, 502–504; at most 2 retries; a command that waits polls on until its own timeout, VM-2381). Commands
+that change a versioned entity take `--if-version <n>` (If-Match; a conflict prints the current version). List commands take `--limit`, `--cursor`,
 `--all` (follow `next_cursor`), `--fields a,b` and repeatable `--filter field[op]=value` (`field=value` = `eq`).
 A page with more after it ends with `more: --cursor <c>  (only N items shown, more exist: use --all for every page)` on
 **stderr**, never on stdout, so `grep` over stdout sees one page and the warning stays visible (task VM-854; the page
@@ -131,6 +131,10 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   Without `If-Match` the write applies (last writer wins). Bulk ops take `expected_version` per update/delete/action
   op (stale → that op fails with `version_conflict`). `If-Match` on `POST /secrets` requires the secret to exist
   (missing → 404). Typed client: `RequestOptions.ifVersion`; CLI `--if-version <n>`; MCP `expected_version`.
+  A write whose entity has no version (creates, templates, controller chats, pause points, node env and mounts, …) has
+  nothing to check: `If-Match` on it → **400 `bad_request`** with `details {reason: "if_match_unsupported", operation}`
+  and nothing is changed (`*` passes; reads ignore the header). The routes that check it are marked `ifMatch` in the
+  route registry. The CLI has `--if-version` only on commands that change a versioned entity (VM-2948).
 - Idempotency (SPEC §17.2): every authenticated write (POST, PATCH, PUT, DELETE; VM-2004) accepts `Idempotency-Key` (1–255 visible ASCII chars, else
   400). The first **successful** response is stored per credential (API token, or the owner for session/trusted
   access) + key for 24 h; a retry with the same method, path and body (key order irrelevant) gets the stored status
@@ -724,9 +728,10 @@ sending for a missing file or one over the hard ceilings (files over 2 MB are st
   task —; `change`, or a `text` without an option, creates the "Revisit assumption" task.
 - Answer: option must be one of the item's options (400); only `open` items (else 409); `If-Match` on answer and
   resolve. Events `inbox.created|answered|resolved|message|discuss`.
-| GET | /activity `?project&type&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C R (run tokens: their project, VM-883; inbox entries and messages into sessions only where the direct read answers, VM-2404 — a page may then be short and still have a `next_cursor`) | `vibem activity` |
+| GET | /activity `?project&type&without&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C R (run tokens: their project, VM-883; inbox entries and messages into sessions only where the direct read answers, VM-2404 — a page may then be short and still have a `next_cursor`) | `vibem activity` |
 
-- `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `since` = ISO
+- `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `without` = the same
+  list, left out (VM-2505); `since` = ISO
   timestamp (`ts >= since`); `limit` 1–500 (default 100, 25 for controllers); `next_cursor` pages backwards. Job progress
   ticks (`job.updated` with `change: progress`) are left out: the log shows what happened, live progress is on Jobs (VM-383). Project controllers see only
   their project (another `?project` → 403). Audit entries (`actor` = `owner`, `controller:<id|global>`, `run:<id>`,

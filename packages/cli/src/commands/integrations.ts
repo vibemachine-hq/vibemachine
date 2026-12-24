@@ -352,7 +352,7 @@ export const integrationCommands: Command[] = [
     summary:
       'add an integration (owner): <name> --provider p | --preset id [--url] [--kinds] [--token - | --token-secret s] [--auth m] [--setting k=v] [--projects] [--test]',
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       provider: {
         type: 'string',
@@ -468,7 +468,7 @@ export const integrationCommands: Command[] = [
       'live smoke tests of cloud providers with test-account tokens (SMOKE_* vault secrets; missing ones skip with ' +
       'one owner check); --last shows the newest report, --secrets the secret names',
     args: [{ name: 'provider', rest: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       last: { type: 'boolean', description: 'show the newest report instead of running' },
       secrets: { type: 'boolean', description: 'list each provider with its secret names (no call)' },
@@ -546,7 +546,7 @@ export const integrationCommands: Command[] = [
       { name: 'integration', required: true },
       { name: 'op', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       arg: { type: 'string', multiple: true, value: '<key=value>', description: 'an op argument (repeatable)' },
       args: { type: 'string', value: '<json>', description: 'all arguments as a JSON object' },

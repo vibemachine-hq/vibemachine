@@ -14,6 +14,7 @@ import {
   type ChatRequestOwnerActionAnswer,
   type ChatRequestOwnerActionSpec,
   ownerActionResult,
+  type RouteDef,
 } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 
@@ -99,6 +100,18 @@ export class ChatOwnerActions {
    * call of a `diff` request (VM-1000), which applies like an owner action.
    */
   checkSpec<T extends ProposedCall>(spec: T): T {
+    const { operation } = this.checkOperation(spec);
+    // Refused now, not when the owner applies it (VM-2948). A card stored before this rule fails with the API's 400.
+    if (spec.if_match && !(routes as Record<string, RouteDef>)[operation]?.ifMatch) {
+      throw HttpError.badRequest(`${operation} has no version to check: propose it without if_match`, {
+        reason: 'invalid_spec',
+        operation,
+      });
+    }
+    return spec;
+  }
+
+  private checkOperation(spec: ProposedCall): { operation: string } {
     const op = operationOf(spec.method, spec.path);
     if (!op) {
       throw HttpError.badRequest(`no API call ${spec.method} ${spec.path.slice(0, 120)}`, { reason: 'invalid_spec' });
@@ -110,7 +123,7 @@ export class ChatOwnerActions {
         { reason: 'invalid_spec', operation: op.operation },
       );
     }
-    return spec;
+    return op;
   }
 
   /** Makes the call with the owner's credentials and turns its answer into what the session gets. */
@@ -119,7 +132,7 @@ export class ChatOwnerActions {
     spec: ProposedCall,
     call: OwnerCall,
   ): Promise<Pick<ChatRequestOwnerActionAnswer, 'status' | 'result' | 'error'> & { decision: 'applied' | 'failed' }> {
-    this.checkSpec(spec); // the API may have changed since the proposal
+    this.checkOperation(spec); // the API may have changed since the proposal
     const res = await call(
       {
         method: spec.method,

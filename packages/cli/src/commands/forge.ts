@@ -422,7 +422,7 @@ export const forgeCommands: Command[] = [
       'prints the run id and URL (needs integrations.ops_write: by default controllers; the GitHub App needs ' +
       "'Actions: Read and write')",
     args: [{ name: 'workflow', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       repo: repoOpt,
       ref: { type: 'string', value: '<branch|tag>', description: "where it runs (default: the repo's default branch)" },
@@ -631,7 +631,7 @@ export const forgeCommands: Command[] = [
       { name: 'number', required: true },
       { name: 'text', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: { repo: repoOpt, project: projectOpt },
     async run(ctx) {
       const n = number(ctx);

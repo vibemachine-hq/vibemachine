@@ -361,9 +361,9 @@ export function parsePrefs(raw: string | null | undefined): BoardPrefs {
   };
 }
 
-export function toggleCollapsed(prefs: BoardPrefs, id: string): BoardPrefs {
-  const collapsed = prefs.collapsed.includes(id) ? prefs.collapsed.filter((c) => c !== id) : [...prefs.collapsed, id];
-  return { ...prefs, collapsed };
+/** The collapsed columns with `id` added, or removed when it is there. */
+export function toggleCollapsed(collapsed: readonly string[], id: string): string[] {
+  return collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id];
 }
 
 /** Number of a task key (`SM-12` → 12) for stable ordering. */
