@@ -3,7 +3,8 @@
  * do, as a matrix of roles × capabilities with allow / deny / ask. One page for the global layer (`/settings/permissions`)
  * and a project's layer (`?section=permissions` in a project's settings): each cell shows the effective value and the
  * layer that decided it (shipped default, global, this project), marks values that differ from the shipped default
- * and dangerous capabilities. "Changed" lists the diff from the defaults. Edits are pending until Save, which sends one
+ * and dangerous capabilities. "Changed" lists the diff from the defaults, and the page opens on it when there is one
+ * (VM-2881). An unchanged cell is plain text that becomes a select on a click or Enter; a changed one is a select. Edits are pending until Save, which sends one
  * merge patch with If-Match; a dangerous grant answers 409 `dangerous_grant` and asks for the owner's confirmation
  * (with an optional expiry, `permissions_until`). Presets replace a role's document of this layer. The web UI is the
  * owner's session; the master refuses `permissions.*` writes from anyone else.
@@ -26,15 +27,17 @@ import {
 } from '@vibem/shared/light';
 import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
 import { AlertTriangle } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { fullTime, until as untilText } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { ScrollX } from '../../ui/ScrollX.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 
 type Layer = 'global' | 'project';
+type Mode = 'matrix' | 'sources' | 'changed';
 type Entry = PermissionsView['roles'][number]['entries'][number];
 /** A pending cell: a value, or null = remove this layer's exact key (inherit). */
 type Pending = Map<string, PermissionValue | null>;
@@ -132,6 +135,14 @@ function isDangerousGrant(err: unknown): err is ApiError {
   return err instanceof ApiError && (err.details as { reason?: string } | undefined)?.reason === 'dangerous_grant';
 }
 
+/**
+ * What the page opens on (VM-2881): the diff when a permission differs from its shipped default, else every row; also
+ * every row with kept unsaved edits, which the diff would not all show.
+ */
+export function openingMode(view: Pick<PermissionsView, 'roles'>, unsaved: number): Mode {
+  return unsaved === 0 && view.roles.some((r) => r.changed > 0) ? 'changed' : 'matrix';
+}
+
 /** Whether a cell is set by this layer's exact key (it can be reset to inherit). */
 const ownExact = (e: Entry, layer: Layer) => e.source === layer && e.key === e.capability;
 
@@ -185,7 +196,8 @@ export function PermissionsSettings({
     enabled: !!project,
   });
   const draftScope = permissionsDraftScope(project?.id ?? null);
-  const [mode, setMode] = useState<'matrix' | 'sources' | 'changed'>('matrix');
+  // Chosen once, with the first answer: a save that changes the diff does not switch the view under the owner.
+  const [mode, setMode] = useState<Mode | undefined>(undefined);
   const [roleFilter, setRoleFilter] = useState<PermissionRole | 'all'>('all');
   const [search, setSearch] = useState('');
   const [pending, setPending] = useState<Pending>(() => pendingFromDraft(readTabDraft(draftScope)));
@@ -193,8 +205,11 @@ export function PermissionsSettings({
   const [danger, setDanger] = useState<DangerGrant[] | null>(null);
   const [presetOpen, setPresetOpen] = useState(false);
 
-  // Phones show one role at a time.
-  const role: PermissionRole | 'all' = phone && roleFilter === 'all' ? 'dev' : roleFilter;
+  if (mode === undefined && view.data) setMode(openingMode(view.data, pending.size));
+
+  // Phones show one role at a time; the diff is short enough for all of them.
+  const oneRole = phone && mode !== 'changed';
+  const role: PermissionRole | 'all' = oneRole && roleFilter === 'all' ? 'dev' : roleFilter;
   const roles = role === 'all' ? PERMISSION_ROLES : [role];
 
   const entries = useMemo(() => {
@@ -286,7 +301,7 @@ export function PermissionsSettings({
             value={role}
             onChange={(e) => setRoleFilter(e.target.value as PermissionRole | 'all')}
           >
-            {phone ? null : <option value="all">All roles</option>}
+            {oneRole ? null : <option value="all">All roles</option>}
             {PERMISSION_ROLES.map((r) => (
               <option key={r} value={r}>
                 {`${ROLE_LABELS[r]}${changedByRole.get(r) ? ` (${changedByRole.get(r)} changed)` : ''}`}
@@ -313,7 +328,16 @@ export function PermissionsSettings({
       ) : !view.data ? (
         <Note>Loading…</Note>
       ) : mode === 'changed' ? (
-        <ChangedList view={view.data} roles={roles} caps={caps.map((c) => c.id)} />
+        <ChangedList
+          view={view.data}
+          roles={roles}
+          caps={caps.map((c) => c.id)}
+          filtered={q !== '' || role !== 'all'}
+          pending={pending}
+          layer={layer}
+          inherited={inheritedValue}
+          onChange={setCell}
+        />
       ) : mode === 'sources' ? (
         <SourcesTable caps={caps} roles={roles} entries={entries} />
       ) : phone || roles.length === 1 ? (
@@ -407,7 +431,8 @@ function Legend({ project }: { project: boolean }) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-tx3">
       <li>
-        <span className="text-green">allow</span> · <span className="text-yellow">ask</span> · deny
+        <span className="text-green">allow</span> · <span className="text-yellow">ask</span> · deny: click a value to
+        change it
       </li>
       <li>
         <span className="font-semibold text-blue">●</span> set {project ? 'in this project' : 'here (global)'}
@@ -444,7 +469,10 @@ interface CellProps {
   compact?: boolean;
 }
 
-/** One cell: a select of allow / deny / ask (and inherit when this layer sets it), the source mark, the diff ring. */
+/**
+ * One cell: a select of allow / deny / ask (and inherit when this layer sets it), the source mark, the diff ring. A cell
+ * that changes nothing is plain text until a click or Enter opens its select (VM-2881); left unchanged, it is text again.
+ */
 function Cell({ role, entry, pending, layer, inherited, onChange, label, compact = false }: CellProps) {
   const k = cellKey(role, entry.capability);
   const p = pending.get(k);
@@ -452,8 +480,27 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
   const inh = inherited(role, entry.capability);
   const value: PermissionValue = isPending ? (p ?? inh ?? entry.default) : entry.value;
   const changed = value !== entry.default;
+  const [open, setOpen] = useState(false);
+  const select = useRef<HTMLSelectElement>(null);
+  const text = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (open) {
+      select.current?.focus();
+      try {
+        select.current?.showPicker?.();
+      } catch {
+        // No picker from code here: the focused select opens like any other.
+      }
+    } else if (refocus.current) {
+      refocus.current = false;
+      text.current?.focus();
+    }
+  }, [open]);
   const selectValue = isPending && p === null ? 'inherit' : value;
   const setHere = isPending ? p !== null : entry.source === layer;
+  // Also a value of this layer that equals the shipped default but not what it would inherit: the owner's change too.
+  const plain = !open && !isPending && !changed && !(setHere && inh !== undefined && inh !== value);
   const setGlobal = !isPending && layer === 'project' && entry.source === 'global';
   const mark = setHere ? (
     <span className="font-semibold text-blue" title={`Set ${layer === 'project' ? 'in this project' : 'globally'}`}>
@@ -484,26 +531,48 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
       ) : (
         (mark ?? <span className="invisible">●</span>)
       )}
-      <select
-        aria-label={label}
-        value={selectValue}
-        disabled={entry.owner_only === true}
-        onChange={(e) => onChange(role, entry, e.target.value)}
-        className={`rounded border bg-s1 max-md:h-11 ${
-          compact ? 'h-7 w-[46px] appearance-none px-0 text-center text-[11px]' : 'h-7 w-28 px-1 text-[12px]'
-        } ${VALUE_COLOR[value]} ${
-          isPending ? 'border-ac' : changed ? 'border-yellow' : 'border-bd'
-        } ${entry.danger && value === 'allow' ? 'font-semibold' : ''}`}
-      >
-        {(['allow', 'ask', 'deny'] as const).map((v) => (
-          <option key={v} value={v}>
-            {v}
-          </option>
-        ))}
-        {ownExact(entry, layer) || (isPending && p === null) ? (
-          <option value="inherit">{`inherit (${inh ?? entry.default})`}</option>
-        ) : null}
-      </select>
+      {plain ? (
+        <button
+          ref={text}
+          type="button"
+          aria-label={`${label}: ${value}`}
+          disabled={entry.owner_only === true}
+          onClick={() => setOpen(true)}
+          className={`rounded border border-transparent enabled:cursor-pointer enabled:hover:border-bd enabled:hover:bg-s1 max-md:h-11 ${
+            compact ? 'h-7 w-[46px] px-0 text-center text-[11px]' : 'h-7 w-28 px-2 text-start text-[12px]'
+          } ${VALUE_COLOR[value]}`}
+        >
+          {value}
+        </button>
+      ) : (
+        <select
+          ref={select}
+          aria-label={label}
+          value={selectValue}
+          disabled={entry.owner_only === true}
+          onChange={(e) => onChange(role, entry, e.target.value)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || !open) return;
+            refocus.current = true;
+            setOpen(false);
+          }}
+          className={`rounded border bg-s1 max-md:h-11 ${
+            compact ? 'h-7 w-[46px] appearance-none px-0 text-center text-[11px]' : 'h-7 w-28 px-1 text-[12px]'
+          } ${VALUE_COLOR[value]} ${
+            isPending ? 'border-ac font-semibold' : changed ? 'border-yellow font-semibold' : 'border-bd'
+          }`}
+        >
+          {(['allow', 'ask', 'deny'] as const).map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+          {ownExact(entry, layer) || (isPending && p === null) ? (
+            <option value="inherit">{`inherit (${inh ?? entry.default})`}</option>
+          ) : null}
+        </select>
+      )}
       {entry.widened_by && !isPending ? (
         <span
           className={`text-[10px] text-red ${compact ? 'pointer-events-none absolute -top-1.5 -right-1' : ''}`}
@@ -541,6 +610,17 @@ function CapLabel({ cap }: { cap: (typeof CAPABILITIES)[number] }) {
   );
 }
 
+/** A matrix table: with columns cut off (a tablet), a fade at the right and a line above say that more roles follow. */
+function RoleTable({ children }: { children: ReactNode }) {
+  return (
+    <Card>
+      <ScrollX hint="Scroll the table sideways for more roles" cue="top">
+        {children}
+      </ScrollX>
+    </Card>
+  );
+}
+
 function Matrix({
   caps,
   entries,
@@ -557,7 +637,7 @@ function Matrix({
 }) {
   if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
   return (
-    <Card className="overflow-x-auto">
+    <RoleTable>
       <table className="w-full border-collapse">
         <thead className="sticky top-0 z-[1] bg-s1">
           <tr className="border-b border-bd">
@@ -614,7 +694,7 @@ function Matrix({
           );
         })}
       </table>
-    </Card>
+    </RoleTable>
   );
 }
 
@@ -689,7 +769,7 @@ export function SourcesTable({
 }) {
   if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
   return (
-    <Card className="overflow-x-auto">
+    <RoleTable>
       <table className="w-full border-collapse">
         <caption className="px-3 py-2 text-start text-[12px] text-tx3">
           The value in effect now, where it comes from and when that expires. Danger switches and danger mode open some
@@ -777,19 +857,27 @@ export function SourcesTable({
           );
         })}
       </table>
-    </Card>
+    </RoleTable>
   );
 }
 
-/** The diff from the shipped defaults: default → value and where it is set. */
+/** The diff from the shipped defaults: default → value (its cell, so it is edited here too) and where it is set. */
 function ChangedList({
   view,
   roles,
   caps,
+  filtered,
+  ...cell
 }: {
   view: PermissionsView;
   roles: readonly PermissionRole[];
   caps: readonly string[];
+  /** A role or a text narrows the list: an empty one does not mean that nothing is changed. */
+  filtered: boolean;
+  pending: Pending;
+  layer: Layer;
+  inherited: CellProps['inherited'];
+  onChange: CellProps['onChange'];
 }) {
   const shown = new Set(caps);
   const groups = view.roles
@@ -799,7 +887,11 @@ function ChangedList({
   if (groups.length === 0) {
     return (
       <Card>
-        <Note>Every role shown has the shipped defaults.</Note>
+        <Note>
+          {filtered && view.roles.some((r) => r.changed > 0)
+            ? 'No changed permission matches the filter.'
+            : 'Every role has the shipped defaults.'}
+        </Note>
       </Card>
     );
   }
@@ -817,12 +909,12 @@ function ChangedList({
                 <span className="min-w-0 flex-1 basis-60">
                   <CapLabel cap={CAPABILITIES.find((c) => c.id === e.capability)!} />
                 </span>
-                <span className="font-mono text-[12px] whitespace-nowrap">
+                <span className="inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap">
                   <span className={VALUE_COLOR[e.default]}>{e.default}</span>
-                  {' → '}
-                  <span className={`font-semibold ${VALUE_COLOR[e.value]}`}>{e.value}</span>
+                  <span className="text-tx3">→</span>
+                  <Cell role={r.role} entry={e} label={`${ROLE_LABELS[r.role]}: ${e.capability}`} {...cell} />
                 </span>
-                <span className="text-[11px] text-tx3">
+                <span className="text-[11px] break-words text-tx3 md:w-48">
                   {sourceText(e)}
                   {e.until ? ` · until ${fullTime(e.until)}` : ''}
                 </span>

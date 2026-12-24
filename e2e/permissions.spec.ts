@@ -1,10 +1,11 @@
 /**
  * Settings › Permissions (task VM-901): the roles × capabilities matrix of the global layer and a project's layer —
+ * plain cells that become a select on a click or Enter, the page opening on what was changed (VM-2881),
  * edit a cell and save, a dangerous grant asks for confirmation (with an expiry), the diff from the shipped defaults,
  * a preset, a project override over a global value and back to inherit. At 1280 px (the matrix) and 390 px (one role
  * at a time); screenshots in `permissions-*.png`.
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -61,11 +62,42 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await expect(page.getByRole('heading', { name: 'Permissions', exact: true })).toBeVisible();
   await expect(page.getByText('owner-only').first()).toBeVisible();
   await expect(page.getByText(/prompt-injected/).first()).toBeVisible();
+  // Nothing changed: every row, the cells plain text (VM-2881).
+  const showing = (name: string) => expect(page.getByRole('radio', { name, exact: true })).toBeChecked();
+  await showing('Matrix');
   const bulk = page.getByLabel('Dev runs: tasks.cancel', { exact: true });
-  await expect(bulk).toHaveValue('deny');
-  if (!phone) await expect(page.getByLabel('Controller: system.manage', { exact: true })).toHaveValue('allow');
-  else await expect(page.getByLabel('Controller: system.manage', { exact: true })).toHaveCount(0);
+  const bulkText = page.getByRole('button', { name: 'Dev runs: tasks.cancel: deny', exact: true });
+  await expect(bulkText).toHaveText('deny');
+  await expect(bulk).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Controller: system.manage: allow', exact: true })).toHaveCount(
+    phone ? 0 : 1,
+  );
   await shot(page, info, 'permissions-global');
+
+  // At 768 px not every role column fits: a line and a fade say that more follow, until the table is scrolled.
+  if (!phone) {
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const cue = page.getByTestId('scroll-cue');
+    await expect(cue).toBeVisible();
+    await expect(cue).toHaveText('Scroll the table sideways for more roles');
+    await shot(page, info, 'permissions-768');
+    await page.locator('[data-more-right]').evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
+    await expect(cue).toBeHidden();
+    await page.setViewportSize(size);
+  }
+
+  // A click makes the cell a select and Escape text again, with the focus kept; Enter opens it from the keyboard.
+  await bulkText.click();
+  await expect(bulk).toBeFocused();
+  await expect(async () => {
+    // The first Escape may only close the open list.
+    if (await bulk.count()) await page.keyboard.press('Escape');
+    await expect(bulkText).toBeFocused({ timeout: loadMs(500) });
+  }).toPass();
+  await page.keyboard.press('Enter');
+  await expect(bulk).toBeFocused();
+  await expect(bulk).toHaveValue('deny');
 
   // A plain change: pending, then saved.
   await bulk.selectOption('allow');
@@ -86,6 +118,7 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   // read-only, so the grant uses another dangerous capability a layer may open.)
   await page.getByLabel('Filter capabilities').fill('host_exec');
   const hostExec = page.getByLabel('Dev runs: nodes.host_exec', { exact: true });
+  await page.getByRole('button', { name: 'Dev runs: nodes.host_exec: deny', exact: true }).click();
   await hostExec.selectOption('allow');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Grant dangerous capabilities?' });
@@ -97,8 +130,12 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await expect(hostExec).toHaveValue('allow');
   await page.getByLabel('Filter capabilities').fill('');
 
-  // The diff from the shipped defaults.
-  await page.getByRole('radio', { name: 'Changed from default' }).click();
+  // The diff from the shipped defaults: what the page opens on now, without the unchanged rows; one click shows all.
+  await showing('Matrix');
+  await page.goto(`${base()}/settings/permissions`);
+  await showing('Changed from default');
+  await expect(bulk).toHaveValue('allow');
+  await expect(page.getByText('tasks.read', { exact: true })).toHaveCount(0);
   await expect(page.getByText('global · nodes.host_exec').first()).toBeVisible();
   await expect(page.getByText(/until /).first()).toBeVisible();
   await shot(page, info, 'permissions-changed');
@@ -129,8 +166,10 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await page.goto(`${base()}/projects/shop/settings?section=permissions`);
   await expect(page.getByRole('heading', { name: 'Permissions of this project' })).toBeVisible();
   const pbulk = page.getByLabel('Dev runs: tasks.cancel', { exact: true });
+  await showing('Changed from default');
   await expect(pbulk).toHaveValue('allow');
   await expect(page.locator('[title="Set globally"]').first()).toBeVisible();
+  await page.getByRole('radio', { name: 'Matrix' }).click();
   await pbulk.selectOption('deny');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText(/unsaved permission change/)).toHaveCount(0);
