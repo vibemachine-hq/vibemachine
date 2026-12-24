@@ -35,6 +35,7 @@ const m = {
   task_ids: [],
   source: 'owner',
   superseded_by: null,
+  superseded_at: null,
 } as unknown as Memory;
 
 describe('memory model (task 69)', () => {

@@ -139,19 +139,58 @@ describe('retired entries are deleted after memory.retired_delete_days (VM-1926)
     now += 200 * DAY;
     expect(sweep().deleted).toBe(0);
     setMemory({ retired_delete_days: 90 });
-    // B (stale since day 0) goes; A was superseded by B (written day 0) too: both go.
+    // B (stale since day 0) goes; A was superseded by B on day 0 too: both go.
     expect(sweep().deleted).toBe(2);
     const c = memory.create(project, { kind: 'decision', title: 'C' }, OWNER);
     const d = memory.create(project, { kind: 'decision', title: 'D' }, OWNER);
     memory.update(d, { stale: true }, OWNER);
     memory.update(reload(c.id)!, { superseded_by: d.id }, OWNER);
-    // D went stale 100 days ago, but C was superseded by D only now (D's creation): D goes, C stays — and stays
+    // D went stale 100 days ago, but C was superseded by D only now: D goes, C stays — and stays
     // retired (the foreign key clears its superseded_by, so it is marked stale instead of turning current again).
     mdb.repos.memory.update(d.id, { stale_at: new Date(now - 100 * DAY).toISOString() });
     expect(sweep().deleted).toBe(1);
     expect(reload(d.id)).toBeUndefined();
     expect(reload(c.id)).toMatchObject({ superseded_by: null, stale_reason: 'its newer entry was deleted' });
     expect(mdb.repos.memory.list(project.id, { current_only: true })).toEqual([]);
+  });
+});
+
+describe('an entry superseded by an old one (VM-2387)', () => {
+  const add = (title: string) => memory.create(project, { kind: 'decision', title, keep: true }, OWNER);
+
+  it.each(['supersede', 'PATCH superseded_by'])('stays retired_delete_days from the day it was retired (%s)', (how) => {
+    const kept = add('Money is stored as integer cents');
+    now += 60 * DAY;
+    const twin = add('Store money as cents');
+    now += 40 * DAY;
+    if (how === 'supersede') memory.supersede(kept, [twin.id], OWNER);
+    else memory.update(twin, { superseded_by: kept.id }, OWNER);
+    now += 89 * DAY;
+    expect(sweep().deleted).toBe(0);
+    now += 2 * DAY;
+    expect(sweep().deleted).toBe(1);
+    expect(reload(twin.id)).toBeUndefined();
+    expect(reload(kept.id)).toBeDefined();
+  });
+
+  it('another replacement keeps the date; a cleared or deleted one starts it anew', () => {
+    const [a, b, c] = [add('A'), add('B'), add('C')];
+    const day = () => reload(a.id)!.superseded_at?.slice(0, 10) ?? null;
+    const at = () => new Date(now).toISOString().slice(0, 10);
+    memory.update(a, { superseded_by: b.id }, OWNER);
+    const first = at();
+    expect(day()).toBe(first);
+    now += 10 * DAY;
+    memory.update(reload(a.id)!, { superseded_by: c.id }, OWNER);
+    expect(day()).toBe(first);
+    memory.update(reload(a.id)!, { superseded_by: null }, OWNER);
+    expect(day()).toBeNull();
+    memory.update(reload(a.id)!, { superseded_by: b.id }, OWNER);
+    expect(day()).toBe(at());
+    mdb.repos.memory.delete(b.id); // the foreign key clears superseded_by
+    now += 10 * DAY;
+    memory.update(reload(a.id)!, { superseded_by: c.id }, OWNER);
+    expect(day()).toBe(at());
   });
 });
 

@@ -7067,3 +7067,10 @@ would switch between offline and cordoned with every try, each time with a new o
 `when.pipeline_id`). A renamed pipeline is still the one named, also when another takes its old name. A deleted one
 cancels the follow-up with a note, unless it deployed the task before. Waiting rows from before get the id by name in
 migration 0163; one whose name no pipeline has any more is cancelled as gone. `@master` keeps its meaning.
+
+### 2026-12-24 — A failed macOS bundle job does not hold back a release (VM-2391)
+
+What VM-2168 set for nightlies holds for vX.Y.Z releases too: the darwin bundles are waited for, not required.
+`github-release.sh` reads the jobs of an Images run that did not succeed and releases with a warning when only *Native
+bundle darwin (…)* jobs failed. Any other failed job still stops the release, and the message names it. A later green
+re-run of the job and another Release run add the bundles.

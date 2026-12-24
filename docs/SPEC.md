@@ -190,7 +190,7 @@ one project.
   that section) and writes the notes (the section + install line + image refs) and the assets
   `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, `SHA256SUMS`; `scripts/github-release.sh` waits
   for that tag's Images run, from the push or started by hand on the tag (fails if none succeeded or it takes over
-  120 min) and creates the GitHub Release (stable →
+  120 min; failed macOS bundle jobs alone only give a warning, VM-2391) and creates the GitHub Release (stable →
   `--latest`, which install.sh's default version and the update check's notes read; `-rc.N` → pre-release; a rerun
   replaces notes and assets). `workflow_dispatch` with a tag and `dry_run` (default on) prints everything and
   publishes nothing; with `dry_run` off it finishes a failed release without a new tag (VM-2219, RELEASING.md).
@@ -1840,7 +1840,7 @@ refused turns the account `invalid` as usual.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
-controller|system), created_at, superseded_by, stale_at, stale_reason, keep, until, until_task_id, lane_id,
+controller|system), created_at, superseded_by, superseded_at, stale_at, stale_reason, keep, until, until_task_id, lane_id,
 reviewed_at` (`system`
 = written by VibeMachine, e.g. a generated run summary; task 301). `run_summary` entries are the summaries of
 controller sessions and chats only: dev, test, merge, research and design runs keep theirs on the run (VM-1925, below).
@@ -1882,7 +1882,7 @@ controller sessions and chats only: dev, test, merge, research and design runs k
   summaries of a project (`run_summary` tagged `controller`) stay current; older ones go stale (`older than the newest
   N controller summaries`) when a new one is written, memory is listed or the daily `gc` job runs. Retired entries
   (superseded or stale) are deleted `memory.retired_delete_days` (default 90; empty = keep) after they were retired
-  (stale: `stale_at`; superseded: when the entry that replaced it was written) by the daily `gc` job; an entry left
+  (stale: `stale_at`; superseded: `superseded_at`, however old its replacement is, VM-2387) by the daily `gc` job; an entry left
   behind that was superseded by a deleted one is marked stale (`its newer entry was deleted`) so it does not turn
   current again. `vibem memory prune --kind <k> [--older-than <days>] [--stale] [--dry-run]` (`POST
   /projects/:id/memory/prune`, owner and controllers) is the one-shot cleanup: it lists what it selects first
@@ -3884,7 +3884,9 @@ event's `data.placement`.
   `controller`, `refresh`; no model call): the owner's last messages, the controller's last answers, open inbox items,
   unfinished tasks, open milestones, what the session changed (projects, milestones, tasks it created or updated, from the activity log; task 524), for the global controller the active projects (slug, name), and recent decisions — then ends the session (`run.refreshed`). The next message
   starts a fresh session whose prompt carries that summary ("Last controller run summary") besides project state and
-  memory. Automatic: a message to an **idle** session whose context reached the refresh threshold refreshes it first;
+  memory. Messages that come at the same moment start one fresh session: the first starts it, the others find it
+  starting (VM-2373). Automatic: a message to an **idle** session whose context reached the refresh threshold
+  refreshes it first;
   a running session is never cut off mid-turn. Task VM-78: the context is the session's **current** context
   (`run.context_tokens`: the latest model call's prompt — uncached + cache read + cache write — plus its output, from
   the adapters' `context` event; a compaction resets it until the next call; sessions without it fall back to the old
