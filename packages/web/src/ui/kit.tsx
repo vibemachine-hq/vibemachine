@@ -199,6 +199,32 @@ export function Card({ children, className = '', id }: { children: ReactNode; cl
   );
 }
 
+/**
+ * One line of a card of occasional actions (VM-2778): what it does and its button; `children` hold the open dialog.
+ */
+export function ActionRow({
+  title,
+  text,
+  action,
+  children,
+}: {
+  title: string;
+  text: ReactNode;
+  action: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-[13px]">
+      <div className="min-w-0 flex-1 basis-[220px]">
+        <p className="font-[600] text-tx">{title}</p>
+        <p className="text-tx2">{text}</p>
+      </div>
+      {action}
+      {children}
+    </div>
+  );
+}
+
 /** Card header: title, optional right side (links, counters). */
 export function CardHeader({
   title,

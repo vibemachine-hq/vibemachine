@@ -1,9 +1,9 @@
 /**
  * Project export and import in the web UI (task VM-773; API and CLI: VM-23, SPEC §17.16). Project settings › General
- * gets an Export card (artifact manifest and finished runs with transcripts as options; downloads
- * `<slug>.vibem-project.json`); the Projects page's New menu opens Import: pick an archive (plain JSON or the CLI's
+ * ends with an Export line whose dialog has the options (artifact manifest, finished runs with transcripts; downloads
+ * `<slug>.vibem-project.json`; VM-2778); the Projects page's New menu opens Import: pick an archive (plain JSON or the CLI's
  * gzip-compressed `.json.gz`), optionally rename it or set its key prefix, check it (a dry run lists the repos, what is
- * missing on this master and what is adapted), then import and open the new project. VM-1487: the Export card picks
+ * missing on this master and what is adapted), then import and open the new project. VM-1487: the Export dialog picks
  * parts; Import can go into an existing project (config merged or replaced, the dry run lists the config changes).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -18,7 +18,7 @@ import { useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { formatSize } from '../../ui/attachmentsModel.js';
-import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { ActionRow, Pill } from '../../ui/kit.js';
 import { PROJECTS_KEY, useProjects } from '../../ui/projects.js';
 import { Button, Dialog, INPUT } from '../controls.js';
 
@@ -27,7 +27,7 @@ const LABEL = 'flex flex-col gap-1 text-[12px] text-tx2';
 export const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
 
 /** `tasks 12 · milestones 2 · …` (non-zero counts in the archive's order). */
-/** What a project archive holds, in the words of the Export card (VM-1257: environments are gone, VM-991). */
+/** What a project archive holds, in the words of the Export dialog (VM-1257: environments are gone, VM-991). */
 export const ARCHIVE_CONTENTS =
   'config, repos, tasks, milestones, lanes, memory, prompts with their versions, skills, MCP servers, automations, ' +
   'runbooks, schedules, pause points, task notes, pipelines, waiting follow-ups, pull request and issue links and history';
@@ -39,7 +39,7 @@ export function countsText(counts: Record<string, number>): string {
   return parts.join(' · ') || 'nothing but the project';
 }
 
-/** The parts an export can pick (VM-1487), in the Export card's words. */
+/** The parts an export can pick (VM-1487), in the Export dialog's words. */
 export const PART_LABELS: Record<ProjectArchivePart, string> = {
   settings: 'Settings (config, runbooks, schedules)',
   prompts: 'Prompts',
@@ -94,8 +94,21 @@ export function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Project settings › General: Export (task VM-773). */
-export function ExportProjectCard({ project }: { project: Project }) {
+/** Project settings › General: the Export line at the end of the page (VM-773, VM-2778); its dialog has the parts. */
+export function ExportProjectRow({ project }: { project: Project }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <ActionRow
+      title="Export"
+      text="The project as one file, to import on another master or into another project."
+      action={<Button onClick={() => setOpen(true)}>Export…</Button>}
+    >
+      {open ? <ExportProjectDialog project={project} onClose={() => setOpen(false)} /> : null}
+    </ActionRow>
+  );
+}
+
+export function ExportProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
   const [artifacts, setArtifacts] = useState(false);
   const [transcripts, setTranscripts] = useState(false);
   const [repos, setRepos] = useState(false);
@@ -133,9 +146,20 @@ export function ExportProjectCard({ project }: { project: Project }) {
       ),
   });
   return (
-    <Card>
-      <CardHeader title="Export" />
-      <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
+    <Dialog
+      title={`Export ${project.name}`}
+      wide
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Close</Button>
+          <Button kind="primary" disabled={run.isPending || parts.size === 0} onClick={() => run.mutate()}>
+            {run.isPending ? 'Exporting…' : subset ? 'Export parts' : 'Export project'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
         {/* What the exporter really writes (VM-1257; SPEC §17.44, master projects/export.ts). */}
         <p className="max-w-[72ch] text-tx2">
           The project as one file — {ARCHIVE_CONTENTS} — to import on another master or into another project (Projects ›
@@ -176,11 +200,6 @@ export function ExportProjectCard({ project }: { project: Project }) {
             <input type="checkbox" checked={repos} onChange={(e) => setRepos(e.target.checked)} />
             Repo history (git bundles)
           </label>
-          <span className="ml-auto">
-            <Button disabled={run.isPending || parts.size === 0} onClick={() => run.mutate()}>
-              {run.isPending ? 'Exporting…' : subset ? 'Export parts' : 'Export project'}
-            </Button>
-          </span>
         </div>
         {run.error ? (
           <p className="text-red" role="alert">
@@ -192,7 +211,7 @@ export function ExportProjectCard({ project }: { project: Project }) {
           </p>
         ) : null}
       </div>
-    </Card>
+    </Dialog>
   );
 }
 

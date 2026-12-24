@@ -5,8 +5,8 @@
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
  * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
  * platform value); changes are pending edits sent by the sticky Save as one merge patch with If-Match. The former
- * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on; General also has Save as
- * template (VM-776). The Danger zone
+ * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on; General ends with
+ * Save as template (VM-776) and Export (VM-2778). The Danger zone
  * turns the project's danger switches on (owner password, auto-revert) / off, marks the project done, archives and deletes it.
  */
 import { OnDemand, useKitMode } from '../../ui/simple.js';
@@ -30,10 +30,10 @@ import { FinishProjectCard } from './FinishProject.js';
 import { ProjectDetailsForm } from './ProjectDetails.js';
 import { FullAccessCard } from './FullAccessCard.js';
 import { TestMachinesCard } from './TestMachinesCard.js';
-import { MemoryStatsCard } from './MemoryStatsCard.js';
+import { MemoryStats } from './MemoryStatsCard.js';
 import { ConfigSyncFact, ConfigSyncPanel, useConfigSync } from './ConfigSyncPanel.js';
-import { SaveAsTemplateCard } from '../templates/Templates.js';
-import { ExportProjectCard } from '../projects/ProjectArchive.js';
+import { SaveAsTemplateRow } from '../templates/Templates.js';
+import { ExportProjectRow } from '../projects/ProjectArchive.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, StatusPill } from '../../ui/kit.js';
 import { ConfigLoadError } from './ConfigLoadError.js';
@@ -416,21 +416,6 @@ function General({
         </dl>
         <ProjectDetailsForm key={project.id} project={project} />
       </Card>
-      {failed || plain ? null : <MemoryStatsCard project={project} doc={doc} />}
-      {/* Simple mode (VM-2206): the occasional actions folded into one line. */}
-      {plain ? (
-        <OnDemand label="More: save as template, export">
-          <div className="flex min-w-0 flex-col gap-3">
-            <SaveAsTemplateCard project={project} />
-            <ExportProjectCard project={project} />
-          </div>
-        </OnDemand>
-      ) : (
-        <>
-          <SaveAsTemplateCard project={project} />
-          <ExportProjectCard project={project} />
-        </>
-      )}
       {doc ? (
         <SettingsGroups
           rows={rows}
@@ -455,6 +440,7 @@ function General({
             ),
           }}
           hints={{
+            'resources.requests.memory_mb': <MemoryStats project={project} doc={doc} />,
             'config_sync.enabled': (
               <ConfigSyncPanel
                 project={project}
@@ -480,6 +466,13 @@ function General({
           replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
         />
       ) : null}
+      {/* Used once or never: after the settings (VM-2778); simple mode folds them into one line (VM-2206). */}
+      <OnDemand label="More: save as template, export">
+        <Card className="divide-y divide-bd">
+          <SaveAsTemplateRow project={project} />
+          <ExportProjectRow project={project} />
+        </Card>
+      </OnDemand>
     </div>
   );
 }

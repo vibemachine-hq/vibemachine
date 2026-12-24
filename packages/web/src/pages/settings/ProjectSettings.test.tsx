@@ -225,6 +225,30 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('title="Project overrides">1</span>');
   });
 
+  it('General: the settings follow the project facts, template and export close the page, memory numbers stand at the memory setting (VM-2778)', () => {
+    const html = render('/projects/shop/settings');
+    const at = (text: string) => html.indexOf(text);
+    expect(at('Overridden here')).toBeLessThan(at('aria-label="Settings shown"'));
+    expect(at('for internal tuning')).toBeLessThan(at('Save as template…'));
+    expect(at('for internal tuning')).toBeGreaterThan(0);
+    expect(at('Save as template…')).toBeLessThan(at('Export…'));
+    expect(html).not.toContain('Memory from data');
+    const stats = { runs: 6, p50_mb: 1100, p95_mb: 2900, max_mb: 3100, oom: 0 };
+    const measured = render('/projects/shop/settings?setting=resources.requests.memory_mb', (c) => {
+      const memory = { path: 'resources.requests.memory_mb', value: 2048, source: 'default', overridden: [] };
+      c.setQueryData(projectConfigKey(P), { ...doc, explain: [...doc.explain!, memory] });
+      c.setQueryData(['memory-stats', P], {
+        last: 50,
+        modes: [{ mode: 'dev', ...stats }],
+        overall: stats,
+        suggestion: null,
+        reason: 'few',
+      });
+    });
+    const row = measured.slice(measured.indexOf('data-setting="resources.requests.memory_mb"'));
+    expect(row).toContain('Memory from data');
+  });
+
   it('a dormant workshop is "dormant" in General too, as in the header (VM-1260)', () => {
     const active = render('/projects/shop/settings');
     expect(active).toMatch(/Status<\/dt><dd[^>]*>.*?>active</);

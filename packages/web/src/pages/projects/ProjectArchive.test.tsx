@@ -6,7 +6,14 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { ExportProjectCard, ImportPlan, countsText, exportFileName, readArchiveFile } from './ProjectArchive.js';
+import {
+  ExportProjectDialog,
+  ExportProjectRow,
+  ImportPlan,
+  countsText,
+  exportFileName,
+  readArchiveFile,
+} from './ProjectArchive.js';
 
 const render = (node: ReactNode) =>
   renderToString(
@@ -68,8 +75,12 @@ describe('project archive in the web UI (VM-773)', () => {
     expect(html).toContain('2 in-progress tasks reset to ready');
   });
 
-  it('the export card offers artifacts and transcripts', () => {
-    const html = render(<ExportProjectCard project={{ id: 'p1', slug: 'shop', name: 'Shop' } as Project} />);
+  it('export: one line on the page, the parts, artifacts and transcripts in its dialog (VM-2778)', () => {
+    const shop = { id: 'p1', slug: 'shop', name: 'Shop' } as Project;
+    const row = render(<ExportProjectRow project={shop} />);
+    expect(row).toContain('Export…');
+    expect(row).not.toContain('type="checkbox"');
+    const html = render(<ExportProjectDialog project={shop} onClose={() => undefined} />);
     expect(html).toContain('Artifact list (metadata only)');
     expect(html).toContain('Finished runs with transcripts');
     expect(html).toContain('Repo history (git bundles)');

@@ -1629,7 +1629,8 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   p50/p95 stats and suggested limits: VM-442.
   *Memory from data (task VM-442):* `GET /projects/:id/memory-stats` sums the recorded peaks of the project's last runs
   per mode (p50/p95/max, OOM kills) and suggests a memory request (p50 × 1.25) and limit (p95 × 1.25), rounded up to
-  128 MB, from 5 measured runs on; project Settings › General shows it with an Apply button (a project config patch),
+  128 MB, from 5 measured runs on; project Settings › General shows it under the memory setting (Advanced › Resources; nothing until a run has measured
+  its peak, VM-2778) with an Apply button (a project config patch),
   `vibem run memory` prints it with the `vibem config set` lines, and `vibem run stats` groups carry `peak_memory`.
   *Per-mode memory from data (task VM-974, part 2 of VM-947):* a run's memory request defaults to p50 × 1.25 and its
   limit to p95 × 1.25 of the newest 50 measured runs of the **same mode** in the project (controllers and chats are
@@ -5845,7 +5846,7 @@ the import gets 409. A new project continues after the archived versions; an exi
 keeps only its own, never the archived project's. A pipeline that arrives switched off gets a version for that. Settings
 this version cannot read refuse the import with 400 naming the paths, on a dry run too, before anything is created;
 names this master lacks do not.
-Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
+Repo history (task VM-774): `?repos` / `--repos` / the Export dialog's "Repo history" adds a `git bundle` (branches and
 tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
 passes `--remote`). Import verifies each bundle and pushes it into the repo provisioned for it instead of the template
@@ -5864,7 +5865,7 @@ the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming
 and chat sessions still start — and one inbox item lists them. It clears by itself once all exist and comes back when
 a used secret is deleted (`GET /projects/:id/secret-needs`, `vibem project show`). Import keeps the names of missing
 credentials on the repos so the hold can name them.
-Parts (task VM-1487): `?only=` / `?skip=` (CLI `--only` / `--skip`, the Export card's checkboxes) pick `settings`
+Parts (task VM-1487): `?only=` / `?skip=` (CLI `--only` / `--skip`, the Export dialog's checkboxes) pick `settings`
 (config, definition of done, runbooks, schedules, pause points), `prompts` (with versions), `skills`, `mcp`,
 `automations`, `pipelines`, `lanes`, `milestones`, `tasks` (with notes, follow-ups, pull request/issue links;
 `open_tasks` / `--open-tasks` leaves done, verified and cancelled ones behind), `memory`, `history`; repos always
@@ -5888,8 +5889,8 @@ there; the archived workspace history is pushed with force into the internal wor
 replace a fresh master's template seed); other archived repos are skipped (`action: skipped`, the workspace reports
 `internal`). Archived rows whose unique name or key the internal project already has (prompts, skills, runbooks,
 pipelines, milestones, lanes) refuse the import with 409 `details.reason: internal_clash` before anything changes.
-Web UI (task VM-773): Project settings › General has an **Export** card (artifact list and finished runs with
-transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
+Web UI (task VM-773): Project settings › General ends with an **Export** line (VM-2778); its dialog has the parts, the
+artifact list and finished runs with transcripts as checkboxes (downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
 or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos
 with what happens to each, missing secrets/MCP servers/skills, notes) and then imports and opens the new project's board.
 

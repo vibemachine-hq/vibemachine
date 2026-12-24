@@ -7,8 +7,8 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api.js';
 import {
-  SaveAsTemplateCard,
   SaveAsTemplateDialog,
+  SaveAsTemplateRow,
   TEMPLATES_KEY,
   TemplateDialog,
   TemplatePicker,
@@ -169,8 +169,8 @@ describe('Settings › Templates (VM-776)', () => {
 
 describe('Save as template (VM-776)', () => {
   const project = { id: 'P1', slug: 'shop', name: 'Shop', description: 'A shop', status: 'active' } as Project;
-  it('card and dialog: the name from the slug, title and description from the project', () => {
-    expect(render(<SaveAsTemplateCard project={project} />)).toContain('Save as template…');
+  it('line and dialog: the name from the slug, title and description from the project', () => {
+    expect(render(<SaveAsTemplateRow project={project} />)).toContain('Save as template…');
     const html = render(<SaveAsTemplateDialog project={project} onClose={() => undefined} onSaved={() => undefined} />);
     expect(html).toContain('value="shop"');
     expect(html).toContain('value="Shop"');

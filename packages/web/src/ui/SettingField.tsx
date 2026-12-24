@@ -1968,7 +1968,7 @@ export function SettingField({
         </div>
       </div>
       {(hint ?? derivedHint(row.path, value)) ? (
-        <p className="max-w-[72ch] text-[12px] text-tx3">{hint ?? derivedHint(row.path, value)}</p>
+        <div className="max-w-[72ch] text-[12px] text-tx3 empty:hidden">{hint ?? derivedHint(row.path, value)}</div>
       ) : null}
       {/* Who changed it in this layer and when, with Revert (VM-1751; only inside a Settings page's provider). */}
       <FieldChangeLine path={row.path} />
