@@ -11,6 +11,8 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { InboxService } from '../inbox/service.js';
 import { SecretVault } from '../secrets/vault.js';
+import { ChatFollowUps } from './chat-follow-ups.js';
+import { ChatRequests } from './chat-requests.js';
 import { TaskService } from '../tasks/service.js';
 import { sameControllerChat } from './dispatch.js';
 import { GlobalController } from './global-controller.js';
@@ -386,5 +388,81 @@ describe('the outcome of a call the owner approved, with two chats open (VM-2362
     await confirmations.view(approvedCall(main), grant, 0, main.id);
     await gc.say('thanks', 'owner');
     expect(told()).toEqual({ main: 0, other: 0 });
+  });
+});
+
+// Found by the core bug hunt VM-2222: the list went by project, so each chat showed the other chats' requests too.
+describe('the requests a chat lists (VM-2374)', () => {
+  const OWNER = { kind: 'owner' } as never;
+  let requests: ChatRequests;
+  beforeEach(() => {
+    requests = new ChatRequests({
+      repos: mdb.repos,
+      followUps: new ChatFollowUps({ repos: mdb.repos, now: () => nowMs }),
+      now: () => nowMs,
+      deliver: (r: Run) => Promise.resolve(r),
+    } as never);
+  });
+
+  const followUp = (run: Run, title: string) =>
+    requests.create(
+      run.id,
+      {
+        kind: 'follow_up',
+        spec: { title, instruction: title, when: { on: 'time', at: '2026-12-18T18:00:00.000Z' } },
+      } as never,
+      OWNER,
+      'controller:global',
+    );
+  const ask = (run: Run, title: string) =>
+    requests.create(run.id, { kind: 'text', spec: { title } } as never, OWNER, 'controller:global');
+  const titles = (run: Run) => requests.list(run.id, OWNER).items.map((r) => (r.spec as { title: string }).title);
+  const followUps = (run: Run) => requests.listFollowUps(run.id, OWNER).items.map((r) => r.title);
+  const twoChats = async () => {
+    const main = running(await gc.say('plan the release', 'owner'));
+    const chat = await gc.openChat({ text: 'why is node pi slow?' }, 'owner');
+    return { main, chat, side: running(stored({ id: chat.run_id! } as Run)) };
+  };
+  /** The chat's session is refreshed; its next one. */
+  const refreshed = async (run: Run, chat?: string) => {
+    svc.end(stored(run), 'stopped', 'refreshed (by owner)', 'owner');
+    return running(await gc.say('go on', 'owner', [], chat ? { chat } : {}));
+  };
+
+  it('a chat does not list the follow-ups of another chat', async () => {
+    const { main, side } = await twoChats();
+    followUp(main, 'check the release');
+    followUp(side, 'look at the swap again');
+    expect([titles(main), titles(side)]).toEqual([['check the release'], ['look at the swap again']]);
+    expect([followUps(main), followUps(side)]).toEqual([['check the release'], ['look at the swap again']]);
+    // `--all` still shows every chat's.
+    expect(requests.listFollowUps(main.id, OWNER, true).items.map((r) => r.title)).toEqual([
+      'check the release',
+      'look at the swap again',
+    ]);
+  });
+
+  it('the waiting requests of an ended session are listed by the next session of its chat only', async () => {
+    const { main, chat, side } = await twoChats();
+    followUp(main, 'check the release');
+    ask(main, 'which version?');
+    followUp(side, 'look at the swap again');
+    ask(side, 'restart node pi?');
+    const nextMain = await refreshed(main);
+    const nextSide = await refreshed(side, chat.id);
+    expect([nextMain.id, nextSide.id]).not.toEqual([main.id, side.id]);
+    expect(titles(nextMain).sort()).toEqual(['check the release', 'which version?']);
+    expect(titles(nextSide).sort()).toEqual(['look at the swap again', 'restart node pi?']);
+  });
+
+  it('the main chat lists the waiting requests of a closed chat, whose answers go there; other chats do not', async () => {
+    const { main, chat, side } = await twoChats();
+    const third = running(stored({ id: (await gc.openChat({ text: 'third topic' }, 'owner')).run_id! } as Run));
+    followUp(side, 'look at the swap again');
+    ask(side, 'restart node pi?');
+    await gc.closeChat(chat.id, 'owner');
+    svc.end(stored(side), 'stopped', stored(side).reason!, 'system');
+    expect(titles(main).sort()).toEqual(['look at the swap again', 'restart node pi?']);
+    expect(titles(third)).toEqual([]);
   });
 });

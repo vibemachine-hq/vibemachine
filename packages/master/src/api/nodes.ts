@@ -407,8 +407,8 @@ export function registerNodeRoutes(
     return withRuns(drained);
   });
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
-  registerRoute(api, routes.deleteNode, deps, ({ params, query, principal }) => {
-    const node = nodes.load(params.id);
+  registerRoute(api, routes.deleteNode, deps, ({ params, query, principal, expectVersion }) => {
+    const node = expectVersion(nodes.load(params.id));
     // A run removes only the node its own test machine joined as (task VM-535).
     if (principal?.grant.kind === 'run' && node.labels[TEST_NODE_RUN_LABEL] !== principal.grant.run) {
       throw new HttpError(403, 'forbidden', 'a run can only remove the node of its own test machine');
@@ -511,8 +511,8 @@ function isLoopback(ip: string): boolean {
 /** `GET /nodes/:id/devices`, `PATCH /nodes/:id/devices/:dev` (task 518, SPEC §4.8). */
 export function registerDeviceRoutes(api: FastifyInstance, deps: RegisterDeps, devices: DeviceService): void {
   registerRoute(api, routes.getNodeDevices, deps, ({ params }) => ({ items: devices.list(params.id) }));
-  registerRoute(api, routes.patchNodeDevice, deps, ({ params, body, principal }) =>
-    devices.patch(params.id, params.dev, body, actorOf(principal)),
+  registerRoute(api, routes.patchNodeDevice, deps, ({ params, body, ifMatch, principal }) =>
+    devices.patch(params.id, params.dev, body, actorOf(principal), ifMatch),
   );
 }
 

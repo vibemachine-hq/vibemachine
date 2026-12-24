@@ -39,11 +39,11 @@ export function registerAutomationRoutes(
     controllerRule(request, body.then);
     return automations.patch(params.id, body, ifMatch, actorOf(principal));
   });
-  registerRoute(api, routes.deleteAutomation, deps, ({ params, query, principal, request }) => {
+  registerRoute(api, routes.deleteAutomation, deps, ({ params, query, ifMatch, principal, request }) => {
     if (principal?.grant.kind !== 'owner' && query.delete_secret === true) {
       ownerOnlyFields(query, ['delete_secret'], permissionOpens(request, 'secrets.write'));
     }
-    return automations.delete(params.id, actorOf(principal), { deleteSecrets: query.delete_secret === true });
+    return automations.delete(params.id, actorOf(principal), { deleteSecrets: query.delete_secret === true, ifMatch });
   });
   registerRoute(api, routes.listAutomationExecutions, deps, ({ params, query, principal }) =>
     pageList(automations.executions(params.id), query, principal, {

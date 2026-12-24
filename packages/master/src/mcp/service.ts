@@ -379,9 +379,12 @@ export class McpService {
    * `DELETE /mcp/:name` — built-ins can only be disabled (the master would seed them again). Reports the vault
    * secrets auto-created for it that nothing else uses (`deleteSecrets` deletes them, task VM-67).
    */
-  delete(ref: string, opts: { actor?: string; deleteSecrets?: boolean } = {}): UnusedSecrets & { ok: true } {
+  delete(
+    ref: string,
+    opts: { actor?: string; deleteSecrets?: boolean; ifMatch?: number[] | undefined } = {},
+  ): UnusedSecrets & { ok: true } {
     this.writable(ref);
-    const current = this.get(ref);
+    const current = checkVersion(this.get(ref), opts.ifMatch);
     const name = current.name;
     if (current.builtin) throw HttpError.conflict('built-in MCP servers cannot be removed; disable them instead');
     const actor = opts.actor ?? 'owner';

@@ -1198,8 +1198,12 @@ export class IntegrationService {
     );
   }
 
-  delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
-    const row = this.row(ref);
+  delete(
+    ref: string,
+    actor: string,
+    { ifMatch, ...opts }: { deleteSecret?: boolean; ifMatch?: number[] | undefined } = {},
+  ): UnusedSecrets & { ok: true } {
+    const row = checkVersion(this.row(ref), ifMatch);
     if (row.source === 'builtin' || row.source === 'env') {
       throw HttpError.conflict(
         `integration ${row.name} is ${row.source === 'env' ? 'env-seeded' : 'built in'} and cannot be removed`,

@@ -130,6 +130,13 @@ describe('artifacts (task 155)', () => {
     const months = await readdir(join(dir, 'artifacts'));
     expect((await readdir(join(dir, 'artifacts', months[0]!))).every((f) => !f.endsWith('.part'))).toBe(true);
 
+    // A stale If-Match deletes nothing (VM-2366).
+    const stale = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/artifacts/${json.body.id}`,
+      headers: { authorization: `Bearer ${owner}`, 'if-match': '"99"' },
+    });
+    expect(stale.json()).toMatchObject({ error: { code: 'version_conflict' } });
     expect(
       (
         await app.inject({
