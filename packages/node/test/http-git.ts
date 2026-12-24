@@ -12,6 +12,12 @@ export interface HttpGitServer {
   url: string;
   /** `user:password` of every request that sent credentials. */
   seen: string[];
+  /**
+   * An outage: every connection is dropped until `up()`. The port stays bound, so no other test worker takes it before
+   * the server is back at the same URL (VM-2955); never `close()` and start again on the old port.
+   */
+  down(): void;
+  up(): void;
   close(): Promise<void>;
 }
 
@@ -124,6 +130,10 @@ export async function startHttpGit(
     child.on('close', () => res.end());
     child.on('error', () => res.writeHead(500).end());
   });
+  let isDown = false;
+  server.on('connection', (socket) => {
+    if (isDown) socket.destroy();
+  });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => resolve());
@@ -131,6 +141,13 @@ export async function startHttpGit(
   return {
     url: `http://127.0.0.1:${port}`,
     seen,
+    down: () => {
+      isDown = true;
+      server.closeAllConnections();
+    },
+    up: () => {
+      isDown = false;
+    },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
