@@ -5,7 +5,7 @@
  * flashes the row). Used by the search box on both Settings pages and by the Ctrl K palette. On a project's Settings
  * page (VM-1020) it searches only what the project can set: the keys of its config and the sections it has.
  */
-import { GLOBAL_ONLY_SWITCHES, SETTING_GROUPS, settingsIndex } from '@vibem/shared';
+import { SETTING_GROUPS, settingScope, settingsIndex } from '@vibem/shared';
 import { displayValue } from './config.js';
 import { settingHome } from './settingHomes.js';
 
@@ -82,9 +82,9 @@ function sectionOf(path: string): string | null {
   return hit ? hit[1] : null;
 }
 
-/** Keys only the platform sets (`controllers.danger_mode*`, VM-471): never in a project's search. */
+/** Keys that work only for the whole master (VM-2840, e.g. `controllers.danger_mode*`): never in a project's search. */
 export function platformOnlyKey(path: string): boolean {
-  return GLOBAL_ONLY_SWITCHES.some((sw) => path === `controllers.${sw}` || path.startsWith(`controllers.${sw}_`));
+  return settingScope(path) === 'master';
 }
 
 /** Where a search looks (VM-1020): the platform's Settings (default) or a project's. */

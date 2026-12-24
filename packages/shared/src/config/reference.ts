@@ -3,7 +3,7 @@
  * ({@link settingsIndex}) so it never drifts from the schema. Not committed (VM-1742): `pnpm docs:config` writes it
  * and the release workflows attach it to every release (`scripts/release.mjs` assets).
  */
-import { SETTING_GROUPS, settingsIndex, type SettingIndexEntry } from './meta.js';
+import { SETTING_GROUPS, settingScope, settingsIndex, type SettingIndexEntry } from './meta.js';
 
 const EFFECT: Record<SettingIndexEntry['meta']['effect'], string> = {
   immediate: 'at once',
@@ -47,7 +47,7 @@ export function configReference(): string {
     'project), or through `PATCH /api/v1/config` and `PATCH /api/v1/projects/:slug/config` (docs/API.md). `*` in a',
     'key stands for any name (a mode such as `dev`, a provider, a channel). **Basic** marks the settings on the',
     'Basic page; **careful** and **dangerous** settings have side effects or weaken isolation. “Applies” says when a',
-    'change takes effect.',
+    'change takes effect. **Whole master** marks the settings a project cannot override: its settings refuse them.',
     '',
     'Environment variables of the master and node processes (ports, data directories, memory limits) are listed in',
     '[`INSTALL.md`](INSTALL.md#environment-variables).',
@@ -59,7 +59,11 @@ export function configReference(): string {
     out.push(`## ${g.title}`, '', g.description, '', '| Key | Setting | Default | Applies | Description |');
     out.push('| --- | --- | --- | --- | --- |');
     for (const { path, meta, default: def } of rows) {
-      const marks = [meta.basic ? '**Basic**' : '', meta.risk !== 'normal' ? `**${meta.risk}**` : '']
+      const marks = [
+        meta.basic ? '**Basic**' : '',
+        meta.risk !== 'normal' ? `**${meta.risk}**` : '',
+        settingScope(path) === 'master' ? '**Whole master**' : '',
+      ]
         .filter(Boolean)
         .join(', ');
       const unit = meta.unit ? ` (${meta.unit})` : '';

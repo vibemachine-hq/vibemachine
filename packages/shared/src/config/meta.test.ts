@@ -11,7 +11,9 @@ import {
   providerOptions,
   settingMeta,
   settingPattern,
+  settingScope,
   settingsIndex,
+  withoutMasterOnly,
   type SettingControlKind,
 } from './meta.js';
 import { DEFAULT_CONFIG, EFFORTS } from './schema.js';
@@ -76,6 +78,52 @@ describe('setting metadata (task 546)', () => {
       expect(m.description.length, `${path}: ${m.description}`).toBeGreaterThanOrEqual(40);
       expect(m.label + m.description, path).not.toMatch(/\{\d+\}/);
     }
+  });
+
+  it('every key is marked "project too" or "whole master only" (VM-2840)', () => {
+    const marks = ['project', 'master'];
+    expect(Object.entries(SETTINGS_META).filter(([, m]) => !marks.includes(m.scope))).toEqual([]);
+    expect(leaves.filter((l) => !marks.includes(settingScope(l.path) ?? '')).map((l) => l.path)).toEqual([]);
+    // What the master's own code reads: a key it resolves with the project's layer somewhere is a project's key.
+    for (const p of [
+      'context.repo_map_tokens',
+      'preview.ports',
+      'placement.memory_mode',
+      'git.push_max_mb',
+      'mirrors.scan_allow',
+      'guards.rate.run.burst',
+      'vibem_mcp.tools.dev',
+      'notifications.weekly_report.enabled',
+    ])
+      expect(settingScope(p), p).toBe('project');
+    for (const p of [
+      'db_health.wal_mb',
+      'doctor.interval_hours',
+      'git.poll_minutes',
+      'preview.host',
+      'notifications.routes.health',
+      'guards.rate.owner.burst',
+      'vibem_mcp.tools.global_controller',
+      // Inside a record, also with a dot in its name.
+      'tools.exclude.node.example',
+    ])
+      expect(settingScope(p), p).toBe('master');
+    expect(settingScope('git')).toBeUndefined();
+    expect(settingScope('nope.nothing')).toBeUndefined();
+  });
+
+  it('withoutMasterOnly drops the whole-master keys of a layer and names them (VM-2840)', () => {
+    expect(
+      withoutMasterOnly({
+        git: { poll_minutes: 3 },
+        tools: { policy: { claude: 'auto' }, project: ['nix:ffmpeg'] },
+        limits: { wait: { max_hours: null } },
+        gate_hooks: {},
+      }),
+    ).toEqual({
+      layer: { tools: { project: ['nix:ffmpeg'] }, limits: { wait: { max_hours: null } }, gate_hooks: {} },
+      dropped: ['git.poll_minutes', 'tools.policy'],
+    });
   });
 
   it('has no stale patterns', () => {

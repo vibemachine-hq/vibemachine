@@ -266,6 +266,47 @@ describe('project config', () => {
   });
 });
 
+describe('whole-master keys in a project (VM-2840)', () => {
+  const url = '/projects/sync-music/config';
+
+  it('refused with the reason and the paths, nothing of the patch is saved; a project key is saved', async () => {
+    const res = await call<{ error: { code: string; message: string; details: { path: string }[] } }>('PATCH', url, {
+      db_health: { wal_mb: 64 },
+      tools: { policy: { claude: 'auto' } },
+      context: { repo_map_tokens: 4000 },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('validation_failed');
+    expect(res.body.error.message).toContain('works only for the whole master');
+    expect(res.body.error.details.map((d) => d.path).sort()).toEqual([
+      'body.db_health.wal_mb',
+      'body.tools.policy.claude',
+    ]);
+    expect(mdb.repos.projects.get(project.id)!.config_overrides).toEqual({});
+    expect((await call('PATCH', url, { context: { repo_map_tokens: 4000 } })).status).toBe(200);
+    expect((await call('PATCH', '/config', { db_health: { wal_mb: 64 } })).status).toBe(200);
+  });
+
+  it('a value stored before stays through other changes, cannot be changed, and can be removed', async () => {
+    mdb.repos.projects.update(project.id, { config_overrides: { git: { poll_minutes: 9 } } });
+    const other = await call('PATCH', url, { preview: { ports: [4321] } });
+    expect(other.status).toBe(200);
+    expect(other.body.data).toEqual({ git: { poll_minutes: 9 }, preview: { ports: [4321] } });
+    expect((await call('PATCH', url, { git: { poll_minutes: 10 } })).status).toBe(400);
+    const gone = await call('PATCH', url, { git: { poll_minutes: null } });
+    expect(gone.status).toBe(200);
+    expect(gone.body.data).toEqual({ preview: { ports: [4321] } });
+  });
+
+  it('the internal project holds the keys of the Controller', async () => {
+    const own = mdb.repos.projects.create({ slug: 'internal-ctl', name: 'Controller', internal: true });
+    const res = await call('PATCH', `/projects/${own.id}/config`, {
+      context_limits: { global_controller: { warn: 200000 } },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  });
+});
+
 describe('history retention (gc job)', () => {
   it('purges task history older than history.retention_days.task but the current version (VM-1289)', async () => {
     const t = (await call<{ key: string }>('POST', '/projects/sync-music/tasks', { title: 'old' })).body;

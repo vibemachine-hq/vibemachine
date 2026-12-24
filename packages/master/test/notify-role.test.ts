@@ -138,10 +138,10 @@ describe('notify role switches delivery (VM-1354)', () => {
     expect(global().routes?.health).toEqual(['ntfy-phone']);
   });
 
-  it('a project role sets the project table; an unknown name is refused by the role check', async () => {
+  it('a project role leaves the notification table, which only the whole master has (VM-2840); an unknown name is refused by the role check', async () => {
     const res = await call('PATCH', '/projects/shop/config', { integrations: { roles: { notify: ['ntfy-phone'] } } });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(project()?.routes?.inbox_blocking).toEqual(['ntfy-phone']);
+    expect(project()).toBeUndefined();
     expect(global().routes).toBeUndefined();
     const bad = await call('PATCH', '/config', { integrations: { roles: { notify: ['nope'] } } });
     expect(bad.status).toBe(400);

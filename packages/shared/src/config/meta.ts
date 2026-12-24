@@ -329,6 +329,8 @@ export type SettingControl =
 
 export type SettingControlKind = SettingControl['kind'];
 
+export type SettingScope = 'project' | 'master';
+
 export interface SettingMeta {
   label: string;
   description: string;
@@ -337,6 +339,13 @@ export interface SettingMeta {
   subgroup?: string;
   /** Shown on the Basic page (the handful most owners change). */
   basic: boolean;
+  /**
+   * Where the key works (VM-2840): `project` = globally and in a project's own settings; `master` = only the whole
+   * master's value is read, so a project's settings refuse it ({@link settingScope}).
+   */
+  scope: SettingScope;
+  /** Names the first `*` matches for which a `project` key is the whole master's all the same. */
+  masterOnlyFor?: readonly string[];
   /** When a change takes effect. */
   effect: 'immediate' | 'next_run' | 'restart';
   /** `dangerous` weakens isolation or can cost money/data; `careful` has notable side effects. */
@@ -360,7 +369,7 @@ export interface SettingMeta {
   feature?: boolean;
 }
 
-type Entry = Pick<SettingMeta, 'label' | 'description' | 'control'> & Partial<Omit<SettingMeta, 'group'>>;
+type Entry = Pick<SettingMeta, 'label' | 'description' | 'control' | 'scope'> & Partial<Omit<SettingMeta, 'group'>>;
 
 function group(g: SettingGroup, entries: Record<string, Entry>): Record<string, SettingMeta> {
   return Object.fromEntries(
@@ -432,6 +441,7 @@ function guardEntries(): Record<string, Entry> {
   const out: Record<string, Entry> = {};
   for (const [key, [label, what]] of Object.entries(GUARD_KEYS)) {
     out[`guards.run.*.${key}`] = {
+      scope: 'project',
       label: `${label} per {1} run`,
       description:
         `Runaway guard: the most ${what} a single {1} run may make. Past it further such requests are refused, ` +
@@ -442,6 +452,7 @@ function guardEntries(): Record<string, Entry> {
       control: num(1),
     };
     out[`task_types.*.guards.${key}`] = {
+      scope: 'project',
       label: `${label} per run ({1} tasks)`,
       description:
         `Runaway guard of a dev run working on {1} tasks: the most ${what} it may make, in place of the dev runs' ` +
@@ -450,6 +461,7 @@ function guardEntries(): Record<string, Entry> {
       related: [`guards.run.dev.${key}`],
     };
     out[`guards.controller.${key}`] = {
+      scope: 'project',
       label: `${label} per controller session`,
       description:
         `Runaway guard for controller and chat sessions: the most ${what} one session may make before further ` +
@@ -469,6 +481,7 @@ function modelRow(row: string, basic: boolean): Record<string, Entry> {
   return {
     [`${pattern}.model`]: {
       subgroup: 'models',
+      scope: 'project',
       label: `Model (${mode}, {p${p}})`,
       description:
         `The model ${mode} sessions on {p${p}} use (the model table), e.g. claude-opus-5-6 for hard work or ` +
@@ -481,6 +494,7 @@ function modelRow(row: string, basic: boolean): Record<string, Entry> {
     },
     [`${pattern}.effort`]: {
       subgroup: 'models',
+      scope: 'project',
       label: `Effort (${mode}, {p${p}})`,
       description:
         `How hard the model thinks in ${mode} sessions on {p${p}}. Higher effort is slower and uses more of your ` +
@@ -524,6 +538,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     ...typeModelRow('design'),
     ...modelRow('controller', true),
     'task_types.*.max_tasks': {
+      scope: 'project',
       subgroup: 'task_types',
       label: 'Tasks per run ({1})',
       description:
@@ -532,6 +547,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: num(1, 50),
     },
     'task_types.*.write_paths': {
+      scope: 'project',
       subgroup: 'task_types',
       label: 'Paths a run may change for {1} tasks',
       description:
@@ -541,6 +557,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'docs/proposals/**',
     },
     'task_types.research.test_verification': {
+      scope: 'project',
       subgroup: 'task_types',
       label: 'Test run for document-only research',
       description:
@@ -551,6 +568,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['task_types.research.write_paths', 'require_test_verification'],
     },
     'task_types.design.approval': {
+      scope: 'project',
       subgroup: 'task_types',
       label: 'Design approval',
       description:
@@ -561,6 +579,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['task_types.design.variants'],
     },
     'task_types.design.variants': {
+      scope: 'project',
       subgroup: 'task_types',
       label: 'Design variants',
       description:
@@ -573,6 +592,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['task_types.design.approval', 'task_types.design.concurrency'],
     },
     'context_limits.*.warn': {
+      scope: 'project',
+      masterOnlyFor: ['global_controller'],
       subgroup: 'context',
       label: 'Context warning ({1})',
       description:
@@ -585,6 +606,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['context_limits.*.critical'],
     },
     'context_limits.*.critical': {
+      scope: 'project',
+      masterOnlyFor: ['global_controller'],
       subgroup: 'context',
       label: 'Context critical ({1})',
       description:
@@ -597,6 +620,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['context_limits.*.warn'],
     },
     'model_policy.rules': {
+      scope: 'project',
       subgroup: 'policy',
       label: 'Model rules',
       description:
@@ -609,6 +633,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['models.*.*.model', 'budget.daily_usd'],
     },
     'prompt_builder.*.forbid': {
+      scope: 'project',
       label: 'Forbidden actions ({1} runs)',
       description: `Actions the prompt tells {1} runs not to take. ${FORBID_HELP}`,
       control: chips(PROMPT_FORBIDDABLE),
@@ -618,6 +643,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('cadence', {
     'cycle.max_hours': {
+      scope: 'project',
       label: 'Longest dev phase',
       description:
         'workflow.mode direct: the dev phase ends after this many hours (or when no dev task is left); dev runs then ' +
@@ -627,6 +653,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'run_limits',
     },
     'verification.level': {
+      scope: 'project',
       label: 'Verification level',
       description:
         'How strictly work is checked. quick = dev runs check only what the task touched (typecheck, lint, the ' +
@@ -653,6 +680,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'verification.paths': {
+      scope: 'project',
       label: 'Checks by touched path',
       description:
         'Which checks a change needs by the paths it touches, on top of the level: a list of ' +
@@ -669,6 +697,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     require_test_verification: {
+      scope: 'project',
       label: 'Tasks need a test run to be done',
       description:
         'On = a dev run moves a finished task to review and only a passing test run marks it done. Off = dev runs ' +
@@ -678,6 +707,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'prompt_builder.test.verification': {
+      scope: 'project',
       label: 'Test verification',
       description:
         'What one test pass runs. queue = per task in review its acceptance, the tests covering its changes, the e2e ' +
@@ -689,6 +719,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'prompt_builder.test.may_write_tests': {
+      scope: 'project',
       label: 'Test runs may write tests',
       description:
         'Test runs may add or fix tests (never product code). Off = they only run and report, and fixes go to dev ' +
@@ -697,6 +728,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'prompt_builder.test.focus': {
+      scope: 'project',
       label: 'Exploratory testing focus',
       description:
         'Areas test runs should explore beyond the review queue, e.g. "checkout flow" or "mobile layout". Empty = ' +
@@ -706,6 +738,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'prompt_builder.dev.verification': {
+      scope: 'project',
       label: 'Dev verification',
       description:
         'What a dev run checks before each task goes to review. minimal = typecheck/build of the touched packages, ' +
@@ -718,6 +751,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'prompt_builder.dev.ui_checks': {
+      scope: 'project',
       label: 'Browser checks in dev runs',
       description:
         'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
@@ -726,6 +760,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'prompt_builder.dev.subagents': {
+      scope: 'project',
       label: 'Subagents in dev runs',
       description:
         'How many parallel subagents a dev run may use; 0 forbids them. Empty = the prompt does not mention ' +
@@ -735,6 +770,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'workflow.mode': {
+      scope: 'project',
       label: 'Work cycle',
       description:
         'direct = dev, merge and test take turns: one dev run (or one per open lane) until no ready task is left, ' +
@@ -762,6 +798,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'cycle',
     },
     'workflow.max_dev_runs': {
+      scope: 'project',
       label: 'Max dev runs',
       description:
         'How many dev runs of one project may work at once in parallel mode, lanes included (each on its own ' +
@@ -772,6 +809,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'cycle',
     },
     'workflow.max_merge_test_runs': {
+      scope: 'project',
       label: 'Max merge and test runs',
       description:
         'How many merge runs and how many test runs of one project may work at once (each). More test runs split ' +
@@ -782,6 +820,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'cycle',
     },
     'workflow.max_review_tasks': {
+      scope: 'project',
       label: 'Review queue limit',
       description:
         'When this many tasks wait in review, dev pauses: dev runs take no new task (they finish the current one, ' +
@@ -794,12 +833,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'cycle',
     },
     'task_types.design.concurrency': {
+      scope: 'project',
       label: 'Parallel design variant runs',
       description: 'How many design variant runs of one project may work at the same time, beside the other runs.',
       control: num(1, 8),
       subgroup: 'parallelism',
     },
     'modes.*.max_run_minutes': {
+      scope: 'project',
       label: 'Run length ({1} runs)',
       description:
         'Longest a {1} run may take. When it is reached the agent is interrupted gracefully (then stopped after two ' +
@@ -812,6 +853,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'run_limits',
     },
     'modes.*.finish_timeout_minutes': {
+      scope: 'project',
       label: 'Finish and stop limit ({1} runs)',
       description:
         'How long {1} runs asked to "Finish and stop" may take to finish their current task. After it a run gets ' +
@@ -821,6 +863,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'run_limits',
     },
     'cluster.slice_hours': {
+      scope: 'project',
       label: 'Fair share slice',
       description:
         'A project that has run back to back for this long while other projects wait yields after its current ' +
@@ -831,6 +874,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'run_limits',
     },
     'review.complete_parent_on': {
+      scope: 'project',
       label: 'Complete a parent task when its subtasks are',
       description:
         'A task split into subtasks is a container: runs work on the subtasks and skip it. done = it completes once ' +
@@ -840,6 +884,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'review',
     },
     'review.stale_after_hours': {
+      scope: 'project',
       label: 'Tell me when a task is stuck in review',
       description:
         'A task that waits in review longer than this, or that two test runs looked at without verifying or ' +
@@ -850,6 +895,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'run_limits',
     },
     'prompt_builder.merge.max_tasks': {
+      scope: 'project',
       label: 'Merge tasks per merge run',
       description:
         'Most merge tasks one merge run takes: it reviews their branches together, plans the order and the conflict ' +
@@ -858,6 +904,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'review',
     },
     'prompt_builder.merge.ask_owner': {
+      scope: 'project',
       label: 'Ask you about merge conflicts',
       description:
         'When a merge run hands a conflict to you: product_decisions = only when the right result is a product ' +
@@ -866,6 +913,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'review',
     },
     'merge.pre_gate.commands': {
+      scope: 'project',
       label: 'Pre-merge gate commands',
       description:
         'Commands a branch must pass, merged with the current merge target, before it merges when it touches a ' +
@@ -878,6 +926,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'merge.pre_gate.shared_paths': {
+      scope: 'project',
       label: 'Shared areas',
       description:
         'Paths whose change needs the pre-merge gate: a file, a directory ending in / (everything below it) or a ' +
@@ -886,6 +935,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'merge.pre_gate.max_packages': {
+      scope: 'project',
       label: 'Gate a branch that changes more than',
       description:
         'A branch changing more packages than this (packages/<name>, apps/<name>, libs/<name>, services/<name>) ' +
@@ -896,6 +946,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'merge.pre_gate.max_tasks': {
+      scope: 'project',
       label: 'Gate a merge that carries more than',
       description:
         'A branch, or a batch of branches merged together, with more tasks than this needs the pre-merge gate too. ' +
@@ -906,6 +957,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'tests',
     },
     'retrospective.every_tasks': {
+      scope: 'project',
       label: 'Retrospective every N done tasks',
       description:
         'After this many tasks reached done since the previous retrospective, a research task looks at the ' +
@@ -919,6 +971,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'housekeeping',
     },
     'duplicates.enabled': {
+      scope: 'project',
       label: 'Catch duplicate tasks',
       description:
         'On = every task created through the API, CLI or MCP is compared with the open tasks of its project (same ' +
@@ -929,6 +982,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'housekeeping',
     },
     'duplicates.threshold': {
+      scope: 'project',
       label: 'Similarity that counts as a duplicate',
       description:
         'How alike a new task must be to an open one (0.5–1; 1 = practically the same text). Lower catches more ' +
@@ -940,6 +994,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'housekeeping',
     },
     'stall.limit': {
+      scope: 'project',
       label: 'Stall after runs without progress',
       description:
         'After this many runs in a row without progress (no commits, task changes or memory), the project pauses ' +
@@ -949,6 +1004,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'housekeeping',
     },
     'stall.cooldown_minutes': {
+      scope: 'project',
       label: 'Stall cooldown',
       description:
         'How long a stalled project waits before the scheduler tries again, unless you answer the blocked item ' +
@@ -958,6 +1014,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'housekeeping',
     },
     'failures.auto_diagnose': {
+      scope: 'project',
       label: 'Diagnose failures',
       description:
         'A failed run (not one you stopped) or a merge problem: act = the controller gets the facts, classifies it ' +
@@ -972,6 +1029,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('limits', {
     'limits.on_limit': {
+      scope: 'project',
       label: 'When a usage limit is hit',
       description:
         'What a run does when its account hits a usage limit: wait = retry when the limit resets; fallback = use ' +
@@ -983,6 +1041,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['models.*.*.model', 'limits.wait.max_hours'],
     },
     'limits.wait.max_hours': {
+      scope: 'project',
       label: 'Longest wait for a reset',
       description:
         'Under the wait policy: if the earliest reset of the provider’s accounts is further away than this, the ' +
@@ -991,6 +1050,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
     },
     'limits.wait.then': {
+      scope: 'project',
       label: 'After the longest wait',
       description:
         'What happens when a reset is too far away: ask = an inbox item lets you choose; fallback = runs use the ' +
@@ -998,6 +1058,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(['ask', 'fallback']),
     },
     'limits.pacing': {
+      scope: 'project',
       label: 'Pace runs near a limit',
       description:
         'When every account dev runs may use is forecast to run out before its usage window resets: one dev run at ' +
@@ -1008,6 +1069,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['limits.on_limit', 'models.*.*.model'],
     },
     'budget.daily_usd': {
+      scope: 'project',
       label: 'Daily budget',
       description:
         'Most the project may spend in the last 24 hours (pay-as-you-go accounts); runs stop starting once it is ' +
@@ -1022,6 +1084,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'no limit',
     },
     'budget.per_run_usd': {
+      scope: 'project',
       label: 'Budget per run',
       description:
         'Most a single run may spend before it is stopped. Empty = no per-run cap, a long run can spend freely.',
@@ -1032,6 +1095,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'no limit',
     },
     'budget.task_cost_outlier': {
+      scope: 'project',
       label: 'Costly task alert',
       description:
         'A task that costs more than this many times the project’s median for finished tasks of its size (S/M/L) ' +
@@ -1046,6 +1110,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('safety', {
     'network.*.policy': {
+      scope: 'project',
       label: 'Network ({1} runs)',
       description:
         'Internet access of {1} runs: full = open internet; allowlist = only the hosts listed below plus the ' +
@@ -1056,6 +1121,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['network.{1}.allow'],
     },
     'network.*.allow': {
+      scope: 'project',
       label: 'Allowed hosts ({1} runs)',
       description:
         'Hosts {1} runs may reach when the network policy is allowlist: host names, *.domain, IPv4 addresses or ' +
@@ -1066,6 +1132,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: '*.example.com',
     },
     'run_as.*': {
+      scope: 'project',
       label: 'Container user ({1} runs)',
       description:
         'Who {1} runs are inside their container: user = your node user’s uid, never root; root = container root ' +
@@ -1074,6 +1141,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'runtime.*': {
+      scope: 'project',
       basic: true,
       label: 'Runtime ({1} runs)',
       description:
@@ -1083,6 +1151,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     host_setup: {
+      scope: 'project',
       label: 'Host setup script',
       description:
         'Shell script the node runs once (per node and script version) before this project’s first host-runtime run, ' +
@@ -1094,6 +1163,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'set -e\ncommand -v jq || apt-get install -y jq',
     },
     host_root_setup: {
+      scope: 'project',
       label: 'Host root setup script',
       description:
         'System steps (apt, system users, …) the node runs as root once (per node and script version) before a ' +
@@ -1105,6 +1175,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'set -e\napt-get install -y --no-install-recommends jq',
     },
     full_access: {
+      scope: 'project',
       basic: true,
       label: 'Full machine access',
       description:
@@ -1117,6 +1188,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'test_machines.enabled': {
+      scope: 'project',
       basic: true,
       label: 'Test machines',
       description:
@@ -1127,6 +1199,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'docker_in_run.enabled': {
+      scope: 'project',
       basic: true,
       label: 'Docker inside runs',
       description:
@@ -1137,6 +1210,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['docker_in_run.mem_limit_mb'],
     },
     'docker_in_run.mem_limit_mb': {
+      scope: 'project',
       label: 'Memory limit of run-started containers',
       description:
         'Memory cap applied to each container a run starts through Docker inside runs, so a test stack cannot ' +
@@ -1146,6 +1220,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     gates: {
+      scope: 'project',
       label: 'Gated actions',
       description:
         'Actions agents must get your approval for before doing them, e.g. publish, push_public, ' +
@@ -1160,6 +1235,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     gate_hooks: {
+      scope: 'project',
       label: 'Gate webhooks',
       description:
         'Per gate, a webhook the master POSTs when you approve that action (signed with a vault secret, optional ' +
@@ -1170,6 +1246,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'terminal.network': {
+      scope: 'project',
       label: 'Network of your terminals',
       description:
         'Internet access of your own workspace terminals: full = open internet regardless of the project’s policy ' +
@@ -1178,6 +1255,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'permissions_presets.allow_approvals': {
+      scope: 'project',
       label: 'Preset: controllers may approve gated actions',
       description:
         'Danger preset, on until this time: controllers may answer approvals of gated actions (deploys, publishing, ' +
@@ -1190,6 +1268,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
     },
     'permissions_presets.allow_security_changes': {
+      scope: 'project',
       label: 'Preset: controllers may change security settings',
       description:
         'Danger preset, on until this time: controllers may change security keys (network, container user, runtime, ' +
@@ -1201,6 +1280,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
     },
     'permissions_presets.allow_all': {
+      scope: 'project',
       label: 'Preset: controllers may do everything',
       description:
         'Danger preset, on until this time: controllers may change every owner-only setting and make owner-only ' +
@@ -1213,6 +1293,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
     },
     'controllers.danger_mode': {
+      scope: 'master',
       label: 'Danger mode',
       description:
         'Danger switch: the Controller acts as you on a host — owner-equivalent rights, its session on the ' +
@@ -1223,6 +1304,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'controllers.danger_mode_until': {
+      scope: 'master',
       label: 'Danger mode until',
       description: 'When danger mode turns itself off again (always set: at most 24 hours after it was turned on).',
       control: { kind: 'datetime' },
@@ -1231,6 +1313,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
     },
     'controllers.danger_mode_node': {
+      scope: 'master',
       label: 'Danger mode host node',
       description: "The node whose host the danger-mode session runs on. Empty = the master's own host.",
       control: { kind: 'text' },
@@ -1239,6 +1322,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: "the master's host",
     },
     'controllers.danger_repos': {
+      scope: 'master',
       label: 'Danger mode repos',
       description:
         'Projects whose repos the danger-mode session gets as read-write checkouts (under danger/<project>/ in its ' +
@@ -1248,6 +1332,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'next_run',
     },
     'controllers.danger_companion_remote': {
+      scope: 'master',
       label: 'Danger mode companion repo',
       description:
         'A private companion repo the danger-mode session gets as a read-write checkout (under danger/companion/), ' +
@@ -1258,6 +1343,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'none',
     },
     'controllers.danger_companion_credential': {
+      scope: 'master',
       label: 'Companion repo credential',
       description:
         "Vault secret with the companion remote's credential (user:password or a token). Only the node uses it, " +
@@ -1268,12 +1354,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'anonymous',
     },
     'controllers.danger_companion_branch': {
+      scope: 'master',
       label: 'Companion repo branch',
       description: 'The companion repo branch the session starts from and its run branch is based on.',
       control: text,
       effect: 'next_run',
     },
     'controllers.danger_host_rules': {
+      scope: 'master',
       label: 'Danger mode host rules',
       description:
         'The host rules file the danger-mode session reads before it touches services, ports, containers or files ' +
@@ -1284,6 +1372,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: "the companion's HOST-RULES.md",
     },
     'controllers.danger_changelog_path': {
+      scope: 'master',
       label: 'Danger mode change log',
       description:
         'The file on the host the danger-mode session appends every system change to (what, why, how to undo it).',
@@ -1291,6 +1380,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'next_run',
     },
     'guards.level': {
+      scope: 'project',
       label: 'Guard level',
       description:
         'How tight the runaway guards of work runs are. Normal = the built-in limits; strict = about half the API ' +
@@ -1304,6 +1394,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     ...guardEntries(),
     'guards.run.*.self_raise_max': {
+      scope: 'project',
       label: 'Own task-limit raise ({1} runs)',
       description:
         'A {1} run that knows it has more findings than its task limit may raise its own limit once, up to this ' +
@@ -1313,6 +1404,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['guards.run.{1}.tasks_created'],
     },
     'task_types.*.guards.self_raise_max': {
+      scope: 'project',
       label: 'Own task-limit raise ({1} tasks)',
       description:
         'A dev run working on {1} tasks that knows it has more findings than its task limit may raise its own limit ' +
@@ -1323,6 +1415,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['task_types.{1}.guards.tasks_created'],
     },
     'guards.stop_after_refusals': {
+      scope: 'project',
       label: 'Stop a run after refused calls',
       description:
         'A run whose creating calls (tasks, inbox items, prompt edits, memory entries) are refused by its guards this ' +
@@ -1333,6 +1426,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['guards.run.dev.tasks_created', 'task_types.research.guards.tasks_created'],
     },
     'guards.rate.*.per_minute': {
+      scope: 'project',
+      masterOnlyFor: ['owner', 'controller'],
       label: 'Request rate ({1})',
       description:
         'Requests per minute a {1} credential may make to the API (token bucket). Protects the master against ' +
@@ -1341,6 +1436,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'req/min',
     },
     'guards.rate.*.burst': {
+      scope: 'project',
+      masterOnlyFor: ['owner', 'controller'],
       label: 'Request burst ({1})',
       description:
         'How many requests a {1} credential may make at once above the steady rate before throttling starts.',
@@ -1351,6 +1448,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('resources', {
     'resources.limits.cpus': {
+      scope: 'project',
       label: 'CPU limit per run',
       description:
         'Most CPU cores one run may use; Docker enforces it. Empty (the default) = the node’s per-run max, all its ' +
@@ -1361,6 +1459,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'node max (auto)',
     },
     'resources.limits.memory_mb': {
+      scope: 'project',
       label: 'Memory limit per run',
       description:
         'Most memory one run may use; past it processes in the run are killed. Empty (the default) = the node’s ' +
@@ -1372,6 +1471,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'node max (auto)',
     },
     'resources.limits.pids': {
+      scope: 'project',
       label: 'Process limit per run',
       description:
         'Most processes and threads one run may have at once; stops fork bombs and runaway test workers. Threads ' +
@@ -1381,12 +1481,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'processes',
     },
     'resources.limits.disk_gb': {
+      scope: 'project',
       label: 'Disk limit per run',
       description: 'Most disk space one run’s workspace may use (checkout, dependencies, build output).',
       control: num(1),
       unit: 'GB',
     },
     'resources.limits.gpu': {
+      scope: 'project',
       label: 'GPUs per run',
       description:
         'GPUs each run gets, e.g. {"count": 1, "vendor": "nvidia", "min_vram_mb": 8192}. Runs go only to nodes with ' +
@@ -1396,6 +1498,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'no GPU',
     },
     'resources.requests.cpus': {
+      scope: 'project',
       label: 'CPU reserved per run',
       description:
         'CPU cores placement reserves on a node for each run, which decides how many runs fit on it. Empty = the ' +
@@ -1405,6 +1508,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'same as the limit',
     },
     'resources.requests.memory_mb': {
+      scope: 'project',
       label: 'Memory reserved per run',
       description:
         'Memory placement reserves on a node for each run, which decides how many runs fit on it. Empty = the limit ' +
@@ -1414,6 +1518,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'same as the limit',
     },
     'resources.requests.pids': {
+      scope: 'project',
       label: 'Processes reserved per run',
       description:
         'Processes placement reserves on a node for each run, which decides how many runs fit on it. Empty = the limit.',
@@ -1422,6 +1527,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'same as the limit',
     },
     'resources.requests.disk_gb': {
+      scope: 'project',
       label: 'Disk reserved per run',
       description: 'Disk space placement reserves on a node for each run. Empty = the limit.',
       control: num(1),
@@ -1429,6 +1535,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'same as the limit',
     },
     'resources.oom_retry': {
+      scope: 'project',
       label: 'Retry runs killed for memory',
       description:
         'A dev, test or merge run killed for its memory limit starts again once with 1.5× the limit (at most the ' +
@@ -1437,6 +1544,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(['on', 'off']),
     },
     'gpu.enforce_vram': {
+      scope: 'project',
       label: 'Runs above their VRAM limit',
       description:
         'Most GPUs cannot cap the VRAM a run uses, so the node measures it (nvidia-smi / rocm-smi, per process). A run ' +
@@ -1446,6 +1554,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['resources.limits.gpu'],
     },
     'placement.*.require': {
+      scope: 'project',
       label: 'Required node labels ({1} runs)',
       description:
         'Node labels a node must have to take {1} runs, e.g. {"arch": "amd64"} or {"gpu": "nvidia"}. Empty = any ' +
@@ -1455,6 +1564,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['placement.{1}.prefer'],
     },
     'placement.*.prefer': {
+      scope: 'project',
       label: 'Preferred node labels ({1} runs)',
       description:
         'Node labels that make a node preferred for {1} runs when several fit; other nodes are still used when ' +
@@ -1463,6 +1573,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       feature: true,
     },
     'cluster.max_parallel_runs': {
+      scope: 'master',
       label: 'Parallel runs',
       description:
         'Most runs going at once across all projects and nodes. Each run uses an account’s limits and node ' +
@@ -1472,6 +1583,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'runs',
     },
     'pipelines.max_parallel': {
+      scope: 'master',
       label: 'Parallel pipeline runs',
       description:
         'Most pipeline runs going at once on the master, across all pipelines (one run per pipeline at a time). ' +
@@ -1481,6 +1593,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'runs',
     },
     'pipelines.agent.max_token_cap': {
+      scope: 'project',
       label: 'Agent step token cap limit',
       description:
         'The highest token cap a pipeline agent step may set. A step without a cap, above this, or whose account ' +
@@ -1490,6 +1603,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'tokens',
     },
     'cluster.scheduler': {
+      scope: 'master',
       label: 'Start runs automatically',
       description:
         'on = the scheduler starts runs by itself whenever there is work, accounts and node capacity; off = runs ' +
@@ -1498,6 +1612,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'cluster.placement_wait_minutes': {
+      scope: 'project',
       label: 'Stuck placement alert',
       description:
         'Ready work that no node takes for this long (allowed modes, resources reserved, cordoned nodes, accounts) ' +
@@ -1507,6 +1622,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
     },
     'sessions.auto_sleep_minutes.controller': {
+      scope: 'project',
       label: 'Controller sleeps after',
       description:
         'Minutes after the last answered message before a controller session sleeps: its container goes and frees the ' +
@@ -1517,6 +1633,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'next_run',
     },
     'sessions.auto_sleep_minutes.chat': {
+      scope: 'project',
       label: 'Chat sleeps after',
       description:
         'Minutes after the last answered message before a chat session sleeps: its container goes and frees the ' +
@@ -1530,6 +1647,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('safety', {
     'permissions.*': {
+      scope: 'project',
       label: 'Permissions of {1}',
       description:
         'What this run type or controller may do, over the shipped defaults: allow, deny or ask (your approval) per ' +
@@ -1542,6 +1660,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     // VM-1757: the merge secret scan and the dependency scan are safety choices, no longer under Advanced.
     'security.secret_scan': {
+      scope: 'project',
       label: 'Secret scan before merges',
       description:
         'Before a run branch is merged into its merge branch, gitleaks scans its new commits. warn merges and ' +
@@ -1552,6 +1671,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'security.secret_scan_allow': {
+      scope: 'project',
       label: 'Accepted secret scan findings',
       description:
         'Findings of the merge secret scan you marked as false positives (the inbox item\'s "Mark false positive" ' +
@@ -1562,6 +1682,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'security.vuln_scan': {
+      scope: 'project',
       label: 'Dependency vulnerability scan',
       description:
         "How often trivy scans the lockfiles of every repo's merge branch for known vulnerabilities: off, weekly or " +
@@ -1571,12 +1692,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'security.vuln_severity': {
+      scope: 'project',
       label: 'Vulnerability scan: lowest severity reported',
       description: 'Vulnerabilities of this severity and above are reported; lower ones are left out.',
       control: sel(['low', 'medium', 'high', 'critical']),
       effect: 'immediate',
     },
     'security.vuln_report': {
+      scope: 'project',
       label: 'Vulnerability report',
       description:
         'inbox = one notice per scan listing the vulnerable packages; tasks = one bug task per vulnerable package ' +
@@ -1588,6 +1711,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('tools', {
     'tools.policy': {
+      scope: 'master',
       label: 'Tool update policy',
       description:
         'Per tool (claude, codex, …) how new versions reach nodes: auto = installed automatically; notify = an ' +
@@ -1597,6 +1721,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: '{"claude": "auto", "codex": "notify"}',
     },
     'tools.check_interval_hours': {
+      scope: 'master',
       label: 'Check for tool updates every',
       description: 'How often nodes check for new versions of provider CLIs and other tools.',
       control: hours,
@@ -1604,6 +1729,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
     },
     'tools.pins': {
+      scope: 'project',
       label: 'Pinned tools and packages',
       description:
         'One pin list for tools and Nix packages. A tool name with an exact version: the project’s runs use it ' +
@@ -1614,6 +1740,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: '{"claude": "2.1.325"}',
     },
     'tools.require': {
+      scope: 'project',
       label: 'Required tools',
       description:
         'Tools every run of the project needs besides its provider CLI, e.g. playwright for its own browser tests; ' +
@@ -1622,6 +1749,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'playwright',
     },
     'tools.preinstall': {
+      scope: 'master',
       label: 'Preinstalled tools',
       description:
         'Tools every node installs when it joins and whenever this list changes, so runs do not wait for installs.',
@@ -1629,6 +1757,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'tools.project': {
+      scope: 'project',
       label: 'Project tools',
       description:
         'Tools this project’s runs have besides the global list: catalog names or nix:<attribute> for any nixpkgs ' +
@@ -1638,6 +1767,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'ffmpeg',
     },
     'tools.agent_policy': {
+      scope: 'project',
       label: 'Agents adding tools',
       description:
         'Which tools and Nix packages agents may add during runs without asking: catalog = only catalog tools and ' +
@@ -1649,6 +1779,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['packages.catalog'],
     },
     'tools.conformance': {
+      scope: 'master',
       label: 'Format check after updates',
       description:
         'on = after a claude/codex update a node makes one cheap real call to check the CLI output format still ' +
@@ -1657,6 +1788,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'tools.custom': {
+      scope: 'master',
       label: 'Custom catalog tools',
       description:
         'Your own catalog entries: a nixpkgs package under a tool name with category and description, selectable ' +
@@ -1665,6 +1797,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'tools.skip': {
+      scope: 'master',
       label: 'Skipped tool versions',
       description:
         'Held updates you skipped, per tool: {"codex": "0.142.1"} stops offering codex up to that version; a newer ' +
@@ -1673,6 +1806,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'tools.exclude': {
+      scope: 'master',
       label: 'Per-node tool exclusions',
       description:
         'Tools a given node skips from the preinstall list, by node name, e.g. {"pi": ["playwright"]} for a small ' +
@@ -1681,6 +1815,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'packages.nixpkgs': {
+      scope: 'master',
       label: 'nixpkgs revision',
       description:
         'The nixpkgs commit all Nix packages come from, so every node installs the same versions. Change it with ' +
@@ -1690,6 +1825,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'packages.channel': {
+      scope: 'master',
       label: 'nixpkgs channel',
       description: 'The channel the nixpkgs revision follows for updates and package search, e.g. nixos-26.05.',
       control: text,
@@ -1697,6 +1833,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'nixos-26.05',
     },
     'packages.shared': {
+      scope: 'master',
       label: 'Packages on every node',
       description:
         'Nix packages installed into every node’s shared profile and available to all runs, e.g. ripgrep or jq.',
@@ -1704,11 +1841,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'packages.project': {
+      scope: 'project',
       label: 'Project packages',
       description: 'Nix packages installed into this project’s profile and available to its runs only.',
       control: chips(),
     },
     'packages.catalog': {
+      scope: 'master',
       label: 'Package catalog',
       description: 'Packages agents may add during runs without approval while “Agents adding tools” is catalog.',
       control: chips(),
@@ -1716,6 +1855,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'mcp.*': {
+      scope: 'project',
       label: 'MCP servers ({1})',
       description:
         'MCP servers from the catalog that {1} sessions get, e.g. context7, gitea or playwright; vibem is the ' +
@@ -1724,6 +1864,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
     },
     'skills.*': {
+      scope: 'project',
       label: 'Skills ({1})',
       description:
         'Built-in or custom skills {1} sessions get; a custom skill with a built-in’s name replaces it. Unknown ' +
@@ -1734,6 +1875,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('schedule', {
     'schedule.timezone': {
+      scope: 'project',
       label: 'Your timezone',
       description:
         'Timezone of every time in this block (work windows, quiet hours, the digest), e.g. Europe/Lisbon. ' +
@@ -1745,6 +1887,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'times',
     },
     'schedule.work_windows': {
+      scope: 'project',
       label: 'Work windows',
       description:
         'Times of day runs may start, e.g. 09:00-18:00 (several allowed). Empty = any time. Running runs are not ' +
@@ -1755,6 +1898,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'times',
     },
     'schedule.quiet_hours': {
+      scope: 'project',
       label: 'Quiet hours',
       description: 'No notifications in this time range (urgent ones may still come through). Empty = no quiet hours.',
       control: { kind: 'time_range' },
@@ -1765,6 +1909,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'times',
     },
     'notifications.urgent_bypass_quiet': {
+      scope: 'master',
       label: 'Urgent items bypass quiet hours',
       description:
         'On = urgent inbox items, urgent system health items, invalid logins and offline nodes notify you even during ' +
@@ -1775,6 +1920,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'times',
     },
     'inbox.pause_in_quiet_hours': {
+      scope: 'project',
       label: 'Pause auto-resolve during quiet hours',
       description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',
       control: sw,
@@ -1782,6 +1928,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'times',
     },
     'notifications.digest': {
+      scope: 'master',
       label: 'Morning digest',
       description:
         'Time of the daily summary of what happened since the previous one: an inbox item, and one notification ' +
@@ -1793,6 +1940,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'times',
     },
     'notifications.weekly_report.day': {
+      scope: 'master',
       label: 'Weekly report day',
       description:
         'The day each active project gets its weekly report: what got done by milestone, what is next, what is ' +
@@ -1812,6 +1960,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'times',
     },
     'notifications.weekly_report.time': {
+      scope: 'master',
       label: 'Weekly report time',
       description:
         'Time of the weekly report on its day. Inside the quiet hours it waits until they end; a master that was ' +
@@ -1823,6 +1972,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'times',
     },
     'inbox.auto_resolve_minutes.*.*': {
+      scope: 'project',
       label: 'Auto-resolve {1} ({2})',
       description:
         'How long an unanswered {1} item of {2} urgency waits before its default option applies, so agents are not ' +
@@ -1834,6 +1984,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'inbox',
     },
     'inbox.auto_resolve_minutes.assumption': {
+      scope: 'project',
       label: 'Auto-confirm agent decisions',
       description:
         "How long an agent's own decision (vibem assume) waits in the inbox before it counts as confirmed; you can " +
@@ -1845,6 +1996,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'inbox',
     },
     'inbox.assumption_cards': {
+      scope: 'project',
       label: 'Agent decisions as inbox cards',
       description:
         "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those the run marks risky " +
@@ -1856,6 +2008,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'inbox',
     },
     'inbox.owner_checks': {
+      scope: 'project',
       label: 'Owner checks',
       description:
         'Who does an acceptance check a run cannot do itself. Controller first = each check is read: one that needs ' +
@@ -1872,6 +2025,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'inbox',
     },
     'inbox.stale': {
+      scope: 'project',
       label: 'Stale items',
       description:
         'Items nobody needs any more — their tasks are done or cancelled, the run that asked ended, or the same ' +
@@ -1883,6 +2037,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'inbox',
     },
     'inbox.stale_resolve_minutes': {
+      scope: 'project',
       label: 'Resolve stale items after',
       description: 'How long a stale item stays in the inbox, marked, before it resolves itself. 0 = right away.',
       control: minutes,
@@ -1895,6 +2050,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('notifications', {
     'notifications.approvals.*': {
+      scope: 'master',
       label: 'Approve from {1}',
       description:
         'Approval items get Approve/Reject buttons in {1} notifications. Convenient, but anyone who can read the ' +
@@ -1905,6 +2061,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'notifications.digest_inbox': {
+      scope: 'master',
       label: 'Morning digest in the inbox',
       description:
         'On = the morning digest is also an inbox item: tasks done and merged, failed runs, merges, milestones, what ' +
@@ -1916,6 +2073,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['notifications.digest', 'schedule.quiet_hours'],
     },
     'notifications.weekly_report.enabled': {
+      scope: 'project',
       label: 'Weekly report',
       description:
         'On = once a week every active project gets one inbox item and a notification (the morning digest route) ' +
@@ -1928,6 +2086,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['notifications.weekly_report.day', 'notifications.weekly_report.time'],
     },
     'notifications.weekly_report.summary': {
+      scope: 'project',
       label: 'Weekly report summary',
       description:
         "Controller = the weekly report also goes into the project controller's chat, and the controller adds two " +
@@ -1939,6 +2098,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['notifications.weekly_report.enabled'],
     },
     'notifications.ui_url': {
+      scope: 'master',
       label: 'VibeMachine address',
       description:
         'Where you open VibeMachine, e.g. http://192.0.2.10:3100: used for Open links in Telegram and ntfy and ' +
@@ -1949,6 +2109,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'no links',
     },
     'notifications.watchdog.enabled': {
+      scope: 'master',
       label: 'Alert from nodes when the master is down',
       description:
         'Nodes keep the enabled channels (ntfy, Telegram, web push) and notify you themselves when they cannot reach ' +
@@ -1959,6 +2120,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'notifications.watchdog.after_minutes': {
+      scope: 'master',
       label: 'Master down alert after',
       description: 'How long a node must fail to reach the master before it alerts you.',
       control: num(1),
@@ -1967,6 +2129,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
     },
     'notifications.routes.*': {
+      scope: 'master',
       basic: true,
       label: 'Channels for {1}',
       description:
@@ -1980,6 +2143,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('interface', {
     'ui.send_with': {
+      scope: 'master',
       label: 'Send messages with',
       description:
         'In every chat, controller and inbox answer: enter = Enter sends and Ctrl/Shift+Enter adds a line; ' +
@@ -1988,6 +2152,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'attachments.max_files': {
+      scope: 'project',
       label: 'Attachments per message',
       description:
         'How many images and files one chat, controller or steer message may carry (paste, drag & drop or the file ' +
@@ -1998,6 +2163,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['attachments.total_max_mb'],
     },
     'attachments.image_types': {
+      scope: 'project',
       label: 'Image types sent as images',
       description:
         'Pasted or attached images of these types go to the agent as image input (Claude image blocks, Codex ' +
@@ -2006,6 +2172,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'attachments.image_max_px': {
+      scope: 'project',
       label: 'Image size limit (longest side)',
       description:
         'The browser scales larger images down to this many pixels on the longest side before sending, so they ' +
@@ -2016,6 +2183,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['attachments.image_max_mb'],
     },
     'attachments.image_max_mb': {
+      scope: 'project',
       label: 'Largest image',
       description:
         'Largest image after downscaling; the browser re-encodes images until they fit, the master refuses bigger ' +
@@ -2025,6 +2193,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'attachments.file_max_mb': {
+      scope: 'project',
       label: 'Largest file',
       description:
         'Largest non-image attachment (logs, PDFs, archives). Files are saved into the session workspace under ' +
@@ -2035,6 +2204,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'attachments.total_max_mb': {
+      scope: 'project',
       label: 'All attachments of a message',
       description:
         'Upper limit for the attachments of one message together; a message above it is refused before anything is ' +
@@ -2044,6 +2214,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'attachments.file_types': {
+      scope: 'project',
       label: 'Accepted file types',
       description:
         'Mime patterns of files you may attach, e.g. text/*, application/pdf, application/zip; */* accepts any ' +
@@ -2055,6 +2226,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('retention', {
     'history.retention_days.*': {
+      scope: 'master',
       subgroup: 'retention',
       label: 'Keep {1} history',
       description:
@@ -2066,6 +2238,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'activity.retention_days': {
+      scope: 'master',
       subgroup: 'retention',
       label: 'Keep activity log',
       description:
@@ -2079,6 +2252,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'memory.fact_review_days': {
+      scope: 'project',
       subgroup: 'retention',
       label: 'Review facts after',
       description:
@@ -2092,6 +2266,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'memory.controller_summaries': {
+      scope: 'project',
       subgroup: 'retention',
       label: 'Controller summaries kept',
       description:
@@ -2103,6 +2278,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'memory.retired_delete_days': {
+      scope: 'project',
       subgroup: 'retention',
       label: 'Delete retired memory after',
       description:
@@ -2115,6 +2291,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'trash.retention_days': {
+      scope: 'master',
       subgroup: 'retention',
       label: 'Keep deleted projects',
       description: 'Days a deleted project stays restorable before it is purged for good.',
@@ -2124,6 +2301,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'transcripts.keep_per_mode': {
+      scope: 'master',
       subgroup: 'retention',
       label: 'Keep transcripts per mode',
       description:
@@ -2136,6 +2314,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.interval_hours': {
+      scope: 'master',
       subgroup: 'backups',
       label: 'Back up every',
       description:
@@ -2148,6 +2327,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.keep': {
+      scope: 'master',
       subgroup: 'backups',
       label: 'Backups kept',
       description:
@@ -2158,6 +2338,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.path': {
+      scope: 'master',
       subgroup: 'backups',
       label: 'Backup directory',
       description:
@@ -2169,6 +2350,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.transcripts': {
+      scope: 'master',
       subgroup: 'backups',
       label: 'Back up transcripts',
       description: 'Include run transcripts in backups (they can be large on busy masters).',
@@ -2176,6 +2358,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'backups.registry': {
+      scope: 'master',
       subgroup: 'backups',
       label: 'Back up registry images',
       description:
@@ -2184,6 +2367,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'backups.parts': {
+      scope: 'master',
       subgroup: 'backups',
       label: 'Parts of scheduled backups',
       description:
@@ -2203,6 +2387,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'everything',
     },
     'whats_new.smoke_check': {
+      scope: 'master',
       subgroup: 'updates',
       label: 'Smoke check after an update',
       description:
@@ -2213,6 +2398,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'updates.check': {
+      scope: 'master',
       subgroup: 'updates',
       label: 'Check for VibeMachine updates',
       description:
@@ -2223,6 +2409,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'updates.channel': {
+      scope: 'master',
       subgroup: 'updates',
       label: 'Update channel',
       description:
@@ -2235,6 +2422,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'updates.interval_hours': {
+      scope: 'master',
       subgroup: 'updates',
       label: 'Check every',
       description: 'Hours between update checks (1–168). "Check now" in Settings › Updates & backups checks at once.',
@@ -2243,6 +2431,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
     },
     'updates.command': {
+      scope: 'master',
       subgroup: 'updates',
       label: 'Update command',
       description:
@@ -2254,6 +2443,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'install.sh line',
     },
     'updates.skipped_version': {
+      scope: 'master',
       subgroup: 'updates',
       label: 'Skipped version',
       description:
@@ -2264,6 +2454,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'none',
     },
     'workshop.sleep_after_days': {
+      scope: 'project',
       subgroup: 'retention',
       label: 'Workshop sleeps after',
       description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',
@@ -2273,6 +2464,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'never',
     },
     'workshop.archive_after_days': {
+      scope: 'project',
       subgroup: 'retention',
       label: 'Archive dormant workshops after',
       description: 'Days a workshop stays dormant before it is archived. Empty = never archive.',
@@ -2285,6 +2477,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('advanced', {
     'placement.memory_mode': {
+      scope: 'project',
       label: 'Memory counting for placement',
       description:
         'How placement counts the memory of a node’s active runs. reserved = their memory requests (a node takes as ' +
@@ -2303,18 +2496,21 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       ],
     },
     'placement.memory_headroom_pct': {
+      scope: 'project',
       label: 'Headroom on used memory',
       description: 'In used mode a run counts its peak use over the window plus this share.',
       control: num(0, 500),
       unit: '%',
     },
     'placement.memory_floor_mb': {
+      scope: 'project',
       label: 'Least memory counted per run',
       description: 'In used mode a measured run counts at least this much, however little it uses.',
       control: num(64, 65536),
       unit: 'MB',
     },
     'placement.memory_window_min': {
+      scope: 'project',
       label: 'Peak window',
       description:
         'In used mode a run counts its highest use over this many minutes, not its last sample, so a run between two ' +
@@ -2323,6 +2519,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'minutes',
     },
     'placement.memory_oom_fallback_min': {
+      scope: 'project',
       label: 'Reserved after an OOM kill',
       description:
         'After a run on a node was killed for memory (or lost a process to the OOM killer), the node counts reserved ' +
@@ -2331,6 +2528,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'minutes',
     },
     'placement.memory_swap_max_pct': {
+      scope: 'project',
       label: 'Swap pressure limit',
       description:
         'In used mode a node whose swap is more than this share used takes no new run (it is under memory pressure).',
@@ -2338,6 +2536,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: '%',
     },
     'placement.memory_psi_max': {
+      scope: 'project',
       label: 'Memory PSI limit',
       description:
         'In used mode a node whose kernel reports memory pressure above this share takes no new run: the time all ' +
@@ -2347,6 +2546,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: '%',
     },
     'permissions_until.*': {
+      scope: 'project',
       label: 'Permission expiry of {1}',
       description:
         'When keys of this role’s permissions in the same layer expire: the key stops counting at that time and is ' +
@@ -2357,6 +2557,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: '{"nodes.host_exec": "2026-12-07T10:00:00Z"}',
     },
     'vibem_mcp.tools.*': {
+      scope: 'project',
+      masterOnlyFor: ['global_controller'],
       label: 'VibeMachine tools ({1})',
       description:
         'Tool groups (tasks, inbox, memory, …) or single tool names the built-in vibem MCP server offers in {1} ' +
@@ -2364,6 +2566,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
     },
     'doctor.interval_hours': {
+      scope: 'master',
       label: 'Self-test every',
       description:
         'Hours between scheduled self-tests of the master and every node (Settings → Diagnostics); it also runs ' +
@@ -2373,6 +2576,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
     },
     'db_health.growth_mb_per_day': {
+      scope: 'master',
       label: 'Database growth alert (MiB per day)',
       description:
         "An inbox item opens when the master's database file grows faster than this over the last 24 hours (Settings " +
@@ -2383,6 +2587,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
     },
     'db_health.wal_mb': {
+      scope: 'master',
       label: 'Database WAL alert (MiB)',
       description:
         "An inbox item opens when the database's write-ahead log stays larger than this — a long reader keeps it " +
@@ -2393,6 +2598,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
     },
     'db_health.write_p95_ms': {
+      scope: 'master',
       label: 'Slow database writes alert (ms)',
       description:
         'An inbox item opens when the 95th percentile of write transactions in a minute stays above this. ' +
@@ -2403,6 +2609,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
     },
     'db_health.lock_failures': {
+      scope: 'master',
       label: 'Database lock failures alert (per minute)',
       description:
         'An inbox item opens when more writes than this fail on a busy (locked) database in a minute; 0 = any ' +
@@ -2412,6 +2619,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
     },
     'db_health.samples': {
+      scope: 'master',
       label: 'Database alerts after samples in a row',
       description:
         'How many one-minute samples in a row must be over a database threshold before its item opens, and under ' +
@@ -2420,6 +2628,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'doctor.watch.tick_minutes': {
+      scope: 'master',
       label: 'Health watch every',
       description:
         'Minutes between the quick health checks (disks, backups, nodes, accounts, git providers, outbox, ' +
@@ -2430,6 +2639,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
     },
     'doctor.watch.fail_after': {
+      scope: 'master',
       label: 'Health item after bad checks in a row',
       description:
         'How many quick checks in a row must fail or warn before an inbox item opens — higher ignores short blips.',
@@ -2437,6 +2647,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'doctor.watch.recover_after': {
+      scope: 'master',
       label: 'Resolve after good checks in a row',
       description:
         'How many quick checks in a row must pass before an open health item resolves itself — higher avoids ' +
@@ -2445,6 +2656,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'context.dynamic_budget_tokens': {
+      scope: 'project',
       label: 'Dynamic context budget',
       description:
         'Tokens of project context (tasks, memory, handoffs) added to each run’s prompt. More context helps the ' +
@@ -2453,6 +2665,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'tokens',
     },
     'context.repo_map_tokens': {
+      scope: 'project',
       label: 'Repo map budget',
       description:
         'Tokens of repository map (file tree and top-level symbols) the node adds to the prompt after checkout. ' +
@@ -2461,12 +2674,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'tokens',
     },
     'context.code_search_tokens': {
+      scope: 'project',
       label: 'Code search budget',
       description: 'Tokens of git grep hits for the task’s terms the node adds to the prompt after checkout. 0 = off.',
       control: { kind: 'slider', min: 0, max: 50_000, step: 500 },
       unit: 'tokens',
     },
     'preview.ports': {
+      scope: 'project',
       label: 'Preview ports',
       description:
         'Ports inside a run you may open through the preview tunnel, e.g. a dev server on 5173. Other ports stay ' +
@@ -2476,6 +2691,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: '5173',
     },
     'preview.host': {
+      scope: 'master',
       label: 'Preview host',
       description:
         'Domain for per-run preview origins (<run>-<port>.<host>) pointing at the master via a wildcard DNS record; ' +
@@ -2485,6 +2701,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'automatic',
     },
     'git.poll_minutes': {
+      scope: 'master',
       label: 'Poll remotes every',
       description:
         'Minutes between checks of generic git remotes for pushes made outside VibeMachine, and between syncs of pull ' +
@@ -2495,6 +2712,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
     },
     'integrations.health_minutes': {
+      scope: 'master',
       label: 'Check integrations every',
       description:
         'Minutes between health checks of enabled integrations (the cheapest authenticated call of each). One failure ' +
@@ -2504,6 +2722,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
     },
     'integrations.poll_seconds': {
+      scope: 'master',
       label: 'Poll git integrations every',
       description:
         'Seconds between polls of git integrations whose webhooks do not reach this master (events auto or poll). ' +
@@ -2514,6 +2733,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 's',
     },
     'integrations.secret_cache_seconds': {
+      scope: 'master',
       label: 'Cache external secrets for',
       description:
         'Seconds a secret read from a secrets integration (HashiCorp Vault) is kept in memory. A value rotated in ' +
@@ -2523,6 +2743,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 's',
     },
     'integrations.roles.repo_host': {
+      scope: 'project',
       label: 'Repo host',
       description:
         'The git integration that hosts new repos of the project (kind git). An existing project moves with vibem project move-git once its repos are on the new host. Only enabled integrations of that kind allowed for the project. Only you can change it.',
@@ -2531,6 +2752,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'not set',
     },
     'integrations.roles.registry': {
+      scope: 'project',
       label: 'Container registry',
       description:
         'The registry integration for images projects build (run and deploy images; kind registry): builtin = the ' +
@@ -2544,6 +2766,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'none (each node keeps its images)',
     },
     'integrations.roles.issue_sources': {
+      scope: 'project',
       label: 'Issue sources',
       description:
         'Tracker integrations whose issues become tasks (kind tracker); each repo still opts in. Only enabled integrations of that kind allowed for the project. Only you can change it.',
@@ -2551,6 +2774,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'integrations.roles.notify': {
+      scope: 'project',
       label: 'Notification channels (integrations)',
       description:
         'Notification integrations the owner is notified through (kind notify): setting it sets Notification channels to them (an added integration also joins every event already routed somewhere); per-event routing stays in Notifications. Only enabled integrations of that kind allowed for the project. Only you can change it.',
@@ -2558,6 +2782,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'integrations.roles.deploy': {
+      scope: 'project',
       label: 'Deploy target',
       description:
         'Default deploy integration (kind deploy) offered to new pipeline steps. Empty = none. Only enabled integrations of that kind allowed for the project. Only you can change it.',
@@ -2566,6 +2791,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'not set',
     },
     'integrations.issue_intake.rules': {
+      scope: 'project',
       label: 'Issue intake rules',
       description:
         'Which new issues of synced repos become tasks, tried in order (the first match decides, no match = ignored): ' +
@@ -2576,6 +2802,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'integrations.issue_intake.rate_limit_per_day': {
+      scope: 'project',
       label: 'Issues per author a day',
       description:
         'Issues one author may file a day before intake gets stricter: an auto rule asks first, a confirm rule ' +
@@ -2584,12 +2811,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'integrations.issue_intake.comment_task_key': {
+      scope: 'project',
       label: 'Comment the task key on issues',
       description: 'When an issue becomes a task, comment its key on the issue. Only you can change it.',
       control: sw,
       effect: 'immediate',
     },
     'integrations.issue_intake.close_on_done': {
+      scope: 'project',
       label: 'Close issues when their task is done',
       description:
         'Close a synced issue with a comment when its task is done or cancelled. Off = only the comment. Only you can change it.',
@@ -2597,6 +2826,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'git.push_max_blob_mb': {
+      scope: 'project',
       label: 'Agent push blob limit',
       description:
         'Largest file (MiB) a commit an agent pushes to its run branch through the git proxy may add. Bigger files ' +
@@ -2607,6 +2837,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'git.push_max_mb': {
+      scope: 'project',
       label: 'Agent push size limit',
       description:
         'Largest push (MiB, everything sent at once) the git proxy takes from an agent pushing its run branch. The ' +
@@ -2617,6 +2848,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'git.proxy_max_active': {
+      scope: 'master',
       label: 'Git proxy: operations at once',
       description:
         "Clones, fetches and pushes of runs (pack transfers) the master's git proxy serves at the same time. More " +
@@ -2628,6 +2860,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['git.proxy_max_queued', 'git.proxy_queue_wait_s', 'git.proxy_op_timeout_min'],
     },
     'git.proxy_max_queued': {
+      scope: 'master',
       label: 'Git proxy: operations waiting',
       description:
         'Git operations that may wait for a free slot. Beyond that the proxy refuses at once and git shows "VibeMachine ' +
@@ -2637,6 +2870,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'git.proxy_queue_wait_s': {
+      scope: 'master',
       label: 'Git proxy: longest wait',
       description:
         'Seconds a git operation may wait for a free slot before it is refused with the busy message. Master-wide.',
@@ -2646,6 +2880,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'git.proxy_op_timeout_min': {
+      scope: 'master',
       label: 'Git proxy: longest operation',
       description:
         'Minutes one clone, fetch or push through the git proxy may take; then the proxy ends it and frees its slot. ' +
@@ -2656,6 +2891,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'git.identity.name': {
+      scope: 'project',
       label: 'Commit author name',
       description:
         'Name VibeMachine commits with, as author and committer: run commits, workshop auto-commits, platform merges, ' +
@@ -2666,6 +2902,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['git.identity.email'],
     },
     'git.identity.email': {
+      scope: 'project',
       label: 'Commit author e-mail',
       description:
         'E-mail address VibeMachine commits with, next to the author name. Use an address your git host links to an ' +
@@ -2675,6 +2912,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['git.identity.name'],
     },
     'mirrors.max_blob_mb': {
+      scope: 'project',
       label: 'Mirror push blob limit',
       description:
         'Largest file (MiB) a commit pushed to a public mirror may add. Every mirror push first scans the commits the ' +
@@ -2686,6 +2924,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'mirrors.denied_paths': {
+      scope: 'project',
       label: 'Paths never pushed to mirrors',
       description:
         'Glob patterns of files a commit pushed to a public mirror may not add, e.g. core.[0-9]* (core dumps), *.pem, ' +
@@ -2696,6 +2935,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'mirrors.scan_allow': {
+      scope: 'project',
       label: 'Accepted mirror scan findings',
       description:
         'Findings of the mirror push scan you marked as false positives (the inbox item\'s "Mark false positive" ' +
@@ -2706,6 +2946,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'config_sync.enabled': {
+      scope: 'project',
       label: 'Config as code',
       description:
         'Two-way sync of this project’s settings and automations with .vibemachine/project.yaml in ' +
@@ -2717,12 +2958,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['config_sync.milestones'],
     },
     'config_sync.milestones': {
+      scope: 'project',
       label: 'Sync milestones too',
       description: 'Also keep the project’s milestones (key, title, acceptance, order) in .vibemachine/project.yaml.',
       control: sw,
       effect: 'immediate',
     },
     'terminal.merge': {
+      scope: 'project',
       label: 'Terminal branch on close',
       description:
         'What happens to a workspace terminal’s branch when it closes: auto = leftovers are committed and the ' +
@@ -2841,6 +3084,47 @@ export function settingMeta(path: string): SettingMeta | undefined {
   };
 }
 
+/**
+ * Whether a config path works in a project's settings (`project`) or only for the whole master (`master`, VM-2840). A
+ * path inside a record (`tools.policy.claude`) follows the record; undefined for a path no setting covers. The web, the
+ * API (and with it the CLI) and `docs/CONFIG.md` all read this.
+ */
+export function settingScope(path: string): SettingScope | undefined {
+  const parts = path.split('.');
+  for (let i = parts.length; i > 0; i--) {
+    const at = parts.slice(0, i).join('.');
+    const key = settingPattern(at);
+    if (!key) continue;
+    const meta = SETTINGS_META[key]!;
+    const name = matchSettingPattern(key, at)?.[0];
+    return name !== undefined && meta.masterOnlyFor?.includes(name) ? 'master' : meta.scope;
+  }
+  return undefined;
+}
+
+/** Why a project's settings refuse a whole-master key (VM-2840): the API's answer and the note on the project page. */
+export const MASTER_ONLY_REASON =
+  'works only for the whole master, so a value in a project has no effect; set it in the platform settings';
+
+/** A project layer without its whole-master keys, and the paths left out (VM-2840: templates). */
+export function withoutMasterOnly(
+  layer: Record<string, unknown>,
+  path = '',
+): { layer: Record<string, unknown>; dropped: string[] } {
+  const out: Record<string, unknown> = {};
+  const dropped: string[] = [];
+  for (const [k, v] of Object.entries(layer)) {
+    const p = path ? `${path}.${k}` : k;
+    if (settingScope(p) === 'master') dropped.push(p);
+    else if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
+      const inner = withoutMasterOnly(v as Record<string, unknown>, p);
+      dropped.push(...inner.dropped);
+      if (inner.dropped.length === 0 || Object.keys(inner.layer).length > 0) out[k] = inner.layer;
+    } else out[k] = v;
+  }
+  return { layer: out, dropped };
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Leaf walker and index
 
@@ -2879,6 +3163,7 @@ const FALLBACK_META: Omit<SettingMeta, 'label'> = {
   description: '',
   group: 'advanced',
   basic: false,
+  scope: 'project',
   effect: 'next_run',
   risk: 'normal',
   control: json,
