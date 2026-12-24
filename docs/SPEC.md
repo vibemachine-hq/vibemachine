@@ -1666,8 +1666,9 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   null included; a measured request never exceeds a set limit, a measured limit never cuts a set request). The measured
   limit is capped at the node's per-run max like any limit, an OOM retry still raises it, and the run's
   `resources.notes` say `memory request X MB, limit Y MB measured from N <mode> runs (p50 … / p95 … MB × 1.25)`.
-  Controller/chat sessions report a peak on every segment's `run.exit` (idle → resumed); the master keeps the highest
-  peak and any OOM, and idle sessions count in the stats with the peak so far. `GET /projects/:id/memory-stats` rows are
+  Sessions of several parts report a peak on every part's `run.exit` (controllers and chats idle → resumed; work runs
+  resumed after a usage limit or a take-over, VM-2436); the master keeps the highest peaks (memory, processes) and any
+  OOM, and idle sessions count in the stats with the peak so far. `GET /projects/:id/memory-stats` rows are
   per mode over that mode's newest `last` runs with the mode's `suggestion` (the default its runs get); `vibem run
   memory` shows it as `default req/limit MB`.
 - **Pids per run** (task VM-758): the cgroup pids controller counts threads too, and at `resources.limits.pids` a new
