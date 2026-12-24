@@ -8594,19 +8594,25 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 - **Events: webhooks or polling (task VM-859, owner 2026-12-06)**. A master on a LAN gets no webhooks from github.com,
   gitlab.com, Bitbucket Cloud or Codeberg, and the owner wants no tunnel. Git integrations of `github`, `gitlab`,
   `bitbucket`, `gitea` and `forgejo` therefore have setting `events`: `webhook` (deliveries only), `poll` (always
-  poll) or `auto` (default: webhooks while they arrive — a project whose last authenticated delivery is older than
-  24 h, or that has none since the master started, is polled). Every `settings.poll_seconds` (30–86400; default the
+  poll) or `auto` (default: webhooks while they arrive, counted **per repo** — a repo whose own last authenticated
+  delivery is older than 24 h, or that has none since the master started, is polled, also while other repos of its
+  project deliver, VM-2461). Every `settings.poll_seconds` (30–86400; default the
   global `integrations.poll_seconds`, 300; 0 = never) the master makes one pass per integration over the repos of the
   projects whose git provider it is: the branch list (paged, at most 10 pages) and the most recently updated
   issue/pull request (GitHub issues; GitLab issues and merge requests; Bitbucket pull requests; Gitea/Forgejo pull
   requests and issues `since` the last check), each a **conditional request** (`If-None-Match`/`If-Modified-Since`; a
   304 answers the cached body and costs no GitHub rate limit). Moved, new or deleted branches become `repo.pushed`
   (`data.via: poll`) like a push webhook — run branches, VibeMachine's own recent merges and a head a webhook already
-  reported are skipped, and so is a webhook delivery that comes after the pass that reported its push (VM-2227); the
+  reported are skipped, as is a webhook delivery that comes after the pass that reported its push (VM-2227); the
   first pass after a start only records the heads, and so does one after a pause of over 7 days. After a shorter pause
   (webhooks arrived meanwhile) own merges and reported pushes are looked up as far back as the last heads read
-  (VM-2290). A changed issue or pull request asks the
-  provider sync (§17.13) for a pass soon, as an issue webhook does. Every answer's rate-limit headers (`X-RateLimit-*`,
+  (VM-2290). A branch list of more than 10 pages is **cut** (VM-2461): a branch it does not show is neither deleted nor
+  new, only `merge_to` and the default branch are then asked for by name, and the integration's card and `vibem
+  integration show` name the repo (`events.branch_lists_cut`). In a complete list of several pages a missing branch is
+  asked for by name before it counts as deleted (at most 20 per pass, the others wait). The repo's path at the server is
+  its remote's without the path the server is served below (Gitea/Forgejo: the last two segments; GitLab: without the
+  path of the integration's address, else the project whose clone URL is the remote). A changed issue or pull request
+  asks the provider sync (§17.13) for a pass soon, as an issue webhook does. Every answer's rate-limit headers (`X-RateLimit-*`,
   `RateLimit-*`, Bitbucket's `X-RateLimit-NearLimit`) are the integration's **budget**, shown on its card and in
   `vibem integration show`; under 10 % left it raises one `health` item `integration-budget:<id>` and polls nothing
   until the reset, leaving the rest for merges and pull requests. A 429 (or a 403 with nothing left) waits for

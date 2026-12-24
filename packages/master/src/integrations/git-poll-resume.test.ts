@@ -88,7 +88,7 @@ function ownMerge(after: string): void {
   });
   heads.main = after;
   clock += 1000;
-  poller.noteWebhook(projectId);
+  poller.noteWebhook(projectId, repoId);
 }
 
 it('a quiet day after a merge: VibeMachine’s own merge is not reported as an outside push', async () => {
@@ -107,7 +107,7 @@ it('a push the webhook reported days ago is not reported again when polling resu
   await poller.tick();
   clock += 60_000;
   heads.release = sha('2');
-  poller.noteWebhook(projectId);
+  poller.noteWebhook(projectId, repoId);
   events.publish({
     type: 'repo.pushed',
     actor: 'system',
@@ -116,7 +116,7 @@ it('a push the webhook reported days ago is not reported again when polling resu
     data: { repo_id: repoId, repo: 'app', branch: 'release', before: sha('1'), after: sha('2') },
   });
   clock += 2 * 3600_000;
-  poller.noteWebhook(projectId); // an issue comment
+  poller.noteWebhook(projectId, repoId); // an issue comment
   clock += WEBHOOK_FRESH_MS;
   await poller.tick();
   expect(polled()).toEqual([]);
@@ -141,13 +141,13 @@ it('control: a merge of the last 24 h is skipped while polling', async () => {
 it('a push whose delivery never came is reported when polling resumes; after over a week only a baseline is read', async () => {
   await poller.tick();
   clock += 60_000;
-  poller.noteWebhook(projectId);
+  poller.noteWebhook(projectId, repoId);
   clock += 3600_000;
   heads.main = sha('b'); // the hook broke
   clock += WEBHOOK_FRESH_MS;
   await poller.tick();
   expect(polled()).toEqual(['main@bb']);
-  poller.noteWebhook(projectId);
+  poller.noteWebhook(projectId, repoId);
   heads.main = sha('c');
   clock += 8 * WEBHOOK_FRESH_MS;
   await poller.tick();

@@ -7096,3 +7096,14 @@ The provisioning probe pings the master every 30 s itself, instead of waiting fo
 WebSocket server answers pings, so this works with older masters too. The master pings its probes the same way. Each
 side ends the connection after three pings without a word. Pings are counted, not clock time, so that a machine back
 from suspend does not drop a live connection and the command running on it.
+
+### 2026-12-24 — The git poller counts webhook deliveries per repo and never guesses from a cut list (VM-2461)
+
+This replaces "`auto` decides per project" of 2026-12-07 (VM-859). A working webhook makes polling needless, but a hook
+is set per repo: a repo added later, one whose hook could not be created and every reference repo has none, and nobody
+saw its pushes while another repo of the project delivered. `auto` now polls each repo without a delivery of its own in
+24 h. A quiet repo with a working hook is therefore polled too; those requests are conditional and mostly free.
+
+A branch list longer than 10 pages is cut. Deletions and creations are not reported from it, because a branch may only
+have moved past the last page and a false "created" of the merge branch starts a deploy. `merge_to` and the default
+branch are asked for by name, so their pushes are always seen; for the others the limit stays, and the card says so.

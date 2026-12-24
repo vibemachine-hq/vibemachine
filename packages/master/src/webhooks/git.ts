@@ -146,8 +146,11 @@ export interface GitWebhookOptions {
   /** Records completed GitHub workflow runs (`ci:` follow-ups, VM-1421). */
   ciRuns?: Pick<CiWorkflowRuns, 'fromWebhook'>;
   tasks: Pick<TaskService, 'create' | 'handoff'>;
-  /** An authenticated delivery for a project arrived: webhooks reach the master (integration polling, VM-859). */
-  delivered?: (projectId: string) => void;
+  /**
+   * An authenticated delivery for a project arrived: webhooks reach the master (integration polling, VM-859). Called
+   * again with the repo once the payload names one of the project: only that repo has a working hook (VM-2461).
+   */
+  delivered?: (projectId: string, repoId?: string) => void;
   /** A delivery for a project was refused for a bad or missing signature/token (VM-2195: counted on the card). */
   rejected?: (projectId: string) => void;
   events?: EventBus;
@@ -487,6 +490,7 @@ export class GitWebhooks {
             .find((r) => r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase())
         : undefined;
     if (!repo) return { status: 202, body: { accepted: false, reason: 'repo is not part of the project' } };
+    this.opts.delivered?.(project.id, repo.id);
     // A redelivery publishes nothing again: tag and merge pipelines would deploy twice (VM-1273).
     if (this.repeated(project.id, kind, meta.delivery))
       return { status: 202, body: { accepted: false, reason: 'duplicate', duplicate: true } };

@@ -349,16 +349,23 @@ describe('redeliveries (VM-1273)', () => {
 describe('deliveries tell the integration poller that webhooks reach the master (VM-859)', () => {
   it('only authenticated deliveries count, whatever the event', async () => {
     const delivered: string[] = [];
+    const repos: string[] = [];
     const h = new GitWebhooks({
       repos: mdb.repos,
       vault: { get: (n) => (n === webhookSecretName(projectId) ? {} : undefined), reveal: () => SECRET },
       tasks: { create: vi.fn(), handoff: vi.fn() } as never,
       events,
       pushSettleMs: 0,
-      delivered: (id) => delivered.push(id),
+      delivered: (id, repo) => (repo ? repos.push(repo) : delivered.push(id)),
     });
     await deliver(h, 'github', 'ping', { zen: 'hi' });
     expect(delivered).toEqual([projectId]);
+    // The repo is told when the payload names one of the project (VM-2461).
+    await deliver(h, 'github', 'ping', { repository: { name: 'elsewhere' } });
+    expect(repos).toEqual([]);
+    await deliver(h, 'github', 'ping', { repository: { name: 'shop-code' } });
+    expect(repos).toEqual([repo.id]);
+    delivered.length = 1;
     const raw = JSON.stringify({ zen: 'forged' });
     expect(
       await h.receive('shop', raw, { event: 'ping', signature: 'ab'.repeat(32), delivery: null }, 'github'),

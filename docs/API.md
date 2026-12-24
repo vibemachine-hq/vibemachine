@@ -944,13 +944,15 @@ stay `vibem account` commands.
 Events (task VM-859, SPEC §17.44.3): integrations of a provider the master can poll (`github`, `gitlab`, `bitbucket`,
 `gitea`, `forgejo`) carry `events {mode auto|webhook|poll, active webhook|poll|off, interval_s, last_poll_at,
 next_poll_at, last_webhook_at, webhook_installed_at, no_delivery_since_install, webhooks_rejected, last_rejected_at,
-last_error, failures, rate_limit {limit, remaining, reset_at, observed_at, low} | null}` (null for other providers; in
+last_error, failures, branch_lists_cut, rate_limit {limit, remaining, reset_at, observed_at, low} | null}` (null for
+other providers; `branch_lists_cut` = polled repos `<project>/<repo>` with more branches than a pass reads, VM-2461; in
 memory, reset by a master restart). VM-2195: `no_delivery_since_install` = installed through
 `POST /projects/:id/git/webhooks` 10 min ago or more and no authenticated delivery since; `webhooks_rejected` counts
 deliveries refused for a bad or missing signature/token. In `webhook` mode a merge VibeMachine pushed to a provider repo
 that brought no delivery within an hour opens one `health` item `integration-webhook:<id>` (silence alone does not: a
 quiet repo sends nothing), resolved by the next delivery or another mode. Settings `events` (`auto` default: webhooks while
-authenticated deliveries arrive for a project, polling for projects without one in 24 h; `webhook`; `poll`) and
+authenticated deliveries arrive for a repo, polling for repos without one of their own in 24 h (VM-2461; `active` is
+`poll` while any repo is polled); `webhook`; `poll`) and
 `poll_seconds` (30–86400; default `integrations.poll_seconds`, 300, 0 = off) — other values → 400. Switching is a
 settings write (`vibem integration set <name> --setting owner=… --setting events=poll`; `--setting` replaces the
 settings). A low budget (under 10 % left) raises one `health` item `integration-budget:<id>`, resolved by an answer with

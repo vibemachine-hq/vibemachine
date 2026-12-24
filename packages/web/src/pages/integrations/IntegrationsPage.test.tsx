@@ -31,6 +31,7 @@ import {
   webhookText,
   externalRefAllowed,
   generatedFrom,
+  branchListsText,
   eventsText,
   extraSecretFieldsOf,
   extraSecretsPatch,
@@ -800,6 +801,10 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
     );
     expect(eventsText({ ...events, mode: 'webhook', active: 'webhook' })).toBe('webhooks only');
     expect(eventsText({ ...events, active: 'off' })).toBe('polling off (interval 0)');
+    expect(branchListsText({})).toBeNull();
+    expect(branchListsText({ branch_lists_cut: ['a/1', 'a/2', 'b/3', 'b/4'] })).toMatch(
+      /^too many branches in a\/1, a\/2, b\/3 and 1 more: /,
+    );
     const hhmm = (iso: string) => iso.slice(11, 16);
     expect(budgetText(events.rate_limit, hhmm)).toBe('400 of 5,000 requests left · resets 14:05');
     expect(budgetText({ ...events.rate_limit, remaining: null, limit: null, reset_at: null }, hhmm)).toBe(

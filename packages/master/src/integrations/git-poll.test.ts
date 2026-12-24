@@ -16,13 +16,13 @@ import {
   IntegrationPoller,
   linkNext,
   rateLimitOf,
-  remotePath,
   retryAfterMs,
   WEBHOOK_FRESH_MS,
   WEBHOOK_SILENT_AFTER_MS,
   webhookHealthKey,
 } from './git-poll.js';
 import { WEBHOOK_PING_WAIT_MS } from '@vibem/shared';
+import { remotePath } from '../git/remote-path.js';
 import { IntegrationService } from './service.js';
 
 const sha = (c: string) => c.repeat(40);
@@ -304,7 +304,7 @@ describe('IntegrationPoller (VM-859)', () => {
     await p.tick();
     expect(gh.calls.length).toBe(2);
     // A delivery does not stop a forced poll.
-    p.noteWebhook(projectId);
+    p.noteWebhook(projectId, repoId);
     expect(integrations.get('gh').events).toMatchObject({ mode: 'poll', active: 'poll' });
 
     // Auto: a fresh delivery means webhooks reach the master, so nothing is polled …
@@ -517,6 +517,14 @@ describe('poll helpers (VM-859)', () => {
     expect(eventSettings({ events: 'poll', poll_seconds: 90 }, 300)).toEqual({ mode: 'poll', intervalS: 90 });
     expect(remotePath({ remote: 'https://gitlab.com/group/sub/app.git' })).toBe('group/sub/app');
     expect(remotePath({ remote: 'https://github.com/app' })).toBeNull();
+    // Below a path (VM-2461): Gitea is always owner/name; GitLab loses the path of its address, never a group.
+    const git = { remote: 'https://host.example.com/git/acme/app.git' };
+    expect(remotePath(git, { provider: 'gitea' })).toBe('acme/app');
+    expect(remotePath(git, { provider: 'gitlab', url: 'https://host.example.com/git/' })).toBe('acme/app');
+    expect(remotePath(git, { provider: 'gitlab', url: 'https://host.example.com' })).toBe('git/acme/app');
+    expect(
+      remotePath({ remote: 'https://host.example.com/git/app.git' }, { provider: 'gitlab', url: 'http://git:80/git' }),
+    ).toBe('git/app');
     expect(
       linkNext(
         new Headers({

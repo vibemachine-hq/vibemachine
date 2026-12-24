@@ -57,6 +57,7 @@ import { fileCiFailure, noteTask, openCiTask, type CiFailure } from './ci-failur
 import { closeIntakeCards, dropLinks, foreignLinks, INTAKE_ACTOR, intakeCards, ISSUE_INTAKE_KEY } from './links.js';
 import { GitProviderError } from './provider.js';
 import type { ProjectGit } from './providers.js';
+import { remotePath } from './remote-path.js';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 const OPEN_TASK = new Set(['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting']);
@@ -859,7 +860,12 @@ export class ProviderSync {
     const title = issueTitle(issue);
     const decision = decideIssueIntake(
       settings,
-      { repo: remotePath(repo) ?? remote, repo_names: [repo.name, remote], labels: issue.labels, ...trust },
+      {
+        repo: remotePath(repo, { provider: git.name }) ?? remote,
+        repo_names: [repo.name, remote],
+        labels: issue.labels,
+        ...trust,
+      },
       { author_issues_today: today, duplicate_of: this.duplicateOf(repo.project_id, title, issue.body) },
     );
     const base = {
@@ -1492,16 +1498,6 @@ export function worstPerName(checks: readonly ProviderCheck[]): ProviderCheck[] 
     if (!seen || rank[c.state] > rank[seen.state]) out.set(c.name, c);
   }
   return [...out.values()];
-}
-
-/** Full repo path on the git provider (`acme/shop`) of an http(s) remote, for intake rules naming repos. */
-export function remotePath(repo: Pick<Repo, 'remote' | 'credential'>): string | null {
-  if (!remoteName(repo)) return null;
-  try {
-    return new URL(repo.remote).pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '') || null;
-  } catch {
-    return null;
-  }
 }
 
 /** Repo name on the git provider: the last path segment of an http(s) remote. */
