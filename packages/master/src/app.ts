@@ -6359,7 +6359,7 @@ export async function buildApp({
             ? {
                 joinTokens: {
                   create: (name) => {
-                    const t = nodeService.createJoinToken({ name });
+                    const t = nodeService.createJoinToken({ name }, 'system');
                     return { id: t.token.id, secret: t.secret, expires_at: t.token.expires_at };
                   },
                   caFingerprint: () => (nodeTls ? nodeTls.ca().fingerprint : null),
