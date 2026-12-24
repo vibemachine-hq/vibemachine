@@ -383,7 +383,14 @@ describe('live events (task 60, 179)', () => {
       expect(domainsOf(domainTypeOf({ type: 'activity', data: { type } }))).toEqual([]);
     }
     expect(domainsOf('node.heartbeat')).toEqual(['nodes']);
-    expect(domainsOf('config.changed')).toEqual(['config', 'scheduler', 'secrets', 'activity']);
+    expect(domainsOf('config.changed')).toEqual([
+      'config',
+      'scheduler',
+      'secrets',
+      'backups',
+      'config-sync',
+      'activity',
+    ]);
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
