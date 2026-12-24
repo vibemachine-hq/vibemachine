@@ -25,6 +25,7 @@ import {
   featureOff,
   firstValue,
   labelKey,
+  leftField,
   resolveSetting,
   secretBeforePaste,
   settingProblem,
@@ -220,6 +221,16 @@ describe('gates as checkboxes (VM-870)', () => {
     expect(html).toContain('Write to hardware');
     expect(html).toMatch(/send_email[\s\S]*Custom gate/);
     expect(html).toContain('aria-label="Add a custom value to Gated actions"');
+  });
+});
+
+describe('list fields add the typed entry when left (VM-2714)', () => {
+  it('not when another window comes to the front: the field stays the active element', () => {
+    const doc = { activeElement: null as unknown };
+    const field = { ownerDocument: doc } as unknown as Element;
+    expect(leftField(field)).toBe(true);
+    doc.activeElement = field;
+    expect(leftField(field)).toBe(false);
   });
 });
 

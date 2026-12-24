@@ -16,6 +16,7 @@ import { useActiveInView } from '../ui/scroll.js';
 import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type IndicatorBox } from '../ui/motion.js';
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
 import { Sheet, SHEET_ROW, SHEET_ROW_ON } from '../ui/Sheet.js';
+import { useDismiss } from '../ui/useDismiss.js';
 import { PROJECTS_KEY, projectKey, projectRefQuery, reactivateLabel, useProjectByRef } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
@@ -1120,6 +1121,12 @@ function PromoteButton({
 }) {
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const closeMenu = () => setMenuOpen(false);
+  useDismiss(menuOpen, closeMenu, root);
+  // The header stays while the project's tabs change under it (VM-2713).
+  const { pathname } = useLocation();
+  useEffect(closeMenu, [pathname]);
   const promote = useMutation({
     mutationFn: () => api.ops.promoteProject({ params: { id: project.id } }),
     onSuccess: (p) => {
@@ -1130,17 +1137,20 @@ function PromoteButton({
   return (
     <>
       {menu ? (
-        <div className="relative">
+        <div
+          ref={root}
+          className="relative"
+          // Tab out of the button or the menu; a click beside them is `useDismiss`.
+          onBlur={(e) => {
+            if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) closeMenu();
+          }}
+        >
           <button
             type="button"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-label="More actions"
             onClick={() => setMenuOpen((o) => !o)}
-            onBlur={(e) => {
-              if (!e.currentTarget.parentElement?.contains(e.relatedTarget as globalThis.Node | null))
-                setMenuOpen(false);
-            }}
             className="inline-flex size-9 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2 max-md:size-11"
           >
             <MoreHorizontal size={16} aria-hidden="true" />
@@ -1154,7 +1164,7 @@ function PromoteButton({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenuOpen(false);
+                  closeMenu();
                   setOpen(true);
                 }}
                 className="flex w-full items-center gap-2 px-3 py-2 text-start text-[13px] hover:bg-s2"

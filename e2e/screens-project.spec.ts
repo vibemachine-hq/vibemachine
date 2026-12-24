@@ -198,7 +198,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await expect(pushPublic).toBeChecked();
         await pushPublic.uncheck();
         await gates.getByLabel('Add a custom value to Gated actions').fill('send_email');
-        await gates.getByRole('button', { name: 'Add', exact: true }).click();
+        // Not added with its button: Save takes the typed entry along (VM-2714).
         await page.getByTestId('save-bar').getByRole('button', { name: 'Save' }).click();
         await expect(page.getByTestId('save-bar')).toHaveCount(0);
         expect(await gatesOf()).toEqual(['publish', 'delete_data', 'hardware_write', 'send_email']);
@@ -1220,7 +1220,8 @@ test('workshop: automations and schedules', async ({ page }, info) => {
                 await head.getByRole('button', { name: 'More actions' }).click();
                 await expect(head.getByRole('menuitem', { name: 'Turn into a software project…' })).toBeVisible();
                 await check(page, w, info, `vm2204-workshop-simple-menu-${width}`);
-                await head.getByRole('button', { name: 'More actions' }).click();
+                // A click beside it closes it (VM-2713).
+                await page.locator('#main').click({ position: { x: 4, y: 4 } });
                 await expect(head.getByRole('menu')).toHaveCount(0);
               }
             } else {
