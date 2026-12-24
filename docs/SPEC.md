@@ -2275,7 +2275,9 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    the context is the workspace's `.vibemachine/` directory; the cache key is 16 hex chars of sha256 over the base
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
    `:latest`) with labels `vibem.project`, `vibem.cache-key`, `vibem.base-id`; without a Dockerfile the run uses
-   `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to the caller.
+   `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to every run
+   that waits. The build works on a copy of the context and belongs to no single run: a stopped run stops waiting at
+   once, the build goes on for the others and ends when all of them were stopped (VM-2495).
    With a registry (task VM-208, §17.40) the node pulls `<registry>/<namespace>/<project>-run:<key>` before building
    (trusted only with the matching `vibem.cache-key` label) and pushes its build there, so another node pulls instead
    of rebuilding; a missing base image is pulled as `<registry>/<namespace>/vibemachine-run:<master version>` (a local
@@ -6310,7 +6312,7 @@ effort max; under it: size S: cheaper model (…)`), the profile line (`Run.stam
 provider to its accounts. When the pinned account or provider cannot take the run (limited, at its limit, disabled,
 invalid, deleted, not on any usable node), the run does not start and the limit policy's fallback (`limits.on_limit`)
 does not apply: the start is refused with 409 `run_profile_wait` and the task records why in `Task.run_wait`
-`{reason, since}` (the task page's *Run waits*), cleared when a run starts for it or its profile changes. Only with
+`{reason, since}` (the task page's *Run waits*), cleared when a run starts for it, its profile changes or it leaves `ready`. Only with
 `allow_fallback` does it fall back: first to another account of the same provider, then to the other provider's cell.
 A lane run (no task) refused this way waits like any refused stream (scheduler status). A profile's effort that the
 chosen provider's CLI does not take (VM-1965: an effort-only `ultra` profile, which only Codex takes, while the account
@@ -7107,7 +7109,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   the remote's origin. Repos with a credential are never provisioned, protected or given provider tokens; post-run
   merges of them are node-side (task 333).
   Owner keys (task VM-833): on an SSH remote `repo.credential` names a vault secret with the owner's own SSH private
-  key (unencrypted OpenSSH or PEM; checked on save), used instead of the project deploy key by the master's SSH bridge
+  key (unencrypted OpenSSH or PEM; checked on save; line ends and other white space of the file do not matter, VM-2500), used instead of the project deploy key by the master's SSH bridge
   and master-side merges; like the deploy key it never leaves the master. The Repos page card and `vibem repo show`
   say what such a generic remote authenticates with and what it does not get (pull requests and issue sync, repo
   creation, per-run tokens, branch protection, push events: polled only over http(s) with a credential).

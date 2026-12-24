@@ -1,13 +1,12 @@
-// VM-2222: two runs of a project that start together share one build of the project's run image. The build belongs to
-// the first run: when that run is stopped, the build is aborted for the other one too, which then works without the
-// project's tools and tells its agent to fix a Dockerfile that has no fault. The other way round, a run that waits for
-// the shared build ignores its own stop until the build is over (30 min at most).
-// Expected: images.ts: "Two runs of a project starting together share one build"; stopping one run leaves others alone.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+// VM-2495 (found by bug hunt VM-2222): two runs of a project that start together share one build of its run image. The
+// build belonged to the first run: stopping it aborted the build for the other one too, which then worked without the
+// project's tools; and a run that waited for the shared build ignored its own stop until the build was over.
+// Expected (SPEC §6.1): one build for both, and stopping one run leaves the other alone.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ProjectImages, type DockerImages, type ImageBuildSpec } from '../../../../packages/node/src/images.js';
+import { ProjectImages, type DockerImages, type ImageBuildSpec } from './images.js';
 
 let tmp: string;
 let builds: { spec: ImageBuildSpec; finish: () => void }[];
@@ -40,6 +39,7 @@ function run(name: string) {
   mkdirSync(join(dir, '.vibemachine'), { recursive: true });
   writeFileSync(join(dir, '.vibemachine/Dockerfile'), 'FROM vibemachine-run\nRUN apt-get install -y ffmpeg\n');
   const stop = new AbortController();
+  const lines: string[] = [];
   const image = images
     .ensure({
       projectId: '01M8A0000000000000000000P1',
@@ -48,23 +48,24 @@ function run(name: string) {
       baseImage: 'vibemachine-run:dev',
       skipTemplate: true,
       signal: stop.signal,
+      onLine: (l) => lines.push(l),
     })
     .then(
       (r) => r.image.replace(/:.*/, ''),
       (err: Error) => err.message.replace(/:[0-9a-f]{16}/, ''),
     );
-  return { stop: () => stop.abort(), image };
+  return { stop: () => stop.abort(), image, lines, dir };
 }
 const building = (n: number) => vi.waitFor(() => expect(builds.length).toBeGreaterThanOrEqual(n), 2000);
-const settle = async () => {
-  for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
-};
+/** Until the run has joined the build of another one (its log says so). */
+const waiting = (r: { lines: string[] }) =>
+  vi.waitFor(() => expect(r.lines).toEqual([expect.stringMatching(/^waiting for vibem-project-shop:/)]), 2000);
 
 it('control: two runs share one build and both get its image', async () => {
   const a = run('a');
   await building(1);
   const b = run('b');
-  await settle();
+  await waiting(b);
   builds[0]!.finish();
   expect(await Promise.all([a.image, b.image])).toEqual(['vibem-project-shop', 'vibem-project-shop']);
   expect(builds).toHaveLength(1);
@@ -74,9 +75,9 @@ it('stopping the run that started the build does not take the image from the oth
   const a = run('a');
   await building(1);
   const b = run('b');
-  await settle();
+  await waiting(b);
   a.stop();
-  await settle();
+  await a.image;
   for (const build of builds) build.finish(); // the build that goes on, or one of its own
   expect(await b.image).toBe('vibem-project-shop');
 });
@@ -85,10 +86,45 @@ it('a run that waits for the shared build stops when it is told to', async () =>
   const a = run('a');
   await building(1);
   const b = run('b');
-  await settle();
+  await waiting(b);
   b.stop();
-  const state = await Promise.race([b.image.then(() => 'stopped'), settle().then(() => 'still waiting')]);
+  expect(await b.image).toMatch(/the run was stopped while it waited/); // the build is still going on
+  expect(builds[0]!.spec.signal?.aborted).toBe(false);
   builds[0]!.finish();
-  await a.image;
-  expect(state).toBe('stopped');
+  expect(await a.image).toBe('vibem-project-shop');
+});
+
+it('the build goes on from its own copy when the checkout it began with is removed; the waiting run sees its lines', async () => {
+  const a = run('a');
+  await building(1);
+  const b = run('b');
+  await waiting(b);
+  a.stop();
+  expect(await a.image).toMatch(/the run was stopped while it waited/);
+  rmSync(a.dir, { recursive: true });
+  const { spec, finish } = builds[0]!;
+  expect(spec.signal?.aborted).toBe(false);
+  expect(readFileSync(join(spec.contextDir, 'Dockerfile'), 'utf8')).toContain('ffmpeg');
+  spec.onLine('#2 RUN apt-get install');
+  finish();
+  expect(await b.image).toBe('vibem-project-shop');
+  expect(b.lines.at(-1)).toBe('#2 RUN apt-get install');
+  expect(a.lines).toEqual([]);
+  expect(builds).toHaveLength(1);
+});
+
+it('the build ends when every run that waited was stopped, and a run that starts then builds anew', async () => {
+  const a = run('a');
+  await building(1);
+  const b = run('b');
+  await waiting(b);
+  a.stop();
+  expect(builds[0]!.spec.signal?.aborted).toBe(false);
+  b.stop();
+  expect(builds[0]!.spec.signal?.aborted).toBe(true);
+  const c = run('c');
+  await building(2);
+  builds[1]!.finish();
+  expect(await c.image).toBe('vibem-project-shop');
+  await Promise.all([a.image, b.image]);
 });

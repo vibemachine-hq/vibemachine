@@ -1,14 +1,13 @@
-// VM-2222: an OpenSSH private key with Windows line ends (CRLF) passes the key check (git/ssh.ts sshPrivateKeyProblem
-// ignores white space), but openSshPrivateKey() (node ssh-key.ts) hands it on as it is, and ssh cannot load such a file
-// ("error in libcrypto"). Expected: a key the check accepts works. SPEC "SSH remotes" / VM-833: the check names why a
-// secret cannot be the remote's key; ssh-key.ts: the key is written so that every OpenSSH reads it.
+// VM-2500 (found by bug hunt VM-2222): an OpenSSH private key with Windows line ends passed the key check (git/ssh.ts
+// sshPrivateKeyProblem ignores white space) but was written as it is, and ssh cannot load such a file ("error in
+// libcrypto"). Expected (SPEC "SSH remotes", VM-833): a key the check accepts works.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { sshPrivateKeyProblem } from '../../../../packages/master/src/git/ssh.js';
-import { withSshGit } from '../../../../packages/master/src/git/ssh-git.js';
+import { sshPrivateKeyProblem } from './ssh.js';
+import { withSshGit } from './ssh-git.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'vibem-crlf-key-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -27,19 +26,29 @@ const load = (key: string) =>
           execFileSync('ssh-keygen', ['-y', '-f', join(work, 'id_deploy')], { encoding: 'utf8', stdio: 'pipe' }).trim(),
         );
       } catch (err) {
-        return Promise.resolve(String((err as { stderr: string }).stderr).replace(/"[^"]*"/, '<file>').trim());
+        return Promise.resolve(
+          String((err as { stderr: string }).stderr)
+            .replace(/"[^"]*"/, '<file>')
+            .trim(),
+        );
       }
     },
   );
 
-describe('VM-2222 an SSH key with Windows line ends', () => {
+describe('an SSH key file as an editor saved it (VM-2500)', () => {
   it('control: the key with \\n is accepted and loads', async () => {
     expect(sshPrivateKeyProblem(lf)).toBeUndefined();
     expect(await load(lf)).toBe(pub);
   });
-  it('the same key with \\r\\n is accepted, so it loads too', async () => {
-    const crlf = lf.replace(/\n/g, '\r\n');
-    expect(sshPrivateKeyProblem(crlf)).toBeUndefined();
-    expect(await load(crlf)).toBe(pub);
+  it.each([
+    ['\\r\\n', lf.replace(/\n/g, '\r\n')],
+    ['a lone \\r', lf.replace(/\n/g, '\r')],
+    ['a byte order mark', `\uFEFF${lf}`],
+    ['indented lines', lf.replace(/^/gm, '  ')],
+    ['trailing spaces', lf.replace(/\n/g, ' \n')],
+    ['no last line end', lf.trim()],
+  ])('the same key with %s is accepted, so it loads too', async (_what, key) => {
+    expect(sshPrivateKeyProblem(key)).toBeUndefined();
+    expect(await load(key)).toBe(pub);
   });
 });

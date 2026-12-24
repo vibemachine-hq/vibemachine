@@ -73,8 +73,10 @@ describe('ProjectImages (task 34)', () => {
     expect(first.cacheKey).toMatch(/^[0-9a-f]{16}$/);
     expect(lines).toEqual(['#1 FROM vibemachine-run:latest']);
     const spec = docker.builds[0]!;
-    expect(spec.contextDir).toBe(join(ws, '.vibemachine'));
-    expect(spec.dockerfile).toBe(join(ws, '.vibemachine', 'Dockerfile'));
+    // A copy of the checkout's context (VM-2495), gone after the build.
+    expect(spec.contextDir.startsWith(ws)).toBe(false);
+    expect(spec.dockerfile).toBe(join(spec.contextDir, 'Dockerfile'));
+    await expect(exists(spec.contextDir)).rejects.toThrow();
     expect(spec.tags).toEqual([first.image, 'vibem-project-sync-music:latest']);
     expect(spec.labels).toEqual({
       'vibem.managed': 'true',
