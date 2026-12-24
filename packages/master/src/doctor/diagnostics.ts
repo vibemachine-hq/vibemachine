@@ -36,6 +36,7 @@ import {
 } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import { commandDangers, commandText, mutatesMachine } from '../nodes/provision-guard.js';
+import { normalArch } from '../nodes/node-image.js';
 import { nodeNameOf } from '../nodes/provision-sessions.js';
 import { describeCommand } from '../nodes/probes.js';
 import { checkKey } from './service.js';
@@ -78,14 +79,55 @@ export interface DiagnosticsServiceOptions {
   say?: (text: string, actor: string) => Promise<Run>;
 }
 
-/** The connected probe on a node's machine: same name, node name derived from it, or same hostname. */
-export function probeOfNode(all: readonly Probe[], node: Pick<Node, 'name'>): Probe | undefined {
+type ProbeNode = Pick<Node, 'id' | 'name' | 'arch' | 'last_heartbeat'>;
+
+/** A probe session that lives for one call (diagnostics, an update plan, a removal), not a machine's setup. */
+const isCallSession = (id: string) => /^(diag|update|remove)-/.test(id);
+
+/** Why a probe with the node's host name is not taken for the one on its machine; null = nothing speaks against it. */
+function notItsProbe(probe: Probe, node: ProbeNode, namesakes: number, nodes: readonly ProbeNode[]): string | null {
+  const others = nodes.filter((n) => n.id !== node.id);
+  const other = others.find((n) => n.name === probe.name || n.name === nodeNameOf(probe.name));
+  if (other) return `it is named like node ${other.name}`;
+  if (probe.test_machine) return "it runs in a run's test machine";
+  if (probe.sessions.some((s) => !isCallSession(s))) return 'a machine is being set up through it';
+  if (node.arch && normalArch(node.arch) !== normalArch(probe.arch)) {
+    return `its machine is ${probe.arch}, the node ${normalArch(node.arch)}`;
+  }
+  if (namesakes > 1) return 'several connected probes have this host name';
+  const twin = others.find((n) => n.last_heartbeat?.system?.hostname === node.name);
+  if (twin) return `node ${twin.name} has this host name too`;
+  return null;
+}
+
+/**
+ * The connected probe on a node's machine: same name, or a node name derived from it. The host name is only a last
+ * hint, as machines share default ones (`raspberrypi`) and a joined node has no probe of its own any more: a probe that
+ * may belong to another machine is not taken but named in `skipped` (VM-2437), for {@link skippedNote}.
+ */
+export function probeOfNode(
+  all: readonly Probe[],
+  node: ProbeNode,
+  nodes: readonly ProbeNode[],
+): { probe?: Probe; skipped: { name: string; why: string }[] } {
   const probes = all.filter((p) => p.status === 'connected');
-  return (
-    probes.find((p) => p.name === node.name) ??
-    probes.find((p) => nodeNameOf(p.name) === node.name) ??
-    probes.find((p) => p.hostname === node.name || p.inventory?.hostname === node.name)
-  );
+  const named = probes.find((p) => p.name === node.name) ?? probes.find((p) => nodeNameOf(p.name) === node.name);
+  if (named) return { probe: named, skipped: [] };
+  const namesakes = probes.filter((p) => p.hostname === node.name || p.inventory?.hostname === node.name);
+  const skipped: { name: string; why: string }[] = [];
+  for (const probe of namesakes) {
+    const why = notItsProbe(probe, node, namesakes.length, nodes);
+    if (!why) return { probe, skipped: [] };
+    skipped.push({ name: probe.name, why });
+  }
+  return { skipped };
+}
+
+/** What a `no_probe` answer says about the probes that were not taken; empty without any. */
+export function skippedNote(skipped: readonly { name: string; why: string }[]): string {
+  if (!skipped.length) return '';
+  const list = skipped.map((s) => `"${cut(s.name, 80)}" (${s.why})`).join(', ');
+  return `; not taken although its host name is the same: probe ${list}`;
 }
 
 /**
@@ -222,7 +264,7 @@ export class DiagnosticsService {
       ].filter(Boolean);
       if (facts.length) out.push(`- ${facts.join(', ')}`);
     }
-    const probe = this.probeOf(node);
+    const { probe } = this.probeOf(node);
     out.push(
       probe
         ? `- Probe on the machine: "${probe.name}" (${probe.status}) — inspect and fix through it.`
@@ -252,8 +294,8 @@ export class DiagnosticsService {
 
   // ── Probe access ──────────────────────────────────────────────────────
 
-  private probeOf(node: Node): Probe | undefined {
-    return probeOfNode(this.opts.probes?.list() ?? [], node);
+  private probeOf(node: Node) {
+    return probeOfNode(this.opts.probes?.list() ?? [], node, this.opts.nodes.list());
   }
 
   private target(t: { node?: string | undefined; probe?: string | undefined }): Probe {
@@ -266,13 +308,13 @@ export class DiagnosticsService {
       return p;
     }
     const node = this.node(t.node!);
-    const p = this.probeOf(node);
+    const { probe: p, skipped } = this.probeOf(node);
     if (!p) {
       throw new HttpError(
         409,
         'conflict',
-        `no connected probe on ${node.name}'s machine: root commands and fixes need one — ask the owner to run the bootstrap line there (Nodes → Add machine), or give --probe; reading works without it (vibem diag inspect --node ${node.name}, read-only via the node)`,
-        { reason: 'no_probe', node: node.name },
+        `no connected probe on ${node.name}'s machine: root commands and fixes need one — ask the owner to run the bootstrap line there (Nodes → Add machine), or give --probe; reading works without it (vibem diag inspect --node ${node.name}, read-only via the node)${skippedNote(skipped)}`,
+        { reason: 'no_probe', node: node.name, ...(skipped.length ? { skipped_probes: skipped } : {}) },
       );
     }
     return p;
@@ -303,7 +345,7 @@ export class DiagnosticsService {
     }
     if (req.node && !req.probe && req.via !== 'probe') {
       const node = this.node(req.node);
-      const probe = req.via === 'node' ? undefined : this.probeOf(node);
+      const probe = req.via === 'node' ? undefined : this.probeOf(node).probe;
       if (!probe) {
         if (!this.opts.nodeInspect) {
           if (req.via === 'node') throw new HttpError(503, 'unavailable', 'this master cannot inspect through nodes');

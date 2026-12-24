@@ -69,6 +69,7 @@ const isWorkRun = (r: Run) => WORK_MODES.has(r.mode) && !isVariantRun(r);
 /** Unclaimed review tasks per test session before a further parallel one starts (task VM-333). */
 export const TASKS_PER_TEST_SESSION = 2;
 const ACTIVE_STATUSES = ['queued', 'starting', 'running'] as const;
+const TAKEN_OVER_REASON = 'the owner took over a run (release it to continue)';
 /** Events after which a pass may find new work or a free slot. */
 const TRIGGER =
   /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.|lane\.|device\.(connected|updated))/;
@@ -349,6 +350,15 @@ export class Scheduler {
     return result;
   }
 
+  /**
+   * Projects with a run the owner took over (task 81): their loop pauses until the release, also while that run answers
+   * a message (VM-2441: `starting`/`running` then, not `idle`).
+   */
+  private takenOver(): Set<string> {
+    const live = [...ACTIVE_STATUSES, 'idle' as const].flatMap((status) => this.opts.repos.runs.list({ status }));
+    return new Set(live.filter((r) => r.takeover).map((r) => r.project_id));
+  }
+
   private async workPass(): Promise<SchedulerPass> {
     const result: SchedulerPass = { started: [], refused: [], yielded: [] };
     // Cheap exits first: a pass runs after every task/inbox event, so it must not even resolve the config when it
@@ -382,9 +392,7 @@ export class Scheduler {
       if (r.pipeline_step) continue;
       activeOf.set(r.project_id, [...(activeOf.get(r.project_id) ?? []), r]);
     }
-    // A run the owner took over (task 81) pauses its project's loop until release, idle or not (no slot counted).
-    const takenOver = new Set<string>();
-    for (const r of idle) if (r.takeover) takenOver.add(r.project_id);
+    const takenOver = this.takenOver();
 
     const candidates: Candidate[] = [];
     for (const project of repos.projects.list()) {
@@ -780,12 +788,7 @@ export class Scheduler {
     if (!this.opts.designVariants) return;
     const { repos } = this.opts;
     const now = this.now;
-    const takenOver = new Set(
-      repos.runs
-        .list({ status: 'idle' })
-        .filter((r) => r.takeover)
-        .map((r) => r.project_id),
-    );
+    const takenOver = this.takenOver();
     for (const project of repos.projects.list()) {
       if (project.status !== 'active' || project.kind === 'workshop' || takenOver.has(project.id)) continue;
       const config = this.projectConfig(project);
@@ -929,12 +932,7 @@ export class Scheduler {
         : null;
     const { repos } = this.opts;
     const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) => isWorkRun(r));
-    const takenOver = new Set(
-      repos.runs
-        .list({ status: 'idle' })
-        .filter((r) => r.takeover)
-        .map((r) => r.project_id),
-    );
+    const takenOver = this.takenOver();
     const now = this.now;
     const full = active.length >= global.cluster.max_parallel_runs;
     const projects: SchedulerStatus['projects'] = [];
@@ -978,15 +976,17 @@ export class Scheduler {
         );
         const testAt = parts.findIndex((p) => p.endsWith('test sessions'));
         if (testAt > 0) parts.unshift(...parts.splice(testAt, 1));
-        // A paused project's runs go on (VM-939): the line says so, since nothing else starts by itself.
+        // A paused project's runs go on (VM-939): the line says so, since nothing else starts by itself. The same while
+        // the owner has a run (VM-2441).
+        const held = project.status === 'paused' ? PAUSED_REASON : takenOver.has(project.id) ? TAKEN_OVER_REASON : null;
         entry(
           'running',
           parts.join(', ') +
             (beside ? ' — test running beside dev (workflow.mode parallel)' : '') +
-            (project.status === 'paused' ? ` — ${PAUSED_REASON}` : ''),
+            (held ? ` — ${held}` : ''),
         );
         if (tests > 0) projects[projects.length - 1]!.test_sessions = tests;
-        this.addWaits(projects[projects.length - 1]!, project, running, { off, hasNodes, full });
+        if (!held) this.addWaits(projects[projects.length - 1]!, project, running, { off, hasNodes, full });
         continue;
       }
       if (project.status === 'paused') {
@@ -1000,7 +1000,7 @@ export class Scheduler {
         continue;
       }
       if (takenOver.has(project.id)) {
-        entry('waiting', 'the owner took over a run (release it to continue)');
+        entry('waiting', TAKEN_OVER_REASON);
         continue;
       }
       if (off) {
@@ -1243,7 +1243,7 @@ export class Scheduler {
     ctx: { off: string | null; hasNodes: boolean; takenOver: ReadonlySet<string> },
   ): string | null {
     if (project.status === 'paused') return PAUSED_REASON;
-    if (ctx.takenOver.has(project.id)) return 'the owner took over a run (release it to continue)';
+    if (ctx.takenOver.has(project.id)) return TAKEN_OVER_REASON;
     if (ctx.off) return ctx.off;
     if (!ctx.hasNodes) return 'no node is connected';
     if (!this.opts.designVariants) return 'design variants are not scheduled on this master';
