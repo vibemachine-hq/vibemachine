@@ -26,6 +26,7 @@ import { CycleLiveLine, ParallelismNote } from './WorkCycle.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
+import { inTrash } from '../ProjectTrash.js';
 import { DeleteProjectCard } from './DeleteProject.js';
 import { FinishProjectCard } from './FinishProject.js';
 import { ProjectDetailsForm } from './ProjectDetails.js';
@@ -517,32 +518,47 @@ function DangerZone({
         </>
       )}
       <FinishProjectCard project={project} />
-      <Card>
-        <CardHeader title="Archive project" />
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-          <p className="min-w-0 flex-1 text-[13px] text-tx2">
-            {project.status === 'archived'
-              ? 'Archived: the scheduler starts no runs; tasks, memory and history stay readable. Unarchive makes it active again.'
-              : 'The scheduler stops starting runs; tasks, memory and history stay readable.'}
+      {inTrash(project) ? (
+        <Card>
+          <CardHeader title="Delete now" />
+          <p className="px-4 py-3 text-[13px] text-tx2">
+            The project is already in the trash. Delete it before its time runs out in{' '}
+            <Link to="/projects?status=trash" className="text-blue hover:underline">
+              Projects › Trash
+            </Link>
+            .
           </p>
-          {project.status === 'archived' ? (
-            // Archive is the undoable choice (VM-2099): undo it where it was done.
-            <Button onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>
-              {unarchive.isPending ? 'Unarchiving…' : 'Unarchive'}
-            </Button>
-          ) : (
-            <Button kind="danger" onClick={() => setArchiving(true)}>
-              Archive…
-            </Button>
-          )}
-        </div>
-        {unarchive.isError ? (
-          <p role="alert" className="px-4 pb-3 text-[13px] text-red">
-            {errorMessage(unarchive.error)}
-          </p>
-        ) : null}
-      </Card>
-      <DeleteProjectCard project={project} />
+        </Card>
+      ) : (
+        <>
+          <Card>
+            <CardHeader title="Archive project" />
+            <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <p className="min-w-0 flex-1 text-[13px] text-tx2">
+                {project.status === 'archived'
+                  ? 'Archived: the scheduler starts no runs; tasks, memory and history stay readable. Unarchive makes it active again.'
+                  : 'The scheduler stops starting runs; tasks, memory and history stay readable.'}
+              </p>
+              {project.status === 'archived' ? (
+                // Archive is the undoable choice (VM-2099): undo it where it was done.
+                <Button onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>
+                  {unarchive.isPending ? 'Unarchiving…' : 'Unarchive'}
+                </Button>
+              ) : (
+                <Button kind="danger" onClick={() => setArchiving(true)}>
+                  Archive…
+                </Button>
+              )}
+            </div>
+            {unarchive.isError ? (
+              <p role="alert" className="px-4 pb-3 text-[13px] text-red">
+                {errorMessage(unarchive.error)}
+              </p>
+            ) : null}
+          </Card>
+          <DeleteProjectCard project={project} />
+        </>
+      )}
       {archiving ? (
         <Dialog
           title={`Archive ${project.name}?`}
