@@ -149,7 +149,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `TerminalTabs` / `Terminal` | tabs with status dot and `root` pill for root shells; terminal surface is always dark (`#0B0D10`, text `#D7DBE0`) in both themes; reconnect banner (orange tint, spinner, Retry now); status bar (worktree, cols×rows, shortcuts) |
 | `ExtraKeyRow` | phone terminal: two rows of 44 px keys (Esc, Tab, Ctrl (toggle, orange when held), Alt, \|, ~, /, arrows, PgUp/PgDn, Paste) above the system keyboard |
 | `ActivityRow` | one row from a 560 px container: time, colour square, type as a word (from 768 px; the raw type is the tooltip), project, text, actor (mono; the owner and the system only in the time's tooltip), link (open/diff/undo); narrower the parts stack — grouped by day (VM-2748) |
-| `SearchResult` | type pill + title + meta, snippet with `<mark>` (orange 28 % tint) |
+| `SearchResult` | type pill + title (phone: two lines) + meta, snippet with `<mark>` (orange 28 % tint) unless the title contains it, matching labels as tags (VM-2765) |
 | `ProposalCard` | controller proposal: orange border, key/value grid (goal, template, milestones, placement, cost), questions with defaults, Approve & create / Adjust / Discard |
 | `TrustedNetworkRow` | CIDR (mono), label, state pill, remove; add row with CIDR + label |
 | `OrderedList` | drag handle ⋮⋮, position number, item, state pill (account pool on Accounts) |
@@ -159,7 +159,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `PromptBlock` | preview block: mono text with 3 px left border in provenance colour, header "## name · layer · tokens"; dynamic context blocks use a dashed teal border |
 | `VersionRow` | version (mono, bold), description, actor · time, Diff/Revert |
 | `SkillItem` / `SplitEditor` | skill rows with kind pill (built-in gray, custom blue, override orange); editor = raw SKILL.md (frontmatter keys orange) left, rendered preview right, file chips, "Enabled for" checkboxes |
-| `JobRow` | kind tag, title, scope, status pill (queued gray, running blue, succeeded green, failed red, cancelled gray), progress bar + message, attempts, start, Logs/Cancel/Retry |
+| `JobRow` | kind tag, title, scope, status pill (queued gray, running blue, succeeded green, failed red, cancelled gray), progress bar + message, start, Logs/Cancel/Retry. The name keeps the free space (≥ 200 px); attempts (`2/3`) stand beside the pill only when a job was tried more than once; the short id is in the name's hover title; a list under 900 px wide shows the phone cards (VM-2774) |
 | `LogViewer` | dark mono log panel (same surface as Terminal), latest line marked with an orange cursor |
 | `RuleCard` | automation: name, last-result pill, enable switch, WHEN / IF / THEN clauses as bordered chips (keyword in orange micro caps) |
 | `UndoPreview` | actor + range selects, checklist of changes (kind tag, text, time), conflict notice (yellow tint), "Undo n changes" |
@@ -353,10 +353,13 @@ palette still jumps to Activity, Jobs and History by name.
   `Composer` with the session's model · effort chip in its toolbar (the model is chosen in New chat; no per-message
   model select yet).
 - **Memory** (`Memory`): left full-text search + kind chips (State, Decisions, Facts, Run summaries, Notes) and
-  `MemoryItem` list (superseded entries greyed with pill); right `MarkdownViewer` for the ADR with History /
+  `MemoryItem` list (superseded entries struck through with a pill, not greyed); right `MarkdownViewer` for the ADR with History /
   Supersede / Edit, tags + linked tasks, export path and "Export now". VM-1018: the kind chips (All, State,
   Decisions, Facts, Summaries, Notes) toggle each kind, kept in the URL (`?kinds=`); without a choice the page opens
-  with State, Decisions and Facts and a line names the hidden kinds; a search without a choice covers every kind.
+  with State, Decisions and Facts; a search without a choice covers every kind. VM-2764: two rows above the list —
+  search and **+ New** (primary), then the chips with **More** at the end (Superseded, Stale, Due for review, Sort,
+  Export now; an accent border and a count say what is on in it). Until an entry is opened the right half shows the
+  project state (1024 px and wider). Phones keep search, kind select and ⋮ in one row.
 - **Settings › Repos & Git** (`Repos`, VM-1446, design VM-1426 artboard 08; was the Repos tab and Settings › Git;
   `?section=git` opens it): "Repositories n" with + Add repo, the git-provider line (URL, machine account, token
   state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
@@ -386,7 +389,8 @@ palette still jumps to Activity, Jobs and History by name.
   branch, short sha (green), changed files · when.
 - **Project · Runs** (`RunsPage.tsx`, VM-2757): filter row (All · Live · Succeeded · Failed · Stopped, mode, count), the
   runs, then the statistics cards. A row starts with the task's title in normal text; mode, lane and run id stand in
-  grey under it. Below 1024 px cards; a table narrower than 950 px leaves out Model, Tasks and Tokens.
+  grey under it. Below 1024 px cards; a table that would get wider than its card (measured)
+  leaves out Model, Tasks and Tokens, so it never scrolls sideways.
 - **Project · Runs · Work cycle** (`CycleMetrics.tsx`, VM-1649, proposal VM-1592 §7/§8; no Insights page exists, so
   it sits below the list on the Runs tab, not for workshops): one card "Work cycle · last 7 days", collapsed to a summary
   line (per-task merge conflict rate — run-end before per-task merges —, review → verified median, cycle time) with a

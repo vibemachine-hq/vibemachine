@@ -9,7 +9,7 @@ import { ModelScorecardCard } from './ModelScorecard.js';
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run, Task } from '@vibem/shared';
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
@@ -180,7 +180,7 @@ export function RunsPage({ project }: { project: Project }) {
   // Simple mode (VM-2200): no analytics panels, no mode filter (unless a link set one), four columns.
   const mode = useSimple() ? 'simple' : 'expert';
   const parts = runListParts(mode);
-  const columns = runListColumns(mode);
+  const allColumns = runListColumns(mode);
   const modeFilter = parts.modeFilter || filter.mode !== null;
   const set = (key: string, value: string | null) => {
     setParams(
@@ -202,6 +202,8 @@ export function RunsPage({ project }: { project: Project }) {
   const table = useTableSort(runColumns(names));
   const runs = table.sorted(live.items);
   const sortProps = { sort: table.sort, onSort: table.toggle };
+  const fit = useTableFit(`${q.dataUpdatedAt}|${live.held}|${mode}`);
+  const columns = fit.narrow ? allColumns.filter((c) => !WIDE_ONLY.has(c)) : allColumns;
   const retries = oomRetries(runs);
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
   const filtered = filter.group !== 'all' || filter.mode !== null;
@@ -334,7 +336,7 @@ export function RunsPage({ project }: { project: Project }) {
         <div className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
           <HeldItems count={live.held} onShow={live.release} noun={live.held === 1 ? 'new run' : 'new runs'} />
           <Card className="max-lg:hidden">
-            <div className="@container overflow-x-auto">
+            <div ref={fit.ref} className="overflow-x-auto">
               <table className="w-full text-[13px]">
                 <thead className="text-[12px] text-tx3">
                   <tr className="border-b border-bd">
@@ -402,23 +404,62 @@ export function RunsPage({ project }: { project: Project }) {
 }
 
 /** Model, Tasks and Tokens leave the table before it gets wider than its card (VM-2757); the run page has them. */
-const WIDE_ONLY = '@max-[950px]:hidden';
+const WIDE_ONLY: ReadonlySet<RunListColumn> = new Set(['model', 'tasks', 'tokens']);
+
+/** Room beyond the need before the columns come back: a page scrollbar that comes and goes must not toggle them. */
+const FIT_SLACK = 20;
+
+/**
+ * One look at the table: `need` is the width the full table (all columns) last asked for when it did not fit. Too wide
+ * → narrow; narrow → full again only once the card has that width and some slack.
+ */
+export function tableFit(
+  prev: { narrow: boolean; need: number },
+  card: number,
+  table: number,
+): { narrow: boolean; need: number } {
+  if (prev.narrow) return card >= prev.need + FIT_SLACK ? { narrow: false, need: 0 } : prev;
+  return table > card ? { narrow: true, need: table } : prev;
+}
+
+/**
+ * Whether the table must leave out the WIDE_ONLY columns. Measured, not a fixed breakpoint: a run's pills (waiting,
+ * retried after OOM), long names and large numbers change what the table needs. New data (`version`) is measured
+ * afresh; layout effects do it before the browser paints.
+ */
+function useTableFit(version: unknown): { ref: (el: HTMLDivElement | null) => void; narrow: boolean } {
+  const [el, ref] = useState<HTMLDivElement | null>(null);
+  const [fit, setFit] = useState({ narrow: false, need: 0 });
+  useLayoutEffect(() => setFit({ narrow: false, need: 0 }), [version]);
+  useLayoutEffect(() => {
+    if (!el) return;
+    const measure = () => setFit((f) => (f === fit ? tableFit(f, el.clientWidth, el.scrollWidth) : f));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    // The table grows by itself when a chip loads (RunWaiting).
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [el, fit]);
+  return { ref, narrow: fit.narrow };
+}
 
 /** The header cell of each runs table column (VM-2200: the columns come from `runListColumns(mode)`). */
 const RUN_TH: Record<RunListColumn, { className: string; label: string; title?: string; right?: boolean }> = {
   run: { className: 'px-4 py-2 font-normal', label: 'Run' },
   status: { className: 'px-2 py-2 font-normal', label: 'Status' },
   node: { className: 'px-2 py-2 font-normal', label: 'Node · account' },
-  model: { className: `px-2 py-2 font-normal ${WIDE_ONLY}`, label: 'Model' },
+  model: { className: 'px-2 py-2 font-normal', label: 'Model' },
   time: { className: 'px-2 py-2 font-normal', label: 'Started' },
   tasks: {
-    className: `px-2 py-2 text-right font-normal ${WIDE_ONLY}`,
+    className: 'px-2 py-2 text-right font-normal',
     label: 'Tasks',
     title: 'Tasks the run worked on',
     right: true,
   },
   duration: { className: 'px-2 py-2 text-right font-normal', label: 'Duration', right: true },
-  tokens: { className: `px-2 py-2 text-right font-normal ${WIDE_ONLY}`, label: 'Tokens', right: true },
+  tokens: { className: 'px-2 py-2 text-right font-normal', label: 'Tokens', right: true },
   cost: { className: 'px-4 py-2 text-right font-normal', label: 'Cost', right: true },
 };
 
@@ -576,6 +617,7 @@ function RunRow({
 }) {
   const [why, setWhy] = useState(false);
   const has = (c: RunListColumn) => columns.includes(c);
+  const start = startFact(run);
   // Without the Node · account and Cost columns (simple mode) the run link's tooltip says where it ran and the cost.
   const linkTitle = has('node') ? run.id : runHoverText(run, names.node(run.node_id), names.account(run.account_id));
   return (
@@ -610,7 +652,7 @@ function RunRow({
             <FinishingPill run={run} />
             <RunPlacePills run={run} />
             <OomRetryPills run={run} retry={retry} />
-            <RunWaiting run={run} />
+            <RunWaiting run={run} short />
           </span>
         </td>
         {/* Node over account and model over effort, each cut with a tooltip: every column fits 1280 px (VM-330). */}
@@ -633,22 +675,18 @@ function RunRow({
           </td>
         ) : null}
         {has('model') ? (
-          <td
-            className={`max-w-[170px] px-2 py-2 font-mono text-[12px] text-tx2 ${WIDE_ONLY}`}
-            title={`${run.model} · ${run.effort}`}
-          >
+          <td className="max-w-[170px] px-2 py-2 font-mono text-[12px] text-tx2" title={`${run.model} · ${run.effort}`}>
             <span className="block truncate">{run.model}</span>
             <span className="block truncate text-[11px] text-tx3">{run.effort}</span>
           </td>
         ) : null}
-        <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
-          {startText(run)}
+        <td className="px-2 py-2 text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
+          {/* "created" and "queued" may stand over the time; the time itself never breaks. */}
+          {start.k === 'started' ? null : `${start.k} `}
+          <span className="whitespace-nowrap">{ago(start.at)}</span>
         </td>
         {has('tasks') ? (
-          <td
-            className={`px-2 py-2 text-right font-mono text-[12px] text-tx2 ${WIDE_ONLY}`}
-            title={taskCountLabel(run)}
-          >
+          <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
             {run.task_ids.length || '–'}
           </td>
         ) : null}
@@ -656,7 +694,7 @@ function RunRow({
           {runDuration(run) ?? '–'}
         </td>
         {has('tokens') ? (
-          <td className={`px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2 ${WIDE_ONLY}`}>
+          <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
             {noUsage(run) ? '–' : `${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
           </td>
         ) : null}
@@ -718,9 +756,9 @@ function taskCountLabel(run: Run): string {
 }
 
 /** A live run waiting for its wake-up or a background task (task VM-242): "wakes 18:05", the reason as tooltip. */
-function RunWaiting({ run }: { run: Run }) {
+function RunWaiting({ run, short = false }: { run: Run; short?: boolean }) {
   const activity = useRunActivity(run.id, run.status).data;
-  return <WaitingChip activity={activity} />;
+  return <WaitingChip activity={activity} short={short} />;
 }
 
 function RunCard({

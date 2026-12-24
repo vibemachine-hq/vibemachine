@@ -108,6 +108,8 @@ describe('run activity (VM-242)', () => {
     const chip = renderToString(<WaitingChip activity={a} />);
     expect(chip).toContain(`wakes ${clock(iso(25))}`);
     expect(chip).toContain('aria-label="waiting · wakes at');
+    expect(chip).toContain('@xl:inline');
+    expect(renderToString(<WaitingChip activity={a} short />)).not.toContain('@xl:inline');
     expect(renderToString(<WaitingChip activity={activity({})} />)).toBe('');
     const list = renderToString(<BackgroundList tasks={a.background} now={NOW} />);
     expect(list).toContain('running');

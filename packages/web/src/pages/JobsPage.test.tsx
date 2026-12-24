@@ -87,7 +87,7 @@ function render(path: string, data: Job[] = jobs, projects: unknown[] = []) {
 }
 
 describe('jobs page (task 375)', () => {
-  it('summary, status and kind chips, rows with scope, progress and attempts', () => {
+  it('summary, status and kind chips, rows with scope and progress', () => {
     const html = render('/activity/jobs');
     expect(html).toContain('1 running · 0 queued · 1 failed today');
     expect(html).toMatch(/Failed<span class="font-mono text-tx3">1<\/span>/);
@@ -95,7 +95,21 @@ describe('jobs page (task 375)', () => {
     expect(html).toContain('pi5-master');
     expect(html).toContain('step 7/11');
     expect(html).toContain('docker: permission denied');
-    expect(html).toContain('1/3');
+  });
+
+  it('attempts show only on a job tried more than once, in the table and on its card (VM-2774)', () => {
+    const html = render('/activity/jobs');
+    expect(html).not.toContain('1/3');
+    expect(html).not.toContain('Attempts');
+    const retried = render('/activity/jobs', [{ ...jobs[1]!, attempts: 2 }]);
+    expect(retried.split('>2/3<').length - 1).toBe(2);
+    expect(retried).toContain('title="Attempt 2 of 3"');
+  });
+
+  it('the width of the list, not of the window, picks the table or the cards (VM-2774)', () => {
+    const html = render('/activity/jobs');
+    expect(html).toMatch(/<div class="@container"><table class="[^"]*@max-\[900px\]:hidden/);
+    expect(html).toMatch(/<ul class="[^"]*@min-\[900px\]:hidden/);
   });
 
   it('filters by status and kind', () => {
@@ -233,14 +247,15 @@ describe('pipeline run jobs show the pipeline and link to the run (VM-1240)', ()
     expect(jobRunHref(jobs[0]!, [shop] as never)).toBeNull();
   });
 
-  it('table rows and phone cards carry the pipeline name, the short id and the run link', () => {
+  it('table rows and phone cards carry the pipeline name, the short id on hover and the run link', () => {
     const html = render('/activity/jobs', list, [shop]);
     for (const name of ['smoke-health', 'deploy-web-production-eu-west-with-a-long-name', 'nightly-health']) {
       // Once in the table, once on the phone card.
       expect(html.split(`>${name}<`).length - 1).toBe(2);
     }
-    // The short id on the card too (table + card).
-    expect(html.split('>smoke1<').length - 1).toBe(2);
+    // The short id only in the hover title (table + card), never printed beside the name (VM-2774).
+    expect(html.split('title="smoke-health · smoke1"').length - 1).toBe(2);
+    expect(html).not.toContain('>smoke1<');
     expect(html).toContain('href="/projects/shop/automation/pipelines/smoke-health/runs/01RUNSMOKE1"');
     expect(html).toContain('href="/pipelines/nightly-health/runs/01RUNGLOBAL1"');
     expect(html).toContain('aria-label="Open pipeline run of smoke-health"');
