@@ -75,7 +75,7 @@ beforeEach(() => {
     tasks: { create: vi.fn(), handoff: vi.fn() } as never,
     events,
     pushSettleMs: 0,
-    delivered: (id) => poller.noteWebhook(id),
+    delivered: (id, repo) => poller.noteWebhook(id, repo),
     now: () => clock,
   });
 });

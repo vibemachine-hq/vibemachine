@@ -1,6 +1,6 @@
 import type { IntegrationEvents } from '@vibem/shared';
 import { ago, clock, fullTime } from '../../ui/format.js';
-import { budgetText, budgetTone, eventsText, webhookText } from './model.js';
+import { branchListsText, budgetText, budgetTone, eventsText, webhookText } from './model.js';
 
 const TONE_TEXT: Partial<Record<string, string>> = {
   red: 'text-red',
@@ -15,6 +15,7 @@ const TONE_TEXT: Partial<Record<string, string>> = {
  */
 export function EventsRows({ events: e }: { events: IntegrationEvents }) {
   const budget = budgetText(e.rate_limit, clock);
+  const cut = branchListsText(e);
   const hooks = webhookText(e, (iso) => ago(iso));
   const tip = [
     e.last_poll_at ? `last poll ${fullTime(e.last_poll_at)}` : null,
@@ -29,6 +30,7 @@ export function EventsRows({ events: e }: { events: IntegrationEvents }) {
       <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]" title={tip || undefined}>
         {eventsText(e)}
         {e.last_error ? <span className="block text-yellow">{e.last_error}</span> : null}
+        {cut ? <span className="block text-yellow">{cut}</span> : null}
       </dd>
       {hooks ? (
         <>

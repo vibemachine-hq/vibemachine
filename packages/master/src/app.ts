@@ -4707,7 +4707,7 @@ export async function buildApp({
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
             ...(integrationPoller
               ? {
-                  delivered: (id: string) => integrationPoller.noteWebhook(id),
+                  delivered: (id: string, repoId?: string) => integrationPoller.noteWebhook(id, repoId),
                   rejected: (id: string) => integrationPoller.noteRejected(id),
                 }
               : {}),
