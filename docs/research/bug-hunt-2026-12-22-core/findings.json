@@ -1416,7 +1416,7 @@
   "verification": "\n1. Read the health code and every place that closes this card: a success, and an integration that is disabled or removed. Nothing else does. Ran the repro on the real integration service with a fake provider: it fails as described, the control without a missing scope passes. Added the second outage as a test of its own. Lowered from 2 to 3: it takes a missing scope the owner leaves as it is plus an outage of two checks, and the card can be dismissed by hand.\n2. Read the health code and ran the repro on the real service with a fake channel: both tests fail as described. Main objection: API.md says that only a delivered send or a Test resolves the state \"while the last send failed\", and the code follows that to the letter. But the Test did resolve it here, and the later failed check has nothing to do with the old send. The second test, which I added, shows a false alarm that no text intends. Rare, so it stays at 3.",
   "dup_check": "\n1. `vibem task similar` over all tasks and the December bug list: closest are VM-2187 (done, added the missing-scope state) and VM-1351 (other cause). No open task.\n2. `vibem task similar` over all tasks and the December bug list: closest is VM-2188 (done, added the rule). No open task.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/integ-health-recovery.test.ts"
+   "packages/master/src/integrations/health-recovery.test.ts"
   ],
   "paths": [
    "packages/master/src/integrations/service.ts",

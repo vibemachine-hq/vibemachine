@@ -191,7 +191,8 @@ export type HealthSource = 'check' | 'test' | 'delivery';
 /**
  * Health after a check, a test or a notification send (VM-2188). A send stamps `delivery`; a check keeps it. While the last
  * send failed, a passing check proves only that the service answers, not that it takes the notifications (an ntfy
- * token that may not publish): the state stays until a send arrives or a full Test passes.
+ * token that may not publish): the state stays until a send arrives or a full Test passes. The Test settles the failed send
+ * for good (VM-2295): later checks count as usual again. A state that is `ok` now was settled before `settled_at` existed.
  */
 export function healthAfter(
   prev: IntegrationHealth,
@@ -205,9 +206,11 @@ export function healthAfter(
       delivery: { at, ok: outcome.ok, error: outcome.ok ? null : (outcome.error ?? 'send failed') },
     };
   }
-  const delivery = prev.delivery ?? null;
-  if (via === 'check' && outcome.ok && delivery && !delivery.ok && prev.state !== 'ok')
-    return { ...prev, checked_at: at };
+  let delivery = prev.delivery ?? null;
+  if (delivery && !delivery.ok && !delivery.settled_at) {
+    if (prev.state === 'ok' || (via === 'test' && outcome.ok)) delivery = { ...delivery, settled_at: at };
+    else if (outcome.ok) return { ...prev, checked_at: at };
+  }
   return { ...nextHealth(prev, outcome, at), ...(delivery ? { delivery } : {}) };
 }
 
@@ -1701,7 +1704,8 @@ export class IntegrationService {
       });
     } else if (next.state === 'unknown') {
       this.health().resolve(key, `integration ${row.name} cannot be checked from here`);
-    } else if (next.state === 'ok') {
+    } else if (base.state === 'ok') {
+      // The check passed; a missing scope that makes it degraded has an item of its own (VM-2295).
       this.health().resolve(
         key,
         via === 'delivery'

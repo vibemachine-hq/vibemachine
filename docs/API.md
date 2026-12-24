@@ -903,7 +903,8 @@ Health (`integrations.health_minutes`, default 15, 0 = off; enabled integrations
 `degraded`, two in a row or a revoked credential = `failing` with one `health` inbox item `integration:<id>`; the next
 success (a check or a passing Test) resolves it; disabling or removing the integration resolves it too. Notify
 integrations (VM-2188): each notification sent through one is a check too and is kept as `health.delivery {at, ok,
-error}`; while the last send failed, only a delivered send or a Test without missing scopes resolves it.
+error, settled_at?}`; while the last send failed, only a delivered send or a Test without missing scopes resolves it.
+The Test settles the failed send (`settled_at`, VM-2295): later checks count as usual.
 Role scopes (VM-2187): while the last passing Test shows a capability the integration's kinds need (git push/merge,
 notify send, registry pull/push) failing for missing scopes, health is `degraded` (`missing scope <x> (<capability>,
 <kind>)`) with one `health` inbox item `integration-scope:<id>`, resolved by a Test that finds the scopes.
