@@ -31,16 +31,14 @@ describe('a rolled back vibem self-update (VM-2380)', () => {
 
     it('control: an update that works moves the run image to the new release', async () => {
       expect(image()).toBe('v1.0.0');
-      // systemd is a stand-in here: every start is healthy.
-      m.put('runs', 'releases/1.1.0');
       expect(await update()).toBe('updated');
       expect({ image: image(), conf: conf() }).toEqual({ image: 'v1.1.0', conf: '1.1.0' });
     });
 
     it('the restored release gets its own run image back', async () => {
-      // Never healthy, so the update is rolled back (the old release is not healthy either on this stand-in machine).
-      m.put('runs', '');
-      expect(await update()).toBe('rollback_failed');
+      m.put('broken', '1.1.0');
+      expect(await update()).toBe('rolled_back');
+      expect(m.read('runs').trim()).toBe('releases/1.0.0');
       expect(existsSync(join(m.paths.prefix, 'releases/1.1.0'))).toBe(false);
       expect({ image: image(), conf: conf() }).toEqual({ image: 'v1.0.0', conf: '1.0.0' });
       // systemd reads the restored unit before the restart.

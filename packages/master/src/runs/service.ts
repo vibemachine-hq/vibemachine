@@ -4010,6 +4010,9 @@ export class RunService {
     // Nothing starts in a project put away meanwhile, nor on a drained node (VM-2331).
     const closed = this.projectClosed(now) ?? this.nodeEmptied(now);
     if (closed) throw HttpError.conflict(closed, { reason: 'resume_blocked' });
+    // Nothing goes on by itself beside the owner's session (VM-2952).
+    const taken = this.takenOverHold(now);
+    if (taken) throw HttpError.conflict(taken, { reason: 'taken_over' });
     // A held project spends nothing (VM-2029): the kept session waits like a start would be refused (409).
     const hold = this.budgetHoldOf(now);
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
@@ -4062,15 +4065,18 @@ export class RunService {
 
   /**
    * Why a kept session may not resume now, or null: its project was archived, finished or deleted, or its node is
-   * drained or held for an update (VM-2331); its project's daily budget hold (task 55, VM-2029); no room in the cluster
-   * or on its node ({@link resumeRoom}); or the project's own rules (VM-2328).
+   * drained or held for an update (VM-2331); the owner took over another run of the project (VM-2952); its project's
+   * daily budget hold (task 55, VM-2029); no room in the cluster or on its node ({@link resumeRoom}); or the project's
+   * own rules (VM-2328).
    */
   resumeHold(
-    run: Pick<Run, 'project_id' | 'node_id'> & Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id' | 'resources'>>,
+    run: Pick<Run, 'project_id' | 'node_id'> &
+      Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id' | 'resources' | 'pipeline_step'>>,
   ): string | null {
     return (
       this.projectClosed(run) ??
       this.nodeEmptied(run) ??
+      this.takenOverHold(run) ??
       this.budgetHoldOf(run) ??
       this.resumeRoom(run) ??
       this.projectBusy(run)
@@ -4082,6 +4088,18 @@ export class RunService {
     const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
     if (!project || project.status === 'active' || project.status === 'paused') return null;
     return `project ${project.slug} is ${project.status}`;
+  }
+
+  /**
+   * The project's loop pauses while the owner has one of its runs, waiting or answering (SPEC §6.6, VM-2952), or null.
+   * A pipeline agent step's run is no run of the loop (VM-2036): its pipeline goes on.
+   */
+  private takenOverHold(run: Pick<Run, 'project_id'> & Partial<Pick<Run, 'pipeline_step'>>): string | null {
+    if (run.pipeline_step) return null;
+    const taken = (['idle', 'queued', 'starting', 'running'] as const)
+      .flatMap((status) => this.opts.repos.runs.list({ project_id: run.project_id, status }) as Run[])
+      .find((r) => r.takeover);
+    return taken ? `the owner took over ${runLabel(taken)} of the project (it waits for the release)` : null;
   }
 
   /**
