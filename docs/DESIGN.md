@@ -233,8 +233,8 @@ No emoji in UI.
   beside it gets the select too), the requests button and one ⋯ menu in words at every width and in both modes
   (VM-2766: Sleep, Compact, Fresh context, Expand all tool calls, the Controller chat's Rename / Make main / Close, End
   chat; under them model, context and stats); the model stays in the composer (VM-70). Phones: badge, filter select,
-  requests and ⋯, the context only from 80 % or past the threshold; the Controller page has no title row there (its
-  chat select names the chat), and a star alone marks the main chat; a node offline is a red line of its
+  requests and ⋯, the context only from 80 % or past the threshold; the Controller page and a project's
+  Controller tab have no title row there (the chat select or the top bar names the chat, VM-2927), and a star alone marks the main chat; a node offline is a red line of its
   own below the bar on cards narrower than 36 rem (a pill in the bar on wider ones), and state chips of the composer
   ("2 queued") never shrink — the model chip gives way (VM-286); tool calls collapsed; controller results summarised as task lists with status pills;
   composer with @task mentions; right panel: milestone progress, live run, counters, latest ADRs.
