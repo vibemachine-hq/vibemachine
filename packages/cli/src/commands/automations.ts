@@ -256,6 +256,7 @@ export const automationCommands: Command[] = [
     path: ['automation', 'rm'],
     summary: 'remove a rule and its execution log',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const res = await ctx.call('deleteAutomation', { params: { id: ctx.arg('id') as string } });
       ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);

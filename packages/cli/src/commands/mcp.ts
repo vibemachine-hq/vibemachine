@@ -337,6 +337,7 @@ export const mcpCommands: Command[] = [
     path: ['mcp', 'rm'],
     summary: 'remove an owner-defined MCP server (built-ins: use mcp set --disable)',
     args: [{ name: 'name', required: true }],
+    write: true,
     async run(ctx) {
       const res = await ctx.call('deleteMcp', { params: { name: ctx.arg('name') as string } });
       ctx.print(res, () => [`removed ${ctx.arg('name') as string}`]);

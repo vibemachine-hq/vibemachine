@@ -4,7 +4,6 @@
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -65,6 +64,16 @@ const HEALTHY = `#!/bin/sh
 [ "$(($(cat "$STUB/clock") - $(cat "$STUB/started")))" -ge "$(cat "$STUB/slow" 2>/dev/null || echo 0)" ]
 `;
 
+// systemd with a master unit that runs or not: every start sets $STUB/started, as launchctl above (VM-2972).
+const SYSTEMCTL = `#!/bin/sh
+echo "systemctl $*" >>"$STUB/calls"
+case "$1" in
+  start | restart) cat "$STUB/clock" >"$STUB/started"; readlink "$(readlink "$STUB/current")" >"$STUB/runs" ;;
+  stop | disable) rm -f "$STUB/runs" ;;
+esac
+exit 0
+`;
+
 // runuser -u <user> -- <command>. Nothing here is really chowned, so a settings file (0640) whose last recorded group is not
 // the user's is made unreadable while the command runs, as it is on a real machine.
 const RUNUSER = `#!/bin/sh
@@ -82,6 +91,14 @@ rc=0
 for f in $hidden; do chmod 640 "$f"; done
 exit $rc
 `;
+
+/** install.sh for a machine that runs systemd, whatever the host has: a GitHub runner does, a run container not (VM-2972). */
+function installerText(systemdRun: string): string {
+  const text = readFileSync(join(ROOT, 'images/native/install.sh'), 'utf8');
+  const booted = '[ -d /run/systemd/system ]';
+  if (text.split(booted).length !== 2) throw new Error(`install.sh has no single ${booted}`);
+  return text.replace(booted, `[ -d '${systemdRun}' ]`);
+}
 
 export interface NativeMachine {
   dir: string;
@@ -124,7 +141,7 @@ export function nativeMachine(os: 'linux' | 'darwin', o: { uid?: number } = {}):
     '#!/bin/sh\necho "$(($(cat "$STUB/clock") + $1))" >"$STUB/clock.new" && mv "$STUB/clock.new" "$STUB/clock"\n',
   );
   script('chown', '#!/bin/sh\necho "chown $*" >>"$STUB/calls"\n');
-  script('systemctl', '#!/bin/sh\necho "systemctl $*" >>"$STUB/calls"\n');
+  script('systemctl', SYSTEMCTL);
   script('docker', '#!/bin/sh\nexit 1\n');
   script('runuser', RUNUSER);
   script('usermod', '#!/bin/sh\nexit 0\n');
@@ -160,7 +177,7 @@ exec /usr/bin/id "$@"
     writeFileSync(join(b, 'app/marker'), version);
     writeFileSync(join(b, 'node/bin/node'), NODE);
     chmodSync(join(b, 'node/bin/node'), 0o755);
-    copyFileSync(join(ROOT, 'images/native/install.sh'), join(b, 'install.sh'));
+    writeFileSync(join(b, 'install.sh'), installerText(stub));
     chmodSync(join(b, 'install.sh'), 0o755);
     return b;
   };

@@ -251,6 +251,39 @@ it('one free slot: the better project priority goes first, then the kept run', a
   expect(kept.map((k) => k.id)).toContain(next.resumed![0]!.run);
 });
 
+it.each(['idle', 'running'])(
+  'waits while the owner has another run of its project taken over (%s), and goes on after the release (VM-2952)',
+  async (status) => {
+    const p = project('a', { mode: 'parallel', max_dev_runs: 2 });
+    const [taken, kept] = (await hitLimit()) as [Run, Run];
+    mdb.repos.accounts.update(account.id, { state: 'ok', limited_until: null } as never);
+    mdb.repos.runs.update(taken.id, { takeover: true, status } as never);
+    expect(limited.due().map((r) => r.id)).toEqual([kept.id]);
+    expect(await scheduler.tick()).toMatchObject({ started: [] });
+    expect(await limited.tick()).toEqual([]);
+    expect(get(kept.id).status).toBe('idle');
+    expect(runs.resumeHold(kept)).toMatch(/the owner took over dev run/);
+    await expect(runs.resumeLimited(kept, 'go on', 'system')).rejects.toMatchObject({ statusCode: 409 });
+    // A pipeline agent step's run is no run of the loop.
+    expect(runs.resumeHold({ ...kept, pipeline_step: {} as never })).toBeNull();
+    const line = scheduler.status().projects.find((x) => x.project_id === p.id)!.reason;
+    expect(line).toContain('the owner took over a run');
+    expect(line).toContain('waits to resume after its usage limit');
+    runs.end(get(taken.id), 'stopped', 'released', 'owner');
+    expect((await scheduler.tick()).resumed?.map((r) => r.run)).toEqual([kept.id]);
+  },
+);
+
+it('the 36 h go on during a takeover: the kept run ends with it as the reason (VM-2952)', async () => {
+  project('a', { mode: 'parallel', max_dev_runs: 2 });
+  const [taken, kept] = (await hitLimit()) as [Run, Run];
+  mdb.repos.runs.update(taken.id, { takeover: true } as never);
+  now = Date.parse(kept.stamps!.limit_kept_at!) + LIMIT_KEEP_MAX_MS;
+  await limited.tick();
+  expect(get(kept.id)).toMatchObject({ status: 'limited', reason: expect.stringContaining('the owner took over') });
+  expect(get(taken.id).status).toBe('idle');
+});
+
 it('a kept run uses up no slice while it waits', () => {
   const at = (h: number) => new Date(T0 + h * HOUR).toISOString();
   const run = {

@@ -255,6 +255,7 @@ export const runbookCommands: Command[] = [
     path: ['runbook', 'rm'],
     summary: 'remove a runbook (its past runs and summaries stay)',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const res = await ctx.call('deleteRunbook', { params: { id: await idOrName(ctx, 'runbook') } });
       ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);

@@ -1308,6 +1308,7 @@ export const nodeCommands: Command[] = [
     path: ['node', 'token', 'rm'],
     summary: 'revoke a join token not used yet (only join tokens; see `vibem node token ls`)',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const id = ctx.arg('id') as string;
       const page = await ctx.call('listTokens', { query: { filter: { scope: { eq: 'join' } }, limit: 500 } as never });

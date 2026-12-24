@@ -1026,7 +1026,7 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   queue's next retry (VM-2018; also a chat follow-up's instruction, VM-1002, and a progress card's outcome). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
   never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer, the named
-  pipeline was deleted (VM-2376; a renamed one is still the same: follow-ups, a chat's too, keep its id) (then its
+  pipeline was deleted (VM-2376; a renamed one is still the same: follow-ups, a chat's too, keep its id, and waiting ones show its new name, VM-2950) (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill). `GET /projects/:id/followups` (VM-2827,
@@ -3007,7 +3007,8 @@ dev|test|merge] [--global]`.
   Once nothing but a slot is missing it takes its turn in the scheduler's pass (§7), so new runs do not keep it waiting
   (VM-2357); while its account is limited it claims none. It
   also waits while its project is archived, done or in the trash, and while its node is draining or cordoned for anything
-  but the owner's plain cordon (drain, update, protocol mismatch); the 36 h go on. Deleting a project counts it as a live
+  but the owner's plain cordon (drain, update, protocol mismatch), and while the owner has another run of its project
+  taken over (§6.6, VM-2952; not a pipeline agent step's run); the 36 h go on. Deleting a project counts it as a live
   run (409 `live_runs`: stop it first) (VM-2331). The
   limit policy applies to a kept run as to one that ended `limited` (VM-2328): the `ask` question and the usage-limit
   notice come when it is kept, and while the project may use the other provider (`fallback`, `wait` past `max_hours`, the
@@ -3494,7 +3495,8 @@ Implemented (task 81; the terminal is task 169): `POST /runs/:id/takeover` — t
 the session (protocol 19 `run.stop.keep`: exit outcome `idle`, session dir and worktree kept); the run is `idle` with
 `takeover`, the scheduler starts nothing in the project meanwhile, and the owner's messages (`POST /runs/:id/input`,
 the run page's message box, `vibem run say`) resume the same provider session interactively on the same branch; the loop
-stays paused while the run answers them (VM-2441). While its node or account is unavailable a message is refused with
+stays paused while the run answers them (VM-2441), and a run of the project kept on a usage limit resumes only after the
+release (its 36 h go on, §6.4; VM-2952). While its node or account is unavailable a message is refused with
 409 `resume_blocked` and the run stays taken over: unlike a sleeping chat (VM-959) it never continues in a fresh session
 elsewhere (VM-2424).
 `POST /runs/:id/release` ends it like a stopped run: what it committed merges into `merge_to`, the loop resumes.

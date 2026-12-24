@@ -243,6 +243,7 @@ export const pipelineCommands: Command[] = [
     path: ['pipeline', 'rm'],
     summary: 'remove a pipeline (its history stays)',
     args: [{ name: 'name', required: true }],
+    write: true,
     options: { project: projectOpt, global: { type: 'boolean', description: 'a global pipeline' } },
     async run(ctx) {
       const res = await ctx.call('deletePipeline', { params: { id: ctx.arg('name') as string }, query: scope(ctx) });
