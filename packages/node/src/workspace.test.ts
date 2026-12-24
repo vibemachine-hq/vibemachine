@@ -947,6 +947,7 @@ describe('the session commit identity (VM-1337)', () => {
     await writeFile(file, sessionGitConfig('/h', [], []));
     expect(get('user.name')).toBe('VibeMachine agent');
     expect(get('user.email')).toBe('agent@vibemachine.invalid');
+    expect(get('push.negotiate')).toBe('true'); // small pushes after the remote moved on (VM-2959)
     await writeFile(
       file,
       sessionGitConfig('/h', [], [], [], undefined, { name: "Shop Bot; O'Neil #1", email: 'bot@shop.example' }),

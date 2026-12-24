@@ -913,6 +913,8 @@ function forward(
       watch?.stop();
       if (capture) capture(captured!.answer(out['content-encoding']));
       done?.(ures.statusCode);
+      // Not `ok` in the run's trace and the proxy's counts (VM-2959): git got the upstream's error.
+      if ((ures.statusCode ?? 502) >= 400) slot?.release('error', `upstream HTTP ${ures.statusCode ?? '?'}`);
     });
     // pipe() never ends the client's answer when the upstream connection is cut mid-answer: without this the client
     // waited for bytes that could no longer come until its own stall timeout (VM-1716).

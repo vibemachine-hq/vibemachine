@@ -2527,6 +2527,10 @@ export function sessionGitConfig(
     '\tuseHttpPath = true',
     '[push]',
     '\tdefault = current',
+    // Ask the remote what it has before packing (VM-2959): git otherwise leaves out only what the remote's current refs
+    // show, so once `develop` moved past the clone a one-commit push carried the history since the last branch it knew
+    // (13.9 MiB instead of 0.4). A server that cannot negotiate gets the push as before.
+    '\tnegotiate = true',
     '[user]',
     `\tname = ${q(identity.name)}`,
     `\temail = ${q(identity.email)}`,
