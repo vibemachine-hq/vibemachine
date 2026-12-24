@@ -14,6 +14,8 @@ import {
   chatsKey,
   ChatsPage,
   liveRunsQuery,
+  NewChatDialog,
+  withProvider,
 } from './ChatsPage.js';
 
 const run = (id: string, created_at: string) => ({ id, created_at }) as Run;
@@ -34,6 +36,24 @@ describe('chat queries (task 433)', () => {
     expect(liveRunsQuery('P1')).toEqual({ project: 'P1', status: 'running', limit: 5 });
     // An unknown chat id is asked as a list (VM-616): an empty page, not a 404 console error.
     expect(chatProbeQuery('P1', '01C')).toEqual({ project: 'P1', mode: 'chat', limit: 1, filter: { id: '01C' } });
+  });
+});
+
+describe('New chat dialog', () => {
+  it("opens on the project's defaults, not on Claude (VM-2613)", () => {
+    const project = { id: 'P1', slug: 'shop', name: 'Shop', kind: 'product' } as unknown as Project;
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/projects/shop/chats">
+          <NewChatDialog project={project} onClose={() => undefined} href={() => '/'} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    const radios = [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)].map((m) => m[0]);
+    expect(radios).toHaveLength(3);
+    expect(radios.map((r) => r.includes('aria-checked="true"'))).toEqual([true, false, false]);
+    // A model belongs to a provider: none is asked for with the default.
+    expect(html).not.toContain('default of the project');
   });
 });
 
@@ -73,6 +93,13 @@ describe('workshop start page (VM-2763)', () => {
     expect(html).not.toContain('Options…');
     // The chat list stands under the box, before the runbooks at the side.
     expect(html.indexOf('Slow TV')).toBeLessThan(html.indexOf('aria-label="Workshop"'));
+  });
+
+  it('another provider drops the model picked for the last one, the same one keeps it (VM-2988)', () => {
+    const claude = { provider: 'claude', model: 'claude-sonnet-5-6', effort: 'high', node: 'pi' } as const;
+    expect(withProvider(claude, 'codex')).toEqual({ ...claude, provider: 'codex', model: '' });
+    expect(withProvider(claude, '')).toEqual({ ...claude, provider: '', model: '' });
+    expect(withProvider(claude, 'claude')).toEqual(claude);
   });
 
   it('the options: defaults are left out, the chip names what differs', () => {

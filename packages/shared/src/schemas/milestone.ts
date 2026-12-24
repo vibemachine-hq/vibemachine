@@ -25,6 +25,8 @@ export const Milestone = named(
     status: MilestoneStatus,
     /** Last passed check of the acceptance by a test run (or the owner); null = not checked. */
     checked: z.object({ at: Timestamp, by: z.string(), note: z.string().nullable() }).nullable(),
+    /** The last check when it failed (VM-2602); null = never checked, passed since, or the acceptance changed since. */
+    failed_check: z.object({ at: Timestamp, by: z.string(), note: z.string().nullable() }).nullable(),
   }),
   'A project milestone (SPEC §4.4)',
 );

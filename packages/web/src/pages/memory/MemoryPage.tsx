@@ -405,7 +405,12 @@ export function MemoryPage({ project }: { project: Project }) {
             onDeleted={() => set('entry', null)}
           />
         ) : (
-          <EntryById id={entryId} project={project} onSupersede={(m) => setCreating({ supersedes: m })} />
+          <EntryById
+            id={entryId}
+            project={project}
+            onSupersede={(m) => setCreating({ supersedes: m })}
+            onDeleted={() => set('entry', null)}
+          />
         )}
       </section>
       {creating ? (
@@ -585,14 +590,24 @@ function ReplacedBy({ id, project }: { id: string; project: Project }) {
  * An entry outside the loaded list (deep link, a superseded one while hidden): asked by id (`filter[id]`, VM-697), so
  * an entry of any age opens; "not found" only for an id that no longer exists.
  */
-function EntryById({ id, project, onSupersede }: { id: string; project: Project; onSupersede: (m: Memory) => void }) {
+function EntryById({
+  id,
+  project,
+  onSupersede,
+  onDeleted,
+}: {
+  id: string;
+  project: Project;
+  onSupersede: (m: Memory) => void;
+  onDeleted: () => void;
+}) {
   const q = useEntry(id, project);
   if (q.isPending) return <Note>Loading…</Note>;
   if (!q.data) return <EmptyState title="Entry not found">{q.error ? errorMessage(q.error) : null}</EmptyState>;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <QueryRefreshError what="this entry" q={q} />
-      <EntryView memory={q.data} project={project} onSupersede={() => onSupersede(q.data!)} onDeleted={() => {}} />
+      <EntryView memory={q.data} project={project} onSupersede={() => onSupersede(q.data!)} onDeleted={onDeleted} />
     </div>
   );
 }

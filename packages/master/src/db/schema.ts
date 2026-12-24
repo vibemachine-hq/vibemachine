@@ -288,6 +288,8 @@ export const milestones = sqliteTable(
     status: text('status').$type<MilestoneStatus>().notNull().default('open'),
     /** Last test-run check of the acceptance (SPEC §4.4); null = not checked (or the check failed). */
     checked: json<{ at: string; by: string; note: string | null }>('checked'),
+    /** The last check when it failed (VM-2602); at most one of `checked` and `failed_check` is set. */
+    failed_check: json<{ at: string; by: string; note: string | null }>('failed_check'),
   },
   (t) => [uniqueIndex('milestones_project_key_uq').on(t.project_id, t.key)],
 );

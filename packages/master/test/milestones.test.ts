@@ -131,7 +131,17 @@ describe('derived status', () => {
     await call('POST', `${M}/M0/check`, { passed: true });
     expect((await call('GET', `${M}/M0`)).body.status).toBe('done');
     const failed = await call('POST', `${M}/M0/check`, { passed: false, note: 'criterion one fails' });
-    expect(failed.body).toMatchObject({ status: 'open', checked: null });
+    expect(failed.body).toMatchObject({
+      status: 'open',
+      checked: null,
+      failed_check: { by: 'owner', note: 'criterion one fails' },
+    });
+    // Title edits keep the failure; a pass or other criteria clear it (VM-2602).
+    expect((await call('PATCH', `${M}/M0`, { title: 'Core 2' })).body.failed_check?.note).toBe('criterion one fails');
+    expect((await call('POST', `${M}/M0/check`, { passed: true })).body).toMatchObject({ failed_check: null });
+    const byRun = await call('POST', `${M}/M0/check`, { passed: false }, runToken('test'));
+    expect(byRun.body.failed_check).toMatchObject({ by: expect.stringMatching(/^run:/), note: null });
+    expect((await call('PATCH', `${M}/M0`, { acceptance: ['one', 'more'] })).body.failed_check).toBeNull();
     await call('POST', `${M}/M0/check`, { passed: true });
     expect((await call('PATCH', `${M}/M0`, { acceptance: ['one', 'two'] })).body).toMatchObject({
       status: 'open',

@@ -579,6 +579,11 @@ describe('vibem milestone', () => {
     expect((await vibem(['milestone', 'check', 'M0', '--failed', '--json'], { env })).out.join('\n')).toMatch(
       /"checked": null/,
     );
+    await vibem(['milestone', 'check', 'M0', '--failed', '-m', 'b is broken'], { env });
+    expect((await vibem(['milestone', 'ls'], { env })).out[0]).toBe('M0  open  1/1 done  Core API  check failed');
+    expect((await vibem(['milestone', 'show', 'M0'], { env })).out.find((l) => l.startsWith('check failed: '))).toMatch(
+      /by owner {2}b is broken$/,
+    );
     expect((await vibem(['milestone', 'check', 'M0'], { env })).code).toBe(2);
     expect((await vibem(['milestone', 'check', 'M0', '--passed', '--failed'], { env })).code).toBe(2);
     expect((await vibem(['milestone', 'ls', '--filter', 'key=M5', '--json'], { env })).out.join('\n')).toContain(

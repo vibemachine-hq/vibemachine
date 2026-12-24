@@ -18,6 +18,7 @@ import {
   nodeSettingSection,
   NodeSettingsCard,
   parseSettingInput,
+  refusedOnly,
   settingMatches,
   settingPlaceholder,
   settingSectionOf,
@@ -56,6 +57,17 @@ const render = (n: Node, section?: string, actions?: { cordon: boolean; drain: b
   );
 
 describe('NodeSettingsCard (task VM-134)', () => {
+  it('a dialog shows only the refusal of its own settings (VM-2607)', () => {
+    const failed = { settings: { 'capacity.max_runs': 3 } };
+    expect(refusedOnly(failed, ['capacity.max_runs'])).toBe(true);
+    expect(refusedOnly(failed, ['images.keep'])).toBe(false);
+    // A save of several staged rows is not one dialog's.
+    expect(refusedOnly({ settings: { a: 1, b: 2 } }, ['a'])).toBe(false);
+    expect(refusedOnly({ settings: { a: null, b: null } }, ['a', 'b', 'c'])).toBe(true);
+    expect(refusedOnly({}, ['a'])).toBe(false);
+    expect(refusedOnly(undefined, ['a'])).toBe(false);
+  });
+
   it('shows the unsaved edits of this node again when its tab is opened (VM-2594)', () => {
     const kept: Record<string, string> = { 'vm-config-draft:node-settings:01N1': '{"reserve.memory_mb":"2000"}' };
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => kept[k] ?? null });
