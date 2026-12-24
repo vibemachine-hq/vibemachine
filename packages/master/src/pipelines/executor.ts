@@ -888,9 +888,11 @@ export class PipelineRunService {
   /**
    * After the job queue started: runs whose job a restart ended (or that never got one) fail with a note, never
    * repeated on their own; then every pipeline's next queued run gets its turn. A run interrupted in a
-   * `resume_after_restart` step goes back to the queue there.
+   * `resume_after_restart` step goes back to the queue there. What the interrupted steps left behind (an agent step's
+   * run, VM-2440) is found first, before a step of this process can start.
    */
   async recover(): Promise<void> {
+    const leftovers = Promise.allSettled(Object.values(this.deps.targets).map((t) => t.recover?.()));
     const pipelines = new Set<string>();
     for (const run of this.runs.byStatus(ACTIVE)) {
       pipelines.add(run.pipeline_id);
@@ -924,6 +926,7 @@ export class PipelineRunService {
       if (ended) this.finished(ended);
     }
     for (const id of pipelines) this.dispatch(id);
+    await leftovers;
   }
 
   /**

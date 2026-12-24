@@ -102,6 +102,11 @@ export interface PipelineTargetRunner {
   run(ctx: PipelineStepContext): Promise<PipelineStepResult>;
   /** The run ended: remove what its steps shared (a node checkout). */
   cleanup?(runId: string): Promise<void>;
+  /**
+   * The master started: ends what steps of the process before it left behind (VM-2440). Called once, before any step
+   * runs; it finds the leftovers before its first await.
+   */
+  recover?(): Promise<void>;
   /** Problems of a step only the target knows (at save, beside the schema and the service's checks); none = []. */
   validate?(step: PipelineStep, pipeline: PipelineTargetPipeline): string[];
   /**
