@@ -141,6 +141,29 @@ interface PreviewResult {
   unchanged: number;
 }
 
+/** What the Update dialog says while there is no diff to show (VM-2662); `again` = the button that helps. */
+export function checkState(
+  job: Pick<Job, 'status' | 'error'> | undefined,
+  readError: unknown,
+): { text: string; failed: boolean; again: 'check' | 'read' | null } {
+  if (job?.status === 'failed')
+    return { text: `The update check failed: ${job.error ?? 'see Jobs'}`, failed: true, again: 'check' };
+  if (job?.status === 'cancelled') return { text: 'The update check was cancelled.', failed: true, again: 'check' };
+  if (job?.status === 'succeeded')
+    return { text: 'The update check ended without a result.', failed: true, again: 'check' };
+  if (readError)
+    return {
+      text: `The state of the update check could not be read: ${errorMessage(readError)}`,
+      failed: true,
+      again: 'read',
+    };
+  return {
+    text: 'Comparing package versions with the newest revision of the channel…',
+    failed: false,
+    again: null,
+  };
+}
+
 function RevisionCard({ current, channel }: { current: string | null; channel: string | null }) {
   const refresh = useToolsRefresh();
   const [jobId, setJobId] = useState<string | null>(null);
@@ -156,8 +179,17 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
     queryKey: ['jobs', 'one', jobId],
     queryFn: () => api.ops.getJob({ params: { id: jobId! } }) as Promise<Job>,
     enabled: jobId !== null,
+    // It polls anyway: more retries (with their pauses) would only keep the error back.
+    retry: 1,
+    // A first read that failed waits for Try again: a poll would swap the error and the waiting text every time.
     refetchInterval: (q) =>
-      q.state.data && ['succeeded', 'failed', 'cancelled'].includes(q.state.data.status) ? false : 2000,
+      q.state.data
+        ? ['succeeded', 'failed', 'cancelled'].includes(q.state.data.status)
+          ? false
+          : 2000
+        : q.state.error
+          ? false
+          : 2000,
   });
   const move = useMutation({
     mutationFn: (revision: string) => api.ops.setNixpkgs({ body: { revision } }),
@@ -168,6 +200,7 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
     },
   });
   const result = job.data?.status === 'succeeded' ? (job.data.result as unknown as PreviewResult | null) : null;
+  const check = checkState(job.data, job.error);
   return (
     <Card>
       <CardHeader title="nixpkgs revision" />
@@ -213,6 +246,15 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
           actions={
             <>
               <Button onClick={() => setOpen(false)}>Cancel</Button>
+              {!result && check.again ? (
+                <Button
+                  kind="primary"
+                  disabled={preview.isPending || job.isFetching}
+                  onClick={() => (check.again === 'check' ? preview.mutate() : void job.refetch())}
+                >
+                  {check.again === 'check' ? 'Check again' : 'Try again'}
+                </Button>
+              ) : null}
               {result && result.from !== result.to ? (
                 <Button kind="primary" onClick={() => move.mutate(result.to)} disabled={move.isPending}>
                   {`Move the cluster to ${shortRev(result.to)}`}
@@ -222,11 +264,11 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
           }
         >
           {!result ? (
-            <p>
-              {job.data?.status === 'failed'
-                ? `The update check failed: ${job.data.error ?? 'see Jobs'}`
-                : 'Comparing package versions with the newest revision of the channel…'}
-            </p>
+            check.failed ? (
+              <ErrorLine>{check.text}</ErrorLine>
+            ) : (
+              <p role="status">{check.text}</p>
+            )
           ) : result.from === result.to ? (
             <p>Already on the newest revision of the channel.</p>
           ) : (
@@ -245,6 +287,8 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
               </ul>
             </div>
           )}
+          {/* Check again refused: the card's own line is behind the dialog. */}
+          {preview.error ? <ErrorLine className="pt-2">{errorMessage(preview.error)}</ErrorLine> : null}
           {move.error ? <ErrorLine className="pt-2">{errorMessage(move.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
