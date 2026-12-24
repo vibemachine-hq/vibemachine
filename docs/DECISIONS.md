@@ -7191,3 +7191,13 @@ the master's host and port. This hit container runs too, not only host runs. And
 `http.curloptResolve`: host runs now use the master's own address when its certificate names it, which works with any
 git version, and keep the pinned name otherwise. A relay on the node would have covered an address outside the
 certificate as well, but it is one more server with run tokens; the owner can add the address to `VIBEM_PUBLIC_HOSTS`.
+
+### 2026-12-24 — `If-Match` on a write without a version is refused (VM-2948)
+
+It was ignored, so the caller believed the write was protected. The routes that check a version are now marked `ifMatch`
+in the route registry, and only their handlers get the version, so the compiler finds a missing mark. Every other write
+answers 400 before anything runs. Giving all those entities a version was the alternative; most are created and removed,
+hardly ever edited, and nobody asked for it. The CLI used to send `--if-version` with every write of a command: it now
+sends it to marked routes only, refuses it before the first write otherwise, and commands without a versioned write no
+longer have the option. An older CLI with `--if-version` on such a command gets the 400. A chat proposal with `if_match`
+for such a call is refused when it is made; one stored before fails with the 400 when the owner applies it.

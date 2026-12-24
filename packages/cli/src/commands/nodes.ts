@@ -1134,7 +1134,7 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'source', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       target: { type: 'string', value: '<path>', description: 'path inside runs (default: the host path)' },
       rw: { type: 'boolean', description: 'read-write (default read-only)' },
@@ -1175,7 +1175,7 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'mount', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const n = await ctx.call('removeNodeMount', {
         params: { id: ctx.arg('node') as string, mount: ctx.arg('mount') as string },
@@ -1199,7 +1199,7 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'var', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       secret: {
         type: 'string',
@@ -1232,7 +1232,7 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'name', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const n = await ctx.call('unsetNodeEnv', {
         params: { id: ctx.arg('node') as string, name: ctx.arg('name') as string },

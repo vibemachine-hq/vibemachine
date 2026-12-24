@@ -133,13 +133,20 @@ describe('request plumbing', () => {
       {},
     );
     await ctx.call('getHealth');
-    await ctx.call('createToken', { body: { scope: 'owner', name: 'a' } });
-    await ctx.call('createToken', { body: { scope: 'owner', name: 'b' } });
+    const { token } = m.tokens.create({ scope: 'owner', name: 'a' });
+    // VM-2948: a write without a version is refused before it is sent, unless a checked one went before it.
+    await expect(ctx.call('createToken', { body: { scope: 'owner', name: 'x' } })).rejects.toThrow(
+      /--if-version: POST \/tokens has no version to check; nothing was changed/,
+    );
+    expect(seen).toHaveLength(1);
+    await ctx.call('patchToken', { params: { id: token.id }, body: { name: 'b' } });
+    await ctx.call('createToken', { body: { scope: 'owner', name: 'c' } });
     expect(new Set(seen.map((s) => s.headers['x-request-id']))).toEqual(new Set([ctx.invocation]));
     expect(seen[0]?.headers.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
     expect(seen[1]?.headers['idempotency-key']).toBe(`${ctx.invocation}-2`);
     expect(seen[2]?.headers['idempotency-key']).toBe(`${ctx.invocation}-3`);
     expect(seen[1]?.headers['if-match']).toBe('"1"');
+    expect(seen[2]?.headers['if-match']).toBeUndefined();
     expect(() =>
       new Context(io, ctx.settings, command, { 'if-version': 'x' }, {}).int('if-version', { min: 1 }),
     ).toThrow(/must be an integer/);
