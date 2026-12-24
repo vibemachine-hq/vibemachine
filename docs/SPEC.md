@@ -850,7 +850,7 @@ agent_branch_pattern (default "vibem/run-{run}"; `{run}` once, the workspace rep
   the run's own project: the master sends `VIBEM_GIT_PUSH_BRANCH`, and the node sets the push URL of every session
   repo the run may change (not reference, not read-only, not already in `push_allow`) to `<proxy>/<repo>.git`. The
   proxy serves `git-receive-pack` only for such a token and repo (`permissions.<role>` `git.push_own`), holds the
-  request in memory (at most `git.push_max_mb`, default 200 MiB) and checks it in plain JS before it goes upstream with
+  request in memory once (at most `git.push_max_mb`, default 200 MiB; a gzip body is inflated as it arrives, VM-2867) and checks it in plain JS before it goes upstream with
   the master's credential: only the own branch (other branches, `main` included, and tags are refused: "main changes
   only through the platform merge"), no deletion, no force (the new commit must reach the old one through the pushed
   commits; when the path runs through commits the upstream already has, e.g. a fast-forward to `merge_to` after a
@@ -3677,7 +3677,7 @@ event's `data.placement`.
   hour, yellow within three hours.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
-  once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
+  once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their first start.
   Settings › Limits warns when a fallback provider (the other provider of a mode's, while `limits.on_limit` or
   `wait.then` is `fallback`; VM-1675) can run on fewer than half of the nodes
   (a vault account runs everywhere, a node login only where it is logged in). Resuming a limited session (change 3)
