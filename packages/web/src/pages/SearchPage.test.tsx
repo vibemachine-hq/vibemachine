@@ -17,6 +17,7 @@ import {
   searchKey,
   plainMarkdown,
   searchTypeTone,
+  snippetAdds,
   splitHighlights,
   toggleType,
   type SearchData,
@@ -215,6 +216,22 @@ describe('search screen (task 72)', () => {
     expect(html).toMatch(/>3<\/span> results/);
     expect(html).toContain('12 ms');
     expect(html).toContain('value="checkout"');
+  });
+
+  it('a snippet the title already contains is left out; matching labels are tags (VM-2765)', () => {
+    const title = 'Checkout: when a customer switches the country, recompute VAT';
+    expect(snippetAdds({ title, snippet: '\uE000Checkout\uE001: when a customer…' })).toBe(false);
+    expect(snippetAdds({ title, snippet: '…a customer\nswitches the \uE000country\uE001…' })).toBe(false);
+    expect(snippetAdds({ title, snippet: '' })).toBe(false);
+    expect(snippetAdds({ title, snippet: 'the \uE000checkout\uE001 page' })).toBe(true);
+    const html = render('/search?q=checkout', {
+      items: [hit({ title: 'Prices', snippet: '', labels: ['checkout', 'pre-checkout'] })],
+      counts: { task: 1 },
+      ms: 3,
+    });
+    expect(html).toMatch(/>checkout<\/span>/);
+    expect(html).toMatch(/>pre-checkout<\/span>/);
+    expect(html).not.toContain('<mark');
   });
 
   it('type chips with counts and the project select', () => {
