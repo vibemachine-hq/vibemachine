@@ -328,7 +328,6 @@ export function SettingsGroups({
   );
   // The counts are of the Basic/Advanced view; the collapsed section says its own.
   const viewGroups = groups.filter((g) => g.group !== COLLAPSED_GROUP);
-  const shown = viewGroups.reduce((n, g) => n + g.shown.length, 0);
   const total = viewGroups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
   const valueOf = (path: string) => configValue(rows, editing, path);
   // What each Storage and retention row holds now (VM-1737): master-wide, so on the global settings only.
@@ -459,7 +458,7 @@ export function SettingsGroups({
     <div className="flex min-w-0 flex-col gap-3">
       {simple ? (
         <p className="text-[12px] text-tx3" data-testid="settings-simple-note">
-          {`The ${shown} settings most owners change. Expert mode shows every setting.`}
+          The settings most owners change. Expert mode shows every setting.
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
@@ -547,6 +546,8 @@ export function SettingsGroups({
       ) : null}
       {groups.map(({ group, shown: list, hidden }) => {
         const info = SETTING_GROUPS.find((g) => g.id === group)!;
+        const plain = simple ? PLAIN_DESCRIPTIONS[group] : undefined;
+        const description = plain === undefined ? info.description : plain;
         // Presets set keys of the full section: Advanced only (VM-1758).
         const presets = advanced ? GROUP_PRESETS[group] : undefined;
         const extra = extraFor(group);
@@ -625,10 +626,10 @@ export function SettingsGroups({
                 title={<GlossaryText>{info.title}</GlossaryText>}
                 right={!advanced && !simple ? fullLink(group, info.title) : undefined}
               />
-              {simple && PLAIN_HIDDEN_DESCRIPTIONS.includes(group) ? null : (
+              {description === null ? null : (
                 <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
                   <span className="block max-w-[72ch]">
-                    {info.description}
+                    {description}
                     {links.length && !simple ? (
                       <>
                         {' '}
@@ -739,9 +740,13 @@ export function splitBySubgroup<R extends { path: string }>(
 
 /**
  * Groups whose description names settings simple mode does not show (VM-2206: Work cycle lists ten of them, Safety
- * network access, gates and scans): no description there.
+ * network access, gates and scans; VM-2512: Schedule four): what is there in simple mode, null = no description.
  */
-const PLAIN_HIDDEN_DESCRIPTIONS: readonly SettingGroup[] = ['cadence', 'safety'];
+const PLAIN_DESCRIPTIONS: Partial<Record<SettingGroup, string | null>> = {
+  cadence: null,
+  safety: null,
+  schedule: 'Your timezone and quiet hours. Every time is in your timezone.',
+};
 
 function Subgroups({
   subgroups,
