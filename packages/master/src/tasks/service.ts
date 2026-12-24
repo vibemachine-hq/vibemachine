@@ -2177,12 +2177,12 @@ export class TaskService {
    * Active work runs that hold the task in their `task_ids` (task VM-344). A running one is steered off it (or told to
    * check it, when the task stays in its hands); one not running yet (queued, starting, idle) cannot hear a steer, so
    * the task is taken out of its `task_ids` unless it was set back to in_progress — it then picks work with `vibem
-   * next` like any run.
+   * next` like any run. A deleted task is taken away the same way (VM-2306).
    */
   private steerHolders(
     task: Task,
     from: TaskStatus,
-    to: TaskStatus,
+    to: TaskStatus | 'deleted',
     reason: string,
     by: string,
     holderIds?: string[],
@@ -2192,8 +2192,12 @@ export class TaskService {
     const keep = to === 'in_progress' || (to === 'review' && from === 'in_progress');
     const next = keep
       ? 'Check whether it still needs your work before you go on.'
-      : 'Stop working on it: commit what you have, write its handoff and take your next task with `vibem next`.';
-    const text = `[VibeMachine] The ${by} set ${task.key} from ${from} to ${to}: ${reason}\n${next}`;
+      : to === 'deleted'
+        ? 'Stop working on it: commit what you have, name in your run summary what of it is in your branch (the task takes ' +
+          'no handoff or review any more) and take your next task with `vibem next`.'
+        : 'Stop working on it: commit what you have, write its handoff and take your next task with `vibem next`.';
+    const what = to === 'deleted' ? `deleted ${task.key}` : `set ${task.key} from ${from} to ${to}`;
+    const text = `[VibeMachine] The ${by} ${what}: ${reason}\n${next}`;
     for (const run of holders) {
       if (run.status === 'running') {
         const withdrawn = !claimIds(run).includes(task.id); // a reopen withdrew it already
@@ -2213,6 +2217,11 @@ export class TaskService {
     // Read before the delete: deleting an already settled subtask changes nothing for the parent.
     const parent = task.parent_id ? this.repos.tasks.get(task.parent_id) : undefined;
     const wasOpen = parent && !subtaskSettled(task.status, this.completeParentOn(parent.project_id));
+    // The runs working on it are told, as at a cancel (VM-2306); listers of a review may be stale (VM-2023).
+    const held =
+      task.status === 'in_progress' || task.status === 'ready'
+        ? this.activeHolders(task).flatMap((r) => (who.kind === 'run' && r.id === who.runId ? [] : [r.id]))
+        : [];
     this.opts.db.transaction(() => {
       // Drop the task from other tasks' dependencies (they may live in other projects).
       for (const t of this.repos.tasks.dependents(task.id)) {
@@ -2233,6 +2242,9 @@ export class TaskService {
       data: { id: task.id, key: task.key },
     });
     if (deleted) this.repos.history?.linkEvent('task', task.id, deleted.seq);
+    if (held.length) {
+      this.steerHolders(task, task.status, 'deleted', task.title, who.kind === 'owner' ? 'owner' : 'controller', held);
+    }
     // The third way an open subtask leaves its parent, next to detaching and moving (VM-2242).
     if (parent && wasOpen) this.settleParent(parent.id, task, 'deleted');
     if (task.milestone_id) this.opts.milestoneTouched?.(task.milestone_id, who.actor);

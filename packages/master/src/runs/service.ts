@@ -45,6 +45,7 @@ import {
   type RunStats,
   type RunStatsParams,
   type Task,
+  type TaskStatus,
   type RunRuntime,
   configModeOf,
   sideModeStartHint,
@@ -4109,8 +4110,12 @@ export class RunService {
     // A work run killed for its memory limit starts again with more (task VM-322): decided before its tasks are
     // released, so a retried run's tasks keep their attempts.
     const oomPlan = this.oomRetryPlan({ ...run, status, reason });
+    // What it was working on, before the end puts it back to ready: the retry goes on with it (VM-2308).
+    const workingOn = oomPlan?.retry
+      ? claimIds(run).filter((id) => this.opts.repos.tasks.get(id)?.status === 'in_progress')
+      : [];
     const ended = this.endRecord(run, status, reason, actor, oomPlan);
-    if (oomPlan?.retry) void this.startOomRetry(ended, oomPlan);
+    if (oomPlan?.retry) void this.startOomRetry(ended, oomPlan, workingOn);
     this.handOverGate(ended);
     // A run that never got past setup keeps the hint on the step that failed (task VM-54).
     this.opts.runLog?.record(run.id, {
@@ -4451,21 +4456,35 @@ export class RunService {
     }
   }
 
-  /** Starts the planned retry: same mode and open task, the raised limit, on the planned node; `run.oom_retry`. */
-  private async startOomRetry(run: Run, plan: Extract<OomRetryPlan, { retry: true }>): Promise<Run | null> {
+  /**
+   * The task an OOM retry goes on with: the one the run was killed on (`workingOn`, its tasks in progress then; the
+   * newest), else the first of its tasks a run of its mode can take. Never one it finished and merged on review
+   * (VM-2022, VM-1603/1605), which stays test work (release and salvage skip those too, VM-1789), nor one it left
+   * blocked or waiting (VM-2308). Undefined: the retry asks for its next task.
+   */
+  private oomRetryTask(run: Run, workingOn: readonly string[]): Task | undefined {
+    const workable: readonly TaskStatus[] =
+      run.mode === 'test' ? ['review'] : run.mode === 'merge' ? ['ready', 'review'] : ['ready'];
+    const tasks = claimIds(run).flatMap((id) => {
+      const t = this.opts.repos.tasks.get(id);
+      return t && !Object.values(t.merged ?? {}).some((m) => m?.run_id === run.id) ? [t] : [];
+    });
+    return (
+      // A design variant's task stays in progress while its other runs draw it.
+      tasks.findLast((t) => workingOn.includes(t.id) && (t.status === 'in_progress' || workable.includes(t.status))) ??
+      tasks.find((t) => workable.includes(t.status))
+    );
+  }
+
+  /** Starts the planned retry: same mode and task, the raised limit, on the planned node; `run.oom_retry`. */
+  private async startOomRetry(
+    run: Run,
+    plan: Extract<OomRetryPlan, { retry: true }>,
+    workingOn: readonly string[],
+  ): Promise<Run | null> {
     try {
       const project = this.projectOf(run);
-      // The task it was killed on (VM-2022): not one it finished and merged on review (VM-1603/1605), which stays test
-      // work (release and salvage skip those too, VM-1789). Its in-progress task is back in ready by now.
-      const open = claimIds(run)
-        .map((id) => this.opts.repos.tasks.get(id))
-        .find(
-          (t) =>
-            t &&
-            t.status !== 'done' &&
-            t.status !== 'cancelled' &&
-            !Object.values(t.merged ?? {}).some((m) => m?.run_id === run.id),
-        );
+      const open = this.oomRetryTask(run, workingOn);
       // A design variant (the task its run was started for) is drawn again with the killed run's profile (VM-2302).
       const variant = this.variantOf(run);
       const retry = await this.start(
