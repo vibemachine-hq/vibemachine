@@ -4,7 +4,8 @@
  * - the open pull requests it opened for runs (integration `pull_request`): new conversation comments and reviews are
  *   appended to the tasks' handoffs as notes (`git.comment`); a "request changes" review sends the waiting tasks back
  *   to `ready` for a dev run; a merged pull request completes the tasks (`git.pr_merged`), one closed without a merge
- *   sends them back to `ready` (`git.pr_closed`);
+ *   sends them back to `ready` (`git.pr_closed`); one opened again within {@link REOPEN_WINDOW_MS} is followed again
+ *   and takes back the tasks its close sent to `ready` (`git.pr_reopened`, VM-2317);
  * - the issues of repos with `issue_sync`: a new open issue goes through the intake rules (task VM-1227,
  *   `integrations.issue_intake`, {@link decideIssueIntake}): `auto` makes it a task (labels mapped to priority, type,
  *   status and task labels), `confirm` raises an inbox card (gate {@link ISSUE_INTAKE_GATE}: create / merge into a task /
@@ -69,6 +70,8 @@ export const INTAKE_CREATE = 'create';
 export const INTAKE_MERGE = 'merge';
 export const INTAKE_DECLINE = 'decline';
 const DAY_MS = 24 * 60 * 60_000;
+/** How long a closed pull request is still looked at (one request per pass): somebody may open it again (VM-2317). */
+export const REOPEN_WINDOW_MS = 14 * DAY_MS;
 
 type IntakeAuthor = ReturnType<typeof issueAuthorLookup>;
 /**
@@ -87,7 +90,7 @@ type IntakeSettings = Config['integrations']['issue_intake'];
 export interface ProviderSyncOptions {
   repos: Pick<Repositories, 'repos' | 'gitLinks' | 'tasks' | 'config' | 'projects' | 'inbox'>;
   gitFor: Pick<ProjectGit, 'forProject'>;
-  tasks: Pick<TaskService, 'act' | 'handoff' | 'create' | 'addNote' | 'update'>;
+  tasks: Pick<TaskService, 'act' | 'handoff' | 'create' | 'addNote' | 'update' | 'rejoinPullRequest'>;
   /**
    * The inbox for the intake's confirm cards (task VM-1227; resolved lazily: the inbox service starts later). Without
    * it a `confirm` issue is recorded as pending and raised on a later pass.
@@ -238,15 +241,24 @@ export class ProviderSync {
     return next;
   }
 
-  /** Repos the sync looks at: provider repos with an open pull request link or issue sync on (any repo with a tracker). */
+  /** Pull request links a pass looks at: the open ones and those closed a short time ago (VM-2317). */
+  private pullLinks(filter: { project_id?: string; repo_id?: string }): GitLink[] {
+    const since = this.now() - REOPEN_WINDOW_MS;
+    return this.opts.repos.gitLinks
+      .list({ ...filter, kind: 'pull_request', state: ['open', 'closed'] })
+      .filter((l) => l.state === 'open' || Date.parse(l.updated_at) >= since);
+  }
+
+  /**
+   * Repos the sync looks at: provider repos with a pull request to look at ({@link pullLinks}) or issue sync on (any
+   * repo with a tracker).
+   */
   private candidates(projectId?: string, tracker = false): Repo[] {
     const { repos } = this.opts;
-    const open = new Set(
-      repos.gitLinks.list({ ...(projectId ? { project_id: projectId } : {}), state: ['open'] }).map((l) => l.repo_id),
-    );
+    const linked = new Set(this.pullLinks(projectId ? { project_id: projectId } : {}).map((l) => l.repo_id));
     const all = projectId ? repos.repos.list(projectId) : repos.repos.listAll();
     return all.filter(
-      (r) => (tracker && r.issue_sync) || (r.provider_access && remoteName(r) && (r.issue_sync || open.has(r.id))),
+      (r) => (tracker && r.issue_sync) || (r.provider_access && remoteName(r) && (r.issue_sync || linked.has(r.id))),
     );
   }
 
@@ -292,8 +304,8 @@ export class ProviderSync {
       const remote = remoteName(repo);
       if (remote && !(await this.dropForeign(git, repo, remote, !tracker && !error, report))) continue;
       if (pulls && remote) {
-        for (const link of this.opts.repos.gitLinks.list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })) {
-          report.pull_requests++;
+        for (const link of this.pullLinks({ repo_id: repo.id })) {
+          if (link.state === 'open') report.pull_requests++;
           await this.guard(report, repo, `pull request #${link.number}`, () =>
             this.syncPull(git, repo, remote, link, report, gitAuthor),
           );
@@ -427,6 +439,12 @@ export class ProviderSync {
     report: ProviderSyncReport,
     author: IntakeAuthor = issueAuthorLookup(git),
   ): Promise<void> {
+    // Closed and still closed: nothing to read.
+    if (link.state === 'closed') {
+      const now = git.getPullRequest ? await git.getPullRequest(remote, link.number) : null;
+      if (!now || now.state === 'closed') return;
+      report.pull_requests++;
+    }
     const comments = git.listComments ? await git.listComments(remote, link.number, { pullRequest: true }) : [];
     const fresh = this.newComments(link, comments);
     // Who may speak as a reviewer (VM-1305): the repo owner and collaborators; anyone else's comments are data.
@@ -468,6 +486,8 @@ export class ProviderSync {
   ): void {
     // Its repo was pointed at another repository meanwhile (VM-2312): the link is gone.
     if (!this.opts.repos.gitLinks.get(link.id)) return;
+    // Opened again (VM-2317), before its comments: a review that requests changes sends the tasks back once more.
+    if (link.state === 'closed' && pr?.state === 'open') link = this.followAgain(repo, link);
     const isTrusted = (c: ProviderComment) => trusted.has(c.author.toLowerCase());
     let current = this.notes(repo, link, comments, fresh, report, isTrusted);
     if (!pr) return;
@@ -479,6 +499,8 @@ export class ProviderSync {
       if (pr.title !== current.title) this.opts.repos.gitLinks.update(current.id, { title: pr.title });
       return;
     }
+    // Closed again while it was looked up.
+    if (pr.state === 'closed' && link.state === 'closed') return;
     current = this.opts.repos.gitLinks.update(current.id, { state: pr.state }) ?? current;
     if (pr.state === 'merged') {
       report.merged++;
@@ -516,9 +538,21 @@ export class ProviderSync {
       }
     } else {
       report.closed++;
-      report.tasks_reopened += this.reopenWaiting(link, `Pull request #${link.number} was closed without a merge`);
+      report.tasks_reopened += this.reopenWaiting(link, closedUnmerged(link));
       this.publishLink('git.pr_closed', current, repo, `pull request #${link.number} (${repo.name}) closed unmerged`);
     }
+  }
+
+  /**
+   * A pull request opened again is followed again (VM-2317). The tasks its close sent back to `ready` wait for it once
+   * more; one a run took meanwhile, or that was moved for another reason since, stays where it is.
+   */
+  private followAgain(repo: Repo, link: GitLink): GitLink {
+    const open = this.opts.repos.gitLinks.update(link.id, { state: 'open' }) ?? link;
+    const sentBack = backToReady(link, closedUnmerged(link));
+    for (const task of this.tasksOf(link)) this.opts.tasks.rejoinPullRequest(task, link.url, sentBack, SYSTEM);
+    this.publishLink('git.pr_reopened', open, repo, `pull request #${link.number} (${repo.name}) reopened`);
+    return open;
   }
 
   /** Tasks still waiting on the pull request go back to `ready` with a note; returns how many moved. */
@@ -526,7 +560,7 @@ export class ProviderSync {
     let n = 0;
     for (const task of this.tasksOf(link)) {
       if (task.status !== 'waiting' || task.waiting_on !== link.url) continue;
-      if (this.act(task, 'reopen', `${why} (${link.url}); see the review comments in the handoff.`)) n++;
+      if (this.act(task, 'reopen', backToReady(link, why))) n++;
     }
     return n;
   }
@@ -1334,7 +1368,7 @@ export class ProviderSync {
   }
 
   private publishLink(
-    type: 'git.pr_merged' | 'git.pr_closed' | 'git.issue_synced',
+    type: 'git.pr_merged' | 'git.pr_closed' | 'git.pr_reopened' | 'git.issue_synced',
     link: GitLink,
     repo: Repo,
     summary: string,
@@ -1369,6 +1403,10 @@ export class ProviderSync {
     }
   }
 }
+
+const closedUnmerged = (link: GitLink) => `Pull request #${link.number} was closed without a merge`;
+/** The note of a task a pull request sends back to `ready`. */
+const backToReady = (link: GitLink, why: string) => `${why} (${link.url}); see the review comments in the handoff.`;
 
 /**
  * Issue labels → task fields (SPEC §17.13): `priority/<0-3|urgent|high|medium|low>` (or `p0`…`p3`) → priority;

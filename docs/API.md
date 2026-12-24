@@ -1320,7 +1320,7 @@ any `--json` answer is `--field <name>`; several are `--fields a,b`.
   or an automation can use it. A repo with `integration: pull_request` (task VM-21) yields `run.pr_opened` instead, with
   `result {status: pr_opened, number, url, link}`; the provider sync publishes `git.comment {link_id, repo, kind,
   number, url, author, body, path, review_state, task_ids}` (one per comment and task, `task_id` set),
-  `git.pr_merged` / `git.pr_closed` `{link_id, repo, kind, number, url, task_ids, sha?}` and `git.issue_synced {…,
+  `git.pr_merged` / `git.pr_closed` / `git.pr_reopened` `{link_id, repo, kind, number, url, task_ids, sha?}` and `git.issue_synced {…,
   action: task_created|issue_closed|issue_reopened|task_closed, task_id?}`. Webhook and polled CI failures (VM-14, VM-1356): `git.ci_failed {repo, branch, sha, context, url, task_ids}`; a polled check that passes again closed its task: `git.ci_passed {repo, branch, sha, context, url, task_ids}`.
 - Payload schemas (SPEC §17.22): every stored event has `schema_version`; the payload of each type is a component
   `<Type>EventV<n>` in `/openapi.json` (e.g. `TaskUpdatedEventV1`; registry `EVENT_PAYLOADS` in `@vibem/shared`).

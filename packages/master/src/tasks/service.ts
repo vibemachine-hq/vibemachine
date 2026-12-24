@@ -3407,6 +3407,23 @@ export class TaskService {
    */
   waitPullRequest(task: Task, url: string, who: TaskActor): Task {
     if (!['review', 'verified'].includes(task.status)) return task;
+    return this.toPullRequest(task, url, who);
+  }
+
+  /**
+   * The pull request was opened again (VM-2317): the task its close sent back to `ready` waits for it once more. Only
+   * when that move, known by its note `sentBack`, is the task's last one and no run holds it.
+   */
+  rejoinPullRequest(task: Task, url: string, sentBack: string, who: TaskActor): Task {
+    if (task.status !== 'ready' || this.activeHolders(task).length) return task;
+    const last = this.repos.events
+      ?.list({ type: 'task.updated', task_id: task.id, limit: 50 })
+      .map((e) => e.data as { from?: unknown; to?: unknown; note?: unknown })
+      .find((d) => typeof d.to === 'string' && d.to !== d.from);
+    return last?.to === 'ready' && last.note === sentBack ? this.toPullRequest(task, url, who) : task;
+  }
+
+  private toPullRequest(task: Task, url: string, who: TaskActor): Task {
     return this.atomic(() => {
       const from = task.status;
       const updated = this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: url }) ?? task;
