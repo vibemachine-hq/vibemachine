@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SecretDialog } from './VaultSettings.js';
 
 const SHOP = '01PROJECTSHOP0000000000000A';
-const BLOG = '01PROJECTBLOG0000000000000A';
+const BLOG = '01PROJECTBLOG0000000000000B';
 const secret = { name: 'STRIPE_KEY', version: 1, project_ids: [SHOP], created_for: null } as unknown as Secret;
 
 afterEach(() => {
@@ -47,6 +47,8 @@ describe('SecretDialog scope', () => {
   it('replacing sends the projects shown', async () => {
     const { html, body } = await save({ replacing: { ...secret, project_ids: [BLOG] } });
     expect(html).toContain('Injected as an environment variable');
+    // …and names the project that is no longer among them (VM-2565).
+    expect(html).toContain('Runs of 00000A no longer get it.');
     expect(body.project_ids).toEqual([BLOG]);
   });
 
@@ -54,6 +56,7 @@ describe('SecretDialog scope', () => {
     const { html, body } = await save({ initialName: 'STRIPE_KEY' });
     expect(html).toContain('Stays with the runs of');
     expect(html).not.toContain('By name only');
+    expect(html).not.toContain('no longer get it');
     expect(body).not.toHaveProperty('project_ids');
   });
 

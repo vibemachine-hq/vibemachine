@@ -78,6 +78,8 @@ const secrets = [
   { name: 'SHOP_STRIPE_KEY', version: 1, project_ids: [P], created_at: now, updated_at: now },
   { name: `VIBEM_DEPLOY_KEY_${P}`, version: 1, project_ids: [], created_at: now, updated_at: now },
   { name: 'VIBEM_DEPLOY_KEY_GONE', version: 1, project_ids: [], created_at: now, updated_at: now },
+  { name: `VIBEM_WEBHOOK_${P}`, version: 1, project_ids: [], created_at: now, updated_at: now },
+  { name: 'VIBEM_WEBHOOK_GONE', version: 1, project_ids: [], created_at: now, updated_at: now },
   { name: 'VIBEM_VAPID_KEYS', version: 1, project_ids: [], created_at: now, updated_at: now },
 ] as unknown as Secret[];
 const tokens = [
@@ -636,6 +638,12 @@ describe('global settings (task 326)', () => {
     // …unless its project is gone: then it can be deleted (VM-2458).
     expect(html).toContain('system · deploy key of a deleted project');
     expect(html).toContain('aria-label="Delete VIBEM_DEPLOY_KEY_GONE"');
+    // A project's webhook secret is one too: named after its project, only deletable (VM-2564).
+    expect(html).toContain('system · webhook secret of shop');
+    expect(html).toContain('webhooks of shop');
+    expect(html).toContain('system · webhook secret of a deleted project');
+    expect(html).toContain(`aria-label="Delete VIBEM_WEBHOOK_${P}"`);
+    for (const a of ['Rename', 'Replace']) expect(html).not.toContain(`aria-label="${a} VIBEM_WEBHOOK_${P}"`);
     // The master's generated keys (VM-1248): a system pill, what uses them, and Rotate as the only action.
     expect(html).toContain('system · Web Push keys');
     expect(html).toContain('Web Push notifications');

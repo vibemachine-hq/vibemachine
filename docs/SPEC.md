@@ -5846,7 +5846,8 @@ self-hosted Plane (API, worker, Postgres, Redis, object storage) is too heavy fo
 **Webhooks** (tasks VM-14, VM-781, VM-784): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs
 or updates one hook per provider repo of the project to `<base>/api/v1/webhooks/<kind>/<slug>` (`kind` = `gitea`,
 `github` or `gitlab` after the project's provider; `base` = `VIBEM_GIT_BASE_URL` or `base_url`) with a per-project
-secret generated into the vault (`VIBEM_WEBHOOK_<project id>`, not scoped to the project: runs never see it). Events:
+secret generated into the vault (`VIBEM_WEBHOOK_<project id>`, not scoped to the project: runs never see it; a system secret nobody writes or renames,
+deleting it stops the hooks until they are installed again, VM-2564). Events:
 Gitea push, issues, issue_comment, pull_request, the review events, status and workflow_job (event names the server refuses
 are dropped); GitHub push, issues, issue_comment, pull_request, pull_request_review, pull_request_review_comment, status and
 workflow_job (a `web` hook, JSON); GitLab the push, issue, confidential issue, note, confidential note, merge request and
