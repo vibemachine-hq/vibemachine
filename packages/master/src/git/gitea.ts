@@ -24,6 +24,7 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   pullListLimit,
   type ProtectBranchesInput,
@@ -414,7 +415,9 @@ export class GiteaProvider implements GitProvider {
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
     const repo = await this.repoPath(name);
     const r = await this.request<GiteaPull>('GET', `${repo}/pulls/${number}`, { allow: [404] });
-    return r.status === 404 || !r.body ? null : toPull(r.body);
+    return r.status === 404 || !r.body
+      ? null
+      : { ...toPull(r.body), body: r.body.body ?? '', ...(r.body.head?.sha ? { headSha: r.body.head.sha } : {}) };
   }
 
   /**
@@ -456,9 +459,10 @@ export class GiteaProvider implements GitProvider {
   async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
     const repo = await this.repoPath(name);
     const limit = pullListLimit(opts.limit);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
     const r = await this.request<GiteaPull[]>(
       'GET',
-      `${repo}/pulls?state=${opts.state ?? 'open'}&limit=${limit}&page=1`,
+      `${repo}/pulls?state=${opts.state ?? 'open'}&limit=${limit}&page=${page}`,
     );
     return (r.body ?? [])
       .map(toPull)
@@ -466,10 +470,13 @@ export class GiteaProvider implements GitProvider {
       .slice(0, limit);
   }
 
-  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+  async listIssues(name: string, opts: ListIssuesOptions = {}): Promise<ProviderIssue[]> {
     const repo = await this.repoPath(name);
     const since = opts.since ? `&since=${enc(opts.since)}` : '';
-    const issues = await this.pages<GiteaIssue>(`${repo}/issues?state=all&type=issues${since}`);
+    const issues = await this.pages<GiteaIssue>(
+      `${repo}/issues?state=${opts.state ?? 'all'}&type=issues${since}`,
+      (found) => !!opts.max && found.length >= opts.max,
+    );
     return issues.filter((i) => !i.pull_request).map(toIssue);
   }
 
@@ -515,6 +522,11 @@ export class GiteaProvider implements GitProvider {
     const repo = await this.repoPath(name);
     if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
     if (opts.close) await this.request('PATCH', `${repo}/issues/${number}`, { body: { state: 'closed' } });
+  }
+
+  /** Pull requests are issues here: one number sequence, one comment endpoint. */
+  async commentPullRequest(name: string, number: number, body: string): Promise<void> {
+    await this.commentIssue(name, number, body);
   }
 
   /**
@@ -699,15 +711,15 @@ export class GiteaProvider implements GitProvider {
     return `/repos/${enc(owner.login)}/${enc(name)}`;
   }
 
-  /** A list endpoint read page by page (50 per page, at most 10 pages). */
-  private async pages<T>(path: string): Promise<T[]> {
+  /** A list endpoint read page by page (50 per page, at most 10 pages), until `enough` says so. */
+  private async pages<T>(path: string, enough?: (items: T[]) => boolean): Promise<T[]> {
     const out: T[] = [];
     const sep = path.includes('?') ? '&' : '?';
     for (let page = 1; page <= 10; page++) {
       const r = await this.request<T[]>('GET', `${path}${sep}limit=50&page=${page}`);
       const items = r.body ?? [];
       out.push(...items);
-      if (items.length < 50) break;
+      if (items.length < 50 || enough?.(out)) break;
     }
     return out;
   }
@@ -1039,8 +1051,10 @@ interface GiteaPull {
   state: string;
   merged?: boolean;
   merge_commit_sha?: string | null;
+  body?: string | null;
+  user?: { login?: string } | null;
   /** `repo` is null once the source repo is gone. */
-  head?: { ref?: string; repo?: { full_name?: string } | null };
+  head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
   base?: { ref?: string; repo?: { full_name?: string } | null };
 }
 
@@ -1098,6 +1112,7 @@ function toPull(p: GiteaPull): PullRequestInfo {
     head: p.head?.ref ?? '',
     base: p.base?.ref ?? '',
     mergeSha: p.merged ? (p.merge_commit_sha ?? null) : null,
+    ...(p.user?.login ? { author: p.user.login } : {}),
   };
 }
 

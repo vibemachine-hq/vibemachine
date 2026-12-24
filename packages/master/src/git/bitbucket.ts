@@ -104,9 +104,15 @@ interface BbPull {
   state: string;
   links?: { html?: { href?: string } };
   /** `repository` is null once the source repo is gone. */
-  source?: { branch?: { name?: string }; repository?: { full_name?: string } | null };
+  source?: {
+    branch?: { name?: string };
+    commit?: { hash?: string } | null;
+    repository?: { full_name?: string } | null;
+  };
   destination?: { branch?: { name?: string }; repository?: { full_name?: string } | null };
   merge_commit?: { hash?: string } | null;
+  summary?: { raw?: string } | null;
+  author?: { nickname?: string; display_name?: string } | null;
   participants?: {
     user?: { uuid?: string; nickname?: string; display_name?: string };
     state?: string | null;
@@ -474,21 +480,34 @@ export class BitbucketProvider implements GitProvider {
 
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
     const r = await this.request<BbPull>('GET', `${this.repoPath(name)}/pullrequests/${number}`, { allow: [404] });
-    return r.status === 404 || !r.body ? null : toPull(r.body);
+    return r.status === 404 || !r.body
+      ? null
+      : {
+          ...toPull(r.body),
+          body: r.body.summary?.raw ?? '',
+          ...(r.body.source?.commit?.hash ? { headSha: r.body.source.commit.hash } : {}),
+        };
   }
 
   /** One page, newest first; `closed` = merged, declined and superseded. */
   async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
     const limit = pullListLimit(opts.limit);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
     const states =
       opts.state === 'closed'
         ? ['MERGED', 'DECLINED', 'SUPERSEDED']
         : opts.state === 'all'
           ? ['OPEN', 'MERGED', 'DECLINED', 'SUPERSEDED']
           : ['OPEN'];
-    const query = `${states.map((s) => `state=${s}`).join('&')}&sort=-created_on&pagelen=${limit}`;
+    const query = `${states.map((s) => `state=${s}`).join('&')}&sort=-created_on&pagelen=${limit}&page=${page}`;
     const r = await this.request<Page<BbPull>>('GET', `${this.repoPath(name)}/pullrequests?${query}`);
     return (r.body?.values ?? []).map(toPull).slice(0, limit);
+  }
+
+  async commentPullRequest(name: string, number: number, body: string): Promise<void> {
+    await this.request('POST', `${this.repoPath(name)}/pullrequests/${number}/comments`, {
+      body: { content: { raw: body } },
+    });
   }
 
   /**
@@ -832,6 +851,7 @@ function numericId(s: string): number {
 
 function toPull(p: BbPull): PullRequestInfo {
   const merged = p.state === 'MERGED';
+  const author = p.author?.nickname ?? p.author?.display_name;
   return {
     number: p.id,
     url: p.links?.html?.href ?? '',
@@ -840,6 +860,7 @@ function toPull(p: BbPull): PullRequestInfo {
     head: p.source?.branch?.name ?? '',
     base: p.destination?.branch?.name ?? '',
     mergeSha: merged ? (p.merge_commit?.hash ?? null) : null,
+    ...(author ? { author } : {}),
   };
 }
 

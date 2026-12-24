@@ -220,7 +220,7 @@ describe('BitbucketProvider (VM-1160)', () => {
     expect(await p.getPullRequest('app', 99)).toBeNull();
     await p.listPullRequests('app', { state: 'closed', limit: 99 });
     expect(s.calls.at(-1)!.path).toBe(
-      `${R}/pullrequests?state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-created_on&pagelen=50`,
+      `${R}/pullrequests?state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-created_on&pagelen=50&page=1`,
     );
     const comments = await p.listComments('app', 9, { pullRequest: true });
     expect(comments.map((c) => [c.kind, c.author, c.body, c.path, c.state])).toEqual([

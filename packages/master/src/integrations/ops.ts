@@ -85,6 +85,23 @@ const numberArg = (what: string): IntegrationOpArg => ({
   description: `${what} number`,
 });
 
+/** Most issues `issue.list` answers with a `limit`. */
+const ISSUE_LIST_MAX = 100;
+
+function pageArg(args: Readonly<Record<string, unknown>>): number {
+  if (typeof args.page !== 'number') return 1;
+  if (args.page < 1) throw HttpError.badRequest('arg page starts at 1', { field: 'args.page' });
+  return args.page;
+}
+
+function stateArg(args: Readonly<Record<string, unknown>>, unset: 'open' | 'all'): 'open' | 'closed' | 'all' {
+  const state = args.state ?? unset;
+  if (state !== 'open' && state !== 'closed' && state !== 'all') {
+    throw HttpError.badRequest('arg state must be open, closed or all', { field: 'args.state' });
+  }
+  return state;
+}
+
 /** Where a `target: repo` op acted, for its trust verdict: the repo's name at the provider and its record. */
 export interface OpTrustContext {
   repo: string;
@@ -123,16 +140,15 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
           required: false,
           description: `at most this many (default 30, max ${PULL_LIST_MAX})`,
         },
+        { name: 'page', type: 'integer', required: false, description: 'older ones, limit per page (default 1)' },
       ],
       has: (g) => !!g.listPullRequests,
       run: (cfg, args, t) => {
-        const state = args.state ?? 'open';
-        if (state !== 'open' && state !== 'closed' && state !== 'all') {
-          throw HttpError.badRequest('arg state must be open, closed or all', { field: 'args.state' });
-        }
+        const page = pageArg(args);
         return git(cfg).listPullRequests!(repo(t), {
-          state,
+          state: stateArg(args, 'open'),
           ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+          ...(page > 1 ? { page } : {}),
         });
       },
     },
@@ -162,9 +178,36 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       summary: 'Issues of a repo (newest activity first)',
       write: false,
       target: 'repo',
-      args: [repoArg, { name: 'since', type: 'string', required: false, description: 'ISO time: changed since' }],
+      args: [
+        repoArg,
+        { name: 'since', type: 'string', required: false, description: 'ISO time: changed since' },
+        { name: 'state', type: 'string', required: false, description: 'open, closed or all (default)' },
+        {
+          name: 'limit',
+          type: 'integer',
+          required: false,
+          description: `at most this many (max ${ISSUE_LIST_MAX}; default: all)`,
+        },
+        {
+          name: 'page',
+          type: 'integer',
+          required: false,
+          description: 'with limit: less recently changed ones, limit per page (default 1)',
+        },
+      ],
       has: (g) => !!g.listIssues,
-      run: (cfg, args, t) => git(cfg).listIssues!(repo(t), typeof args.since === 'string' ? { since: args.since } : {}),
+      run: async (cfg, args, t) => {
+        const page = pageArg(args);
+        const state = stateArg(args, 'all');
+        const limit =
+          typeof args.limit === 'number' ? Math.min(ISSUE_LIST_MAX, Math.max(1, Math.floor(args.limit))) : null;
+        const issues = await git(cfg).listIssues!(repo(t), {
+          ...(typeof args.since === 'string' ? { since: args.since } : {}),
+          ...(state !== 'all' ? { state } : {}),
+          ...(limit ? { max: page * limit } : {}),
+        });
+        return limit ? issues.slice((page - 1) * limit, page * limit) : issues;
+      },
     },
     {
       name: 'issue.get',
@@ -202,9 +245,7 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       ],
       has: (g) => !!g.ciRuns,
       run: (cfg, args, t) => {
-        if (typeof args.page === 'number' && args.page < 1) {
-          throw HttpError.badRequest('arg page starts at 1', { field: 'args.page' });
-        }
+        pageArg(args);
         return git(cfg).ciRuns!(repo(t), {
           ...(typeof args.workflow === 'string' ? { workflow: args.workflow } : {}),
           ...(typeof args.branch === 'string' ? { branch: args.branch } : {}),
@@ -362,6 +403,23 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
           ref,
           ...(inputs ? { inputs } : {}),
         });
+      },
+    },
+    {
+      name: 'pr.comment',
+      kind: 'git',
+      summary: 'Comment on a pull request',
+      write: true,
+      target: 'repo',
+      args: [
+        repoArg,
+        numberArg('pull request'),
+        { name: 'body', type: 'string', required: true, description: 'markdown' },
+      ],
+      has: (g) => !!g.commentPullRequest,
+      run: async (cfg, args, t) => {
+        await git(cfg).commentPullRequest!(repo(t), num(args), String(args.body));
+        return { ok: true };
       },
     },
     {
