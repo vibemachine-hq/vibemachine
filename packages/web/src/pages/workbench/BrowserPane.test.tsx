@@ -43,7 +43,7 @@ describe('BrowserPane', () => {
 
   it('a session: one bar with the node, Take control and Screenshot, the rest behind icons (VM-2809)', () => {
     const html = render([session], [{ id: '01RUN00000000000000000ABCDEF', mode: 'dev', status: 'running' } as Run]);
-    expect(html).toContain('>pi5-master</span>');
+    expect(html).toMatch(/<a [^>]*href="\/nodes\/01NODE"[^>]*>pi5-master<\/a>/);
     // The technical facts and the rare actions wait behind their buttons.
     expect(html).toContain('aria-label="About this browser"');
     expect(html).toContain('aria-label="Browser actions"');
