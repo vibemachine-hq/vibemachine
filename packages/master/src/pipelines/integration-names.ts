@@ -1,15 +1,34 @@
-import { INTEGRATION_ROLE_NAMES, type Pipeline, type PipelineStep } from '@vibem/shared';
+import { INTEGRATION_ROLE_NAMES, parseExternalSecretRef, type Pipeline, type PipelineStep } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { pipelineExternalRefs } from './secret-uses.js';
 
 const TARGETS = ['ssh', 'docker', 'portainer', 'kubernetes', 'git'] as const;
+
+/** A git step takes a role name too (`repo_host`), and the role wins over an integration called the same. */
+const isRole = (kind: (typeof TARGETS)[number], name: string) =>
+  kind === 'git' && (INTEGRATION_ROLE_NAMES as readonly string[]).includes(name);
+
+/** The integrations a pipeline names: its step targets and the secrets backends of its external refs (VM-2562). */
+export function pipelineIntegrationNames(
+  p: Pick<Pipeline, 'secrets' | 'steps' | 'rollback_steps' | 'triggers'>,
+): string[] {
+  const names = new Set<string>();
+  for (const s of [...p.steps, ...p.rollback_steps]) {
+    for (const kind of TARGETS) {
+      const name = s.target[kind]?.integration;
+      if (name && !isRole(kind, name)) names.add(name);
+    }
+  }
+  for (const ref of pipelineExternalRefs(p)) names.add(parseExternalSecretRef(ref)!.integration);
+  return [...names];
+}
 
 function renameInStep(s: PipelineStep, from: string, to: string): PipelineStep {
   for (const kind of TARGETS) {
     const target = s.target[kind];
     const name = target?.integration;
     if (name?.toLowerCase() !== from.toLowerCase()) continue;
-    // A git step takes a role name too (`repo_host`), and the role wins over an integration called the same.
-    if (kind === 'git' && (INTEGRATION_ROLE_NAMES as readonly string[]).includes(name)) continue;
+    if (isRole(kind, name)) continue;
     return { ...s, target: { ...s.target, [kind]: { ...target, integration: to } } };
   }
   return s;

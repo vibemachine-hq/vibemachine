@@ -30,6 +30,7 @@ import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
 import { allowedText, gitProviderNameProblem, gitRemoteCredentials } from '../integrations/model.js';
 import { PermissionsList } from '../integrations/PermissionsList.js';
+import { PipelineUsers, pipelineLabels } from '../integrations/PipelineUsers.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 import { missingScopesOf } from '../../ui/connectionTest.js';
@@ -127,6 +128,7 @@ function ProvidersCard() {
   const q = useGitProviders();
   const [editing, setEditing] = useState<GitProviderEntry | null>(null);
   const [removing, setRemoving] = useState<GitProviderEntry | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   // Each result with the entry's version it was for: an edited provider drops it (VM-2561).
   const [tested, setTested] = useState<Record<string, { version: number; result: GitProviderInfo | string }>>({});
   const refresh = () => {
@@ -170,6 +172,7 @@ function ProvidersCard() {
   const list = q.data;
   const integrations = useIntegrations().data;
   const projects = useProjects().data ?? [];
+  const removingUsers = removing ? pipelineLabels(mirrorOf(integrations, removing.name)) : [];
   // A provider limited to some projects says which (VM-1358); all projects is the default and says nothing.
   const limited = (name: string) => {
     const ids = mirrorOf(integrations, name)?.allowed_projects ?? [];
@@ -298,6 +301,7 @@ function ProvidersCard() {
                           }
                           onClick={() => {
                             setDeleteSecret(true);
+                            setConfirmed(false);
                             setRemoving(g);
                           }}
                         >
@@ -395,7 +399,7 @@ function ProvidersCard() {
               <Button onClick={() => setRemoving(null)}>Cancel</Button>
               <Button
                 kind="danger"
-                disabled={del.isPending}
+                disabled={del.isPending || (removingUsers.length > 0 && !confirmed)}
                 onClick={() => del.mutate({ name: removing.name, deleteSecret: orphan !== null && deleteSecret })}
               >
                 Remove
@@ -403,7 +407,10 @@ function ProvidersCard() {
             </>
           }
         >
-          <p>{`No project uses it. Its repos on the ${PROVIDER_KIND[removing.kind] ?? 'git'} server are not touched.`}</p>
+          <PipelineUsers users={removingUsers} confirmed={confirmed} onConfirm={setConfirmed} />
+          <p
+            className={removingUsers.length ? 'mt-3' : undefined}
+          >{`${removingUsers.length ? '' : 'No project uses it. '}Its repos on the ${PROVIDER_KIND[removing.kind] ?? 'git'} server are not touched.`}</p>
           {orphan ? (
             <label className="mt-3 flex items-start gap-2 text-[13px]">
               <input

@@ -30,6 +30,7 @@ import {
   type RoleScopeGap,
   type ExtensionRegistry,
   type Integration,
+  type SecretUse,
   type IntegrationAdapter,
   type IntegrationAuth,
   type IntegrationAuthInput,
@@ -62,7 +63,7 @@ import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
 import { integrationByName } from './by-name.js';
 import { swapRoleNames } from './role-names.js';
-import { renameStepIntegration } from '../pipelines/integration-names.js';
+import { pipelineIntegrationNames, renameStepIntegration } from '../pipelines/integration-names.js';
 import { renameInConfig } from '../config/rename-refs.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -634,14 +635,31 @@ export class IntegrationService {
   }
 
   list(viewer?: IntegrationViewer): Integration[] {
+    const users = this.pipelineUsers(viewer);
     return this.repo
       .list()
       .filter((r) => this.visible(r, viewer))
-      .map((r) => this.entry(r));
+      .map((r) => ({ ...this.entry(r), used_by: users.get(r.id) ?? [] }));
   }
 
   get(ref: string, viewer?: IntegrationViewer): Integration {
-    return this.entry(this.row(ref, viewer));
+    const row = this.row(ref, viewer);
+    return { ...this.entry(row), used_by: this.pipelineUsers(viewer).get(row.id) ?? [] };
+  }
+
+  /** The pipelines that name each integration, by any of its names (VM-2562); a project sees its own and global ones. */
+  private pipelineUsers(viewer?: IntegrationViewer): Map<string, SecretUse[]> {
+    const out = new Map<string, SecretUse[]>();
+    for (const p of this.deps.repos.pipelines?.list() ?? []) {
+      if (viewer?.projectId && p.project_id && p.project_id !== viewer.projectId) continue;
+      const where = p.project_id ? (this.deps.repos.projects.get(p.project_id)?.slug ?? p.project_id) : 'global';
+      const ids = new Set(pipelineIntegrationNames(p).map((n) => this.find(n)?.id));
+      for (const id of ids) {
+        if (!id) continue;
+        out.set(id, [...(out.get(id) ?? []), { kind: 'pipeline', id: p.id, label: `pipeline ${p.name} (${where})` }]);
+      }
+    }
+    return out;
   }
 
   /**

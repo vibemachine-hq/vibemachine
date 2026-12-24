@@ -88,6 +88,26 @@ it('the steps follow the rename in a new version; a new integration may take the
   expect(names()).toEqual(['dock-main', 'spare', 'repo_host', 'dock-main']);
 });
 
+it('an integration lists the pipelines that name it, also by a former name; a role in a git step is none (VM-2562)', async () => {
+  const label = 'pipeline deploy (shop)';
+  const old = db.repos.pipelines.get(id)!;
+  const usedBy = async (ref: string) =>
+    ((await call('GET', `/integrations/${ref}`)).used_by as { label: string }[]).map((u) => u.label);
+  expect(await usedBy('box')).toEqual([label]);
+  await addDocker('free', '192.0.2.13');
+  expect(await usedBy('free')).toEqual([]);
+  await call('PATCH', '/integrations/box', { name: 'dock-main' });
+  await call('PATCH', `/pipelines/${id}`, { steps: old.steps, rollback_steps: old.rollback_steps });
+  expect(await usedBy('dock-main')).toEqual([label]);
+  const { items } = (await call('GET', '/integrations')) as { items: { name: string; used_by: unknown[] }[] };
+  expect(
+    items
+      .filter((i) => i.used_by.length)
+      .map((i) => i.name)
+      .sort(),
+  ).toEqual(['dock-main', 'spare']);
+});
+
 it('a step with the former name can be saved, is health-checked and keeps its host key', async () => {
   const old = db.repos.pipelines.get(id)!;
   await call('PATCH', '/integrations/box', { name: 'dock-main' });
