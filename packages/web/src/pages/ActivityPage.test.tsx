@@ -99,6 +99,33 @@ describe('activity screen (task 68)', () => {
     expect(html).toContain('All projects');
   });
 
+  it('a failed "Load older" keeps the rows with the error and Retry below; a failed first load has Retry (VM-2547)', () => {
+    const key = activityKey({ limit: 100, types: [] });
+    const failed = (rows: ActivityPages | undefined) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false, staleTime: Infinity } } });
+      if (rows) client.setQueryData(key, rows);
+      client
+        .getQueryCache()
+        .build(client, { queryKey: key })
+        .setState({
+          status: 'error',
+          error: new Error('Boom.'),
+          ...(rows ? { fetchMeta: { fetchMore: { direction: 'forward' } } } : {}),
+        });
+      return render(<ActivityPage />, client);
+    };
+    const older = failed(pages([ev({ type: 'task.done', summary: 'Checkout flow done' })]));
+    expect(older.indexOf('Checkout flow done')).toBeGreaterThan(-1);
+    expect(older.indexOf('Could not load older activity: Boom.')).toBeGreaterThan(older.indexOf('Checkout flow done'));
+    expect(older).toContain('>Retry</button>');
+    expect(older).not.toContain('>Load older</button>');
+    expect(older).not.toContain('Could not refresh');
+
+    const first = failed(undefined);
+    expect(first).toContain('Could not load activity: Boom.');
+    expect(first).toContain('>Retry</button>');
+  });
+
   it('DANGER config rows are red; others are not', () => {
     const client = new QueryClient();
     client.setQueryData(

@@ -15,6 +15,7 @@ import {
   Chip,
   EmptyState,
   ErrorLine,
+  LoadError,
   Note,
   Pill,
   QueryRefreshError,
@@ -630,7 +631,9 @@ export function ActivityFeed({
   );
 
   if (q.isPending) return <Note>Loading activity…</Note>;
-  if (!q.data) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
+  if (!q.data) {
+    return <LoadError what="activity" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />;
+  }
   // A failed refresh keeps the rows (VM-2914); a failed "Load older" says so at its button.
   const failed = compact || q.isFetchNextPageError ? null : <QueryRefreshError what="the activity" q={q} />;
   const events = live.items;
@@ -690,7 +693,7 @@ export function ActivityFeed({
             disabled={q.isFetchingNextPage}
             className="h-9 rounded-md border border-bd px-4 text-[13px] text-tx2 hover:bg-s2 disabled:opacity-60"
           >
-            {q.isFetchingNextPage ? 'Loading…' : 'Load older'}
+            {q.isFetchingNextPage ? 'Loading…' : q.isFetchNextPageError ? 'Retry' : 'Load older'}
           </button>
         </div>
       ) : null}
