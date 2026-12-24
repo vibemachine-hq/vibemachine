@@ -155,6 +155,46 @@ export interface PendingSecret {
   input: Exclude<SecretInput, string>;
 }
 
+/** What is typed under "Add a secret variable / header" and not yet added with its own button. */
+export interface SecretDraft {
+  field: 'env' | 'headers';
+  key: string;
+  value: SecretInput | null;
+}
+
+const draftKeyOk = (d: SecretDraft) =>
+  (d.field === 'env' ? /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ : /^[A-Za-z0-9-]{1,128}$/).test(d.key);
+
+/** The pending secret a complete draft stands for; null while something is missing. */
+export function draftSecret(d: SecretDraft | null): PendingSecret | null {
+  if (!d?.value || !draftKeyOk(d)) return null;
+  return { field: d.field, key: d.key, input: typeof d.value === 'string' ? { secret: d.value } : d.value };
+}
+
+/** The pending secrets with `add` in place of one for the same variable or header. */
+export function addPending(pending: readonly PendingSecret[], add: PendingSecret): PendingSecret[] {
+  return [...pending.filter((p) => !(p.field === add.field && p.key === add.key)), add];
+}
+
+/** The form a save sends (VM-2587): a complete draft counts as added, so Save never drops a typed secret. */
+export function withDraft(f: McpForm, d: SecretDraft | null): McpForm {
+  const add = draftSecret(d);
+  return add ? { ...f, pending: addPending(f.pending, add) } : f;
+}
+
+/** Why a half-filled draft stops the save; null when it is empty or complete. */
+export function draftProblem(d: SecretDraft | null): string | null {
+  if (!d || (!d.key && !d.value) || draftSecret(d)) return null;
+  const what = d.field === 'env' ? 'Secret variable' : 'Secret header';
+  if (!d.key) return `${what}: give it a name, or cancel it.`;
+  if (!draftKeyOk(d)) {
+    return d.field === 'env'
+      ? `${what}: the name takes letters, digits and "_", and does not start with a digit.`
+      : `${what}: the name takes letters, digits and "-".`;
+  }
+  return `${what} ${d.key}: paste or pick its value, or cancel it.`;
+}
+
 /** The text pairs plus the pending secrets of `field` (pending entries win). */
 function withPending(
   f: McpForm,
