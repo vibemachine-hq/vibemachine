@@ -639,6 +639,8 @@ export function MilestoneFormDialog({
     save.reset();
   };
   const submit = () => {
+    // Enter in a field submits too: not again while a save is on its way (VM-2725).
+    if (save.isPending) return;
     const err = validateMilestoneForm(form, base.m ? [] : all.map((m) => m.key));
     setInvalid(err);
     if (!err) save.mutate(form);

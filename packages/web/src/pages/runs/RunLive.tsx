@@ -422,7 +422,7 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
   const hint = useId();
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (!valid) return;
+    if (!valid || control.isPending) return;
     control.mutate({ action: 'limits', ...asked.change }, { onSuccess: onClose });
   };
   const field =
