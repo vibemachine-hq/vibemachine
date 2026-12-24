@@ -46,7 +46,10 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
   });
   const servers = projectServers(catalog.data ?? [], project.id);
   const known = new Set(servers.map((s) => s.name));
-  const missing = [...new Set(MCP_MODES.flatMap((m) => lists[m].names))].filter((n) => !known.has(n));
+  // Nothing is missing from a catalog that is not read yet (VM-2628).
+  const missing = catalog.data
+    ? [...new Set(MCP_MODES.flatMap((m) => lists[m].names))].filter((n) => !known.has(n))
+    : [];
   return (
     <Card>
       <CardHeader

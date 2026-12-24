@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { AutomationTab, automationSection } from '../ProjectFrame.js';
 import { pipelinesKey } from '../pipelines/PipelinesPage.js';
 import { runbooksKey } from '../workshop/RunbooksPage.js';
-import { AUTOMATIONS_KEY } from './AutomationsPanel.js';
+import { AUTOMATIONS_KEY, execKey } from './AutomationsPanel.js';
 import { schedulesKey } from './SchedulesSection.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -48,6 +48,7 @@ function render(path: string, schedules: Schedule[] = []) {
   const c = new QueryClient();
   c.setQueryData(pipelinesKey(P), [pipeline]);
   c.setQueryData(AUTOMATIONS_KEY, [rule]);
+  c.setQueryData(execKey(rule.id), []);
   c.setQueryData(schedulesKey(P), schedules);
   c.setQueryData(runbooksKey(P), [runbook]);
   c.setQueryData(['projects'], [project]);

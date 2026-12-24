@@ -11,7 +11,7 @@ import { Download } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, QueryRefreshError } from '../../ui/kit.js';
+import { Card, CardHeader, LoadError, Note, QueryRefreshError } from '../../ui/kit.js';
 import { LIVE_STATUSES, shortRun } from './model.js';
 import { Link } from 'react-router';
 import { CodeText, splitInlineCode } from '../../ui/CodeText.js';
@@ -222,7 +222,7 @@ export function RunLogView({ run }: { run: Run }) {
       />
       <QueryRefreshError what="the log" q={q} />
       {q.error && !q.data ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <LoadError what="the log" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (

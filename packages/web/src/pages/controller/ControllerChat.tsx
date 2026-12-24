@@ -149,11 +149,22 @@ export interface ControllerChatProps {
 }
 
 /** What the session's state means for the next message; `nodeDown` = its node is not connected (task 430). */
-export function sessionHint(run: Run | null, nodeDown?: string | null, hadEarlier = false): string {
+export function sessionHint(
+  run: Run | null,
+  nodeDown?: string | null,
+  hadEarlier = false,
+  nodeUnread: 'loading' | 'failed' | null = null,
+): string {
   // Earlier sessions on the page (task VM-613): the next message starts a new one, not the first.
   if (!run) return hadEarlier ? 'Your next message starts a new session.' : 'Your first message starts the session.';
   if (nodeDown && (run.status === 'running' || run.status === 'idle')) {
     return `Node ${nodeDown} is not connected — messages reach the session once it is back.`;
+  }
+  // Whether the node is connected is not read (VM-2628): no promise about the next message.
+  if (nodeUnread && (run.status === 'running' || run.status === 'idle')) {
+    return nodeUnread === 'failed'
+      ? 'Could not read whether the session’s node is connected — a message waits if it is not.'
+      : 'Loading the session…';
   }
   switch (run.status) {
     case 'queued':
@@ -243,6 +254,7 @@ export function ControllerChat({
     staleTime: 15_000,
   });
   const nodeDown = node.data?.status === 'unreachable' ? node.data.name : null;
+  const nodeUnread = node.data ? null : node.isError ? 'failed' : node.isLoading ? 'loading' : null;
   const pendingKey = useMemo(() => [...queryKey, 'pending'], [queryKey]);
   const pending = useQuery({
     queryKey: pendingKey,
@@ -481,7 +493,7 @@ export function ControllerChat({
             session.isError
             ? 'Could not read the session state.'
             : 'Loading the session…'
-          : sessionHint(run, nodeDown, hadEarlier);
+          : sessionHint(run, nodeDown, hadEarlier, nodeUnread);
   // The status bar's slot for the transcript's filters and stats (task VM-76).
   const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);
@@ -703,6 +715,10 @@ export function ControllerChat({
                     {nodeDown ? (
                       <span className="hidden shrink-0 @xl:inline-flex">
                         <Pill tone="red">{plain('node offline')}</Pill>
+                      </span>
+                    ) : nodeUnread === 'failed' ? (
+                      <span className="inline-flex shrink-0" title={hint}>
+                        <Pill tone="tx3">{simple ? 'machine unknown' : 'node unknown'}</Pill>
                       </span>
                     ) : null}
                     {/* Simple mode: no meter; the refresh warning below still shows past the threshold. */}

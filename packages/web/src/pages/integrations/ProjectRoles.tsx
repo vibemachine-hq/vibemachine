@@ -11,7 +11,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, LoadError, Note, Pill } from '../../ui/kit.js';
 import { configValue } from '../settings/GeneralSettings.js';
 import { useIntegrations } from './IntegrationsPage.js';
 import { INTEGRATION_TABS, projectRolesKey, providerLabel, roleLabel } from './model.js';
@@ -93,9 +93,24 @@ export function ProjectIntegrationRoles({
       <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx2">
         Which integration this project uses for each role. Without a project choice the global default applies.
       </p>
+      {integrations.error && !integrations.data ? (
+        <LoadError
+          what="the integrations to choose from"
+          error={integrations.error}
+          retrying={integrations.isFetching}
+          onRetry={() => void integrations.refetch()}
+        />
+      ) : null}
       <ul className="divide-y divide-bd" aria-label="Integration roles">
         {roles.data.roles.map((r) => (
-          <RoleRow key={r.role} role={r} options={candidates(r, all, project.id)} rows={rows} editing={editing} />
+          <RoleRow
+            key={r.role}
+            role={r}
+            options={candidates(r, all, project.id)}
+            known={integrations.data !== undefined}
+            rows={rows}
+            editing={editing}
+          />
         ))}
       </ul>
     </Card>
@@ -109,11 +124,14 @@ export function ProjectIntegrationRoles({
 export function RoleRow({
   role: r,
   options,
+  known = true,
   rows,
   editing,
 }: {
   role: ProjectIntegrationRole;
   options: string[];
+  /** The integrations are read: else an empty list does not say there is none (VM-2628). */
+  known?: boolean;
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
 }) {
@@ -184,7 +202,7 @@ export function RoleRow({
                 <span className="min-w-0 truncate font-mono">{n}</span>
               </label>
             ))}
-            {shown.length === 0 ? (
+            {shown.length === 0 && known ? (
               <p className="text-[12px] text-tx3">{`No ${r.kind} integration is available to this project.`}</p>
             ) : null}
           </fieldset>

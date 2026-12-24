@@ -3,7 +3,7 @@
  * ones (Settings › Automations) as `RuleCard`s — name, enabled switch, WHEN events, IF conditions, THEN action, the
  * last execution — with "From template" / "+ Rule", an editor dialog for every action kind, and the execution log.
  */
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type {
   Automation,
   AutomationAction,
@@ -19,7 +19,7 @@ import { Activity, Plus, Zap } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { ago, fullTime, sameDay } from '../../ui/format.js';
+import { ago, fullTime, plural, sameDay } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, faultProps, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
@@ -39,7 +39,7 @@ import {
 } from './model.js';
 
 export const AUTOMATIONS_KEY = ['automations'] as const;
-const execKey = (id: string) => ['automations', id, 'executions'] as const;
+export const execKey = (id: string) => ['automations', id, 'executions'] as const;
 
 type Draft = Pick<Automation, 'name' | 'when' | 'then'> & Partial<Pick<Automation, 'enabled' | 'max_per_hour'>>;
 
@@ -77,7 +77,9 @@ export function executionsToday(perRule: readonly (readonly { started_at: string
 
 /** The Automation tab's last line (VM-1445): how many rule executions today, all of them in Activity. */
 export function ExecutionLogLine({ project }: { project: Project | null }) {
-  const { rules, executions } = useRules(project);
+  const { all, rules, executions } = useRules(project);
+  const known = all.data !== undefined && executions.every((x) => x.data !== undefined);
+  const failed = (all.isError && !all.data) || executions.some((x) => x.isError && !x.data);
   const count = executionsToday(
     rules.map((_, i) => executions[i]?.data ?? []),
     new Date().toISOString(),
@@ -85,7 +87,7 @@ export function ExecutionLogLine({ project }: { project: Project | null }) {
   return (
     <p className="flex flex-wrap items-center gap-2 text-[12px] text-tx2" aria-label="Execution log">
       <Activity size={13} className="text-tx3" aria-hidden="true" />
-      <span>{`Execution log: ${count} today`}</span>
+      <span>{`Execution log: ${known ? `${count} today` : failed ? 'not loaded' : '…'}`}</span>
       <Link to="/activity" className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">
         all in Activity →
       </Link>
@@ -146,13 +148,14 @@ export function AutomationsPanel({
                 key={r.id}
                 rule={r}
                 last={executions[i]?.data?.[0]}
+                ran={executions[i]?.data ? 'known' : executions[i]?.isError ? 'failed' : 'loading'}
                 onEdit={() => setEditing({ rule: r, draft: r })}
               />
             ))}
           </AutomationRows>
         )}
       </AutomationSection>
-      {log ? <ExecutionLog entries={entries} known={all.data !== undefined} /> : null}
+      {log ? <ExecutionLog entries={entries} known={all.data !== undefined} executions={executions} /> : null}
       {templates ? (
         <TemplatePicker
           onClose={() => setTemplates(false)}
@@ -172,10 +175,13 @@ export function AutomationsPanel({
 function RuleRow({
   rule,
   last,
+  ran,
   onEdit,
 }: {
   rule: Automation;
   last: AutomationExecution | undefined;
+  /** Whether its executions are read: else no last one does not mean it never ran (VM-2628). */
+  ran: 'known' | 'loading' | 'failed';
   onEdit: () => void;
 }) {
   const qc = useQueryClient();
@@ -227,8 +233,12 @@ function RuleRow({
               {ago(last.started_at)}
             </span>
           </span>
-        ) : (
+        ) : ran === 'known' ? (
           'not triggered'
+        ) : ran === 'failed' ? (
+          'unknown'
+        ) : (
+          '…'
         )
       }
       actions={
@@ -288,11 +298,16 @@ function RuleRow({
 function ExecutionLog({
   entries,
   known,
+  executions,
 }: {
   entries: { e: AutomationExecution; rule: Automation }[];
   /** The rules loaded: without them nothing tells whether they ran (VM-2087). */
   known: boolean;
+  /** Each rule's executions (VM-2628: a list that is not read is not an empty one). */
+  executions: readonly Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isFetching' | 'refetch'>[];
 }) {
+  const unread = executions.filter((x) => x.data === undefined);
+  const failed = unread.filter((x) => x.error);
   return (
     <Card className="min-w-0">
       <CardHeader
@@ -303,7 +318,19 @@ function ExecutionLog({
           </Link>
         }
       />
-      {!known ? (
+      {failed.length ? (
+        <LoadError
+          what={
+            failed.length === executions.length
+              ? 'the executions'
+              : `the executions of ${plural(failed.length, 'rule')}`
+          }
+          error={failed[0]!.error}
+          retrying={failed.some((x) => x.isFetching)}
+          onRetry={() => failed.forEach((x) => void x.refetch())}
+        />
+      ) : null}
+      {entries.length === 0 && failed.length ? null : !known || (entries.length === 0 && unread.length) ? (
         <p className="px-4 py-4 text-[13px] text-tx3">–</p>
       ) : entries.length === 0 ? (
         <p className="px-4 py-4 text-[13px] text-tx3">No executions yet.</p>
