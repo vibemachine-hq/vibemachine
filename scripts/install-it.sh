@@ -127,6 +127,12 @@ out="$(inst --version "$version" 2>&1)" || fail "install failed: $out"
 printf '%s' "$out" | grep -q "is running: http://$mhost:$port" || fail "no URL in: $out"
 code="$(printf '%s' "$out" | sed -n 's/.*setup code \([A-Z0-9-]*\).*/\1/p')"
 [ -n "$code" ] || fail "no setup code in: $out"
+# The repair commands at its end (VM-2880) run as printed.
+for what in 'read its log' 'check and repair it'; do
+  cmd="$(printf '%s' "$out" | sed -n "s/^  $what: *//p")"
+  [ -n "$cmd" ] || fail "no '$what' command in: $out"
+  rout="$(sh -c "$cmd" 2>&1)" || fail "'$cmd' failed: $rout"
+done
 grep -qx "VIBEM_INSTALL_METHOD=install.sh" "$dir/.env" || fail ".env: no install method"
 grep -qx "COMPOSE_PROJECT_NAME=$project" "$dir/.env" || fail ".env: wrong project"
 [ "$(stat -c %a "$dir/.env")" = 600 ] || fail ".env is not 0600"

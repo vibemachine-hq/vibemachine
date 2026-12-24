@@ -4438,6 +4438,8 @@ routing stays in Settings.
   (a schema that does not match the binary is refused) and are recorded in the activity log as actor `admin:local`
   (`auth.password_reset`, `token.created`). An operator can use this to install a
   `vibem` wrapper for the host terminal (`docker exec` into the master container with a saved owner token; task 265).
+  The sign-in card has both commands folded under "Forgot the password?", and "Cannot reach the master" the log and
+  `vibem-master doctor --fix` (VM-2880): static text for Docker and standalone, as the page is public.
   **Password change and sessions in the UI** (task 370, Settings › Security): `POST /auth/password {current_password,
   new_password}` (owner; the current password is checked under the login rate limit — 401 wrong, 429 locked out; the
   new one must differ) signs out every other session and is audited as `auth.password_changed`; `GET /auth/sessions`

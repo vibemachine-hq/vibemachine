@@ -171,12 +171,15 @@ check says what to fix, and "Diagnose with controller" lets the global controlle
 plan. The master's own log is on the same page (Master log: level filter, live, download) and in `vibem system logs`; it
 starts anew with the master, older lines are in `docker logs vibem-master-1`. When the master does not start at all, `docker compose -p vibem --profile master run --rm --no-deps master
 vibem-master doctor` checks the data volume (disk, permissions, database, TLS) without a running master;
-`--fix` repairs the data directory's permissions.
+`--fix` repairs the data directory's permissions. A standalone install: `sudo -u vibemachine vibem-master doctor [--fix]`
+(as the service user, else it reports the owner of the data as wrong) and `sudo journalctl -u vibemachine-master -n 100`.
+install.sh prints these commands at its end, and the web UI's "Cannot reach the master" page and the sign-in card's
+"Forgot the password?" show the ones for both kinds of install.
 
 | Symptom | Cause and fix |
 | --- | --- |
 | No setup code in the log | The code is printed only while no owner password exists. Lost it: `docker compose -p vibem restart master` prints a new one, or set `VIBEM_SETUP_CODE` (12+ characters). |
-| Owner password forgotten | `docker exec -i vibem-master-1 vibem-master reset-password` and type the new password (signs out every browser session). |
+| Owner password forgotten | `docker exec -it vibem-master-1 vibem-master reset-password` (standalone: `sudo -u vibemachine vibem-master reset-password`), type the new password and press Enter (signs out every browser session). `vibem-master token create`, run the same way, prints an owner token for the CLI and the API. |
 | The container restarts, log says `EACCES` / permission denied on `/data` | The data volume belongs to another user: `vibem-master doctor --fix` (see above), or chown it to `VIBEM_UID:VIBEM_GID` as in [`INSTALL.md`](INSTALL.md). |
 | Runs fail at start: image not found | The run image is missing on that node: build `vibemachine-run:latest` there ([`INSTALL.md`](INSTALL.md) step 3) or set `VIBEM_RUN_IMAGE`. The node page shows the run image state. |
 | Node `master` shows "Docker unavailable" | The container cannot use the Docker socket: `VIBEM_DOCKER_GID` must be the socket's group (`stat -c %g /var/run/docker.sock`); recreate with `up -d`. |

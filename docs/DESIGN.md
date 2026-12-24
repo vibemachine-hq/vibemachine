@@ -451,7 +451,8 @@ palette still jumps to Activity, Jobs and History by name.
   jobs, week), node memory bars, scope note.
 - **Login** (`Login`, `LoginPhone`): centered card (logo, "Sign in", reason "outside a trusted network", password,
   inline error with remaining attempts, keep-signed-in checkbox, primary button); footer with the client IP and the
-  trusted networks that sign in automatically. Phone: 48 px field, 50 px button, keyboard-friendly.
+  trusted networks that sign in automatically; a folded "Forgot the password?" with the commands for Docker and
+  standalone (VM-2880, static text). Phone: 48 px field, 50 px button, keyboard-friendly.
 - **Settings · General** (`GlobalSettings`): `SettingsSubNav` (General, Models & policy, Limits & budgets, MCP,
   Skills, Prompt builder, Notifications, Network & security, Git provider, Secrets, Templates, Backups, API tokens,
   Updates); cards Time (owner timezone, quiet hours, digest, pause auto-resolve during quiet hours), Trusted networks
