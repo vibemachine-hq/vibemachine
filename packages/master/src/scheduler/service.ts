@@ -1606,19 +1606,19 @@ export function lastRunAt(runs: readonly Pick<Run, 'started_at' | 'created_at'>[
 }
 
 /**
- * Length of the project's current stretch of back-to-back runs (gaps under 10 min) up to `now`; 0 when its last run
- * ended longer ago than that.
+ * Length of the project's current stretch of back-to-back runs (gaps under 10 min) up to `now`, parallel runs
+ * taken together; 0 when none is active and the last one ended longer ago than that.
  */
 export function streakMs(
   runs: readonly (Pick<Run, 'started_at' | 'created_at' | 'ended_at'> & Partial<Pick<Run, 'status' | 'stamps'>>)[],
   now: number,
 ): number {
-  const sorted = [...runs].sort((a, b) => startOf(b) - startOf(a));
-  if (sorted.length === 0 || now - endOf(sorted[0]!, now) > STREAK_GAP_MS) return 0;
-  let begin = startOf(sorted[0]!);
-  for (const r of sorted.slice(1)) {
-    if (begin - endOf(r, now) > STREAK_GAP_MS) break;
-    begin = Math.min(begin, startOf(r));
+  // By latest end, not start: a run still going has no gap, whatever parallel runs came and went since (VM-2310).
+  const spans = runs.map((r) => ({ start: startOf(r), end: endOf(r, now) })).sort((a, b) => b.end - a.end);
+  let begin = now;
+  for (const { start, end } of spans) {
+    if (begin - end > STREAK_GAP_MS) break;
+    begin = Math.min(begin, start);
   }
   return now - begin;
 }

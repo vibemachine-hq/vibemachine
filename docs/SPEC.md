@@ -3466,7 +3466,7 @@ sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424)
   variant runs (`stamps.design_variant`, VM-2302: a slot of their own, §6.2.1; the node's `max_runs` counts them).
   Candidates: active projects without an active run (one run per project), not cooling down (hook for §6.4 stalls, task 49), inside
   `schedule.work_windows` (owner time zone), whose §6.2 choice has work. Order: yielding projects last when others
-  wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
+  wait (a *stretch* of back-to-back runs — gaps < 10 min, none while any run of the project is active — reached `slice_hours`), then project priority, then least
   recently run (never-run first). A run kept on a usage limit (§6.4) that could go on now is ordered like its project and
   resumed on its turn, before the project's new runs; its waiting time uses up no slice (VM-2357). Starts go through the normal run start (actor `scheduler`, placement + accounts)
   and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is

@@ -1825,7 +1825,7 @@
   "size": "S",
   "where": "packages/master/src/scheduler/service.ts:1466 (streakMs: `now - endOf(sorted[0])` looks only at the run started last, and the walk back over runs sorted by start breaks at the first gap, even when an older run spans it); used for `yields` (:382, :472) and yielding() (:1448)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-slice-forgets-older-active-run.test.ts"
+   "packages/master/src/scheduler/service.test.ts"
   ],
   "fail": "AssertionError: expected { streak: 0, started: [ 'big' ] } to deeply equal { streak: 21600000, started: [ 'small' ] } (a run of `big` active for 6 h, its second run ended 30 min ago, slice_hours 4, `small` waits)\nAssertionError: expected 3600000 to be 21600000 (a run active for 6 h, a short one that ended 4 h ago, a new one since 1 h: the stretch reads 1 h)\nControls pass: with the second run ended 5 min ago the streak is 6 h and `small` starts; without the short run in between the stretch is 6 h.",
   "reach": "A project with two or more runs at the same time and a second project that waits for a slot. The runs of the first differ in length, as they normally do: one goes on for hours, another ended more than ten minutes ago (the other project had that slot in between), or a new one started after such a gap. The scheduler asks for this number in every pass.",
