@@ -3,7 +3,15 @@
  * `GET /runs/stats` grouping.
  */
 import { createHash } from 'node:crypto';
-import type { McpServer, Run, RunGroup, RunGroupField, RunMcpStamp, RunStats } from '@vibem/shared';
+import {
+  runEnded,
+  type McpServer,
+  type Run,
+  type RunGroup,
+  type RunGroupField,
+  type RunMcpStamp,
+  type RunStats,
+} from '@vibem/shared';
 import { ENDED_RUN_STATUSES } from './service.js';
 import { peakMemory, peakPids } from './memory-stats.js';
 
@@ -55,15 +63,24 @@ const MAX_GROUPS = 500;
 
 /** Interactive modes: their runs are sessions an owner or controller ends, not work that succeeds or fails (VM-410). */
 const SESSION_MODES: ReadonlySet<Run['mode']> = new Set(['controller', 'chat']);
-const ACTIVE_RUN_STATUSES: ReadonlySet<Run['status']> = new Set(['queued', 'starting', 'running']);
+
+/** A run that ends sooner than this after its start counts in `quick_ends` (VM-1655). */
+export const QUICK_END_MS = 60_000;
+
+/**
+ * When the run started, for its duration. A work run resumed after a usage limit counts from its first start (VM-2040),
+ * the wait included: `started_at` is only the start of its last segment. A chat/controller session, which may sleep for
+ * days between messages, counts its last segment.
+ */
+function startOf(run: Run): string | null {
+  if (SESSION_MODES.has(run.mode) || !run.started_at) return run.started_at;
+  return run.stamps.first_started_at ?? run.started_at;
+}
 
 /**
  * Groups runs by the fields: counts per outcome and summed usage, largest groups first (at most 500). `settled` = the
  * tasks each test run verified or rejected (task VM-511): ended test runs add `test_tasks` to their group.
  */
-/** A run that ends sooner than this after its start counts in `quick_ends` (VM-1655). */
-export const QUICK_END_MS = 60_000;
-
 export function groupRuns(
   runs: readonly Run[],
   by: readonly RunGroupField[],
@@ -75,7 +92,8 @@ export function groupRuns(
     // Every combination of the run's values (a run of several tasks counts once per task with `task_id`).
     let keys: Record<string, string | null>[] = [{}];
     for (const f of by) keys = keys.flatMap((k) => valuesOf(run, f).map((v) => ({ ...k, [f]: v })));
-    const started = run.started_at ? Date.parse(run.started_at) : NaN;
+    const start = startOf(run);
+    const started = start ? Date.parse(start) : NaN;
     const ended = run.ended_at ? Date.parse(run.ended_at) : NaN;
     const duration = ended >= started ? ended - started : null;
     for (const key of keys) {
@@ -103,7 +121,8 @@ export function groupRuns(
       }
       members.get(id)!.push(run);
       g.runs++;
-      if (ACTIVE_RUN_STATUSES.has(run.status)) g.active++;
+      // A work run kept on a usage limit is `idle` until it goes on: it has not ended (VM-1794).
+      if (!runEnded(run)) g.active++;
       else if (SESSION_MODES.has(run.mode)) g.sessions++;
       else if (run.status === 'succeeded') g.succeeded++;
       else if (run.status === 'failed') g.failed++;

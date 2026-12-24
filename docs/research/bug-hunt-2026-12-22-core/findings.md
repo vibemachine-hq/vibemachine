@@ -290,7 +290,7 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2498 | P3 | Memory | Memory lists read page by page leave entries out: a search when anybody saves an entry meanwhile, the review list when a page is confirmed | `repro/apix-memory-search-pages-skip.test.ts` | `01MAF9X4F4NRH2FNG0EJJ9YPMT` |
 | VM-2500 | P3 | Git / SSH remotes, pipelines | An SSH key file with Windows line ends is accepted and saved, but no git or deploy step can use it: ssh cannot load it, and the message blames the remote | fixed: `packages/master/src/git/ssh-key-line-ends.test.ts` | `01MAFA91HTX1H4JA4MZ89JCBQ3` |
 | VM-2501 | P3 | CLI / schedules | CLI: vibem schedule show, set, run and rm do not find a global schedule by its name, and vibem inbox show leaves out every HTML comment of an item's text | `repro/last-global-schedule-by-name.test.ts`<br>`repro/last-inbox-show-drops-comments.test.ts` | `01MAFA91J0DHEQ8S0AK8X34N0H` |
-| VM-2502 | P3 | Runs / statistics | Run statistics misread runs kept on a usage limit: a waiting run counts as ended without success, and a resumed one as "ended within a minute" although it worked for hours | `repro/last-run-stats-kept-run.test.ts` | `01MAFA91J6DV9HXF0KDYZVY9NT` |
+| VM-2502 | P3 | Runs / statistics | Run statistics misread runs kept on a usage limit: a waiting run counts as ended without success, and a resumed one as "ended within a minute" although it worked for hours | fixed: `packages/master/src/runs/stamps.test.ts` | `01MAFA91J6DV9HXF0KDYZVY9NT` |
 
 ## Details
 

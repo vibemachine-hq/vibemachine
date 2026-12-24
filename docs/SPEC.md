@@ -3672,7 +3672,7 @@ event's `data.placement`.
   hour, yellow within three hours.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
-  once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
+  once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their first start.
   Settings › Limits warns when a fallback provider (the other provider of a mode's, while `limits.on_limit` or
   `wait.then` is `fallback`; VM-1675) can run on fewer than half of the nodes
   (a vault account runs everywhere, a node login only where it is logged in). Resuming a limited session (change 3)

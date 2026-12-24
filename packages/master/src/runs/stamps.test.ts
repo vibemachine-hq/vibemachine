@@ -2,14 +2,14 @@ import { EMPTY_RUN_STAMPS, type Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, groupRuns, mcpStamp, stampHash } from './stamps.js';
 
-const run = (over: Partial<Run> & { cli?: string | null }): Run =>
+const run = (over: Partial<Run> & { cli?: string | null; first?: string }): Run =>
   ({
     id: '01M8A0000000000000000000AA',
     status: 'succeeded',
     model: 'm1',
     usage: { input: 10, output: 5, cache_read: 0, cache_write: 0, cost_usd: 0.1 },
     ...over,
-    stamps: { ...EMPTY_RUN_STAMPS, cli_version: over.cli ?? null },
+    stamps: { ...EMPTY_RUN_STAMPS, cli_version: over.cli ?? null, first_started_at: over.first },
   }) as Run;
 
 describe('version stamp helpers (task 156)', () => {
@@ -182,5 +182,24 @@ describe('version stamp helpers (task 156)', () => {
       [],
     );
     expect(stats.groups[0]?.quick_ends).toEqual({ runs: 3, limited: 2 });
+  });
+
+  it('counts a work run kept on its usage limit as active, not as ended without success (VM-2502)', () => {
+    const kept = { status: 'idle', started_at: '2026-12-20T08:00:00.000Z', ended_at: null } as const;
+    const stats = groupRuns([run({ mode: 'dev', ...kept }), run({ mode: 'test', ...kept }), run({ mode: 'dev' })], []);
+    expect(stats.groups[0]).toMatchObject({ runs: 3, succeeded: 1, other: 0, active: 2, sessions: 0, timed: 0 });
+  });
+
+  it('times a resumed work run from its first start, a resumed session from its last (VM-2502)', () => {
+    const resumed = {
+      first: '2026-12-20T08:00:00.000Z',
+      started_at: '2026-12-20T13:00:00.000Z',
+      ended_at: '2026-12-20T13:00:40.000Z',
+    };
+    const [work] = groupRuns([run({ mode: 'dev', ...resumed })], []).groups;
+    expect(work).toMatchObject({ succeeded: 1, timed: 1, quick_ends: { runs: 0, limited: 0 } });
+    expect(work?.duration_ms).toBe(5 * 3_600_000 + 40_000);
+    const [chat] = groupRuns([run({ mode: 'chat', status: 'stopped', ...resumed })], []).groups;
+    expect(chat).toMatchObject({ sessions: 1, duration_ms: 40_000, quick_ends: { runs: 0, limited: 0 } });
   });
 });
