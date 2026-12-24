@@ -6993,3 +6993,11 @@ and hold credentials (the values are sealed with the master key). A rerun from a
 other run of the pipeline started since, because an old version is a worse rollback than none. A portainer or kubernetes
 rollback step that does not know the version the run replaced fails: deploying its own files put the bad version there
 again and reported success.
+
+### 2026-12-24 — "No such session" at a node's hello does not end a run with a waiting stop (VM-2288)
+
+The master sends a waiting stop (VM-2014) while it handles the node's hello, before the `welcome`, and the node sends
+queued exits only after the `welcome`. Its answer to that stop therefore says nothing about an exit on its way. Ending the
+run on it dropped the exit, and the pushed branch was never merged. The stop of the next 30 s tick is answered after the
+queued exits on the same channel, so that answer ends the run. A stop without any answer (a timeout) no longer ends a run:
+it waits like one for a disconnected node. This changes the "ends at once" of VM-2014 for those two cases.

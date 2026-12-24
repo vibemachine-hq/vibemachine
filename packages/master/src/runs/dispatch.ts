@@ -472,12 +472,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     return this.opts.nodes.connected?.(nodeId) ?? false;
   }
 
-  /** `salvage`: the run was given up already, the node saves its work like a lost run's (VM-2283). */
+  /**
+   * False = the node says it has no such session; rejects when it gave no answer (not connected, a timeout; VM-2288).
+   * `salvage`: the run was given up already, the node saves its work like a lost run's (VM-2283).
+   */
   async stop(run: Run, reason: string, kill = false, salvage = false): Promise<boolean> {
     if (!run.node_id) return false;
-    return this.opts.nodes
-      .stopRun(run.node_id, run.id, reason, kill, ...(salvage ? [false, true] : []))
-      .catch(() => false);
+    return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill, ...(salvage ? [false, true] : []));
   }
 
   /**
@@ -1014,7 +1015,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
         if (live.has(run.id)) {
           // A stop that came due while the node was away (VM-2014) goes out now; the exit merges as usual.
-          if (run.stamps?.stop_pending) void this.opts.runs.deliverPendingStop?.(run);
+          if (run.stamps?.stop_pending) void this.opts.runs.deliverPendingStop?.(run, true);
           continue;
         }
         this.opts.tokens.revokeRunTokens(run.id);

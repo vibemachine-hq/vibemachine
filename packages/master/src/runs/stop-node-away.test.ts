@@ -27,6 +27,8 @@ let nodeId: string;
 let project: Project;
 let connected: boolean;
 let stops: { reason: string; kill: boolean }[];
+/** What the node answers to a stop: true = stopping, false = it has no such session, null = nothing (a timeout). */
+let answer: boolean | null;
 
 beforeEach(async () => {
   mdb = memoryDb();
@@ -45,6 +47,7 @@ beforeEach(async () => {
   nodeId = mdb.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never).id;
   connected = false;
   stops = [];
+  answer = true;
   runs = new RunService({ db: mdb, repos: mdb.repos, events });
   merges = new MergeService({
     repos: mdb.repos,
@@ -61,7 +64,7 @@ beforeEach(async () => {
       stopRun: (_node, _run, reason, kill) => {
         if (!connected) return Promise.reject(new Error('node pi is not connected'));
         stops.push({ reason, kill: kill === true });
-        return Promise.resolve(true);
+        return answer === null ? Promise.reject(new Error('the node did not answer in time')) : Promise.resolve(answer);
       },
       connected: () => connected,
     },
@@ -107,7 +110,7 @@ function softStopped(run: Run): void {
   } as never);
 }
 
-function exit(run: Run, branch: string): void {
+function exit(run: Run, branch: string, how: object = {}): void {
   dispatcher.onExit(nodeId, {
     type: 'run.exit',
     run_id: run.id,
@@ -119,6 +122,7 @@ function exit(run: Run, branch: string): void {
     at: new Date().toISOString(),
     branches: { workspace: branch },
     commits: [{ repo: 'workspace', sha: 'c1', message: 'work before the stop' }],
+    ...how,
   });
 }
 
@@ -182,5 +186,63 @@ describe('a stop while the node is away (VM-2014)', () => {
     connected = true;
     await runs.finishSoftStops();
     expect(stops).toEqual([]);
+  });
+});
+
+// The session ended by itself while the channel was down and its `run.exit` is queued on the node (VM-630). The stop goes
+// out at the node's hello and is answered before the node may send that exit.
+describe('a waiting stop and the exit queued on the node (VM-2288)', () => {
+  const finished = { outcome: 'succeeded', reason: 'agent finished', exit_code: 0, killed: false };
+  const now = (run: Run) => mdb.repos.runs.get(run.id) as Run;
+
+  it("the run's own exit decides and its branch is merged, also when the node has no such session any more", async () => {
+    const run = runningRun();
+    await runs.stop(run, 'owner');
+    connected = true;
+    answer = false;
+    dispatcher.onNodeSessions(nodeId, [run.id]);
+    await flush();
+    expect(stops).toHaveLength(1);
+    expect(now(run).status).toBe('running');
+    const branch = `vibem/run-${run.id}`;
+    exit(run, branch, finished);
+    await merges.settled();
+    expect(now(run)).toMatchObject({
+      status: 'succeeded',
+      reason: 'agent finished',
+      branches: { workspace: branch },
+    });
+    expect(git.merges.map((m) => m.head)).toEqual([branch]);
+    await runs.finishSoftStops();
+    expect(stops).toHaveLength(1);
+  });
+
+  it('no exit came: the next tick ends the run, since the node has no such session', async () => {
+    const run = runningRun();
+    await runs.stop(run, 'owner');
+    connected = true;
+    answer = false;
+    dispatcher.onNodeSessions(nodeId, [run.id]);
+    await flush();
+    await runs.finishSoftStops();
+    expect(now(run)).toMatchObject({ status: 'stopped', reason: 'stopped by owner (not running on its node)' });
+  });
+
+  it('a stop the connected node does not answer waits and is sent again; the exit still merges', async () => {
+    const run = runningRun();
+    connected = true;
+    answer = null;
+    expect(await runs.stop(run, 'owner')).toMatchObject({ status: 'running', reason: 'stopped by owner' });
+    await runs.finishSoftStops();
+    expect(stops).toHaveLength(2);
+    expect(now(run)).toMatchObject({ status: 'running', stamps: { stop_pending: { reason: 'stopped by owner' } } });
+    answer = true;
+    await runs.finishSoftStops();
+    expect(now(run).stamps.stop_pending).toBeUndefined();
+    const branch = `vibem/run-${run.id}`;
+    exit(run, branch);
+    await merges.settled();
+    expect(now(run)).toMatchObject({ status: 'stopped', reason: 'stopped by owner' });
+    expect(git.merges.map((m) => m.head)).toEqual([branch]);
   });
 });
