@@ -609,7 +609,7 @@ palette still jumps to Activity, Jobs and History by name.
      project instead, with "Create anyway", VM-2185). A pass closes the dialog as before; a failure stays in view — the
      dialog turns into "<name> added" with the result and Done — unless the owner already chose "… anyway".
   A test passes only when the capabilities the roles need are there, not when the service merely answers
-  (`ROLE_CAPABILITIES`: git → push and merge, notify → send, registry → pull and push); other missing scopes are named
+  (`ROLE_CAPABILITIES`: git → push and merge, notify → send, registry → pull and push, tracker → issues.read); other missing scopes are named
   but do not fail it. "No node connected" is not a failure of the entity: it stays "not checked". A test that
   could not tell (`not_tested`, VM-2703: no test for the provider, or a deploy target only a node may reach) shows its
   reason in gray with a ⊖, keeps the plain Add / Save, closes the dialog and leaves the card at "not checked".

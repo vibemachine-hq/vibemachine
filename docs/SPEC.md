@@ -8664,12 +8664,13 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   events on every state change). A provider answer that reveals a revoked or expired credential goes to `failing` at
   once. Accounts keep their own `state` (limited/exhausted/invalid, §9) beside `health`.
 - **Role scopes (task VM-2187)**. Each kind's role needs some capabilities (`ROLE_CAPABILITIES`: git `push`, `merge`;
-  notify `send`; registry `registry.pull`, `registry.push`). When the stored capabilities (the last passing Test) show
+  notify `send`; registry `registry.pull`, `registry.push`; tracker `issues.read`, not for a git host, whose issues are
+  optional, VM-2700). When the stored capabilities (the last passing Test) show
   one of them failing **for missing scopes**, a check or Test that would be `ok` is `degraded` instead with the error
   `missing scope <x> (<capability>, <kind>)`, and one `health` inbox item `integration-scope:<id>` names the scopes, the
   capabilities and where to grant them; a Test that finds them resolves it. Missing scopes no role needs stay on the
   card only, and a needed capability that fails without a named scope (web push with no device yet, a registry
-  without a login) is no gap. The Git providers card reads a provider's scope refusal (Gitea `required scope(s): […]`)
+  without a login, a tracker without a project key) is no gap: the card shows its reason as text. The Git providers card reads a provider's scope refusal (Gitea `required scope(s): […]`)
   as a yellow "missing scope <x>", not "unreachable".
 - **Notification sends are checks too (task VM-2188)**. Every notification sent through a notify integration (a routed
   event, a digest, a channel's Send test) reports its result: a failed send counts as a failed check (`degraded`, then

@@ -79,6 +79,27 @@ describe('fromIntegrationTest (VM-2186)', () => {
   });
 });
 
+describe('fromIntegrationTest of a tracker (VM-2700)', () => {
+  const noKey = [
+    cap('issues.read', false, [], 'no project key set (setting project)'),
+    cap('webhooks', false, [], 'not used: the issues are polled'),
+  ];
+
+  it('a tracker that can read no issues fails with the reason; what it does not use fails nothing', () => {
+    const r = fromIntegrationTest(result({ capabilities: noKey }), ['tracker']);
+    expect(r).toMatchObject({ ok: false, summary: 'Reachable, but it cannot issues.read (tracker)' });
+    expect(r.checks).toMatchObject([
+      { name: 'issues.read', needed_by: 'tracker', detail: 'no project key set (setting project)' },
+      { name: 'webhooks', needed_by: null },
+    ]);
+  });
+
+  it('the issues of a git host are optional', () => {
+    const caps = [cap('push'), cap('merge'), cap('issues.read', false, ['read:issue'])];
+    expect(fromIntegrationTest(result({ capabilities: caps }), ['git', 'tracker']).ok).toBe(true);
+  });
+});
+
 describe('fromIntegrationTest of a registry (VM-2191)', () => {
   it('a push the test could not try fails no role; a missing pull token fails pull with its words', () => {
     const unchecked = fromIntegrationTest(

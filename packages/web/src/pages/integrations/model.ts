@@ -11,6 +11,7 @@ import {
   INTEGRATION_ROLE_NAMES,
   INTEGRATION_ROLES,
   INTEGRATION_SETTING_FIELDS,
+  roleNeeding,
   notifyRouted,
   POLL_SECONDS_MAX,
   POLL_SECONDS_MIN,
@@ -682,6 +683,26 @@ export const HEALTH_TONE: Readonly<Record<Integration['health']['state'], Tone>>
   failing: 'red',
   unknown: 'tx3',
 };
+
+type Capability = Integration['capabilities']['items'][number];
+
+/** A capability the adapter leaves out by design (`not used: the issues are polled`): no problem of this integration. */
+export const notUsed = (c: Pick<Capability, 'ok' | 'detail'>): boolean => !c.ok && /^not used\b/i.test(c.detail ?? '');
+
+/**
+ * The failed capabilities a role of the integration needs whose reason is a setting, not a scope (VM-2700: a tracker
+ * without a project key): the card shows the reason as text, as phones have no hover.
+ */
+export function lackingReasons(kinds: readonly string[], caps: readonly Capability[]): Capability[] {
+  return caps.filter(
+    (c) =>
+      !c.ok &&
+      c.detail &&
+      c.missing_scopes.length === 0 &&
+      !/^not checked\b/i.test(c.detail) &&
+      roleNeeding(c.name, kinds) !== null,
+  );
+}
 
 /** Health pill text: `ok`, `failing`, `not checked`, `no test yet`. */
 export function healthText(i: Pick<Integration, 'health' | 'adapter' | 'enabled'>): string {
