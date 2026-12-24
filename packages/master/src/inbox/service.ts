@@ -1483,6 +1483,17 @@ export class InboxService {
   }
 
   /**
+   * The bulk route asks for `inbox.answer` only; "Got it" on a health item has capabilities of its own (VM-2350). A
+   * config layer's explicit deny (or `ask`) of either refuses the item; the shipped default leaves the bulk call as is.
+   */
+  private checkBulkAcknowledge(grant: Grant | null, item: InboxItem): void {
+    const subject = this.permissions.subjectOf(grant);
+    for (const capability of ['inbox.acknowledge', 'inbox.acknowledge_many']) {
+      this.permissions.overrideFor(subject, capability, item.project_id);
+    }
+  }
+
+  /**
    * Bulk actions (task VM-933, `POST /inbox/bulk`): one action on many items, each applied on its own (one failure
    * does not undo the others) through the same path as the single-item call, so each item gets its own activity event;
    * one `inbox.bulk` event records the whole call with per-item outcomes. What applies to which item is `bulkStep`:
@@ -1520,6 +1531,14 @@ export class InboxService {
       if (step.outcome === 'skip') {
         results.push({ ...base, outcome: 'skipped', option: null, message: step.why, code: null });
         continue;
+      }
+      if (step.how === 'acknowledge') {
+        try {
+          this.checkBulkAcknowledge(grant, item);
+        } catch (err) {
+          results.push(fail(id, item, err));
+          continue;
+        }
       }
       if (dry) {
         results.push({ ...base, outcome: 'applied', option: step.option, message: null, code: null });

@@ -7034,3 +7034,9 @@ A point whose milestone is gone can never fire, and with focus it held back all 
 with the milestone, also when the creation of the milestone is undone, and the delete dialog says so. Points left by an
 earlier delete stay listed until they are removed, but their focus holds nothing. An existing milestone without tasks
 still never fires (VM-95).
+
+### 2026-12-24 — Bulk acknowledge follows an explicit deny of the health capabilities (VM-2350)
+
+`POST /inbox/bulk` `acknowledge` asks for `inbox.answer`; a health item in it now also follows an explicit deny (or
+`ask`) of `inbox.acknowledge` or `inbox.acknowledge_many` and fails with `forbidden`, as VM-2010 did for bulk task ops.
+Without an override nothing changes: a project controller may still acknowledge health items of its project in bulk.
