@@ -673,7 +673,7 @@ export interface TaskForm {
   milestone_id: string;
   /** Comma-separated. */
   labels: string;
-  /** Repo paths the task will change (VM-1643), one glob per line. */
+  /** Repo paths the task will change (VM-1643): globs, one per line or comma-separated ({@link pathList}). */
   paths: string;
   /** Extra checks on top of the standard verification (VM-1746). */
   verification: string;
@@ -778,6 +778,19 @@ const lines = (s: string) =>
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
+/** Globs split at line breaks and commas (VM-2532); a comma in braces (`{web,cli}/**`) belongs to the glob. */
+export function pathList(s: string): string[] {
+  let depth = 0;
+  let out = '';
+  for (const c of s) {
+    // An unclosed brace ends with its line.
+    if (c === '\n') depth = 0;
+    else if (c === '{') depth++;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+    out += c === ',' && depth === 0 ? '\n' : c;
+  }
+  return lines(out);
+}
 const list = (s: string) =>
   s
     .split(/[,\s]+/)
@@ -864,6 +877,12 @@ const sameRequirements = (a: RequirementsForm, b: RequirementsForm) =>
 /** Task types whose runs may be allowed to file ready tasks (VM-2826). */
 export const FILES_TASKS_TYPES: ReadonlySet<TaskType> = new Set(['research', 'design']);
 
+/** The form with the task ids left in Depends on and Parent as keys, where `keyOf` knows them (VM-2533). */
+export function withTaskKeys(f: TaskForm, keyOf: (id: string) => string | undefined): TaskForm {
+  const keyed = (text: string) => text.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, (id) => keyOf(id) ?? id);
+  return { ...f, depends_on: keyed(f.depends_on), parent: keyed(f.parent) };
+}
+
 /** Form state of an existing task; `keyOf` turns dependency / parent ids into keys (falls back to the id). */
 export function formOf(t: Task, keyOf: (id: string) => string | undefined = () => undefined): TaskForm {
   return {
@@ -937,7 +956,7 @@ export function createBody(f: TaskForm): TaskCreate {
   if (f.milestone_id) body.milestone_id = f.milestone_id;
   const labels = labelList(f.labels);
   if (labels.length) body.labels = labels;
-  const paths = lines(f.paths);
+  const paths = pathList(f.paths);
   if (paths.length) body.paths = paths;
   if (f.verification.trim()) body.verification = f.verification.trim();
   if (f.test_run) body.test_verification = testVerification(f.test_run);
@@ -999,8 +1018,8 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   if (after.milestone_id !== before.milestone_id) p.milestone_id = after.milestone_id || null;
   const labels = labelList(after.labels);
   if (labels.join('\n') !== labelList(before.labels).join('\n')) p.labels = labels;
-  const paths = lines(after.paths);
-  if (paths.join('\n') !== lines(before.paths).join('\n')) p.paths = paths;
+  const paths = pathList(after.paths);
+  if (paths.join('\n') !== pathList(before.paths).join('\n')) p.paths = paths;
   if (after.verification.trim() !== before.verification.trim()) p.verification = after.verification.trim() || null;
   if (after.test_run !== before.test_run) p.test_verification = testVerification(after.test_run);
   if (after.mode !== before.mode) p.mode = after.mode;

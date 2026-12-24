@@ -403,6 +403,19 @@ describe('task form (task 63)', () => {
     expect(patchBody(before, { ...before, paths: '' })).toEqual({ paths: [] });
   });
 
+  it('paths: commas separate globs too, but not inside braces (VM-2532)', () => {
+    const of = (paths: string) => createBody({ ...EMPTY_FORM, title: 'x', paths }).paths;
+    expect(of('src/**, docs/*.md')).toEqual(['src/**', 'docs/*.md']);
+    expect(of('packages/{web,{cli,node}}/src/**,docs/*.md,\n')).toEqual([
+      'packages/{web,{cli,node}}/src/**',
+      'docs/*.md',
+    ]);
+    expect(of('a/{b,c\nd,e')).toEqual(['a/{b,c', 'd', 'e']);
+    const before = formOf(task({ paths: ['packages/{web,cli}/**'] }));
+    expect(patchBody(before, { ...before, title: 'New' })).toEqual({ title: 'New' });
+    expect(patchBody(before, { ...before, paths: 'src/**, docs/*.md' })).toEqual({ paths: ['src/**', 'docs/*.md'] });
+  });
+
   it('run profile (VM-1913): created when set, patched when changed, cleared with null', () => {
     const profile = { account: 'provider:claude', model: 'opus', effort: 'high' as const, allow_fallback: false };
     expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('run_profile');
