@@ -160,7 +160,12 @@ describe('mirror_push job (task 335)', () => {
       exec,
     });
     const ctx = (repoId: string) =>
-      ({ job: { id: 'J1' }, params: { repo_id: repoId, mirror: 'gh' }, log: () => {} }) as never;
+      ({
+        job: { id: 'J1' },
+        params: { repo_id: repoId, mirror: 'gh' },
+        log: () => {},
+        signal: new AbortController().signal,
+      }) as never;
     const fetchEnv = () => calls.find((c) => c.args.includes('fetch'))?.env;
     const mirrors = [{ name: 'gh', url: 'https://mirror.example.com/m.git', credential: null }];
     // An owner-bound remote on another host: fetched anonymously.

@@ -65,7 +65,7 @@ export interface MirrorScan {
 export interface GitleaksRunner {
   version(): Promise<string | null>;
   /** `gitleaks git` over `repoDir` for `logOpts`; resolves with the JSON report (stdout). */
-  scan(repoDir: string, logOpts: string, configPath: string | null): Promise<string>;
+  scan(repoDir: string, logOpts: string, configPath: string | null, signal?: AbortSignal): Promise<string>;
 }
 
 /** The host's gitleaks: `$VIBEM_GITLEAKS` or `gitleaks` on PATH. */
@@ -77,23 +77,28 @@ export function hostGitleaks(bin = process.env.VIBEM_GITLEAKS || 'gitleaks'): Gi
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_TERMINAL_PROMPT: '0',
   };
-  const run = (args: string[]) =>
+  const run = (args: string[], signal?: AbortSignal) =>
     new Promise<string>((resolve, reject) => {
-      execFile(bin, args, { env, timeout: 30 * 60_000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
-        // stderr never carries findings (no --verbose); cut it anyway.
-        if (err)
-          reject(
-            Object.assign(
-              new Error(
-                String(stderr || err.message)
-                  .trim()
-                  .slice(0, 1000),
+      execFile(
+        bin,
+        args,
+        { env, timeout: 30 * 60_000, maxBuffer: 64 * 1024 * 1024, ...(signal ? { signal } : {}) },
+        (err, stdout, stderr) => {
+          // stderr never carries findings (no --verbose); cut it anyway.
+          if (err)
+            reject(
+              Object.assign(
+                new Error(
+                  String(stderr || err.message)
+                    .trim()
+                    .slice(0, 1000),
+                ),
+                { cause: err },
               ),
-              { cause: err },
-            ),
-          );
-        else resolve(stdout);
-      });
+            );
+          else resolve(stdout);
+        },
+      );
     });
   return {
     async version() {
@@ -104,22 +109,25 @@ export function hostGitleaks(bin = process.env.VIBEM_GITLEAKS || 'gitleaks'): Gi
         return null;
       }
     },
-    scan: (repoDir, logOpts, configPath) =>
-      run([
-        'git',
-        repoDir,
-        `--log-opts=${logOpts}`,
-        '--report-format',
-        'json',
-        '--report-path',
-        '-',
-        '--no-banner',
-        '--log-level',
-        'error',
-        '--exit-code',
-        '0',
-        ...(configPath ? ['--config', configPath] : []),
-      ]),
+    scan: (repoDir, logOpts, configPath, signal) =>
+      run(
+        [
+          'git',
+          repoDir,
+          `--log-opts=${logOpts}`,
+          '--report-format',
+          'json',
+          '--report-path',
+          '-',
+          '--no-banner',
+          '--log-level',
+          'error',
+          '--exit-code',
+          '0',
+          ...(configPath ? ['--config', configPath] : []),
+        ],
+        signal,
+      ),
   };
 }
 
