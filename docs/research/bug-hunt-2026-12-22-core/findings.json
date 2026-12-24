@@ -2248,7 +2248,7 @@
   "priority": "3",
   "where": "packages/node/src/node-exec.ts:175 (LineSink.write(): `part.toString('utf8')` on each piece as it comes from the pipe; also used by packages/node/src/test-machines.ts:355 for commands in test machines). Same pattern: packages/node/src/probe/client.ts:333 (commands of the provisioning probe, tested). By reading only: packages/node/src/images.ts:427 and packages/node/src/docker/engine.ts:280 (log lines of image builds), packages/node/src/host/runtime.ts:76 and :832, packages/node/src/host/darwin.ts:94 and :432 (short system commands)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nrt-node-exec-utf8-split.test.ts"
+   "packages/node/src/output-utf8.test.ts"
   ],
   "fail": "3 failed, 1 passed (the control: a line that comes in one piece)\nA real command that prints 60000 three-byte letters (180 KB), on a node and through the probe: expected { length: 60000, broken: 0 }, received { length: 60005, broken: 8 }\nA character cut by hand between two pieces: expected '世界', received '\\ufffd\\ufffd界'",
   "reach": "The owner or the global controller runs a command on a node (`vibem node exec`), in a test machine, or through the provisioning probe. The command prints a lot of text with characters outside plain English: letters with accents, Asian scripts, emoji, the lines of drawn tables. The text arrives in pieces, of at most 64 KB and often of 4 KB, that end anywhere. When a character of two to four bytes lies across such an end, each half is decoded on its own.",

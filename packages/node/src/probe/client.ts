@@ -329,15 +329,15 @@ export const runAsProbe: ProbeRunFn = (command, timeoutS, onOutput) =>
       },
       cwd: '/',
     });
-    const take = (stream: 'stdout' | 'stderr') => (d: Buffer) => {
-      const text = d.toString('utf8');
+    const take = (stream: 'stdout' | 'stderr') => (text: string) => {
       onOutput(stream, text);
       const room = PROBE_OUTPUT_MAX - out[stream].length;
       if (text.length > room) truncated = true;
       if (room > 0) out[stream] += text.slice(0, room);
     };
-    child.stdout.on('data', take('stdout'));
-    child.stderr.on('data', take('stderr'));
+    // Characters split across reads of the pipe are decoded whole (VM-2326).
+    child.stdout.setEncoding('utf8').on('data', take('stdout'));
+    child.stderr.setEncoding('utf8').on('data', take('stderr'));
     const timer = setTimeout(() => {
       timedOut = true;
       try {
@@ -381,7 +381,7 @@ export function pinnedRegister(ca: string): ProbeRegisterFn {
         },
         (res) => {
           let text = '';
-          res.on('data', (d: Buffer) => (text += d.toString()));
+          res.setEncoding('utf8').on('data', (d: string) => (text += d));
           res.on('end', () => {
             let parsed: unknown = null;
             try {
