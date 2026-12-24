@@ -2032,6 +2032,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       // /settings/git redirects to Integrations, which has no settings search (VM-1038, VM-1091).
       await page.goto(`${base()}/settings/general`);
       await settle(page);
+      // Phones fold the platform's search into an icon beside the section select (VM-2779).
+      const find = page.getByRole('button', { name: 'Find a setting' });
+      if (await find.isVisible()) await find.click();
       await page.getByLabel('Search settings').fill('cycle');
       await expect(results).toContainText('Longest dev phase');
       await check(page, w, info, 'settings-search');

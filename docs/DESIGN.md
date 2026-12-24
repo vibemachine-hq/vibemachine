@@ -718,6 +718,10 @@ on the platform page and on a project page (keys of a dedicated section open tha
 left out) and the sections it has — marks each key "set here" or "inherited", and ends the list with **Search in
 platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctrl K** palette adds up to 4 matching settings to
 "Jump to" (sliders icon), to the open project's value when you are in one, else to the platform's.
+*Task VM-2779:* on phones the platform page's section select is its title: one row with the section's main action (Add
+secret, Create token), the search folded into an icon ("Find a setting") and History & undo as an icon. The heading
+"Settings / <section>" is there for screen readers only, and a card that is the whole section shows no title
+(`CardHeader` `phone`).
 
 - **First-run setup** (`SetupWizard`, `SetupPhone`; onboarding v2, VM-1750): centered flow, no app chrome.
   `SetupStepper` (done = green check, skipped = dashed "–", current = accent number) for five screens: code and

@@ -7,7 +7,7 @@
  */
 import type { ConfigLayer } from '@vibem/shared';
 import { Search, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Card } from './kit.js';
 import { platformHref, platformSearchHref, projectHref, searchSettings } from './settingsSearchModel.js';
@@ -16,6 +16,7 @@ export function SettingsSearch({
   project,
   valueOf,
   sourceOf,
+  phone,
 }: {
   /** On a project's Settings page: its slug and name. */
   project?: { slug: string; name: string } | undefined;
@@ -25,6 +26,8 @@ export function SettingsSearch({
    * does not list. Without it every key a project may set is searched.
    */
   sourceOf?: ((path: string) => ConfigLayer | undefined) | undefined;
+  /** Phones fold the box behind an icon of the page (VM-2779): shown and focused while `open`. */
+  phone?: { open: boolean; onClose: () => void } | undefined;
 }) {
   const [params] = useSearchParams();
   // The platform page starts with the query a project page handed over (`?q=`).
@@ -40,7 +43,16 @@ export function SettingsSearch({
         }
       : {},
   );
-  const done = () => setQ('');
+  const done = () => {
+    setQ('');
+    phone?.onClose();
+  };
+  const input = useRef<HTMLInputElement>(null);
+  const opened = useRef(phone?.open ?? false);
+  useEffect(() => {
+    if (phone?.open && !opened.current) input.current?.focus();
+    opened.current = phone?.open ?? false;
+  }, [phone?.open]);
   const link =
     'inline-flex h-7 items-center rounded-md border border-bd px-2 text-[12px] text-tx hover:bg-s2 max-md:h-9';
   const toPlatform = project ? (
@@ -53,10 +65,11 @@ export function SettingsSearch({
     </Link>
   ) : null;
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className={`flex min-w-0 flex-col gap-2 ${phone && !phone.open ? 'max-md:hidden' : ''}`}>
       <label className="relative flex min-w-0 items-center">
         <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-2.5 text-tx3" />
         <input
+          ref={input}
           type="search"
           aria-label="Search settings"
           // Short on every width (VM-731: the project name made it cut mid-word on phones); the results say where.
@@ -70,7 +83,7 @@ export function SettingsSearch({
           <button
             type="button"
             aria-label="Clear search"
-            onClick={done}
+            onClick={() => setQ('')}
             className="absolute right-2 text-tx3 hover:text-tx"
           >
             <X size={14} aria-hidden="true" />

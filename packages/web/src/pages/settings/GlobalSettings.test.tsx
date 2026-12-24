@@ -787,3 +787,21 @@ describe('providerUrlProblem (task 416)', () => {
     expect(providerUrlProblem('http://gitea.lan:3000')).toBeNull();
   });
 });
+
+describe('phone layout (VM-2779)', () => {
+  const box = (html: string) =>
+    /<div class="([^"]*)"><label[^>]*>(?:(?!<\/label>).)*aria-label="Search settings"/.exec(html);
+
+  it('a card that is the whole section has no header there; the page heading stays for screen readers', () => {
+    for (const section of ['permissions', 'secrets', 'tokens']) {
+      const html = render(`/settings?section=${section}`);
+      expect(html).toMatch(/<header class="[^"]*max-md:hidden/);
+      expect(html).toMatch(/<div class="[^"]*max-md:sr-only[^"]*"><h2/);
+    }
+  });
+
+  it('the search is folded unless a project page handed over a query', () => {
+    expect(box(render('/settings'))?.[1]).toContain('max-md:hidden');
+    expect(box(render('/settings?q=telegram'))?.[1]).not.toContain('max-md:hidden');
+  });
+});

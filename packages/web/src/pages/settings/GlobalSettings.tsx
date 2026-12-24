@@ -231,6 +231,8 @@ export function GlobalSettings() {
   // The page header carries the section's primary action (task 386).
   const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Phones fold the search into an icon; a query handed over by a project page (`?q=`) opens it (VM-2779).
+  const [searching, setSearching] = useState(() => !!params.get('q'));
   const action =
     section === 'secrets' ? (
       <Button kind="primary" onClick={() => setAdding(true)}>
@@ -252,6 +254,8 @@ export function GlobalSettings() {
             onChange={go}
             history={GLOBAL_HISTORY_HREF}
             phoneSelect
+            phoneAction={section === 'secrets' || section === 'tokens' ? action : null}
+            phoneSearch={{ open: searching, onToggle: () => setSearching((o) => !o) }}
             simpleKeys={SIMPLE_SECTIONS}
             items={SETTINGS_NAV.map((n) => ({
               ...n,
@@ -268,7 +272,10 @@ export function GlobalSettings() {
             }))}
           />
           <div className="flex min-w-0 flex-1 flex-col gap-3">
-            <SettingsSearch valueOf={(p) => configValue(rows, editing, p)} />
+            <SettingsSearch
+              valueOf={(p) => configValue(rows, editing, p)}
+              phone={{ open: searching, onClose: () => setSearching(false) }}
+            />
             <SettingsHeader
               section={
                 section === 'tools' && view !== 'tools'

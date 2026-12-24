@@ -204,18 +204,26 @@ export function CardHeader({
   title,
   right,
   wrap = false,
+  phone,
 }: {
   title: ReactNode;
   right?: ReactNode;
+  /**
+   * A card that is the whole section of a page whose phone layout names the section already (VM-2779): on phones
+   * `untitled` leaves the title out and keeps the right part, `hidden` leaves the whole header out.
+   */
+  phone?: 'untitled' | 'hidden' | undefined;
   /** The right part wraps below the title when both do not fit, instead of cutting the title (VM-763). */
   wrap?: boolean;
 }) {
   return (
     <header
-      className={`flex min-h-11 items-center justify-between gap-3 border-b border-bd px-4 py-2 ${wrap ? 'flex-wrap gap-y-2' : ''}`}
+      className={`flex min-h-11 items-center justify-between gap-3 border-b border-bd px-4 py-2 ${wrap ? 'flex-wrap gap-y-2' : ''} ${phone === 'hidden' ? 'max-md:hidden' : ''}`}
     >
       {/* overflow: clip with a margin keeps the ellipsis but not the phone touch area of a glossary term (VM-1879). */}
-      <h2 className="truncate text-[13px] font-[650] max-md:[overflow:clip] max-md:[overflow-clip-margin:13px]">
+      <h2
+        className={`truncate text-[13px] font-[650] max-md:[overflow:clip] max-md:[overflow-clip-margin:13px] ${phone === 'untitled' ? 'max-md:hidden' : ''}`}
+      >
         {title}
       </h2>
       {right ? (

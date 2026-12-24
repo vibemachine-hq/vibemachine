@@ -7,6 +7,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
 import { useMemo, useState, type ReactNode } from 'react';
+import { History, Search } from 'lucide-react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
@@ -45,6 +46,9 @@ import { STICKY_SAVE_BAR } from './phoneBars.js';
 
 export { ProvenanceBadge } from './SettingField.js';
 
+/** A 44 px icon beside the phone picker. */
+const PHONE_ICON = 'inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd hover:bg-s2';
+
 /** 150–200 px vertical list of settings sections; a horizontal scroller on phones. */
 export function SettingsSubNav<K extends string>({
   items: allItems,
@@ -52,6 +56,8 @@ export function SettingsSubNav<K extends string>({
   onChange,
   history: historyHref,
   phoneSelect = false,
+  phoneAction,
+  phoneSearch,
   simpleKeys,
 }: {
   /** `badgeText`: the badge in words for the phone picker ("1 override"). */
@@ -65,6 +71,10 @@ export function SettingsSubNav<K extends string>({
    * strip, five of them visible).
    */
   phoneSelect?: boolean;
+  /** Beside the phone picker, which is the page's title there (VM-2779): the section's primary action. */
+  phoneAction?: ReactNode;
+  /** The settings search folded into an icon beside the phone picker (VM-2779). */
+  phoneSearch?: { open: boolean; onToggle: () => void };
   /**
    * The sections simple mode lists (VM-1779), in `items` order; the section open now stays listed (a link to a hidden
    * one still works). Simple mode also drops the History & undo link. Unset = every section in both modes.
@@ -77,25 +87,34 @@ export function SettingsSubNav<K extends string>({
     simple && simpleKeys ? allItems.filter((it) => simpleKeys.includes(it.key) || it.key === value) : allItems;
   const ref = useActiveInView<HTMLElement>(value);
   const picker = phoneSelect ? (
-    <div className="flex min-w-0 items-center gap-3 md:hidden">
-      <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-tx2">
-        Section
-        <select
-          aria-label="Settings section"
-          value={value}
-          onChange={(e) => onChange(e.target.value as K)}
-          className="h-11 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2.5 text-[14px] font-semibold text-tx"
+    <div className="flex min-w-0 items-center gap-2 md:hidden">
+      <select
+        aria-label="Settings section"
+        value={value}
+        onChange={(e) => onChange(e.target.value as K)}
+        className="h-11 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2.5 text-[14px] font-semibold text-tx"
+      >
+        {items.map((it) => (
+          <option key={it.key} value={it.key}>
+            {it.badgeText ? `${it.label} · ${it.badgeText}` : it.label}
+          </option>
+        ))}
+      </select>
+      {phoneAction}
+      {phoneSearch ? (
+        <button
+          type="button"
+          aria-label="Find a setting"
+          aria-expanded={phoneSearch.open}
+          onClick={phoneSearch.onToggle}
+          className={`${PHONE_ICON} ${phoneSearch.open ? 'bg-s3 text-tx' : 'text-tx2'}`}
         >
-          {items.map((it) => (
-            <option key={it.key} value={it.key}>
-              {it.badgeText ? `${it.label} · ${it.badgeText}` : it.label}
-            </option>
-          ))}
-        </select>
-      </label>
+          <Search size={16} aria-hidden="true" />
+        </button>
+      ) : null}
       {history ? (
-        <Link to={history} className="flex h-11 shrink-0 items-center text-[13px] whitespace-nowrap text-blue">
-          History &amp; undo
+        <Link to={history} aria-label="History & undo" title="History & undo" className={`${PHONE_ICON} text-tx2`}>
+          <History size={16} aria-hidden="true" />
         </Link>
       ) : null}
     </div>

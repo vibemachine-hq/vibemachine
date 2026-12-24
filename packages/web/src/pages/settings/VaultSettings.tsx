@@ -19,10 +19,13 @@ import { SecretsTransferButtons } from './SecretsTransfer.js';
 export const SECRETS_KEY = ['secrets', 'list'] as const;
 export const TOKENS_KEY = ['tokens', 'list'] as const;
 
-/** "Settings / <section>" with the section's primary action on the right (artboards' page header). */
+/**
+ * "Settings / <section>" with the section's primary action on the right (artboards' page header). On phones the section
+ * select is the title and carries the action (VM-2779): the heading stays for screen readers only.
+ */
 export function SettingsHeader({ section, action }: { section: string; action?: ReactNode }) {
   return (
-    <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
+    <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2 max-md:sr-only">
       {/* h2 under the top bar's h1 'Settings', naming the section (VM-2056). */}
       <h2 className="flex min-w-0 items-center gap-2">
         <span className="text-[18px] font-[650]">Settings</span>
@@ -32,7 +35,7 @@ export function SettingsHeader({ section, action }: { section: string; action?: 
         <span className="min-w-0 truncate text-[15px] font-normal text-tx2">{section}</span>
       </h2>
       <span className="flex-1" />
-      {action}
+      {action ? <span className="flex max-md:hidden">{action}</span> : null}
     </div>
   );
 }
@@ -129,6 +132,7 @@ export function Secrets({
       <Card>
         <CardHeader
           title={project ? 'Secrets of this project' : 'Secrets'}
+          phone={project ? undefined : 'hidden'}
           right={
             onAdding ? (
               <span className="font-mono">{list?.length ?? ''}</span>
@@ -695,6 +699,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
       <Card>
         <CardHeader
           title="API tokens"
+          phone="hidden"
           right={<span className="max-md:hidden">run and node tokens are issued automatically and not listed</span>}
         />
         {created ? (
