@@ -238,8 +238,8 @@ export class ScheduleService {
     }
   }
 
-  delete(id: string, caller: ScheduleCaller): { ok: true } {
-    const s = this.get(id, caller);
+  delete(id: string, caller: ScheduleCaller, ifMatch?: number[]): { ok: true } {
+    const s = checkVersion(this.get(id, caller), ifMatch);
     this.repos.schedules.delete(id);
     this.publish('schedule.deleted', s, caller.actor, `schedule ${s.name} removed`);
     return { ok: true };
