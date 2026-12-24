@@ -189,7 +189,11 @@ describe('shared session container (VM-2121)', () => {
     const exit = await a.stop(1_000);
     expect(exit).toMatchObject({ exitCode: 130, killed: false, signal: 'SIGINT' });
     const signals = f.commands.filter((c) => c.argv[2] === SESSION_SIGNAL_SCRIPT).map((c) => c.argv.slice(4));
-    expect(signals).toEqual([['01RUNA', 'INT']]);
+    // It ended on the INT; the KILL is for what it left in the background (VM-2396).
+    expect(signals).toEqual([
+      ['01RUNA', 'INT'],
+      ['01RUNA', 'KILL'],
+    ]);
     expect(f.execs[1]!.exitCode).toBeNull();
 
     // A session that ignores INT is killed after the grace.
@@ -200,6 +204,31 @@ describe('shared session container (VM-2121)', () => {
     const killed = await c.stop(50);
     expect(killed).toMatchObject({ exitCode: 137, killed: true, signal: 'SIGKILL' });
   });
+
+  it.each(['is stopped', 'ends by itself'])(
+    'a session that %s takes its background processes with it, before its limits go (VM-2396)',
+    async (how) => {
+      const f = fakeEngine();
+      const rt = runtime(f.engine);
+      const a = await rt.start(spec('01RUNA'));
+      await rt.start(spec('01RUNB'));
+      const exec = f.engine.exec;
+      let limitsAtKill: number[] | undefined;
+      f.engine.exec = (id, argv) => {
+        if (argv[2] === SESSION_SIGNAL_SCRIPT && argv[5] === 'KILL') {
+          expect(argv[4]).toBe('01RUNA');
+          limitsAtKill = f.updates().at(-1);
+        }
+        return exec(id, argv);
+      };
+      if (how === 'is stopped') await a.stop(1_000);
+      else f.execs[0]!.finish(0);
+      expect((await a.wait()).killed).toBe(false);
+      expect(limitsAtKill).toEqual([2048, 1024]);
+      expect(f.updates().at(-1)).toEqual([1024, 512]);
+      expect(f.execs[1]!.exitCode).toBeNull();
+    },
+  );
 
   it('secrets go as the first stdin line of the exec, never in its env', async () => {
     const f = fakeEngine();

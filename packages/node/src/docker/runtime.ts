@@ -1037,6 +1037,9 @@ export class DockerRuntime implements Runtime {
       if (!oom && exitCode === 137 && !killedByUs) oom = await this.oomEvent(holder.id, startedAt);
       const { pids, rest } = splitStderrTail(tail());
       await run(['rm', '-f', `${SESSION_PID_DIR}/${spec.runId}.pid`]);
+      // What it left in the background (nohup, setsid) ends with it, as in a container of its own (VM-2396). The pid file
+      // is gone first: its pid may belong to another process by now.
+      await run(['sh', '-c', SESSION_SIGNAL_SCRIPT, 'sh', spec.runId, 'KILL']);
       await this.leaveHolder(holder, spec.runId);
       return {
         exitCode,
