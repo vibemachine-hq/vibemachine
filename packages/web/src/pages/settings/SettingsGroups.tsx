@@ -8,11 +8,12 @@
  * (scheduler state, account priority, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
  * there instead of repeating, except those a subgroup shows (VM-1646: the Work cycle section's Cycle, Tests, Dev,
  * Parallelism, Time, Review and merge — `SETTING_SUBGROUPS`), each subgroup with an optional note under its title.
- * The Advanced group (VM-1731: internal tuning — database health, the self-test watch, memory placement, git proxy
+ * The Internal tuning group (VM-1731, id `advanced`: database health, the self-test watch, memory placement, git proxy
  * limits, context budgets, vibem MCP tools, permission expiry) is a collapsed section at the end in both views, with
  * every key of it; a `?setting=` link to one of its keys opens it.
- * The Schedule block (VM-1736) holds the owner timezone and every time of day in it: each time says its zone (an unset
- * one is UTC), the timezone row offers this browser's zone, and the first time staged while none is set fills it in.
+ * The Schedule block (VM-1736) holds the owner timezone and every time of day in it: the timezone row, its first, says
+ * the zone of them all (an unset one is UTC) and offers this browser's; the first time staged while none is set fills
+ * it in.
  */
 import {
   isRunAccessKey,
@@ -140,7 +141,7 @@ export function autoTimeZone(
   return browser;
 }
 
-/** The group whose keys show only in the collapsed Advanced section (VM-1731). */
+/** The group whose keys show only in the collapsed Internal tuning section (VM-1731). */
 export const COLLAPSED_GROUP: SettingGroup = 'advanced';
 
 /** The intent group of a key (record leaves take their nearest indexed parent); undefined for an unknown key. */
@@ -266,7 +267,7 @@ export function SettingsGroups({
     !targetMeta &&
     !settingsIndex().some((e) => e.path === target) &&
     !rows.some((r) => r.path === target);
-  // A key of the Advanced section opens that section, not the Advanced view (VM-1731).
+  // A key of the Internal tuning section opens that section, not the Advanced view (VM-1731).
   const targetCollapsed =
     !!target &&
     !unknownTarget &&
@@ -286,8 +287,8 @@ export function SettingsGroups({
   const groupTarget = params.get('group');
   // A second click on the same link of the group list jumps again.
   const [jumps, setJumps] = useState(0);
-  // Simple mode (VM-1779): the Basic keys only, no Basic/Advanced switch and no Advanced section; a link that opens
-  // Advanced (`?advanced=1`, a hidden key) or a key of the Advanced section still shows it.
+  // Simple mode (VM-1779): the Basic keys only, no Basic/Advanced switch and no Internal tuning; a link that opens
+  // Advanced (`?advanced=1`, a hidden key) or a key of Internal tuning still shows it.
   const simple = useSimple() && !advanced && !targetCollapsed;
   useEffect(() => {
     if (targetCollapsed) setCollapsedOpen(true);
@@ -356,18 +357,11 @@ export function SettingsGroups({
     const line = runLengthHint(valueOf(r.path));
     if (line) allHints[r.path] = <span className="text-[12px] text-tx3">{line}</span>;
   }
-  // The Schedule block (VM-1736): every time says its zone; the timezone row offers this browser's.
+  // The Schedule block (VM-1736): its first row, the timezone, says once which zone every time is in (VM-2814) and
+  // offers this browser's.
   const tz = scheduleZone(valueOf('schedule.timezone'));
   const browser = browserTimeZone();
   const tzStaged = editing.pending.has('schedule.timezone');
-  for (const path of OWNER_TIME_KEYS) {
-    if (allHints[path]) continue;
-    allHints[path] = (
-      <span className="text-[12px] text-tx3" data-zone={tz.zone}>
-        {tz.set ? `Times in ${tz.zone}` : 'Times in UTC — no timezone set'}
-      </span>
-    );
-  }
   if (!allHints['schedule.timezone']) {
     allHints['schedule.timezone'] = (
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx3">
@@ -604,7 +598,7 @@ export function SettingsGroups({
                       <GlossaryText>{info.title}</GlossaryText>
                     </span>
                     <span className="block text-[12px] text-tx3">
-                      {`${list.length} setting${list.length === 1 ? '' : 's'} for internal tuning — the defaults suit most installations`}
+                      {`${list.length} setting${list.length === 1 ? '' : 's'} most installations never change`}
                     </span>
                   </span>
                   <span className="shrink-0 text-[12px] text-blue">{collapsedOpen ? 'Hide' : 'Show'}</span>

@@ -6,6 +6,7 @@ import { applyMergePatch, resolveConfig, type ConfigLayers } from '@vibem/shared
 import { ConfigTable } from './ConfigEditor.js';
 import {
   buildPatch,
+  dangerModeRows,
   foldModeRows,
   guardExceptionRows,
   stageModeDefault,
@@ -76,6 +77,53 @@ describe('foldModeRows (VM-1682)', () => {
     ]);
     const partial = [row('run_as.dev', 'user'), row('run_as.test', 'user')];
     expect(foldModeRows(partial).rows).toEqual(partial);
+  });
+});
+
+describe('danger mode settings (VM-2814)', () => {
+  const rows = (on: boolean) => [
+    row('guards.level', 'standard'),
+    row('controllers.danger_mode', on),
+    row('controllers.danger_mode_until', null),
+    row('controllers.danger_repos', []),
+    row('controllers.danger_host_rules', null),
+  ];
+  const paths = (r: { rows: ConfigRow[] }) => r.rows.map((x) => x.path);
+
+  it('one row while it is off; all of them while it is on or when asked for', () => {
+    expect(paths(dangerModeRows(rows(false)))).toEqual(['guards.level', 'controllers.danger_mode']);
+    expect(dangerModeRows(rows(false)).hidden).toBe(3);
+    expect(dangerModeRows(rows(true))).toEqual({ rows: rows(true), hidden: 0 });
+    expect(dangerModeRows(rows(false), new Map(), null, true).rows).toHaveLength(5);
+  });
+
+  it('a pending edit and a deep-linked key keep their rows; a list without the switch is left alone', () => {
+    const pending = new Map<string, PendingEdit>([['controllers.danger_repos', { kind: 'set', value: ['shop'] }]]);
+    expect(paths(dangerModeRows(rows(false), pending, 'controllers.danger_host_rules')).slice(2)).toEqual([
+      'controllers.danger_repos',
+      'controllers.danger_host_rules',
+    ]);
+    const found = [row('controllers.danger_repos', [])];
+    expect(dangerModeRows(found)).toEqual({ rows: found, hidden: 0 });
+  });
+
+  it('the table offers the hidden ones from the row of the switch', () => {
+    const html = renderToString(
+      <MemoryRouter>
+        <ConfigTable
+          rows={rows(false)}
+          layer="global"
+          pending={new Map()}
+          selected={null}
+          onSelect={() => undefined}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('Show its settings (3)');
+    expect(html).toContain('Danger zone');
+    expect(html).not.toContain('data-setting="controllers.danger_repos"');
   });
 });
 

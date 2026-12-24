@@ -1,6 +1,7 @@
 /**
  * The log of a job (VM-2536): the API pages it oldest first with at most 500 lines a page, so one page of a long job
- * ends before the error. The master keeps about 2000 lines per job (and says so in the log when it cut one).
+ * ends before the error. The master keeps about 2000 lines per job: the first 500 and
+ * the newest, with a line that says how many it left out between them (VM-2907).
  */
 import type { JobLogLine } from '@vibem/shared';
 import { api } from './api.js';

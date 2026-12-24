@@ -454,9 +454,9 @@ describe('global settings (task 326)', () => {
     // Its row is the key's one element (no generic row beside it), so `?setting=` links land on it.
     expect(html.split('data-setting="notifications.routes.run_failed"')).toHaveLength(2);
     expect(html).toMatch(/<tr data-setting="notifications\.routes\.run_failed"/);
-    // The Schedule block (VM-1736): each time says its zone, the browser's zone is offered.
+    // The Schedule block (VM-1736): the timezone row says the zone of every time once (VM-2814).
     expect(html).toContain('Times of day');
-    expect(html).toContain('Times in Europe/Lisbon');
+    expect(html).not.toContain('Times in Europe/Lisbon');
     expect(html).toContain('Every time in this block is in Europe/Lisbon.');
     if (Intl.DateTimeFormat().resolvedOptions().timeZone !== 'Europe/Lisbon') expect(html).toContain('(this browser)');
     // Basic hides the advanced keys, with a count and a way in.

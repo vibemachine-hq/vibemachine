@@ -1678,7 +1678,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     },
   );
 
-  await step(page, 'settings: internal tuning only in the closed Advanced section (VM-1731)', async () => {
+  await step(page, 'settings: internal keys only in the closed Internal tuning section (VM-1731)', async () => {
     const w = watch(page);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
@@ -1686,8 +1686,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       for (const url of ['/settings', '/settings?advanced=1']) {
         await page.goto(`${base()}${url}`);
         await settle(page);
-        const section = page.getByRole('region', { name: 'Advanced' });
-        await expect(section.getByRole('button', { name: /internal tuning/ })).toHaveAttribute(
+        const section = page.getByRole('region', { name: 'Internal tuning' });
+        await expect(section.getByRole('button', { name: /Internal tuning/ })).toHaveAttribute(
           'aria-expanded',
           'false',
         );
@@ -1701,8 +1701,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         }
       }
       // Show opens it with every internal key.
-      const section = page.getByRole('region', { name: 'Advanced' });
-      await section.getByRole('button', { name: /internal tuning/ }).click();
+      const section = page.getByRole('region', { name: 'Internal tuning' });
+      await section.getByRole('button', { name: /Internal tuning/ }).click();
       for (const key of [
         'db_health.wal_mb',
         'doctor.watch.fail_after',
@@ -1738,8 +1738,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
       await page.goto(`${base()}/projects/shop/settings`);
       await settle(page);
-      const section = page.getByRole('region', { name: 'Advanced' });
-      await section.getByRole('button', { name: /internal tuning/ }).click();
+      const section = page.getByRole('region', { name: 'Internal tuning' });
+      await section.getByRole('button', { name: /Internal tuning/ }).click();
       // Only the keys that work per project have a row.
       await expect(section.locator('[data-setting="preview.ports"]')).toHaveCount(1);
       await expect(section.locator('[data-setting="db_health.wal_mb"]')).toHaveCount(0);
@@ -1765,8 +1765,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         // Advanced lists no role or intake key; the scans are rows of Safety and isolation.
         await page.goto(`${base()}/settings?advanced=1`);
         await settle(page);
-        const advanced = page.getByRole('region', { name: 'Advanced' });
-        await advanced.getByRole('button', { name: /internal tuning/ }).click();
+        const advanced = page.getByRole('region', { name: 'Internal tuning' });
+        await advanced.getByRole('button', { name: /Internal tuning/ }).click();
         for (const key of ['integrations.roles.repo_host', 'integrations.issue_intake.rules', 'security.vuln_scan'])
           await expect(advanced.locator(`[data-setting="${key}"]`)).toHaveCount(0);
         await expect(page.locator('[data-setting^="integrations.roles."]')).toHaveCount(0);

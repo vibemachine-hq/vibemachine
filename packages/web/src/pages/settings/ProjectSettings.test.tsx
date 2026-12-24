@@ -243,8 +243,8 @@ describe('project settings (task 70)', () => {
     const html = render('/projects/shop/settings');
     const at = (text: string) => html.indexOf(text);
     expect(at('Overridden here')).toBeLessThan(at('aria-label="Settings shown"'));
-    expect(at('for internal tuning')).toBeLessThan(at('Save as template…'));
-    expect(at('for internal tuning')).toBeGreaterThan(0);
+    expect(at('most installations never change')).toBeLessThan(at('Save as template…'));
+    expect(at('most installations never change')).toBeGreaterThan(0);
     expect(at('Save as template…')).toBeLessThan(at('Export…'));
     expect(html).not.toContain('Memory from data');
     const stats = { runs: 6, p50_mb: 1100, p95_mb: 2900, max_mb: 3100, oom: 0 };
@@ -293,11 +293,11 @@ describe('project settings (task 70)', () => {
     expect(adv).not.toContain('mcp.dev'); // the MCP matrix has its own section
   });
 
-  it('internal tuning sits only in the collapsed Advanced section; a link to one of its keys opens it (VM-1731)', () => {
+  it('internal tuning sits only in the collapsed Internal tuning section; a link to one of its keys opens it (VM-1731)', () => {
     for (const path of ['/projects/shop/settings', '/projects/shop/settings?advanced=1']) {
       const html = render(path);
       expect(html).toMatch(/aria-expanded="false"[^>]*aria-controls="settings-advanced-body"/);
-      expect(html).toContain('for internal tuning');
+      expect(html).toMatch(/>Internal tuning<.*most installations never change/s);
       expect(html).not.toContain('data-setting="context.repo_map_tokens"');
     }
     expect(render('/projects/shop/settings?advanced=1')).toContain('data-setting="tools.agent_policy"');
