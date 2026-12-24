@@ -7020,3 +7020,17 @@ the execution (or Apply of an `owner_action` card) sends it, so a newer version 
 execution that a master stop or crash cuts off is not repeated by itself: nobody knows how far it got. It ends `failed`
 at the next start with its approval used up, and the same call asks the owner again. A normal stop first waits up to
 3 seconds for running calls.
+
+### 2026-12-24 — The focus of a recurring pause point rests while its condition holds (VM-2311)
+
+A recurring point is always pending, so its focus stayed after it fired and a resumed project was offered only finished
+tasks. The option says "until then": the focus now applies only while the condition does not hold, worked out from the
+task states each time. The point stays listed as pending with its focus option, and the focus is back when the condition
+stops holding (a new or reopened task).
+
+### 2026-12-24 — Deleting a milestone removes its pending pause points (VM-2386)
+
+A point whose milestone is gone can never fire, and with focus it held back all work. Its pending points are now deleted
+with the milestone, also when the creation of the milestone is undone, and the delete dialog says so. Points left by an
+earlier delete stay listed until they are removed, but their focus holds nothing. An existing milestone without tasks
+still never fires (VM-95).
