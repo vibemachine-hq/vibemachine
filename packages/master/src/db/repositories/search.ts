@@ -184,7 +184,7 @@ export function searchRepository({ db }: RepoContext) {
                  ${rank('task', q, 'bm25(tasks_fts, 0.0, 10.0, 10.0, 1.0, 2.0, 5.0)')} AS rank,
                  ${matched('task', any)} AS matched
           FROM ${from.task} WHERE ${where.task(q, filter)}
-          ORDER BY matched DESC, rank LIMIT ${limit}`);
+          ORDER BY matched DESC, rank, t.id LIMIT ${limit}`);
         found.push(...rows.map((r) => ({ ...r, type: 'task' as const })));
       }
       if (filter.types.includes('inbox')) {
@@ -192,24 +192,29 @@ export function searchRepository({ db }: RepoContext) {
           SELECT i.id, i.project_id, NULL AS key, i.title, i.status, ${hitText('inbox', q)},
                  ${rank('inbox', q, 'bm25(inbox_fts, 0.0, 10.0, 1.0, 2.0)')} AS rank, ${matched('inbox', any)} AS matched
           FROM ${from.inbox} WHERE ${where.inbox(q, filter)}
-          ORDER BY matched DESC, rank LIMIT ${limit}`);
+          ORDER BY matched DESC, rank, i.id LIMIT ${limit}`);
         found.push(...rows.map((r) => ({ ...r, type: 'inbox' as const })));
       }
       if (filter.types.includes('run')) {
-        // One hit per run (its best entry); the run's mode, status and first task title come along.
+        // One hit per run (its best entry): picked in SQL over the whole match, so a run with many matching entries
+        // hides no other (VM-2473). FTS5 functions do not work next to window functions, hence the materialised ranks.
+        const best = db.all<{ entry: number }>(sql`
+          WITH hits AS MATERIALIZED (
+            SELECT f.rowid AS entry, r.id AS run, f.seq AS seq, ${rank('run', q, 'bm25(transcripts_fts)')} AS rank,
+                   ${matched('run', any)} AS matched
+            FROM ${from.run} WHERE ${where.run(q, filter)}),
+          ranked AS (
+            SELECT *, row_number() OVER (PARTITION BY run ORDER BY matched DESC, rank, CAST(seq AS INTEGER)) AS place
+            FROM hits)
+          SELECT entry FROM ranked WHERE place = 1 ORDER BY matched DESC, rank, run LIMIT ${limit}`);
+        // The run's mode, status and first task title come along.
         const rows = db.all<Row & { seq: number }>(sql`
           SELECT r.id, r.project_id, NULL AS key, r.mode AS title, r.status, f.seq AS seq,
                  ${hitText('run', q)}, ${rank('run', q, 'bm25(transcripts_fts)')} AS rank,
                  ${matched('run', any)} AS matched
-          FROM ${from.run} WHERE ${where.run(q, filter)}
-          ORDER BY matched DESC, rank LIMIT ${limit * 5}`);
-        const seen = new Set<string>();
-        for (const r of rows) {
-          if (seen.has(r.id)) continue;
-          seen.add(r.id);
-          found.push({ ...r, seq: Number(r.seq), type: 'run' as const });
-          if (seen.size >= limit) break;
-        }
+          FROM ${from.run}
+          WHERE ${matchCond('run', q)} AND f.rowid IN (SELECT value FROM json_each(${JSON.stringify(best.map((b) => b.entry))}))`);
+        found.push(...rows.map((r) => ({ ...r, seq: Number(r.seq), type: 'run' as const })));
       }
       if (filter.types.includes('memory')) {
         const rows = db.all<Row>(sql`
@@ -217,9 +222,10 @@ export function searchRepository({ db }: RepoContext) {
                  ${rank('memory', q, 'bm25(memories_fts, 0.0, 10.0, 1.0, 5.0)')} AS rank,
                  ${matched('memory', any)} AS matched
           FROM ${from.memory} WHERE ${where.memory(q, filter)}
-          ORDER BY matched DESC, rank LIMIT ${limit}`);
+          ORDER BY matched DESC, rank, m.id LIMIT ${limit}`);
         found.push(...rows.map((r) => ({ ...r, type: 'memory' as const })));
       }
+      // The order of the queries above, so every page is cut from one list (VM-2473).
       // Any-words mode: more shared words first, then bm25; `matched`/`words` only then.
       const out = found.map(({ matched: n, texts, json, ...rest }): SearchHit => {
         const hit = { ...rest, ...finish(rest.type, { texts, json }, q) };
