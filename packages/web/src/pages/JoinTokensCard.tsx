@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, ApiToken } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
-import { useNow } from '../ui/activity.js';
+import { useNow } from '../lib/pageClock.js';
 import { ago } from '../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';

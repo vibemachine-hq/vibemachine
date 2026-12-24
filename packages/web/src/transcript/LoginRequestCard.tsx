@@ -18,7 +18,7 @@ import { useId, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { CopyRow } from '../pages/AccountLogins.js';
 import { Button, INPUT } from '../pages/controls.js';
-import { useNow } from '../ui/activity.js';
+import { useNow } from '../lib/pageClock.js';
 import { fullTime, messageFullTime } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { ChatRequestDone, isChatRequestsKey, RequestShell, useRequestActions } from './chatRequestParts.js';

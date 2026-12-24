@@ -27,7 +27,7 @@ import { fullTime, until } from '../../ui/format.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { AddAccountDialog } from '../AccountAdd.js';
 import { NotJoinedHints, notJoinedYet, useTokenEnd } from '../JoinTokensCard.js';
-import { useNow } from '../../ui/activity.js';
+import { useNow } from '../../lib/pageClock.js';
 import { loginConfirmed } from '../AccountLogins.js';
 
 type Method = 'autonomous' | 'manual';
