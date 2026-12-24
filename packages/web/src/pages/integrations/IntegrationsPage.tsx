@@ -16,6 +16,7 @@ import type {
   IntegrationCreate,
   IntegrationPatch,
   IntegrationProviderInfo,
+  IntegrationRole,
   IntegrationTestResult,
   Project,
   ProjectIntegrations,
@@ -44,7 +45,7 @@ import { LegacyPanel } from './LegacyPanels.js';
 import { McpForAgents } from './McpForAgents.js';
 import { PermissionsList } from './PermissionsList.js';
 import { EFFECTIVE_CONFIG_KEY, RouteAfterAdd } from './RouteAfterAdd.js';
-import { UsedFor } from './UsedFor.js';
+import { ROLE_USE, UsedFor } from './UsedFor.js';
 import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
 import {
   addedNotify,
@@ -88,6 +89,7 @@ import {
   tabOf,
   withSettingFields,
   urlProblem,
+  removalBlockers,
   usedBy,
   type AuthChoice,
   type ExtraSecretField,
@@ -208,6 +210,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
                   projects={projects}
                   usedBy={usedBy(i.id, withRoles)}
                   globalRoles={globalRoles(i.name, roles)}
+                  blockers={removalBlockers(i, withRoles, roles)}
                   config={config.data}
                   notifications={effective?.notifications}
                   onEdit={() => setEditing({ entry: i })}
@@ -298,6 +301,7 @@ function IntegrationCard({
   projects,
   usedBy: users,
   globalRoles: global,
+  blockers,
   config,
   notifications,
   onEdit,
@@ -306,6 +310,7 @@ function IntegrationCard({
   projects: readonly Project[];
   usedBy: ReturnType<typeof usedBy>;
   globalRoles: string[];
+  blockers: ReturnType<typeof removalBlockers>;
   /** The effective global config: the card's "Used for" roles (VM-1757). */
   config: ConfigDocument | undefined;
   /** The effective notification routing (VM-1353: what reaches an added notify integration). */
@@ -513,7 +518,7 @@ function IntegrationCard({
           )}
         </span>
       </div>
-      {removing ? <RemoveDialog entry={i} usedBy={users} onClose={() => setRemoving(false)} /> : null}
+      {removing ? <RemoveDialog entry={i} blockers={blockers} onClose={() => setRemoving(false)} /> : null}
     </Card>
   );
 }
@@ -530,17 +535,20 @@ function RouteHint() {
   );
 }
 
-function RemoveDialog({
+/** Remove an integration; one that a role still names says where to change that instead (VM-2560). */
+export function RemoveDialog({
   entry: i,
-  usedBy: users,
+  blockers,
   onClose,
 }: {
   entry: Integration;
-  usedBy: ReturnType<typeof usedBy>;
+  blockers: ReturnType<typeof removalBlockers>;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const [deleteSecret, setDeleteSecret] = useState(false);
+  const inUse = blockers.global.length > 0 || blockers.projects.length > 0;
+  const labels = (roles: readonly IntegrationRole[]) => roles.map((r) => ROLE_USE[r].label).join(', ');
   const del = useMutation({
     mutationFn: () =>
       api.ops.deleteIntegration({ params: { ref: i.id }, ...(deleteSecret ? { query: { delete_secret: true } } : {}) }),
@@ -558,19 +566,36 @@ function RemoveDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+          <Button kind="danger" disabled={inUse || del.isPending} onClick={() => del.mutate()}>
             Remove
           </Button>
         </>
       }
     >
-      <p>
-        {users.length
-          ? `Used by ${users.map((u) => u.slug).join(', ')}: their roles fall back to the default.`
-          : 'No project uses it.'}{' '}
-        {`Nothing on the ${providerLabel(i.provider)} side is touched.`}
-      </p>
-      {i.auth.secret && !credentialText(i.auth.secret).external ? (
+      {inUse ? (
+        <div className="[overflow-wrap:anywhere]">
+          <p>It is in use and cannot be removed yet. Change this first:</p>
+          <ul className="mt-2 flex list-disc flex-col gap-1.5 ps-5">
+            {blockers.global.length ? (
+              <li>{`Default of every project: untick ${labels(blockers.global)} under “Used for” on its card.`}</li>
+            ) : null}
+            {blockers.projects.map((p) => (
+              <li key={p.slug}>
+                {`Project ${p.name}: ${labels(p.roles)}, in its `}
+                <Link
+                  to={`/projects/${encodeURIComponent(p.slug)}/settings?section=integrations`}
+                  className="text-blue hover:underline"
+                >
+                  Settings › Integrations
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p>{`No project uses it. Nothing on the ${providerLabel(i.provider)} side is touched.`}</p>
+      )}
+      {!inUse && i.auth.secret && !credentialText(i.auth.secret).external ? (
         <label className="mt-3 flex items-start gap-2 text-[13px]">
           <input
             type="checkbox"

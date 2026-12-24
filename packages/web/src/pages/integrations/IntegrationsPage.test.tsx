@@ -12,12 +12,14 @@ import {
   IntegrationDialog,
   IntegrationsPage,
   ProviderTokenHelp,
+  RemoveDialog,
 } from './IntegrationsPage.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import {
   cardHealthError,
   INTEGRATION_TABS,
   presetLabel,
+  removalBlockers,
   roleLabel,
   sentence,
   allowedText,
@@ -577,6 +579,66 @@ describe('integrations model (VM-1037)', () => {
     expect(allowedText([], projects)).toBe('all projects');
     expect(allowedText([projects[1]!.id], projects)).toBe('docs');
     expect(allowedText(['a', 'b', 'c', 'd'], projects)).toBe('4 projects');
+  });
+});
+
+describe('removing an integration in use (VM-2560)', () => {
+  const role = (source: 'project' | 'global', effective = true): ProjectIntegrations => ({
+    project_id: '01JPROJ0000000000000000001',
+    roles: [
+      {
+        role: 'issue_sources',
+        kind: 'tracker',
+        multiple: true,
+        value: ['gitea-lab'],
+        source,
+        effective: effective ? [{ id: base.id, name: 'gitea-lab', provider: 'gitea' }] : [],
+        warnings: [],
+      },
+    ],
+  });
+  const dialog = (blockers: ReturnType<typeof removalBlockers>) =>
+    renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/integrations/trackers">
+          <RemoveDialog entry={base} blockers={blockers} onClose={() => {}} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  const removeOff = (html: string) => /<button[^>]*\sdisabled=""[^>]*>Remove<\/button>/.test(html);
+
+  it('blockers are the global default and own choices, not the projects that inherit; disabled names count', () => {
+    const shop = { slug: 'shop', name: 'Shop', roles: role('project', false) };
+    const docs = { slug: 'docs', name: 'Docs', roles: role('global') };
+    expect(removalBlockers(base, [shop, docs, { slug: 'x', name: 'X' }], { issue_sources: ['gitea-lab'] })).toEqual({
+      global: ['issue_sources'],
+      projects: [{ slug: 'shop', name: 'Shop', roles: ['issue_sources'] }],
+    });
+    // The config not read yet: a project that inherits the role tells it.
+    expect(removalBlockers(base, [docs], undefined)).toEqual({ global: ['issue_sources'], projects: [] });
+    expect(removalBlockers(base, [], { repo_host: 'builtin', issue_sources: ['other'] })).toEqual({
+      global: [],
+      projects: [],
+    });
+  });
+
+  it('the dialog says where to change it, with Remove off; a free one can be removed', () => {
+    const used = dialog({
+      global: ['issue_sources'],
+      projects: [{ slug: 'shop', name: 'Shop', roles: ['issue_sources'] }],
+    });
+    expect(used).toContain('cannot be removed yet');
+    expect(used).toContain('untick Issue source under “Used for” on its card');
+    expect(used).toContain('Project Shop: Issue source');
+    expect(used).toContain('href="/projects/shop/settings?section=integrations"');
+    expect(used).not.toContain('fall back');
+    expect(used).not.toContain('Also delete its secret');
+    expect(removeOff(used)).toBe(true);
+
+    const free = dialog({ global: [], projects: [] });
+    expect(free).toContain('No project uses it.');
+    expect(free).toContain('Also delete its secret');
+    expect(removeOff(free)).toBe(false);
   });
 });
 

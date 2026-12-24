@@ -40,7 +40,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import { ME_KEY, noteSignOut } from '../auth/AuthGate.js';
+import { SignOutFailedBanner, useSignOut } from '../auth/signOut.js';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll } from '../lib/inbox.js';
 import { useNeedsMeCount } from '../pages/needs-me/query.js';
@@ -48,7 +48,6 @@ import { useLiveState, type LiveState } from '../lib/events.js';
 import { listenForWorkerNavigation, promptInstall, useInstallState } from '../lib/pwa.js';
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
 import { nextTheme, saveTheme, THEME_LABELS, useTheme } from '../lib/theme.js';
-import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
 import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
 import { DEGRADED_DETAIL, OFFLINE_TEXT, browserOffline, globalStatusItems } from '../ui/status.js';
@@ -269,6 +268,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <PhoneStatus pathname={pathname} live={live} update={update} pages={pageStatus} />
               </div>
               <DangerBanner />
+              <SignOutFailedBanner />
             </>
           ) : (
             <>
@@ -278,6 +278,7 @@ export function Shell({ children }: { children: ReactNode }) {
               ) : null}
               {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
               <DangerBanner />
+              <SignOutFailedBanner />
               {/* Task 530: where runs would start — the Dashboard and project pages. */}
               {pathname === '/' ? (
                 <SchedulerBanner />
@@ -647,21 +648,13 @@ export function UiModeButton({ row = false }: { row?: boolean }) {
 }
 
 export function SignOutButton({ row = false }: { row?: boolean }) {
-  const client = useQueryClient();
-  const logout = useMutation({
-    mutationFn: () => api.ops.authLogout(),
-    onSettled: () => {
-      noteSignOut();
-      clearDrafts(); // drafts stay on this machine only while signed in (task VM-83)
-      void client.invalidateQueries({ queryKey: ME_KEY });
-    },
-  });
+  const signOut = useSignOut();
   return (
     <button
       type="button"
       role={row ? undefined : 'menuitem'}
       className={row ? MORE_ROW : MENU_ROW}
-      onClick={() => logout.mutate()}
+      onClick={() => signOut.mutate()}
       aria-label="Sign out"
       title="Sign out"
     >
