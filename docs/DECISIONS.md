@@ -7053,3 +7053,10 @@ Without an override nothing changes: a project controller may still acknowledge 
 What "Allow this once" and "Mark false positive" accept is stored with the item as the event `run.merge_scan_blocked`, like
 the mirror scan takes it from its job. The item's text is for reading. An item that is still open from an earlier version
 has no stored result: its answer accepts nothing, the branch is scanned again and a new item asks.
+
+### 2026-12-24 — A refused node keeps the owner's cordon or drain, also from offline or draining (VM-2364)
+
+The master's `protocol_mismatch` cordon no longer replaces a cordon held while the node was offline, nor a drain still
+waiting for its runs: after its update the node comes back `cordoned` with the old reason until it is uncordoned. While
+such a node keeps trying with its old protocol (last try at most 5 min ago) the sweep leaves it `cordoned`; otherwise it
+would switch between offline and cordoned with every try, each time with a new offline item.

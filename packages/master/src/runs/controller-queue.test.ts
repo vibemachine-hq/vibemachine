@@ -597,4 +597,85 @@ describe('controller that cannot take a message now (VM-2018)', () => {
     expect(await Promise.all([svc.deliverPending(), svc.deliverPending()])).toEqual([1, 0]);
     expect(sent).toHaveLength(1);
   });
+
+  describe('a delivery on its way to the node (VM-2361)', () => {
+    /** Holds what goes to the node until `open()`; `fail` refuses the first of it. */
+    const slowNode = (fail = false) => {
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      let first = true;
+      svc.setDispatcher({
+        start: () => Promise.resolve(),
+        stop: () => Promise.resolve(true),
+        resume: () => Promise.resolve(),
+        input: async (r: Run, text: string) => {
+          const refuse = fail && first;
+          first = false;
+          await gate;
+          if (refuse) throw new Error('the node went away');
+          sent.push({ kind: 'input', run: r.id, text });
+        },
+      } as unknown as RunDispatcher);
+      return open;
+    };
+    const turnEnds = (run: Run) => svc.onRunEvents(run.id, [{ kind: 'text' }, { kind: 'result', ok: true }] as never);
+    const withHeld = async (text: string): Promise<Run> => {
+      const session = running((await svc.controllerSend(shop, 'plan the release', 'owner')).run!);
+      turnEnds(session);
+      mdb.repos.controllerPending.create({
+        project_id: shop.id,
+        text,
+        actor: 'system',
+        reason: 'claude-a limited until 16:00 Z',
+        limited_until: '2026-12-03T16:00:00.000Z',
+      });
+      sent = [];
+      return session;
+    };
+    const all = () => sent.map((s) => s.text).join('\n---\n');
+
+    it('a message of the owner meanwhile: the held one goes in once, before it', async () => {
+      const session = await withHeld('use port 3118');
+      const open = slowNode();
+      const both = [svc.deliverPending(), svc.controllerSend(shop, 'are you there?', 'owner')];
+      await settle();
+      open();
+      await Promise.all(both);
+      turnEnds(session);
+      await settle();
+      expect(all().split('use port 3118')).toHaveLength(2);
+      expect(all().split('are you there?')).toHaveLength(2);
+      expect(all().indexOf('use port 3118')).toBeLessThan(all().indexOf('are you there?'));
+      expect(mdb.repos.controllerPending.list(shop.id)).toEqual([]);
+    });
+
+    it('two messages at once with one held: it goes in once', async () => {
+      const session = await withHeld('use port 3118');
+      const open = slowNode();
+      const both = ['one', 'two'].map((t) => svc.controllerSend(shop, `message ${t}`, 'owner'));
+      await settle();
+      open();
+      await Promise.all(both);
+      turnEnds(session);
+      await settle();
+      expect(all().split('use port 3118')).toHaveLength(2);
+      for (const t of ['message one', 'message two']) expect(all().split(t)).toHaveLength(2);
+    });
+
+    it('the delivery fails: the message that waited takes the held one along', async () => {
+      const session = await withHeld('use port 3118');
+      const open = slowNode(true);
+      const delivery = svc.deliverPending();
+      await settle(); // on its way before the owner writes
+      const message = svc.controllerSend(shop, 'are you there?', 'owner');
+      await settle();
+      open();
+      await Promise.all([delivery, message]);
+      turnEnds(session);
+      await settle();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.text).toMatch(/use port 3118[^]*are you there\?/);
+      expect(mdb.repos.controllerPending.list(shop.id)).toEqual([]);
+    });
+  });
 });

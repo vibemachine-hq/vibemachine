@@ -142,6 +142,11 @@ const RESERVED_LABEL_PREFIX = 'vibem.test-';
 
 /** Nodes that report their mount sources (`mounts.watch`, task VM-226). */
 const MOUNTS_WATCH_PROTOCOL = 32;
+/**
+ * A node refused for its protocol counts as on for this long after its last try (VM-2364): its container restarts and
+ * tries again about once a minute, without heartbeats.
+ */
+const REFUSED_SILENCE_MS = 5 * 60_000;
 import { HealthItems } from '../inbox/health.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
@@ -851,6 +856,12 @@ export class NodeService {
     if (this.connected(node.id)) return false;
     const seen = this.seenAt.get(node.id);
     return seen === undefined || this.now() - seen > limit;
+  }
+
+  /** Whether the master refused the node's protocol within {@link REFUSED_SILENCE_MS}. */
+  private refusedLately(nodeId: string): boolean {
+    const refused = this.mismatches.get(nodeId);
+    return refused !== undefined && this.now() - Date.parse(refused.at) <= REFUSED_SILENCE_MS;
   }
 
   /**
@@ -3062,18 +3073,21 @@ export class NodeService {
         arch: normalArch(hello.arch),
         at: new Date(this.now()).toISOString(),
       });
-      // An existing cordon of another kind (the owner's) keeps its reason: only that one lifts it (task VM-450).
-      const keep = node.status === 'cordoned' && node.cordon_reason && node.cordon_reason !== 'protocol_mismatch';
+      // An existing cordon of another kind (the owner's) keeps its reason: only that one lifts it (task VM-450). Also
+      // one held while the node was offline, and a drain still waiting for its runs (VM-2364).
+      const held = node.status === 'draining' ? 'drain' : node.cordon_reason;
+      const keep = held && held !== 'protocol_mismatch' ? held : null;
       const updated = this.repos.nodes.setState(nodeId, {
         status: 'cordoned',
-        ...(keep ? {} : { cordon_reason: 'protocol_mismatch' as const }),
+        cordon_reason: keep ?? 'protocol_mismatch',
         vibem_version: hello.vibem_version,
       });
       if (updated && node.status !== 'cordoned') {
         this.publish(
           'node.status',
           updated,
-          `node ${node.name} cordoned: protocol ${hello.proto} ≠ ${PROTOCOL_VERSION}`,
+          `node ${node.name} cordoned: protocol ${hello.proto} ≠ ${PROTOCOL_VERSION}` +
+            (keep ? ` (stays cordoned after its update: ${keep})` : ''),
         );
       }
       // The owner started an update (task VM-448): the offer rides on the error, whatever the node's protocol.
@@ -3241,6 +3255,7 @@ export class NodeService {
    * ({@link backStatus}). Cordons the master manages itself (protocol mismatch, node updates) are left alone: a
    * mismatched node reconnects without heartbeats and an updating one restarts, and their flows read `cordoned`; their
    * runs are still given up after the grace ({@link sweepLost}, VM-2359).
+   * An owner's or a drain's cordon is left alone too while the node keeps being refused for its protocol (VM-2364).
    * Connections silent for as long are closed first (VM-642). Returns the nodes that changed.
    */
   sweep(): Node[] {
@@ -3250,6 +3265,8 @@ export class NodeService {
     for (const node of this.repos.nodes.list()) {
       if (node.status !== 'ready' && node.status !== 'draining' && !heldCordon(node)) continue;
       if (!this.stale(node)) continue;
+      // Refused for its protocol a moment ago: it is on and sends no heartbeats, so it is not offline (VM-2364).
+      if (node.status === 'cordoned' && this.refusedLately(node.id)) continue;
       // A draining node holds its drain while offline (VM-5): it comes back cordoned, not ready.
       const updated = this.repos.nodes.setState(node.id, {
         status: 'unreachable',

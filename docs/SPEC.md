@@ -1351,7 +1351,8 @@ master (its heartbeat's `agent_memory.with_master`), `node` for every other node
 column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
-cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
+cordon`; survives reconnects and mismatches, also when the node was offline meanwhile, VM-2364), `drain` (kept the
+same way; a node refused for its protocol while still `draining` becomes `cordoned` with it), `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
 that update when it ends, also when the node is offline then. An update cordon nothing owns any more is lifted by the
 master (VM-2260): at its start `update_plan`, and `image_update` without a queued or running job, the latter also with
 every auto-update tick. A `node.update` job that a master shutdown queued again keeps its cordon and waits up to 10 min
@@ -1377,7 +1378,8 @@ VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule. A nod
 (its active runs go on) that goes silent is swept to `unreachable` like a ready one, keeping its `cordon_reason`, so
 its runs are lost after the grace (VM-4) and it comes back `cordoned` (VM-1278). The master's own cordons
 (`protocol_mismatch`, node updates) are not swept: a mismatched node reconnects without heartbeats, an updating one
-restarts. The node stays `cordoned`, but its runs are lost after the same grace since its last heartbeat (VM-2359): it
+restarts. Nor is an owner's or a drain's cordon while the master keeps refusing the node's protocol (last try at most
+5 min ago, VM-2364). The node stays `cordoned`, but its runs are lost after the same grace since its last heartbeat (VM-2359): it
 may have died during the update, or be refused until someone updates it.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
@@ -3945,7 +3947,8 @@ event's `data.placement`.
   (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session; an ended (refreshed,
   stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
   project's other controller sessions, and the controller page shows them in a box above the current session ("N
-  requests from earlier sessions wait"; without a current session above the composer) and counts them on the collapsed
+  requests from earlier sessions wait"; each chat of the global controller only its own sessions' ones, the main chat
+  also those of closed chats, whose answers go to it, VM-2374; without a current session above the composer) and counts them on the collapsed
   "Show earlier session (n more · N requests waiting)" row instead of hiding them in that session's transcript
   (VM-1265). The message an answer or dismissal of such a request becomes repeats the request's spec after the answer,
   because the session receiving it never saw it. A chat that ended cancels
@@ -4090,7 +4093,7 @@ event's `data.placement`.
   [--failed|--skipped]` (the results route, item `result`, the newest wins), shown on the card. The chat shows a card:
   the condition, the instruction and **Cancel follow-up** while it waits (the session is told), then what fired and
   the result; a collapsed strip above the transcript lists every waiting follow-up of the chat with Cancel — for a
-  controller also those of its project's earlier controller sessions, which `GET /runs/:id/chat-requests` of a
+  controller also those of the earlier sessions of its chat (VM-2374), which `GET /runs/:id/chat-requests` of a
   controller session includes (they fire into it; it may read, cancel and report on them). The session sees its own
   without JSON (task VM-1413): `vibem chat follow-up ls [--all]` (`GET /runs/:id/follow-ups`) lists the waiting ones
   with the condition in words (`when VM-1385 is merged`, `at 2026-12-10 03:00 UTC`, `after the next deploy`), title,
@@ -5393,7 +5396,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   master looks again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at
   most) and
   sends every pending message of the controller together, oldest first, as one message (its session resumed, or a
-  fresh one); a new message after the reset carries the pending ones in front of it. This covers controller requests,
+  fresh one); a new message after the reset carries the pending ones in front of it. One delivery at a time per chat: a
+  message sent while held ones are on their way to the node waits for that answer and goes in after them, or takes them
+  along when it failed (VM-2361). This covers controller requests,
   routed inbox items (design reviews, Discuss) and owner chat messages (their files are not kept while they wait, only
   their names). A controller request answers `routed_to: controller_queued` with the note as `reason` and
   `queued_until`; its item gets the note ("Controller is at its usage limit until 17:00 Z; queued."), a later
@@ -7409,7 +7414,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). Another
   conflict involving an already paused lane adds its merge task instead (`paused.task_ids`, VM-2042): the lane resumes
   only when every merge task it waits for landed or finished (only a merge run's own re-conflict replaces the merge
-  tasks it worked on). A paused
+  tasks it worked on). A merge task the run claimed but left open (blocked for a decision, released to `ready` at its
+  end, waiting on another task) did not land with its branch: the lane stays paused on it (VM-2365). A paused
   lane whose merge task no active run holds while it is in `review`, `blocked`, `waiting` or `backlog` is **stuck**
   (VM-632: no merge run picks such a task up): the lane view's `stuck` says why ("its run was lost (VM-628 in
   review)", "its run failed …"), shown by `vibem lane ls/show` and on the Board (red dot, "paused (stuck)", the reason

@@ -95,8 +95,12 @@ const linkOf = (req: Pick<ChatRequest, 'id' | 'kind'>): ChatRequestLink => ({
 });
 
 export interface ChatRequestDeps {
-  /** `artifacts`: the files of a `files` card (VM-1414); without it `files` requests are refused. */
-  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'> & Partial<Pick<Repositories, 'artifacts'>>;
+  /**
+   * `artifacts`: the files of a `files` card (VM-1414); without it `files` requests are refused. `controllerChats`: the
+   * global controller's chats (VM-2120), to tell which are closed.
+   */
+  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'> &
+    Partial<Pick<Repositories, 'artifacts' | 'controllerChats'>>;
   /**
    * Delivers a message to the session of a request and returns the run it went to: the session itself while it is
    * open (running, idle = sleeping, starting), else — for a controller — the project's current controller session.
@@ -256,8 +260,8 @@ export class ChatRequests {
 
   /**
    * `GET /runs/:id/chat-requests`, oldest first. A controller session also gets the waiting follow-ups of the
-   * project's other controller sessions (VM-1002): they fire into it, so its chat lists them with Cancel; and the
-   * pending requests of its ended ones (VM-1265): their answers go into the current session, so the chat shows them as
+   * other controller sessions of its chat (VM-1002): they fire into it, so its chat lists them with Cancel; and the
+   * pending requests of the ended ones (VM-1265): their answers go into the current session, so the chat shows them as
    * waiting instead of hiding them in an earlier session's transcript.
    */
   list(runId: string, grant: Grant | undefined, states?: string): { items: ChatRequest[] } {
@@ -272,8 +276,8 @@ export class ChatRequests {
   }
 
   /**
-   * `GET /runs/:id/follow-ups` (VM-1413): the pending follow-ups of a session's chat (a controller's has its project's
-   * other controller sessions' too, like {@link list}) with the condition in words, oldest first. `all`: also every
+   * `GET /runs/:id/follow-ups` (VM-1413): the pending follow-ups of a session's chat (a controller's has those
+   * of its chat's other sessions too, like {@link list}) with the condition in words, oldest first. `all`: also every
    * controller session's the caller may see — the owner and the global controller every project's, a project
    * controller its project's.
    */
@@ -353,8 +357,9 @@ export class ChatRequests {
   }
 
   /**
-   * Waiting follow-ups of the other controller sessions of a controller's project, and the other pending requests of
-   * its ended controller sessions (VM-1265; tables and charts are answered at once and never wait).
+   * Waiting follow-ups of the other sessions of a controller's chat, and the other pending requests of its ended
+   * sessions (VM-1265; tables and charts are answered at once and never wait). A project controller has one chat; each
+   * chat of the global controller has its own requests (VM-2374), those of a closed chat are the main chat's.
    */
   private inherited(run: Run): ChatRequest[] {
     if (run.mode !== 'controller') return [];
@@ -364,13 +369,20 @@ export class ChatRequests {
       for (const req of this.deps.repos.chatRequests.listPending(kind)) {
         if (req.project_id !== run.project_id || req.run_id === run.id) continue;
         const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
-        if (from?.mode !== 'controller') continue;
+        if (from?.mode !== 'controller' || this.answerChat(from) !== (run.chat_id ?? null)) continue;
         if (kind !== 'follow_up' && !TERMINAL_RUN_STATUSES.has(from.status)) continue;
         const settled = this.settle(req, from);
         if (settled.state === 'pending') out.push(settled);
       }
     }
     return out;
+  }
+
+  /** The chat the answers of a controller session's requests go to: its own, the main one (null) once that is closed. */
+  private answerChat(run: Run): string | null {
+    if (!run.chat_id) return null;
+    const chat = this.deps.repos.controllerChats?.get(run.chat_id);
+    return chat && !chat.closed_at ? chat.id : null;
   }
 
   /**
