@@ -38,6 +38,7 @@ import {
   migrateAiRunModes,
 } from '../integrations/ai-run-modes-migration.js';
 import { MCP_MODES_MIGRATION_ID, mcpModesNeeded, migrateMcpModes } from '../integrations/mcp-modes-migration.js';
+import { migrateNodeRunModes, NODE_RUN_MODES_MIGRATION_ID, nodeRunModesNeeded } from '../nodes/run-modes-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { migrateRules, rulesMigrationNeeded, RULES_MIGRATION_ID } from '../prompts/rules-migration.js';
 import { migrateRunSummaries, RUN_SUMMARIES_MIGRATION_ID, runSummariesNeeded } from '../runs/summary-migration.js';
@@ -233,6 +234,18 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: (db) => uiModeMigrationNeeded(db.repos),
     up: (db) => {
       migrateUiMode(db.repos);
+    },
+  },
+  {
+    // VM-2471: research and design tasks run as dev runs (VM-1839), so the node settings and the scopes of node mounts
+    // and env vars lose these two modes, which had no effect, with one notice naming the changes.
+    id: NODE_RUN_MODES_MIGRATION_ID,
+    title: 'Node settings, mounts and env vars: the research and design run modes go',
+    infrastructure: false,
+    tables: ['nodes'],
+    needed: nodeRunModesNeeded,
+    up: (db) => {
+      migrateNodeRunModes(db);
     },
   },
 ];

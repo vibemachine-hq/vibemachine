@@ -2630,7 +2630,7 @@ export async function buildApp({
                         const { secret_env } = runNodeMounts(node, {
                           projectId: r.project_id,
                           projectSlug: project?.slug,
-                          mode: r.mode,
+                          mode: configModeOf(r.mode),
                         });
                         for (const e of secret_env) {
                           try {
@@ -2718,7 +2718,7 @@ export async function buildApp({
                         ? runNodeMounts(node, {
                             projectId: row.project_id,
                             projectSlug: db.repos.projects.get(row.project_id)?.slug,
-                            mode: row.mode,
+                            mode: configModeOf(row.mode),
                           })
                             .secret_env.map((e) => e.secret)
                             .filter((ref) => parseExternalSecretRef(ref) !== null)

@@ -1,6 +1,12 @@
 // Node resources (task 131): effective allocatable = totals − reserve, owner overrides via PATCH /nodes/:id,
 // per-run ceiling ≤ allocatable, null resets to the default, If-Match.
-import { effectiveNodeResources, nodeReserveMemoryMb, reserveExplanation, type Node } from '@vibem/shared';
+import {
+  DEFAULT_CONFIG,
+  effectiveNodeResources,
+  nodeReserveMemoryMb,
+  reserveExplanation,
+  type Node,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,6 +14,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
+import { resolveRunResources, runResources } from '../src/runs/resources.js';
 import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
@@ -143,13 +150,78 @@ describe('PATCH /nodes/:id resources vs. node totals (task 224)', () => {
   });
 });
 
+describe('per-run maxima after the machine got smaller (VM-2471)', () => {
+  const beat = (id: string, totals: typeof PI) =>
+    db.repos.nodes.recordHeartbeat(id, { at: new Date().toISOString(), ...totals });
+  const settings = (s: object) => patch('vm', { settings: s });
+  /** Per-run maxima set on 8 CPUs and 16 GB; then the machine has a Pi's 4 CPUs and 8 GB. */
+  const shrunk = async (max: object) => {
+    const node = db.repos.nodes.create({ name: 'vm', arch: 'amd64' });
+    beat(node.id, { ...PI, cpus: 8, ram: { total_mb: 16384, free_mb: 9000 } });
+    expect((await settings(max)).status).toBe(200);
+    beat(node.id, PI);
+    return node.id;
+  };
+
+  it('one that is too high now blocks no other setting; several are fixed one after the other', async () => {
+    await shrunk({ 'per_run_max.memory_mb': 12000, 'per_run_max.cpus': 6 });
+    expect((await settings({ 'reserve.disk_gb': 10 })).status).toBe(200);
+    expect((await settings({ 'allocatable.cpus': 3 })).status).toBe(200);
+    expect((await settings({ 'per_run_max.memory_mb': 4000 })).status).toBe(200);
+    expect((await settings({ 'per_run_max.cpus': 2 })).status).toBe(200);
+  });
+
+  it('a patch that sets one too high, or lowers the allocatable below one that fits, is refused', async () => {
+    await shrunk({ 'per_run_max.memory_mb': 12000, 'per_run_max.cpus': 2 });
+    const again = await settings({ 'per_run_max.memory_mb': 11000 });
+    expect(again.status).toBe(400);
+    expect(again.body.error!.message).toBe('limits_per_run_max.memory_mb (11000) exceeds allocatable.memory_mb (7258)');
+    const below = await settings({ 'allocatable.cpus': 1 });
+    expect(below.body.error?.message).toBe('limits_per_run_max.cpus (2) exceeds allocatable.cpus (1)');
+  });
+
+  it('it is a warning of the node, and no run gets more than the machine has', async () => {
+    const id = await shrunk({ 'per_run_max.memory_mb': 12000, 'per_run_max.cpus': 6 });
+    const node = db.repos.nodes.get(id)!;
+    expect(node.effective_resources.warnings).toEqual([
+      'limits_per_run_max.cpus (6) exceeds allocatable.cpus (4)',
+      'limits_per_run_max.memory_mb (12000) exceeds allocatable.memory_mb (7258)',
+    ]);
+    const { limits } = resolveRunResources(node, runResources(DEFAULT_CONFIG));
+    expect(limits).toMatchObject({ cpus: 4, memory_mb: 7258 });
+    // An allocatable from before the change is above the totals itself.
+    expect(effectiveNodeResources({ allocatable: { cpus: 7 } }, PI).limits_per_run_max.cpus).toBe(4);
+  });
+});
+
+describe('values sent in their own fields are checked like settings (VM-2471)', () => {
+  it.each([
+    [{ taints: ['dedicated=ci:noschedule'] }, 'taints: dedicated=ci:noschedule — expected key=value:NoSchedule'],
+    [{ taints: ['dedicated=ci'] }, 'taints: dedicated=ci — expected key=value:NoSchedule'],
+    [{ capacity: { max_runs: 1001 } }, 'max_runs must be at most 1000'],
+  ])('%j → 400', async (body, message) => {
+    const node = db.repos.nodes.create({ name: 'board', arch: 'arm64' });
+    const r = await patch('board', body);
+    expect([r.status, r.body.error?.message]).toEqual([400, message]);
+    expect(db.repos.nodes.get(node.id)).toMatchObject({ taints: [], capacity: { max_runs: 1 } });
+  });
+
+  it('an old wrong value of the node does not block a change', async () => {
+    db.repos.nodes.create({ name: 'board', arch: 'arm64', taints: ['old=ci'], capacity: { max_runs: 5000 } });
+    const taints = ['old=ci', 'dedicated=ci:NoSchedule'];
+    expect((await patch('board', { taints, capacity: { max_runs: 5000 } })).status).toBe(200);
+    expect((await patch('board', { settings: { taints: [...taints, 'gpu:NoExecute'] } })).status).toBe(200);
+    expect((await patch('board', { taints: [...taints, 'new=ci'] })).status).toBe(400);
+  });
+});
+
 describe('PATCH /nodes/:id (task 131)', () => {
   it('sets resources, labels and taints; validates the per-run ceiling; null resets; If-Match', async () => {
     const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
     db.repos.nodes.recordHeartbeat(node.id, { at: new Date().toISOString(), ...PI });
     const r = await patch('pi', {
       labels: { gpu: 'none' },
-      taints: ['slow=yes:prefer'],
+      taints: ['slow=yes:PreferNoSchedule'],
       resources: { allocatable: { cpus: 3, memory_mb: 5120 }, limits_per_run_max: { cpus: 2, memory_mb: 3072 } },
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);

@@ -11,7 +11,8 @@
 export const NODE_SETTING_GROUPS = ['resources', 'runtime', 'scheduling', 'maintenance'] as const;
 export type NodeSettingGroup = (typeof NODE_SETTING_GROUPS)[number];
 
-export const NODE_RUN_MODES = ['dev', 'test', 'merge', 'controller', 'chat', 'terminal', 'research', 'design'] as const;
+/** The modes a node setting or a mount/env scope can name. Research and design tasks run as dev runs (VM-1839, VM-2471). */
+export const NODE_RUN_MODES = ['dev', 'test', 'merge', 'controller', 'chat', 'terminal'] as const;
 export type NodeRunMode = (typeof NODE_RUN_MODES)[number];
 export const NODE_RUNTIMES = ['docker', 'host'] as const;
 export const NETWORK_CEILINGS = ['full', 'allowlist', 'none'] as const;

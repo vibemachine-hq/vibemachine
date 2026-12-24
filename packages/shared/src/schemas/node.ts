@@ -619,14 +619,20 @@ export function effectiveNodeResources(
     disk_gb: settings.allocatable?.disk_gb ?? minus(totals.disk_gb, reserve.disk_gb, 1),
     pids: settings.allocatable?.pids ?? NODE_PIDS_DEFAULT,
   };
+  // A stored value above what the machine has (it shrank) is reported and never handed to a run (VM-2471).
+  warnings.push(...perRunMaxProblems(settings, { allocatable, totals }).map((p) => p.message));
+  const perRunMax = (k: PerRunMaxKey) => {
+    const known = [settings.limits_per_run_max?.[k], allocatable[k], totals[k]].filter((v) => typeof v === 'number');
+    return known.length ? Math.min(...known) : null;
+  };
   return {
     totals,
     reserve,
     allocatable,
     limits_per_run_max: {
-      cpus: settings.limits_per_run_max?.cpus ?? allocatable.cpus,
-      memory_mb: settings.limits_per_run_max?.memory_mb ?? allocatable.memory_mb,
-      disk_gb: settings.limits_per_run_max?.disk_gb ?? allocatable.disk_gb,
+      cpus: perRunMax('cpus'),
+      memory_mb: perRunMax('memory_mb'),
+      disk_gb: perRunMax('disk_gb'),
     },
     warnings,
     disk: diskState(allocatable.disk_gb, heartbeat, nodeSettings),
@@ -696,6 +702,31 @@ export function nodeResourceProblems(
     const reserve = settings.reserve?.[k];
     if (reserve !== undefined && reserve >= total) {
       out.push(`reserve.${k} (${reserve}) is not below the node total (${total})`);
+    }
+  }
+  return out;
+}
+
+type PerRunMaxKey = 'cpus' | 'memory_mb' | 'disk_gb';
+
+/** Stored per-run maxima above the node's allocatable or its detected total (VM-2471); unknown amounts are not checked. */
+export function perRunMaxProblems(
+  settings: NodeResourceSettings,
+  node: {
+    allocatable: Readonly<Record<PerRunMaxKey, number | null>>;
+    totals: Readonly<Record<PerRunMaxKey, number | null>>;
+  },
+): { key: PerRunMaxKey; message: string }[] {
+  const out: { key: PerRunMaxKey; message: string }[] = [];
+  for (const key of ['cpus', 'memory_mb', 'disk_gb'] as const) {
+    const max = settings.limits_per_run_max?.[key];
+    if (max === undefined) continue;
+    const alloc = node.allocatable[key];
+    const total = node.totals[key];
+    if (alloc !== null && max > alloc) {
+      out.push({ key, message: `limits_per_run_max.${key} (${max}) exceeds allocatable.${key} (${alloc})` });
+    } else if (total !== null && max > total) {
+      out.push({ key, message: `limits_per_run_max.${key} (${max}) exceeds the node total (${total})` });
     }
   }
   return out;

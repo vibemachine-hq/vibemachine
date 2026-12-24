@@ -100,6 +100,7 @@ import {
   MCP_SIDECAR_PROTOCOL,
   type NodeMcpSidecarSpec,
   nodeSettingIssue,
+  perRunMaxProblems,
   nodeSettingMeta,
   nodeSettingsProblems,
   NodeToolChange,
@@ -2263,7 +2264,7 @@ export class NodeService {
     ownerSettings?: () => boolean,
   ): Node {
     const node = checkVersion(this.load(ref), ifMatch);
-    const input = routeSettings(rawInput);
+    const input = routeSettings(rawInput, node);
     // Owner-only node settings (task VM-36): only the owner gives a machine away to full-access projects.
     if (actor !== 'owner' && input.settings) {
       const denied = OWNER_ONLY_NODE_SETTINGS.filter((k) => k in input.settings!);
@@ -2327,13 +2328,16 @@ export class NodeService {
       };
       const problem = nodeResourceProblems(parsed.data, eff.totals).find((p) => changed(p.split(' ')[0]!));
       if (problem) throw HttpError.badRequest(problem);
-      for (const k of ['cpus', 'memory_mb', 'disk_gb'] as const) {
-        const max = eff.limits_per_run_max[k];
-        const alloc = eff.allocatable[k];
-        if (max !== null && alloc !== null && max > alloc) {
-          throw HttpError.badRequest(`limits_per_run_max.${k} (${max}) exceeds allocatable.${k} (${alloc})`);
-        }
-      }
+      // A per-run max that was too high before (the machine shrank) blocks nothing either (VM-2471): it is a warning.
+      const stale = new Set(
+        perRunMaxProblems(node.resources, effectiveNodeResources(node.resources, node.last_heartbeat)).map(
+          (p) => p.key,
+        ),
+      );
+      const tooHigh = perRunMaxProblems(parsed.data, eff).find(
+        (p) => input.resources?.limits_per_run_max?.[p.key] != null || !stale.has(p.key),
+      );
+      if (tooHigh) throw HttpError.badRequest(tooHigh.message);
       patch.resources = parsed.data;
       resources = parsed.data;
     }
@@ -3415,19 +3419,49 @@ type PatchInput = Omit<NodePatch, 'settings' | 'resources' | 'capacity'> & {
 };
 
 /**
+ * The part of a new value the node does not have yet: the new items of a list (the whole list when it grows past its
+ * limit), null for an unchanged capacity value.
+ */
+function added(key: string, value: unknown, node?: Parameters<typeof routeSettings>[1]): unknown {
+  if (!node) return value;
+  if ((key === 'taints' || key === 'work_windows') && Array.isArray(value)) {
+    const max = nodeSettingMeta(key)?.maxItems ?? Infinity;
+    if (value.length > max && value.length > node[key].length) return value;
+    return value.filter((v) => !node[key].includes(v as string));
+  }
+  return key in node.capacity && node.capacity[key as 'max_runs'] === value ? null : value;
+}
+
+/**
  * Splits the flat `settings` map of a patch (task VM-134) into the node fields its keys live in: `reserve.*`,
  * `allocatable.*` and `per_run_max.*` → `resources`, capacity keys → `capacity` (null = the default), labels/taints/
- * work windows → their fields; the rest stays in `settings`. Each value is checked against the catalog (400).
+ * work windows → their fields; the rest stays in `settings`. Each value is checked against the catalog (400), also one
+ * sent in its own field (`taints`, `capacity.max_runs`; VM-2471). What `node` has already is not checked again: an old
+ * value must not block a change.
  */
-export function routeSettings(input: NodePatch): PatchInput {
+export function routeSettings(
+  input: NodePatch,
+  node?: Pick<Node, 'labels' | 'taints' | 'work_windows' | 'capacity'>,
+): PatchInput {
   const { settings, ...rest } = input as NodePatch & { settings?: Record<string, unknown> };
   const out = structuredClone(rest) as PatchInput;
+  const check = (key: string, value: unknown, path: string) => {
+    const problem = nodeSettingMeta(key)
+      ? nodeSettingIssue(key, added(key, value, node))
+      : `${key} is not a node setting`;
+    if (problem) throw HttpError.badRequest(problem, { issues: [{ path, message: problem }] });
+  };
+  for (const key of ['labels', 'taints', 'work_windows'] as const) {
+    if (rest[key] !== undefined) check(key, rest[key], key);
+  }
+  for (const [key, value] of Object.entries(rest.capacity ?? {})) {
+    if (value !== undefined) check(key, value, `capacity.${key}`);
+  }
   if (!settings) return out;
   const stored: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(settings)) {
     const meta = nodeSettingMeta(key);
-    const problem = meta ? nodeSettingIssue(key, value) : `${key} is not a node setting`;
-    if (problem) throw HttpError.badRequest(problem, { issues: [{ path: `settings.${key}`, message: problem }] });
+    check(key, value, `settings.${key}`);
     switch (meta!.storage) {
       case 'resource': {
         const [section, k] = key.split('.') as [string, string];

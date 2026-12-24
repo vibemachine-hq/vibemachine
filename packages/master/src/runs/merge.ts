@@ -944,14 +944,14 @@ export class MergeService {
   private async gateReasons(run: Run): Promise<string[]> {
     const cfg = this.preGateOf(run.project_id);
     if (!cfg) return [];
-    const paths: string[] = [];
+    const lists: string[][] = [];
     for (const repo of this.opts.repos.repos.list(run.project_id)) {
       const branch = run.branches?.[repo.name];
       if (!branch || repo.readonly || repo.role === 'reference') continue;
       if (!(run.commits ?? []).some((c) => c.repo === repo.name)) continue;
-      paths.push(...((await this.opts.branchPaths?.(repo, branch).catch(() => null)) ?? []));
+      lists.push((await this.opts.branchPaths?.(repo, branch).catch(() => null)) ?? []);
     }
-    return preGateDecision(cfg, { paths, tasks: run.task_ids.length }).reasons;
+    return preGateDecision(cfg, { paths: lists.flat(), tasks: run.task_ids.length }).reasons;
   }
 
   /** The hold card: held repos with their commits and diff stat, untrusted sources, summary, tasks with handoffs. */
