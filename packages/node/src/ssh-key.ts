@@ -2,7 +2,8 @@
  * Deploy keys for `ssh -i` (task VM-129). The master generates and stores Ed25519 deploy keys as PKCS#8 PEM
  * (`-----BEGIN PRIVATE KEY-----`), which OpenSSH reads only when built against an OpenSSL that loads Ed25519 PEM keys —
  * OpenSSH 9.2 of Debian 12 does not ("invalid format"). The node therefore writes the key in OpenSSH's own format
- * (`-----BEGIN OPENSSH PRIVATE KEY-----`, unencrypted), which every OpenSSH since 6.5 reads. Other keys pass through.
+ * (`-----BEGIN OPENSSH PRIVATE KEY-----`, unencrypted), which every OpenSSH since 6.5 reads. Other keys keep their
+ * format; only their white space is put right ({@link cleanKey}).
  */
 import { createPrivateKey, randomBytes } from 'node:crypto';
 
@@ -17,8 +18,24 @@ const u32 = (n: number) => {
   return b;
 };
 
-/** The key as OpenSSH writes it; keys that are not PKCS#8 Ed25519 are returned unchanged. */
-export function openSshPrivateKey(pem: string, comment = 'vibemachine'): string {
+const KEY_BLOCK = /-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY-----[\s\S]*?-----END \1PRIVATE KEY-----/; // secret-scan: allow (pattern)
+
+/**
+ * The key block alone, with `\n` line ends and a last one (VM-2500): the check on save ignores white space, but ssh
+ * loads no OpenSSH key with Windows line ends, a byte order mark, indented lines or a missing last line end.
+ */
+function cleanKey(text: string): string {
+  const block = KEY_BLOCK.exec(text)?.[0];
+  if (!block) return text;
+  return `${block
+    .split(/\r\n?|\n/)
+    .map((l) => l.trim())
+    .join('\n')}\n`;
+}
+
+/** The key as ssh loads it; one that is not PKCS#8 Ed25519 keeps its format. */
+export function openSshPrivateKey(text: string, comment = 'vibemachine'): string {
+  const pem = cleanKey(text);
   if (!pem.includes('-----BEGIN PRIVATE KEY-----')) return pem;
   let jwk: { kty?: string; crv?: string; d?: string; x?: string };
   try {
