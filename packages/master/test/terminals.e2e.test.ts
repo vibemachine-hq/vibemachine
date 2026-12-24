@@ -76,7 +76,7 @@ function fakeEngine(containers: Record<string, Record<string, string>>) {
 }
 
 async function setup(opts: { sessions?: ConstructorParameters<typeof TerminalManager>[0]['runSessions'] } = {}) {
-  const db = memoryDb();
+  const db = memoryDb(Date.now()); // logins expire by the real clock, at most 30 days after a row's created_at
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
   const app = await buildApp({
