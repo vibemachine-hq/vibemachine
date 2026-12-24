@@ -20,8 +20,8 @@ export function registerRunbookRoutes(api: FastifyInstance, deps: RegisterDeps, 
   registerRoute(api, routes.patchRunbook, deps, ({ params, body, ifMatch, principal }) =>
     runbooks.patch(params.id, body, ifMatch, actorOf(principal)),
   );
-  registerRoute(api, routes.deleteRunbook, deps, ({ params, principal }) =>
-    runbooks.delete(params.id, actorOf(principal)),
+  registerRoute(api, routes.deleteRunbook, deps, ({ params, ifMatch, principal }) =>
+    runbooks.delete(params.id, actorOf(principal), ifMatch),
   );
   registerRoute(api, routes.runRunbook, deps, ({ params, body, principal }) =>
     runbooks.run(params.id, body, actorOf(principal)),

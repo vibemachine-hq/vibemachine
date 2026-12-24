@@ -29,8 +29,8 @@ export function registerMcpRoutes(
   registerRoute(api, routes.patchMcp, deps, ({ params, body, ifMatch, principal }) =>
     mcp.patch(params.name, body, ifMatch, writer(principal)),
   );
-  registerRoute(api, routes.deleteMcp, deps, ({ params, query, principal }) =>
-    mcp.delete(params.name, { actor: actorOf(principal), deleteSecrets: query.delete_secret === true }),
+  registerRoute(api, routes.deleteMcp, deps, ({ params, query, ifMatch, principal }) =>
+    mcp.delete(params.name, { actor: actorOf(principal), deleteSecrets: query.delete_secret === true, ifMatch }),
   );
   registerRoute(api, routes.importMcp, deps, ({ body, principal }) => mcp.import(body, writer(principal)));
   registerRoute(api, routes.checkMcp, deps, ({ params, body }) => mcp.check(params.name, body));

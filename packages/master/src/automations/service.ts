@@ -242,8 +242,12 @@ export class AutomationService {
    * Removes a rule. Reports the webhook secret auto-created for it that nothing else uses (`deleteSecrets` deletes it,
    * inline secrets, task VM-82).
    */
-  delete(id: string, actor: string, opts: { deleteSecrets?: boolean } = {}): { ok: true } & UnusedSecrets {
-    const rule = this.get(id);
+  delete(
+    id: string,
+    actor: string,
+    opts: { deleteSecrets?: boolean; ifMatch?: number[] | undefined } = {},
+  ): { ok: true } & UnusedSecrets {
+    const rule = checkVersion(this.get(id), opts.ifMatch);
     this.deps.repos.automations.delete(id);
     this.publish('automation.deleted', rule, actor, `automation ${rule.name} removed`);
     const inline = this.deps.inline;

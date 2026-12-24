@@ -378,9 +378,13 @@ export class GitProviderService implements ProjectGit {
    * Removes an added provider. Its auto-created token secret is reported in `unused_secrets` when nothing else uses
    * it, and deleted with `deleteSecret` (task VM-65).
    */
-  delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
+  delete(
+    ref: string,
+    actor: string,
+    opts: { deleteSecret?: boolean; ifMatch?: number[] | undefined } = {},
+  ): UnusedSecrets & { ok: true } {
     const name = this.resolve(ref);
-    const row = this.row(name);
+    const row = checkVersion(this.row(name), opts.ifMatch);
     if (row.env) throw HttpError.conflict(`${name} is a built-in or env-configured provider and cannot be removed`);
     if (row.is_default) throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
     // Every project counts here, the internal one too: removing its provider would break the global controller.

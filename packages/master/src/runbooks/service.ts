@@ -162,8 +162,8 @@ export class RunbookService {
     return updated;
   }
 
-  delete(id: string, actor: string): { ok: true } {
-    const rb = this.get(id);
+  delete(id: string, actor: string, ifMatch?: number[]): { ok: true } {
+    const rb = checkVersion(this.get(id), ifMatch);
     this.repos.runbooks.delete(id);
     this.publish('runbook.deleted', rb, actor, `runbook ${rb.name} removed`);
     return { ok: true };

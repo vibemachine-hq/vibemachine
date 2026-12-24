@@ -14,7 +14,7 @@ import {
 import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { ArtifactRecord } from '../db/repositories/artifacts.js';
-import { HttpError } from '../errors.js';
+import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { ArtifactTooLargeError } from './local-store.js';
 
@@ -224,8 +224,8 @@ export class ArtifactService {
     return data;
   }
 
-  async delete(id: string, actor: string, ownProject: string | null = null): Promise<void> {
-    const a = this.load(id, ownProject);
+  async delete(id: string, actor: string, ownProject: string | null = null, ifMatch?: number[]): Promise<void> {
+    const a = checkVersion(this.load(id, ownProject), ifMatch);
     await this.opts.store.delete(a.store_ref);
     this.repos.artifacts.delete(a.id);
     this.opts.events?.publish({

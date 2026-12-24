@@ -305,9 +305,10 @@ export class PipelineService {
     }
   }
 
-  delete(ref: string, projectRef: string | undefined, caller: PipelineCaller): { ok: true } {
+  delete(ref: string, projectRef: string | undefined, caller: PipelineCaller, ifMatch?: number[]): { ok: true } {
     const row = this.get(ref, projectRef, caller);
     assertMayWritePipeline(caller, row.project_id);
+    checkVersion(row, ifMatch);
     // Its triggers stop with it; runs still waiting or running are cancelled. Ended runs and their logs stay (VM-2100).
     this.deps.runs?.()?.cancelActive(row.id, caller.actor, `pipeline ${row.name} was deleted`);
     this.repo.delete(row.id);

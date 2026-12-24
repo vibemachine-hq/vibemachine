@@ -39,8 +39,8 @@ export function registerScheduleRoutes(api: FastifyInstance, deps: RegisterDeps,
   registerRoute(api, routes.patchSchedule, deps, ({ params, body, ifMatch, principal }) =>
     schedules.patch(params.id, body, ifMatch, callerOf(principal)),
   );
-  registerRoute(api, routes.deleteSchedule, deps, ({ params, principal }) =>
-    schedules.delete(params.id, callerOf(principal)),
+  registerRoute(api, routes.deleteSchedule, deps, ({ params, ifMatch, principal }) =>
+    schedules.delete(params.id, callerOf(principal), ifMatch),
   );
   registerRoute(api, routes.runSchedule, deps, ({ params, principal }) =>
     schedules.runNow(params.id, callerOf(principal)),
