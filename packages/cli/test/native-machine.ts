@@ -1,14 +1,30 @@
-// VM-2222: shared by the rel-native-* and rel-selfupdate-* tests. Runs the real images/native/install.sh from stub bundles
+// A native install to test on (from the core bug hunt VM-2222; its open rel-* repros use it too). Runs the real images/native/install.sh from stub bundles
 // in a temp dir, as this user, with stand-ins for the commands that would touch the machine, and `vibem self-update` with
 // its real processSystem(). Time is a file: the stand-in `sleep`, and now()/sleep() of self-update, move it.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { processSystem, selfUpdate, type SelfUpdateOptions, type SelfUpdateResult, type SelfUpdateSystem } from '../../../../packages/cli/src/self-update.js';
+import {
+  processSystem,
+  selfUpdate,
+  type SelfUpdateOptions,
+  type SelfUpdateResult,
+  type SelfUpdateSystem,
+} from '../src/self-update.js';
 
-const ROOT = resolve(import.meta.dirname, '../../../..');
+const ROOT = resolve(import.meta.dirname, '../../..');
 
 // launchd with one domain ($STUB/domain, default gui/501): a job is loaded or not; every start sets $STUB/started. The
 // first bootstrap of the release in $STUB/bootstrap-fails-once-for is refused, as launchd does after a bootout (VM-2173).
@@ -76,7 +92,10 @@ export interface NativeMachine {
   bundle(version: string): string;
   tarball(version: string): { file: string; sha256: string };
   install(bundle: string, args?: string[], env?: Record<string, string>): { status: number | null; out: string };
-  selfUpdate(o: Partial<SelfUpdateOptions>, over?: Partial<SelfUpdateSystem>): Promise<{ result: SelfUpdateResult; log: string[] }>;
+  selfUpdate(
+    o: Partial<SelfUpdateOptions>,
+    over?: Partial<SelfUpdateSystem>,
+  ): Promise<{ result: SelfUpdateResult; log: string[] }>;
   put(name: string, text: string): void;
   read(name: string): string;
   remove(): void;
@@ -87,14 +106,23 @@ export function nativeMachine(os: 'linux' | 'darwin', o: { uid?: number } = {}):
   const stub = join(dir, 'stub');
   mkdirSync(join(dir, 'home/Library'), { recursive: true });
   mkdirSync(stub);
-  const paths = { prefix: join(dir, 'app'), data: join(dir, 'data'), etc: join(dir, 'etc'), bin: join(dir, 'bin'), units: join(dir, os === 'darwin' ? 'LaunchAgents' : 'units') };
+  const paths = {
+    prefix: join(dir, 'app'),
+    data: join(dir, 'data'),
+    etc: join(dir, 'etc'),
+    bin: join(dir, 'bin'),
+    units: join(dir, os === 'darwin' ? 'LaunchAgents' : 'units'),
+  };
   const script = (name: string, text: string) => {
     writeFileSync(join(stub, name), text);
     chmodSync(join(stub, name), 0o755);
   };
   script('launchctl', LAUNCHCTL);
   script('healthy', HEALTHY);
-  script('sleep', '#!/bin/sh\necho "$(($(cat "$STUB/clock") + $1))" >"$STUB/clock.new" && mv "$STUB/clock.new" "$STUB/clock"\n');
+  script(
+    'sleep',
+    '#!/bin/sh\necho "$(($(cat "$STUB/clock") + $1))" >"$STUB/clock.new" && mv "$STUB/clock.new" "$STUB/clock"\n',
+  );
   script('chown', '#!/bin/sh\necho "chown $*" >>"$STUB/calls"\n');
   script('systemctl', '#!/bin/sh\necho "systemctl $*" >>"$STUB/calls"\n');
   script('docker', '#!/bin/sh\nexit 1\n');
@@ -102,12 +130,15 @@ export function nativeMachine(os: 'linux' | 'darwin', o: { uid?: number } = {}):
   script('usermod', '#!/bin/sh\nexit 0\n');
   script('git', '#!/bin/sh\necho git version 2.47.0\n');
   // No user management on this machine; the users $STUB/users names exist, each with a group of its own name.
-  script('id', `#!/bin/sh
+  script(
+    'id',
+    `#!/bin/sh
 for u in $(cat "$STUB/users" 2>/dev/null); do
   case "$*" in "$u") echo "uid=1($u)"; exit 0 ;; "-gn $u" | "-nG $u") echo "$u"; exit 0 ;; esac
 done
 exec /usr/bin/id "$@"
-`);
+`,
+  );
   writeFileSync(join(stub, 'clock'), '1000\n');
   writeFileSync(join(stub, 'started'), '0\n');
   writeFileSync(join(stub, 'domain'), `gui/${o.uid ?? 501}\n`);
@@ -121,7 +152,8 @@ exec /usr/bin/id "$@"
   };
   const bundle = (version: string) => {
     const b = join(dir, 'bundles', `vibemachine-${version}-${os}-arm64`);
-    for (const d of ['app/master/dist', 'app/web', 'app/cli/dist/bundle', 'node/bin']) mkdirSync(join(b, d), { recursive: true });
+    for (const d of ['app/master/dist', 'app/web', 'app/cli/dist/bundle', 'node/bin'])
+      mkdirSync(join(b, d), { recursive: true });
     writeFileSync(join(b, 'VERSION'), `${version}\n`);
     writeFileSync(join(b, 'ARCH'), 'arm64\n');
     if (os === 'darwin') writeFileSync(join(b, 'OS'), 'darwin\n');
@@ -133,7 +165,18 @@ exec /usr/bin/id "$@"
     return b;
   };
   const read = (name: string) => (existsSync(join(stub, name)) ? readFileSync(join(stub, name), 'utf8') : '');
-  const pathArgs = ['--prefix', paths.prefix, '--data', paths.data, '--etc', paths.etc, '--bin', paths.bin, '--systemd-dir', paths.units];
+  const pathArgs = [
+    '--prefix',
+    paths.prefix,
+    '--data',
+    paths.data,
+    '--etc',
+    paths.etc,
+    '--bin',
+    paths.bin,
+    '--systemd-dir',
+    paths.units,
+  ];
   return {
     dir,
     stub,
@@ -148,7 +191,11 @@ exec /usr/bin/id "$@"
     },
     install: (b, args = [], extra = {}) => {
       spawnSync('/bin/ln', ['-sfn', join(paths.prefix, 'current'), join(stub, 'current')]);
-      const r = spawnSync('/bin/sh', [join(b, 'install.sh'), ...args], { cwd: dir, env: { ...env, ...extra }, encoding: 'utf8' });
+      const r = spawnSync('/bin/sh', [join(b, 'install.sh'), ...args], {
+        cwd: dir,
+        env: { ...env, ...extra },
+        encoding: 'utf8',
+      });
       return { status: r.status, out: r.stdout + r.stderr };
     },
     selfUpdate: async (opts, over = {}) => {
@@ -159,8 +206,14 @@ exec /usr/bin/id "$@"
         ...real,
         exec: (cmd, args, x) =>
           Promise.resolve().then(() => {
-            const r = spawnSync(cmd, [...args], { cwd: dir, env, encoding: 'utf8' });
-            if (r.stderr) log.push(...r.stderr.trim().split('\n').map((l) => `${cmd.split('/').pop()}: ${l}`));
+            const r = spawnSync(cmd, [...args], { cwd: dir, env: { ...env, ...x?.env }, encoding: 'utf8' });
+            if (r.stderr)
+              log.push(
+                ...r.stderr
+                  .trim()
+                  .split('\n')
+                  .map((l) => `${cmd.split('/').pop()}: ${l}`),
+              );
             return { code: r.status ?? 127, stdout: x?.capture ? r.stdout : '' };
           }),
         httpOk: () => Promise.resolve(spawnSync(join(stub, 'healthy'), [], { env }).status === 0),

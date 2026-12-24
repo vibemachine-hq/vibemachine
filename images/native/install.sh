@@ -20,6 +20,8 @@
 # upgrades in place (same options as the first install; the role is read from the existing settings) and restarts
 # the units. The bundle carries its own Node.js 22; git, which it needs, is installed with the system's package
 # manager when missing (apt-get, dnf, yum, zypper, apk, pacman; else the install stops naming the command, VM-1849).
+# After the start it waits up to 3 minutes for the master to become healthy (VIBEM_INSTALL_HEALTH_TIMEOUT=<seconds>; 0 =
+# do not wait: `vibem self-update` sets it and waits itself, VM-2378).
 # --memory-max caps each unit (systemd MemoryMax: 1536M, 2G, 50%, infinity; default 1G for the master, 512M for a
 # node; kept on upgrades).
 #
@@ -503,6 +505,8 @@ if [ "$mac" = 1 ] && [ "$uid" != 0 ] && [ -n "$user" ] && [ "$user" != "$(id -un
   die "--user $user needs root on macOS (sudo: LaunchDaemons); without root the services run as $(id -un)"
 fi
 case "$port" in *[!0-9]* | '') die "--port must be a number" ;; esac
+health_timeout="${VIBEM_INSTALL_HEALTH_TIMEOUT:-180}"
+case "$health_timeout" in *[!0-9]*) die "VIBEM_INSTALL_HEALTH_TIMEOUT must be a number of seconds" ;; esac
 if [ -n "$memory_max" ] && ! printf '%s' "$memory_max" | grep -Eqx '[0-9]+[KMGT]?|[0-9]+%|infinity'; then
   die "--memory-max takes a systemd size (1536M, 2G, 50%) or infinity"
 fi
@@ -1056,20 +1060,29 @@ if [ "$start" = 1 ] && services_up; then
     # The port of the settings file: an upgrade keeps the installed one whatever --port says.
     port="$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)"
     port="${port:-3100}"
+    # The first start of a new release may copy and migrate the database before the master listens.
     ok=0
-    for _ in $(seq 60); do
+    [ "$health_timeout" != 0 ] || ok=skipped
+    waited=0
+    while [ "$ok" = 0 ] && [ "$waited" -lt "$health_timeout" ]; do
       if "$node_bin" -e "fetch('http://127.0.0.1:$port/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then
         ok=1
         break
       fi
       sleep 1
+      waited=$((waited + 1))
     done
-    if [ "$ok" != 1 ]; then
-      if [ "$mac" = 1 ]; then die "the master did not become healthy (tail $data/logs/vibemachine-master.log)"; fi
-      die "the master did not become healthy (journalctl -u vibemachine-master)"
+    if [ "$ok" = 0 ]; then
+      why="the master did not become healthy in $health_timeout s"
+      if [ "$mac" = 1 ]; then die "$why (tail $data/logs/vibemachine-master.log)"; fi
+      die "$why (journalctl -u vibemachine-master)"
     fi
   fi
-  echo "VibeMachine $version ($role) installed and running."
+  if [ "${ok:-1}" = skipped ]; then
+    echo "VibeMachine $version ($role) installed and started."
+  else
+    echo "VibeMachine $version ($role) installed and running."
+  fi
 elif [ "$mac" = 1 ]; then
   echo "VibeMachine $version ($role) installed (--no-start):"
   for u in $installed; do

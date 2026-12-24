@@ -679,3 +679,63 @@ describe('controller that cannot take a message now (VM-2018)', () => {
     });
   });
 });
+
+describe('messages at the same moment start one controller session (VM-2373)', () => {
+  /** The controller sleeps after a turn, with `tokens` of its 200k window used. */
+  const asleep = async (tokens: number): Promise<Run> => {
+    const session = running((await svc.controllerSend(shop, 'plan the release', 'owner')).run!);
+    svc.onRunEvents(session.id, [{ kind: 'text' }, { kind: 'result', ok: true }] as never);
+    svc.idle(mdb.repos.runs.get(session.id) as Run, 'asleep', 'system');
+    mdb.repos.runs.update(session.id, { context_tokens: tokens, context_window: 200_000 } as never);
+    sent = [];
+    return session;
+  };
+  const followUps = (...texts: string[]) =>
+    Promise.all(texts.map((t) => svc.controllerSend(shop, t, 'system', [], { hold_if_unavailable: true })));
+  const live = () =>
+    (mdb.repos.runs.list({ project_id: shop.id }) as Run[]).filter(
+      (r) => r.mode === 'controller' && ['queued', 'starting', 'running', 'idle'].includes(r.status),
+    );
+
+  it('past the context warning: the first starts the fresh session, the others are held for it', async () => {
+    const old = await asleep(170_000);
+    await followUps('step 1', 'step 2', 'step 3');
+    expect(mdb.repos.runs.get(old.id)).toMatchObject({ status: 'stopped' });
+    expect(live()).toHaveLength(1);
+    expect(sent).toEqual([{ kind: 'start', run: live()[0]!.id, text: 'step 1' }]);
+    expect(mdb.repos.controllerPending.list(shop.id).map((m) => m.text)).toEqual(['step 2', 'step 3']);
+
+    // Once the session runs they go in, once.
+    const fresh = running(live()[0]!);
+    svc.onRunEvents(fresh.id, [{ kind: 'text' }, { kind: 'result', ok: true }] as never);
+    await svc.deliverPending();
+    expect(sent.slice(1)).toEqual([
+      { kind: 'input', run: fresh.id, text: expect.stringMatching(/step 2[^]*step 3/) as string },
+    ]);
+  });
+
+  it('control: below the warning they wake the one session', async () => {
+    const old = await asleep(50_000);
+    await followUps('step 1', 'step 2');
+    expect(live().map((r) => r.id)).toEqual([old.id]);
+    expect(sent.filter((s) => s.kind === 'start')).toEqual([]);
+  });
+
+  it('the first message has a file: a second one during its check does not start another session', async () => {
+    const log = { name: 'cart.log', mime: 'text/plain', data: Buffer.from('total is wrong').toString('base64') };
+    await Promise.all([svc.controllerSend(shop, 'look at this log', 'owner', [log]), followUps('follow-up fired')]);
+    expect(live()).toHaveLength(1);
+    expect(sent.filter((s) => s.kind === 'start')).toHaveLength(1);
+    expect(mdb.repos.controllerPending.list(shop.id).map((m) => m.text)).toEqual(['follow-up fired']);
+  });
+
+  it('a refused start does not block the next message', async () => {
+    const node = mdb.repos.nodes.list()[0]!.id;
+    mdb.repos.nodes.update(node, { status: 'offline' } as never);
+    const both = await Promise.allSettled(['one', 'two'].map((t) => svc.controllerSend(shop, t, 'owner')));
+    expect(both.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    mdb.repos.nodes.update(node, { status: 'ready' });
+    await svc.controllerSend(shop, 'three', 'owner');
+    expect(live()).toHaveLength(1);
+  });
+});

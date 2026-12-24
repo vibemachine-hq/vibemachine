@@ -508,6 +508,8 @@ export class RunService {
   private pendingArmed = false;
   /** Deliveries of held messages on their way to the node (VM-2361), by project and chat; settle, never reject. */
   private readonly heldInFlight = new Map<string, Promise<void>>();
+  /** Messages that are starting the next controller session (VM-2373), by project and chat; settle, never reject. */
+  private readonly controllerOpening = new Map<string, Promise<void>>();
   /** The running delivery pass ({@link deliverPending}); the next one waits for it. */
   private delivering: Promise<unknown> = Promise.resolve();
   /** Stops listening for accounts that become usable (VM-1418), set while the delivery is armed. */
@@ -3381,52 +3383,90 @@ export class RunService {
     chat: string | null = null,
     turn: TurnMessage[] = [this.turnMessage(text, actor, attachments, { meta })],
   ): Promise<Run> {
-    let current = this.controllerOf(project, chat);
-    // A refreshed session whose stop the node has not confirmed yet (it may even report `idle` first) takes no more
-    // messages (task VM-99): an idle one ends now, and the message starts the fresh session.
-    if (current && refreshPending(current)) {
-      if (current.status === 'idle') await this.stop(current, actor, current.reason!);
-      current = null;
-    }
-    // Danger mode changed since the session started (task VM-473; the event handler missed it, e.g. a restart): that
-    // session ends and the message starts one with the right rights.
-    if (current && this.dangerMismatch(project, current)) {
-      await this.dangerChanged(project, chat);
-      current = null;
-    }
-    // Automatic refresh (task 78): an idle session past its context warning (`context_limits.controller.warn`,
-    // `global_controller` for the internal project, VM-1679) is ended with a summary and the message starts a fresh
-    // one. A running session is never cut off mid-turn; it is refreshed once idle.
-    if (current?.status === 'idle') {
-      const limit = contextThresholds(
-        this.config(project).context_limits[contextKind('controller', project.internal)],
-        sessionContextWindow(current),
-      ).warn;
-      const used = sessionContextTokens(current);
-      const why =
-        used >= limit
-          ? `automatic: ~${used} context tokens ≥ ${limit}`
-          : // Nothing to resume (the provider never reported a session): carry on in a fresh session with a summary
-            // instead of refusing the message (task 430).
-            !current.session_ref
-            ? 'the idle session could not be resumed'
-            : null;
-      if (why) {
-        // The fresh session must be able to start before the idle one is ended (task 543): otherwise a refused start
-        // (no node can take it) would leave the owner with neither.
-        await this.preflight(project, { interactive: { mode: 'controller', message: text } });
-        await this.refreshSession(current, 'system', why);
-        current = null;
+    const key = `${project.id}:${chat ?? ''}`;
+    for (;;) {
+      const current = this.controllerOf(project, chat);
+      const live = current && !refreshPending(current) ? current : null;
+      const takesInput = live?.status === 'running' || live?.status === 'idle';
+      const opening = this.controllerOpening.get(key);
+      // Another message is starting the chat's next session (VM-2373): this one waits until it is known, then looks again.
+      if (opening && (!live || takesInput)) {
+        await opening;
+        continue;
+      }
+      if (live && (opening || !this.dangerMismatch(project, live))) {
+        if (!takesInput) {
+          throw HttpError.conflict(`the controller session is ${live.status}; send the message once it runs`, {
+            reason: 'controller_starting',
+            run_id: live.id,
+          });
+        }
+        if (!this.outworn(project, live)) {
+          return this.input(live, text, actor, attachments, undefined, meta, undefined, turn);
+        }
+      }
+      // No `await` since the look above: one message at a time ends the old session and starts the next one.
+      let opened!: () => void;
+      this.controllerOpening.set(key, new Promise((resolve) => (opened = resolve)));
+      try {
+        const run = await this.openController(project, current, text, actor, attachments, meta, chat, turn);
+        if (run) return run;
+      } finally {
+        this.controllerOpening.delete(key);
+        opened();
       }
     }
-    if (current?.status === 'running' || current?.status === 'idle') {
-      return this.input(current, text, actor, attachments, undefined, meta, undefined, turn);
-    }
-    if (current) {
-      throw HttpError.conflict(`the controller session is ${current.status}; send the message once it runs`, {
-        reason: 'controller_starting',
-        run_id: current.id,
-      });
+  }
+
+  /**
+   * Automatic refresh (task 78): why an idle session is ended with a summary and the next message starts a fresh one —
+   * it is past its context warning (`context_limits.controller.warn`, `global_controller` for the internal project,
+   * VM-1679) or cannot be resumed; null = it goes on. A running session is never cut off mid-turn; it is refreshed once
+   * idle.
+   */
+  private outworn(project: Project, run: Run): string | null {
+    if (run.status !== 'idle') return null;
+    const limit = contextThresholds(
+      this.config(project).context_limits[contextKind('controller', project.internal)],
+      sessionContextWindow(run),
+    ).warn;
+    const used = sessionContextTokens(run);
+    if (used >= limit) return `automatic: ~${used} context tokens ≥ ${limit}`;
+    // Nothing to resume (the provider never reported a session): carry on in a fresh session with a summary instead of
+    // refusing the message (task 430).
+    return run.session_ref ? null : 'the idle session could not be resumed';
+  }
+
+  /**
+   * Starts the chat's next controller session with the message, after ending `current` when it is over. Null = the
+   * session woke up meanwhile: look again. Only {@link controllerSayNow} calls it, one at a time per chat.
+   */
+  private async openController(
+    project: Project,
+    current: Run | null,
+    text: string,
+    actor: string,
+    attachments: AttachmentInput[],
+    meta: JsonObject | undefined,
+    chat: string | null,
+    turn: TurnMessage[],
+  ): Promise<Run | null> {
+    if (current && refreshPending(current)) {
+      // A refreshed session whose stop the node has not confirmed yet (it may even report `idle` first) takes no more
+      // messages (task VM-99): an idle one ends now, and the message starts the fresh session.
+      if (current.status === 'idle') await this.stop(current, actor, current.reason!);
+    } else if (current && this.dangerMismatch(project, current)) {
+      // Danger mode changed since the session started (task VM-473; the event handler missed it, e.g. a restart): that
+      // session ends and the message starts one with the right rights.
+      await this.dangerChanged(project, chat);
+    } else if (current) {
+      // The fresh session must be able to start before the idle one is ended (task 543): otherwise a refused start
+      // (no node can take it) would leave the owner with neither.
+      await this.preflight(project, { interactive: { mode: 'controller', message: text } });
+      const now = this.opts.repos.runs.get(current.id) as Run | undefined;
+      const why = now && !refreshPending(now) ? this.outworn(project, now) : null;
+      if (!now || !why) return null;
+      await this.refreshSession(now, 'system', why);
     }
     const startOpts = {
       interactive: {

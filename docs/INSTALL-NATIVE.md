@@ -140,7 +140,8 @@ file (`/etc/vibemachine/vibemachine.env` or `vibemachine-node.env`), then `syste
 The one line updates in place: `curl -fsSL …/install.sh | sudo sh -s -- --update [--version vX.Y.Z | --channel
 prerelease]` downloads the release's bundle, checks its `.sha256` and runs `vibem self-update` with it (below; a node
 never goes ahead of its master, [`INSTALL.md`](INSTALL.md#updating)). By hand: run `install.sh` of the newer bundle (the role and user are read from the installed settings: `install.conf`, else the role's own unit): the new
-release becomes `current`, the previous one stays as `previous`, data and settings stay, and the services restart.
+release becomes `current`, the previous one stays as `previous`, data and settings stay, and the services restart. It
+waits up to 3 minutes for the master (`VIBEM_INSTALL_HEALTH_TIMEOUT=<seconds>` changes that).
 Back the master up first (`vibem backup --wait`). Going back by hand: `ln -sfn "$(readlink /opt/vibemachine/previous)"
 /opt/vibemachine/current && systemctl restart vibemachine-master` — with the backup if migrations ran.
 
@@ -164,7 +165,8 @@ It does the upgrade above and checks the result: the bundle (URL or file) is dow
 `/opt/vibemachine/releases/.update-*` and its sha256 compared with `--sha256` or the `.sha256` file next to it (no
 checksum, no update); VERSION and ARCH are checked; a master (roles `master`, `master+node`) is backed up with
 `vibem-master backup`; the new bundle's `install.sh` switches `current`, keeps the running release as `previous` and
-restarts the units; then it waits up to `--health-timeout` seconds (default 120) for the services: the master's
+restarts the units; then it waits up to `--health-timeout` seconds (default 120, at most 3600; raise it when the first
+start of a release migrates a large database) for the services: the master's
 `/api/v1/health` on its configured port, a node's health file written by an agent started after the restart and
 connected to the master. When that fails, `current` goes back to the old release, the failed release is removed,
 `previous` points at the release before the old one again (it is set aside during the update, so a second step back
