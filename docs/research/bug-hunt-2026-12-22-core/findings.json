@@ -1688,7 +1688,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/flaky-tests.ts:176-226 (report(): never looks at `row.quarantined`; `const named = linked ? undefined : this.openTaskNaming(...)` skips the search as soon as the record has any linked task, also a closed one)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-flaky-registry-files-again.test.ts"
+   "packages/master/test/flaky-tests.test.ts"
   ],
   "fail": "1. Quarantined, its task closed: AssertionError: expected { actions: [ 'task_reopened', 'task_noted', 'task_noted' ], open: [ 'Flaky test: …' ] } to deeply equal { actions: [ 'recorded', 'recorded', 'recorded' ], open: [] }\n2. The older task is done, a new one filed by hand names the test: AssertionError: expected { key: 'DEM-3', open: 2 } to deeply equal { key: 'DEM-2', open: 1 }\nControl passes: without an older task the hand-filed task is joined (task_noted).",
   "reach": "1. The owner quarantines a flaky test (Runs tab or `vibem test quarantine`), and its task is closed for that reason, as its acceptance allows. The gate goes on reporting the test by design, so the next pass on a rerun files a new bug, priority 2 and `ready`. 2. A flake that was fixed comes back, and a run files it by hand before the gate reports it. Both rows go over the HTTP API with run tokens.",
