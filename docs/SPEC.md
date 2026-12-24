@@ -6312,7 +6312,7 @@ effort max; under it: size S: cheaper model (…)`), the profile line (`Run.stam
 provider to its accounts. When the pinned account or provider cannot take the run (limited, at its limit, disabled,
 invalid, deleted, not on any usable node), the run does not start and the limit policy's fallback (`limits.on_limit`)
 does not apply: the start is refused with 409 `run_profile_wait` and the task records why in `Task.run_wait`
-`{reason, since}` (the task page's *Run waits*), cleared when a run starts for it or its profile changes. Only with
+`{reason, since}` (the task page's *Run waits*), cleared when a run starts for it, its profile changes or it leaves `ready`. Only with
 `allow_fallback` does it fall back: first to another account of the same provider, then to the other provider's cell.
 A lane run (no task) refused this way waits like any refused stream (scheduler status). A profile's effort that the
 chosen provider's CLI does not take (VM-1965: an effort-only `ultra` profile, which only Codex takes, while the account

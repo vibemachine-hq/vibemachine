@@ -76,7 +76,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   - `?limit=` 1–500 (default 100 for the owner, **25** for run and controller tokens) and `?cursor=` (the previous
     page's `next_cursor`; `null` on the last page). Pagination is keyset over a stable sort (tasks by key number,
     projects/tokens by creation, secrets by name, history newest version first, activity newest seq first), so
-    items inserted or deleted while paging never shift a page. A malformed cursor → 400.
+    items inserted or deleted while paging never shift a page. A malformed cursor → 400. A memory search (`?q=`) is
+    paged in the order its first page had, whatever is saved meanwhile (VM-2498).
   - `?filter[<field>]=<value>` and `?filter[<field>][<op>]=<value>` on the fields each list declares (OpenAPI
     `filter` deepObject parameter). Operators by field kind: text `eq|ne|contains` (case-insensitive substring),
     enums/booleans `eq|ne`, numbers/timestamps `eq|ne|gt|gte|lt|lte`, arrays `eq` (any element) / `ne` (no
@@ -529,8 +530,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   its pinned account or provider cannot take a run and the profile has no `allow_fallback`. Written by the master when
   a dev run start for the task is refused (409 `run_profile_wait` `{task?, lane?}`, message `task K waits: account
   claude-b (task K run profile) cannot take the run and the profile allows no fallback (<placement reasons>)`), only
-  when the reason changes (`task.updated` with `action: run_wait`); cleared when a run starts for the task or a PATCH
-  sets `run_profile`. Read-only.
+  when the reason changes (`task.updated` with `action: run_wait`); cleared when a run starts for the task, a PATCH
+  sets `run_profile`, or the task leaves `ready` (another run took it, it was cancelled …; VM-2497). Read-only.
 - Run profiles in `tasks/next` and `task start` (VM-1912): a dev run gets only tasks whose effective profile key
   (`runProfileKey`: `account=… model=… effort=…`) equals its `Run.stamps.run_profile` (absent = plain: only tasks
   without a profile); with `explain`, a skipped one reads `K has its own run profile (…): only a run started with it

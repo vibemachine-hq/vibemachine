@@ -6,6 +6,7 @@ import type { MemoryService } from '../memory/index.js';
 import type { TaskService } from '../tasks/index.js';
 import { actorOf } from './actor.js';
 import { filterItems, pageList } from './list.js';
+import { RankedPages } from './ranked-pages.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** `/projects/:id/memory`, `/memory/:id`, `/projects/:id/state` (SPEC §4.10, API.md "Memory"). */
@@ -26,7 +27,9 @@ export function registerMemoryRoutes(
       actorOf(principal),
     );
 
-  // Newest first; with `q` best match first (rank, then id) — the cursor follows the same order.
+  // Newest first; with `q` best match first, in the order the first page had (VM-2498); the review queue (VM-1764)
+  // soonest due first.
+  const searches = new RankedPages();
   registerRoute(api, routes.listMemory, deps, ({ params, query, principal }) => {
     const ranked = memory.list(project(params.id), query);
     // `filter[…]` applies to the entries; the rank only orders them.
@@ -37,17 +40,15 @@ export function registerMemoryRoutes(
         query,
       ),
     );
-    // A search and the review queue (VM-1764) are ranked; plain lists newest first.
-    const searched = (query.q !== undefined && query.q.trim() !== '') || Boolean(query.review);
-    const page = pageList(
-      ranked.filter((r) => kept.has(r.memory)),
-      { ...query, filter: undefined },
-      principal,
-      {
-        sort: (r) => (searched ? [r.rank ?? 0, r.memory.id] : [r.memory.created_at, r.memory.id]),
-        ...(searched ? {} : { order: 'desc' as const }),
-      },
-    );
+    const hits = ranked.filter((r) => kept.has(r.memory));
+    const searched = !query.review && query.q !== undefined && query.q.trim() !== '';
+    const page = searched
+      ? searches.page(hits, query, principal, { id: (r) => r.memory.id, rank: (r) => r.rank ?? 0 })
+      : pageList(hits, { ...query, filter: undefined }, principal, {
+          // A fact confirmed meanwhile leaves the queue: only the due date and id say where the next page starts.
+          sort: (r) => [r.due_at ?? r.memory.created_at, r.memory.id],
+          order: query.review ? 'asc' : 'desc',
+        });
     return { items: page.items.map((r) => r.memory), next_cursor: page.next_cursor };
   });
   registerRoute(api, routes.createMemory, deps, ({ params, body, principal }) =>
