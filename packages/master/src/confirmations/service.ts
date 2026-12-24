@@ -60,7 +60,7 @@ const RESULT_MARK = '\n\n---\n**Result**';
 const FINAL_JOB = new Set(['succeeded', 'failed', 'cancelled']);
 
 type Repos = Pick<Repositories, 'confirmations' | 'inbox' | 'projects'> &
-  Partial<Pick<Repositories, 'runs' | 'apiTokens' | 'jobs'>>;
+  Partial<Pick<Repositories, 'runs' | 'apiTokens' | 'jobs' | 'controllerChats'>>;
 
 /** The master's replay of a stored request as `principal` (`app.inject` with {@link REPLAY_HEADER}). */
 export type ConfirmationExecutor = (
@@ -727,8 +727,8 @@ export class ConfirmationService {
 
   // ---- Reading the outcome ----
 
-  /** `GET /confirmations/:id`: owners see every one, controllers and runs their own. */
-  async view(id: string, grant: Grant | null | undefined, waitS = 0): Promise<Confirmation> {
+  /** `GET /confirmations/:id`: owners see every one, controllers and runs their own. `reader`: the caller's session. */
+  async view(id: string, grant: Grant | null | undefined, waitS = 0, reader?: string): Promise<Confirmation> {
     const subject = subjectOf(grant);
     const load = () => {
       const row = this.opts.repos.confirmations.get(id);
@@ -749,8 +749,10 @@ export class ConfirmationService {
       await this.waitFor(id, Math.max(0, Math.min(deadline - Date.now(), expiresIn)));
       row = fresh();
     }
-    // A final outcome the caller read itself is delivered: it is not repeated with the owner's next message.
-    if (subject && row.actor === subject.actor && CONFIRMATION_FINAL.has(row.state) && row.request) {
+    // A final outcome the caller read itself is delivered: it is not repeated with the owner's next message. Another
+    // chat of the global controller reading it does not count (VM-2362).
+    const own = subject && row.actor === subject.actor && (!reader || this.chatOf(reader) === this.chatOfCall(row));
+    if (own && CONFIRMATION_FINAL.has(row.state) && row.request) {
       this.opts.repos.confirmations.markDelivered(id);
     }
     return this.shape(row);
@@ -776,16 +778,28 @@ export class ConfirmationService {
 
   /**
    * Outcomes the controller has not seen yet, as context for the owner's next message (VM-1035: approval never
-   * wakes or messages the session); marked delivered. Null when there are none.
+   * wakes or messages the session); marked delivered. Null when there are none. `chat` (VM-2362): the global
+   * controller's chat the owner writes in (null = the main chat); it gets the outcomes of its own calls only.
    */
-  takeNotes(actor: string): string | null {
-    const rows = this.opts.repos.confirmations.undelivered(actor);
+  takeNotes(actor: string, chat: string | null = null): string | null {
+    const rows = this.opts.repos.confirmations.undelivered(actor).filter((r) => this.chatOfCall(r) === chat);
     if (!rows.length) return null;
     for (const r of rows) this.opts.repos.confirmations.markDelivered(r.inbox_item_id);
     return [
       "[VibeMachine context] Outcomes of your calls that needed the owner's confirmation (already done by the master, do not repeat them):",
       ...rows.map((r) => `- ${noteLine(r)}`),
     ].join('\n');
+  }
+
+  /** The global controller chat whose session made the call; null = the main chat, also for calls of a closed one. */
+  private chatOfCall(row: ConfirmationRow): string | null {
+    return this.chatOf(row.request?.run_id);
+  }
+
+  private chatOf(runId: string | undefined): string | null {
+    const chat = runId ? (this.opts.repos.runs?.get(runId)?.chat_id ?? null) : null;
+    const row = chat ? this.opts.repos.controllerChats?.get(chat) : undefined;
+    return row && !row.closed_at ? chat : null;
   }
 
   private waitFor(id: string, ms: number): Promise<void> {

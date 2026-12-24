@@ -516,7 +516,7 @@ export class RunService {
   /** Adds a note to an inbox item's thread (late binding: the inbox is built after the service). */
   private noteItem: ((itemId: string, text: string) => void) | null = null;
   /** Context for a controller's next owner message (VM-1035: outcomes of approved calls), by controller actor. */
-  private controllerNotes: ((actor: string) => string | null) | null = null;
+  private controllerNotes: ((actor: string, chat: string | null) => string | null) | null = null;
 
   /** When each run last asked for a push on demand (task VM-154; in memory: a master restart forgets it). */
   private readonly lastPush = new Map<string, number>();
@@ -2924,7 +2924,7 @@ export class RunService {
     const chat = opts.chat ?? null;
     // The owner writes: outcomes of the controller's approved calls go in first, as context (VM-1035).
     if (text !== null && actor === 'owner' && this.controllerNotes) {
-      const notes = this.controllerNotes(project.internal ? 'controller:global' : `controller:${project.id}`);
+      const notes = this.controllerNotes(project.internal ? 'controller:global' : `controller:${project.id}`, chat);
       if (notes) text = `${notes}\n\n${text}`;
     }
     const store = this.opts.repos.controllerPending;
@@ -3269,7 +3269,7 @@ export class RunService {
    * Late binding (task VM-1035): context a controller session gets with the owner's next message — never a message of
    * its own (no turn, no tokens before the owner writes).
    */
-  setControllerNotes(notes: (actor: string) => string | null): void {
+  setControllerNotes(notes: (actor: string, chat: string | null) => string | null): void {
     this.controllerNotes = notes;
   }
 

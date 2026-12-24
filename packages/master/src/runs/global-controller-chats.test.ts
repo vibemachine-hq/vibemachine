@@ -6,9 +6,12 @@ import { CONTROLLER_CHAT_LIMIT, type Node, type Project, type Run } from '@vibem
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
+import { ConfirmationService } from '../confirmations/service.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import { InboxService } from '../inbox/service.js';
 import { SecretVault } from '../secrets/vault.js';
+import { TaskService } from '../tasks/service.js';
 import { sameControllerChat } from './dispatch.js';
 import { GlobalController } from './global-controller.js';
 import { controllerChatTag } from './summary.js';
@@ -305,5 +308,83 @@ describe('a chat starts from its own refresh summary (VM-2120)', () => {
     expect(sameControllerChat(main, ['run:R1', 'controller'])).toBe(true);
     expect(sameControllerChat(main, ['run:R1', 'controller', 'chat:C1'])).toBe(false);
     expect(sameControllerChat({ mode: 'dev', chat_id: null }, ['chat:C1'])).toBe(true);
+  });
+});
+
+describe('the outcome of a call the owner approved, with two chats open (VM-2362)', () => {
+  let confirmations: ConfirmationService;
+  let main: Run;
+  let other: Run;
+  let chat: string;
+  beforeEach(async () => {
+    const inbox = new InboxService({ db: mdb, tasks: new TaskService({ db: mdb }), now: () => nowMs });
+    confirmations = new ConfirmationService({ repos: mdb.repos, inbox, now: () => nowMs });
+    svc.setControllerNotes((actor, c) => confirmations.takeNotes(actor, c));
+    main = running(await gc.say('archive the shop project', 'owner'));
+    const opened = await gc.openChat({ text: 'why is node pi slow?' }, 'owner');
+    chat = opened.id;
+    other = running(stored({ id: opened.run_id! } as Run));
+  });
+
+  /** A destructive call of the session `run`, approved by the owner and executed by the master (VM-1035). */
+  const approvedCall = (run: Run): string => {
+    const item = mdb.repos.inbox.create({
+      type: 'approval',
+      title: 'Confirm: archive project shop',
+      project_id: null,
+      created_by: 'controller:global',
+      gate: 'confirm',
+      options: [],
+    } as never);
+    mdb.repos.confirmations.create({
+      inbox_item_id: item.id,
+      operation_id: 'archiveProject',
+      fingerprint: `call-of-${run.id}`,
+      actor: 'controller:global',
+      request: { method: 'POST', url: '/api/v1/projects/shop/archive', run_id: run.id } as never,
+    });
+    mdb.repos.confirmations.update(item.id, { state: 'done', result: { status: 200, body: { ok: true } } } as never);
+    sent = [];
+    return item.id;
+  };
+  const told = () => {
+    const of = (run: Run) => sent.filter((s) => s.run === run.id && s.text.includes('Outcomes of your calls')).length;
+    return { main: of(main), other: of(other) };
+  };
+
+  it('goes to the chat that made the call, whichever chat the owner writes in first', async () => {
+    approvedCall(main);
+    await gc.say('check its swap too', 'owner', [], { chat });
+    expect(told()).toEqual({ main: 0, other: 0 });
+    await gc.say('and now the changelog', 'owner');
+    expect(told()).toEqual({ main: 1, other: 0 });
+
+    // Both turns ended: they take live input again.
+    running(main);
+    running(other);
+    approvedCall(other);
+    await gc.say('anything else?', 'owner');
+    expect(told()).toEqual({ main: 0, other: 0 });
+    await gc.say('done?', 'owner', [], { chat });
+    expect(told()).toEqual({ main: 0, other: 1 });
+  });
+
+  it('of a closed chat goes to the main chat', async () => {
+    approvedCall(other);
+    await gc.closeChat(chat, 'owner');
+    await gc.say('and now the changelog', 'owner');
+    expect(told()).toEqual({ main: 1, other: 0 });
+  });
+
+  it('read by another chat it is still delivered to its own; read by its own session it is not repeated', async () => {
+    const grant = { kind: 'controller' as const, project: null };
+    const first = approvedCall(main);
+    expect(await confirmations.view(first, grant, 0, other.id)).toMatchObject({ state: 'done' });
+    await gc.say('and now the changelog', 'owner');
+    expect(told()).toEqual({ main: 1, other: 0 });
+
+    await confirmations.view(approvedCall(main), grant, 0, main.id);
+    await gc.say('thanks', 'owner');
+    expect(told()).toEqual({ main: 0, other: 0 });
   });
 });

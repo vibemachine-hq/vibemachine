@@ -1812,7 +1812,8 @@ describe('outcomes of approved calls reach a controller only with the owner next
     } as RunDispatcher);
     const asked: string[] = [];
     let pending: string | null = '[VibeMachine context] inbox I1 (POST /nodes/pi/exec): approved and executed';
-    svc.setControllerNotes((actor) => {
+    svc.setControllerNotes((actor, chat) => {
+      expect(chat).toBeNull();
       asked.push(actor);
       const out = pending;
       pending = null;
