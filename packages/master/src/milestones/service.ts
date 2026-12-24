@@ -84,10 +84,7 @@ export class MilestoneService {
     );
     if (fields.length === 0) return this.view(m);
     return this.atomic(() => {
-      const values = Object.fromEntries(fields.map((f) => [f, patch[f]]));
-      // New acceptance criteria need a new check.
-      if (fields.includes('acceptance') && m.checked) Object.assign(values, { checked: null });
-      const updated = this.repos.milestones.update(m.id, values) ?? m;
+      const updated = this.write(m, Object.fromEntries(fields.map((f) => [f, patch[f]])));
       this.opts.events?.publish({
         type: 'milestone.updated',
         project_id: m.project_id,
@@ -96,6 +93,38 @@ export class MilestoneService {
         data: { id: m.id, fields },
       });
       return this.view(this.refresh(updated.id, actor) ?? updated);
+    });
+  }
+
+  /** Stores changed fields; new acceptance criteria need a new check. */
+  private write(m: Milestone, values: Partial<Pick<Milestone, 'title' | 'acceptance' | 'order'>>): Milestone {
+    const recheck =
+      m.checked && values.acceptance && JSON.stringify(values.acceptance) !== JSON.stringify(m.acceptance);
+    return this.repos.milestones.update(m.id, { ...values, ...(recheck ? { checked: null } : {}) }) ?? m;
+  }
+
+  /**
+   * Puts the fields of an earlier version back (history revert and undo) by the rules of an edit (VM-2408). `announced`
+   * gets the event's seq before the status is derived again.
+   */
+  restore(
+    m: Milestone,
+    values: Partial<Pick<Milestone, 'title' | 'acceptance' | 'order'>>,
+    actor: string,
+    why: string,
+    announced: (seq: number) => void,
+  ): void {
+    this.atomic(() => {
+      this.write(m, values);
+      const ev = this.opts.events?.publish({
+        type: 'milestone.updated',
+        project_id: m.project_id,
+        actor,
+        summary: `milestone ${m.key} ${why}`,
+        data: { id: m.id, fields: Object.keys(values), reverted: true },
+      });
+      if (ev) announced(ev.seq);
+      this.refresh(m.id, actor);
     });
   }
 

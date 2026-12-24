@@ -5880,6 +5880,7 @@ export async function buildApp({
           const history = new HistoryService({
             db,
             tasks: taskService,
+            milestones,
             config: configService,
             skills: skillService!,
             writer: (grant, projectId) => configWriter(api, grant ?? undefined, projectId),
