@@ -121,7 +121,8 @@ export function domainsOf(type: string): string[] {
     // Archiving or trashing a project drops it from the pinned list (task 539).
     project: ['preferences', 'scheduler', 'next-mode', 'secrets'],
     // The scheduler line reads `GET /scheduler` (VM-2050: its own root, so a run event does not refetch all config).
-    config: ['scheduler', 'secrets'],
+    // `GET /backups` names the folder, interval and kept number in use (VM-2663).
+    config: ['scheduler', 'secrets', 'backups'],
     // A lane decides which task runs next (VM-2550).
     lane: ['tasks', 'scheduler'],
     // A repo's mirror runs are jobs with a list of their own.
