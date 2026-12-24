@@ -35,7 +35,7 @@ import {
 } from './model.js';
 import { NODE_STATE_TONE, nodeStateLabel } from './packages-model.js';
 import { useProjectLists } from './ProjectsOverview.js';
-import { NodeStatusDots, useCatalog, usePackages, useToolsRefresh } from './parts.js';
+import { NodeStatusDots, useCatalog, useInstallPasses, usePackages, useToolsRefresh } from './parts.js';
 import { latestError } from '../../lib/latestError.js';
 import { ActionNote, toolChangeText, type ActionResult } from './ActionNote.js';
 
@@ -60,6 +60,7 @@ const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}/set
 
 export function NodeToolsTab({ node: n }: { node: Node }) {
   const refresh = useToolsRefresh();
+  useInstallPasses();
   const reachable = n.status !== 'unreachable';
   const catalog = useCatalog();
   const packages = usePackages(null);

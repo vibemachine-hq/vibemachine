@@ -985,7 +985,16 @@ export type NodeTool = z.infer<typeof NodeTool>;
 /** `GET /nodes/:id/tools` */
 export const NodeTools = named(
   'NodeTools',
-  z.object({ node_id: Ulid, node_name: z.string(), tools: z.array(NodeTool) }),
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    tools: z.array(NodeTool),
+    /**
+     * Listed tools (`tools.preinstall`) the node lacks because its last install pass failed on them (VM-2709), with the
+     * reason. Absent when none failed, and while a pass is queued or running.
+     */
+    failures: z.array(z.object({ name: z.string(), error: z.string(), at: z.string().nullable() })).optional(),
+  }),
   'Provider CLIs and other tools in the node data dir (SPEC §17.30)',
 );
 export type NodeTools = z.infer<typeof NodeTools>;
