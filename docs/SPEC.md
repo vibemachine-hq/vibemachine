@@ -3458,7 +3458,8 @@ dev|test|merge] [--global]`.
   failing on it. `vibem test flakes [--quarantined]` lists the records, most recently seen first.
   The project Runs tab (VM-1671) shows a **Flaky tests · last 30 days** card below the model scorecard (phones: below
   the run list): reports per day as bars (each record keeps its last 100 report times, `seen`), the ten tests flaky
-  most often in the window with their linked task and a `quarantined` mark, and for the owner a Quarantine / Lift
+  most often in the window (**Show all** lists the rest) with their linked task and a `quarantined` mark, below them
+  every other quarantined test, also one without a report in the window (VM-2674), and for the owner a Quarantine / Lift
   quarantine toggle per test (`PATCH /projects/:id/flaky-tests/:fid`).
   The gate's side (VM-1670, `scripts/flaky-registry.mjs`): inside runs (`VIBEM_RUN_ID`, or `VIBEM_FLAKY_REGISTRY=1`;
   `0` turns it off) `pnpm test` (`scripts/test-rerun.mjs`) and the e2e step (`scripts/e2e-select.mjs`) report every
