@@ -136,6 +136,7 @@ export function TakeoverBox({ run }: { run: Run }) {
       onSend={send}
       att={att}
       busy={say.isPending || starting}
+      running={run.status !== 'idle'}
       accent
       rows={1}
       placeholder="Continue the session — you have taken over"

@@ -468,6 +468,7 @@ function SteerBox({ run, down }: { run: Run; down: Node | null }) {
     <Composer
       className="border-t border-bd bg-bg pt-2 pb-1 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:shadow-[0_28px_0_0_var(--bg)]"
       label="Steer"
+      running
       value={text}
       onChange={setText}
       onSend={send}

@@ -33,6 +33,17 @@ export function reactivateLabel(status: Project['status']): 'Resume' | 'Unarchiv
   return status === 'paused' ? 'Resume' : status === 'archived' ? 'Unarchive' : status === 'done' ? 'Reopen' : null;
 }
 
+/**
+ * A project put away: it starts nothing — no run, schedule, rule, pipeline or chat — until it is active again (SPEC §4.1;
+ * VM-2716). The trash is another matter (`inTrash`): there nothing can be changed at all.
+ */
+export const isPutAway = (project: Pick<Project, 'status'>): boolean =>
+  project.status === 'archived' || project.status === 'done';
+
+/** What the action of `reactivateLabel` is called in a sentence: "until you unarchive it". */
+export const reactivateVerb = (project: Pick<Project, 'status'>): string =>
+  (reactivateLabel(project.status) ?? 'Resume').toLowerCase();
+
 /** Query key of the project behind a route's `:slug` (shared by the project page and the shell, VM-707). */
 export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
 

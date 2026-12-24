@@ -697,6 +697,8 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 - **Status actions**: `pause` (active → paused), `resume` (paused|archived|done → active), `archive`
   (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
   moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
+  The pages of an archived or done project say that nothing starts there, with the button that makes it active again; they
+  show no work cycle phase and no next time of its schedules, and only a session that still runs takes messages (VM-2716).
   Paused stops only the automatic run starts (owner decision 2026-12-06, task VM-939): the scheduler (main stream,
   lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`, and so do the chats of scheduled
   and device-triggered runbooks (VM-2019; the owner's or a controller's Run now on a runbook question starts it by

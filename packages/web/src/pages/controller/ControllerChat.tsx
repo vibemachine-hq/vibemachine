@@ -1041,6 +1041,7 @@ export function ControllerChat({
                 ) : null
               }
               closed={closed}
+              running={run?.status === 'running' || starting}
               keysHint={!simple}
               placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
               right={
