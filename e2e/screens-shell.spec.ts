@@ -1107,6 +1107,8 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
           .first()
           .click();
       }
+      // The first step of Add MCP server asks which kind it is (VM-2784).
+      if (name === 'dialog-mcp-add-server') await page.getByRole('button', { name: /^Server in the run/ }).click();
       await check(page, w, info, name, sw(1));
     }
   });
