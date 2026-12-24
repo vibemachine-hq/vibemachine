@@ -13,7 +13,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BrowserSession, Node, Project, Run, RunActivityView, RunControlAction, RunMonitor } from '@vibem/shared';
 import { Check, Circle, CircleDot, ExternalLink, Pause, Play, Square, Trash2, X } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { useRunActivity } from '../../ui/activity.js';
@@ -31,6 +31,7 @@ import {
   memoryUse,
   nextTimeLimit,
   processTree,
+  limitsChange,
   runLimits,
   canShorten,
   limitSource,
@@ -409,24 +410,17 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
   const lim = runLimits(run);
   const [cpus, setCpus] = useState(lim.cpus?.toString() ?? '');
   const [mem, setMem] = useState(lim.memory_mb?.toString() ?? '');
-  const c = Number(cpus);
-  const m = Number(mem);
+  const asked = limitsChange(lim, cpus, mem);
   // Apply needs a change (task 355): an empty dialog (no per-run limits yet) cannot be applied as is.
-  const changed = cpus !== (lim.cpus?.toString() ?? '') || mem !== (lim.memory_mb?.toString() ?? '');
-  const valid =
-    (cpus !== '' || mem !== '') &&
-    changed &&
-    (cpus === '' || (c > 0 && c <= 256)) &&
-    (mem === '' || (Number.isInteger(m) && m >= 64));
+  const valid = !asked.cpus && !asked.mem && Object.keys(asked.change).length > 0;
+  const hint = useId();
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (!valid) return;
-    control.mutate(
-      { action: 'limits', ...(cpus ? { cpus: c } : {}), ...(mem ? { memory_mb: m } : {}) },
-      { onSuccess: onClose },
-    );
+    control.mutate({ action: 'limits', ...asked.change }, { onSuccess: onClose });
   };
-  const field = 'h-9 w-full rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] text-tx max-md:h-11';
+  const field =
+    'h-9 w-full rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] text-tx aria-[invalid=true]:border-red max-md:h-11';
   return (
     <Dialog
       title="Live limits"
@@ -449,9 +443,16 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
             inputMode="decimal"
             value={cpus}
             placeholder={lim.cpus ? undefined : 'node default'}
+            aria-invalid={asked.cpus ? true : undefined}
+            aria-describedby={asked.cpus ? `${hint}-cpus` : undefined}
             onChange={(e) => setCpus(e.target.value)}
             className={field}
           />
+          {asked.cpus ? (
+            <span id={`${hint}-cpus`} className="text-[12px] text-red">
+              {asked.cpus}
+            </span>
+          ) : null}
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Memory (MB, at least 64)</span>
@@ -460,9 +461,16 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
             inputMode="numeric"
             value={mem}
             placeholder={lim.memory_mb ? undefined : 'node default'}
+            aria-invalid={asked.mem ? true : undefined}
+            aria-describedby={asked.mem ? `${hint}-mem` : undefined}
             onChange={(e) => setMem(e.target.value)}
             className={field}
           />
+          {asked.mem ? (
+            <span id={`${hint}-mem`} className="text-[12px] text-red">
+              {asked.mem}
+            </span>
+          ) : null}
         </label>
         {control.error ? <ErrorLine>{errorMessage(control.error)}</ErrorLine> : null}
         <button type="submit" hidden />

@@ -247,6 +247,42 @@ export function runLimits(run: Pick<Run, 'control' | 'resources'>): { cpus: numb
   };
 }
 
+/**
+ * What the Live limits dialog's fields ask for: the changed limits, and what is wrong with a field in words. A limit the
+ * run has cannot be removed while it is on, only changed (VM-2620).
+ */
+export function limitsChange(
+  lim: ReturnType<typeof runLimits>,
+  cpus: string,
+  mem: string,
+): { change: { cpus?: number; memory_mb?: number }; cpus: string | null; mem: string | null } {
+  const keep = (what: string, value: string) =>
+    `The ${what} limit cannot be removed while the run is on. Enter a value, or ${value} to keep it.`;
+  const [c, m] = [Number(cpus), Number(mem)];
+  const cpusProblem = !cpus.trim()
+    ? lim.cpus === null
+      ? null
+      : keep('CPU', String(lim.cpus))
+    : c > 0 && c <= 256
+      ? null
+      : 'Enter a number above 0, at most 256.';
+  const memProblem = !mem.trim()
+    ? lim.memory_mb === null
+      ? null
+      : keep('memory', String(lim.memory_mb))
+    : Number.isInteger(m) && m >= 64
+      ? null
+      : 'Enter a whole number, at least 64.';
+  return {
+    change: {
+      ...(cpus.trim() && !cpusProblem && c !== lim.cpus ? { cpus: c } : {}),
+      ...(mem.trim() && !memProblem && m !== lim.memory_mb ? { memory_mb: m } : {}),
+    },
+    cpus: cpusProblem,
+    mem: memProblem,
+  };
+}
+
 /** Memory used of its limit, one unit for both: `3.6 of 4 GB`, `512 of 768 MB`; `–` for what is not known. */
 export function memoryUse(used: number | null | undefined, max: number | null): string {
   if (max !== null && max < 1024) return `${used == null ? '–' : Math.round(used)} of ${Math.round(max)} MB`;

@@ -1,6 +1,6 @@
 // Automations UI (task 357): conditions as text, action summaries, execution results, the action form.
 import { describe, expect, it } from 'vitest';
-import { actionOf, ruleSecrets, withSecretInput } from './AutomationsPanel.js';
+import { actionOf, executionsToday, ruleSecrets, withSecretInput } from './AutomationsPanel.js';
 import { actionSummary, executionResult, formatConditions, parseConditions, TEMPLATES, whenInWords } from './model.js';
 
 const blank = {
@@ -30,6 +30,26 @@ describe('automations UI (task 357)', () => {
     // An empty value is an error, not a match on '' (task 436).
     expect(parseConditions('data.run.mode =').error).toMatch(/Line 1: data.run.mode needs a value/);
     expect(parseConditions('data.run.mode = dev,').error).toMatch(/needs a value/);
+  });
+
+  it('an edit elsewhere keeps texts with commas, digits or nothing in them (VM-2616)', () => {
+    const cond = { 'data.run.summary': 'done, but slow', 'data.task.key': '42', 'data.run.error': '' };
+    expect(formatConditions(cond)).toBe(
+      'data.run.summary = "done, but slow"\ndata.task.key = "42"\ndata.run.error = ""',
+    );
+    expect(parseConditions(formatConditions(cond))).toEqual({ value: cond, error: null });
+  });
+
+  it('counts the executions of today, with a + when a rule has more than were read (VM-2621)', () => {
+    const at = (h: number, day = 24) => ({ started_at: new Date(2026, 11, day, h).toISOString() });
+    const now = at(23).started_at;
+    const ran = (n: number) => Array.from({ length: n }, () => at(12));
+    expect(executionsToday([], now)).toBe('0');
+    expect(executionsToday([[...ran(3), at(23, 23)], ran(4)], now)).toBe('7');
+    expect(executionsToday([ran(20)], now)).toBe('20');
+    expect(executionsToday([ran(21), ran(2)], now)).toBe('22+');
+    // The viewer's day, not the UTC one: from local midnight on.
+    expect(executionsToday([[at(23), at(0), at(23, 23)]], now)).toBe('2');
   });
 
   it('summarises actions and execution results', () => {
