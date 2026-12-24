@@ -35,17 +35,27 @@ import {
 const mono = 'font-mono text-[12px]';
 const commits = (n: number) => `${n} ${n === 1 ? 'commit' : 'commits'}`;
 
-/** The project's recent `mirror_push` jobs (task VM-869), followed while one runs. */
-function useMirrorJobs(projectId: string, enabled: boolean) {
+type MirrorJobs = Parameters<typeof mirrorStatus>[0];
+
+/**
+ * The newest `mirror_push` jobs of each mirror of a repo (task VM-869), followed while one runs. Asked per mirror: among
+ * the newest of the whole project a mirror pushed long ago has none and read "never pushed" (VM-2696).
+ */
+function useMirrorJobs(projectId: string, repo: Repo) {
+  const names = repo.mirrors.map((m) => m.name);
   return useQuery({
-    queryKey: ['mirror-jobs', projectId],
-    enabled,
-    queryFn: async () =>
-      (
-        await api.ops.listJobs({
-          query: { filter: { kind: { eq: 'mirror_push' }, project_id: { eq: projectId } }, limit: 100 } as never,
-        })
-      ).items as unknown as Parameters<typeof mirrorStatus>[0],
+    queryKey: ['mirror-jobs', projectId, repo.id, ...names],
+    enabled: names.length > 0,
+    queryFn: async (): Promise<MirrorJobs> => {
+      const lists = await Promise.all(
+        names.map((mirror) =>
+          api.ops.listJobs({
+            query: { project: projectId, kind: 'mirror_push', repo: repo.id, mirror, limit: 100 } as never,
+          }),
+        ),
+      );
+      return lists.flatMap((l) => l.items as unknown as MirrorJobs);
+    },
     refetchInterval: (q) => (q.state.data?.some((j) => j.status === 'queued' || j.status === 'running') ? 3000 : false),
   });
 }
@@ -73,7 +83,7 @@ function saveError(err: unknown): string | null {
 }
 
 export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; project: Project; owner: boolean }) {
-  const jobs = useMirrorJobs(project.id, r.mirrors.length > 0);
+  const jobs = useMirrorJobs(project.id, r);
   const config = useProjectConfig(project.id);
   const gates = (config.data?.effective?.['gates'] as string[] | undefined) ?? [];
   const gated = gates.includes('push_public');

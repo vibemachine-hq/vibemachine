@@ -13,6 +13,7 @@ import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useNodeList } from '../NodesPage.js';
 import { Button } from '../controls.js';
 import { HELD_UPDATES_KEY, heldFrom, installLabel, type HeldUpdate } from './model.js';
+import { latestError } from '../../lib/latestError.js';
 
 /** The held tool updates; empty for a user who may not manage the system (the route is owner-only). */
 export function useHeldUpdates() {
@@ -84,7 +85,7 @@ function HeldRow({
     onSettled: refresh,
   });
   const busy = install.isPending || skip.isPending;
-  const error = install.error ?? skip.error;
+  const error = latestError(install, skip);
   const unavailable = nodesPending
     ? 'Checking node connection…'
     : nodesError || !nodes

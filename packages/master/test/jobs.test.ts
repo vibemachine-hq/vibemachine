@@ -126,6 +126,25 @@ describe('/jobs', () => {
     expect((await call('GET', '/jobs?kind=Bad..kind')).status).toBe(400);
   });
 
+  it('repo and mirror find the pushes of one mirror behind any number of newer ones (VM-2696)', async () => {
+    const push = (repo_id: string, mirror: string) =>
+      app.jobs!.enqueue({
+        kind: 'mirror_push',
+        scope: 'project',
+        project_id: project.id,
+        params: { repo_id, mirror, branch: 'main' },
+        created_by: 'owner',
+      }).job.id;
+    const old = push('R1', 'backup');
+    push('R2', 'backup');
+    push('R1', 'second');
+    push('R1', 'second');
+    const ids = async (query: string) =>
+      (await call<{ items: Job[] }>('GET', `/jobs?kind=mirror_push&limit=1&${query}`)).body.items.map((j) => j.id);
+    expect(await ids('repo=R1&mirror=backup')).toEqual([old]);
+    expect(await ids('repo=R1&mirror=other')).toEqual([]);
+  });
+
   it('lists newest first with filters; project controllers see their project only', async () => {
     const globalJob = app.jobs!.enqueue({ kind: 'export', scope: 'global', created_by: 'owner' }).job;
     const pj = projectJob();

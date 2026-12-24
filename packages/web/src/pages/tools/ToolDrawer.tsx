@@ -25,6 +25,7 @@ import { shortRev } from './packages-model.js';
 import { cellsOf, NodeStatusDots, useToolsRefresh, type NodeStates } from './parts.js';
 import { useProjectLists } from './ProjectsOverview.js';
 import { DEFAULT_POLICY, POLICIES, toolsConfig } from './ToolsSection.js';
+import { latestError } from '../../lib/latestError.js';
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
 
@@ -111,7 +112,7 @@ export function ToolDrawer({
     if (!next[node]!.length) delete next[node];
     stageRecord(rows, editing, 'tools.exclude', next);
   };
-  const error = rollback.error ?? sync.error ?? pinNix.error ?? remove.error;
+  const error = latestError(rollback, sync, pinNix, remove);
   const newest = cells
     .flatMap((c) => (c.version ? [c.version] : []))
     .sort(cmpVersion)

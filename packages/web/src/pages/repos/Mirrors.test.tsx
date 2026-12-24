@@ -64,7 +64,7 @@ describe('Push now', () => {
 describe('Reset the mirror…', () => {
   const section = (owner: boolean, jobs: unknown[]) =>
     renderBothModes(<MirrorsSection repo={repo} project={project} owner={owner} />, {
-      seed: (c) => c.setQueryData(['mirror-jobs', 'P1'], jobs),
+      seed: (c) => c.setQueryData(['mirror-jobs', 'P1', 'R0', 'gh'], jobs),
     });
   it('only on a diverged mirror, in expert mode', () => {
     expect(section(true, []).expert).not.toContain('Reset the mirror');

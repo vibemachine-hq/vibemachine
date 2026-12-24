@@ -70,6 +70,7 @@ import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { rovingTabIndex } from '../ui/ariaKeys.js';
 import { useBackCloses } from '../ui/backClose.js';
+import { latestError } from '../lib/latestError.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -696,9 +697,9 @@ function ProjectHeader({
   const afterCycle = usePauseAfterCycle(project.id, () => {
     void client.invalidateQueries({ queryKey: projectKey(project.slug) });
   });
-  const error = pause.error ?? run.error ?? afterCycle.error;
+  const error = latestError(pause, run, afterCycle);
   // A run refused only for taken resources (task VM-177): Start anyway.
-  const forceRun = forceableOf(run.error);
+  const forceRun = forceableOf(error);
   const renameForm = <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />;
   // One state pill (VM-423): a dormant workshop is "dormant", not "active" next to "dormant".
   const state =

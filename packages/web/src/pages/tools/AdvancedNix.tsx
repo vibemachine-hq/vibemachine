@@ -20,6 +20,7 @@ import { configValue, stageValue } from '../settings/GeneralSettings.js';
 import { useNodeList } from '../NodesPage.js';
 import { NODE_STATE_TONE, nodeStateLabel, shortRev } from './packages-model.js';
 import { usePackages, useToolsRefresh } from './parts.js';
+import { latestError } from '../../lib/latestError.js';
 
 const ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/;
 
@@ -354,9 +355,9 @@ function StoresCard() {
         collection removes store paths no profile uses; it keeps the previous generation for rollback.
       </p>
       {note ? <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">{note}</p> : null}
-      {(sync.error ?? gc.error) ? (
+      {latestError(sync, gc) ? (
         <ErrorLine className="border-b border-bd px-4 py-2 text-[12px]">
-          {errorMessage(sync.error ?? gc.error)}
+          {errorMessage(latestError(sync, gc))}
         </ErrorLine>
       ) : null}
       {overview.error ? (

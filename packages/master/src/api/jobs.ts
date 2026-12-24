@@ -36,11 +36,15 @@ export function registerJobRoutes(
   };
   registerRoute(api, routes.listJobs, deps, ({ query, principal }) => {
     const projectId = projectOf(query.project, principal);
-    const items = deps.repos.jobs!.list({
-      ...(projectId ? { project_id: projectId } : {}),
-      ...(query.status ? { status: query.status } : {}),
-      ...(query.kind ? { kind: query.kind } : {}),
-    });
+    const items = deps.repos
+      .jobs!.list({
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(query.status ? { status: query.status } : {}),
+        ...(query.kind ? { kind: query.kind } : {}),
+      })
+      .filter(
+        (j) => (!query.repo || j.params.repo_id === query.repo) && (!query.mirror || j.params.mirror === query.mirror),
+      );
     return pageList(items, query, principal, {
       filters: filtersOf(routes.listJobs),
       sort: (j) => [j.created_at, j.id],

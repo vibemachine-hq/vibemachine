@@ -208,6 +208,9 @@ export const JobListQuery = listQuery(
     status: JobStatus.optional(),
     kind: JobKind.optional(),
     project: z.string().optional(),
+    /** Jobs about one repo (its id, `params.repo_id`) and, of its `mirror_push` jobs, one mirror's (VM-2696). */
+    repo: z.string().max(100).optional(),
+    mirror: z.string().max(200).optional(),
   },
 );
 

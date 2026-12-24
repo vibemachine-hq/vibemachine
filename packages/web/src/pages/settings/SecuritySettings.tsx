@@ -11,6 +11,7 @@ import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { latestError } from '../../lib/latestError.js';
 
 export const AUTH_SESSIONS_KEY = ['auth', 'sessions'] as const;
 
@@ -258,8 +259,8 @@ function Sessions() {
           </tbody>
         </table>
       )}
-      {one.error || others.error ? (
-        <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(one.error ?? others.error)}</ErrorLine>
+      {latestError(one, others) ? (
+        <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(latestError(one, others))}</ErrorLine>
       ) : null}
     </Card>
   );
