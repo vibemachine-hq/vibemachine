@@ -241,6 +241,13 @@ export function runLimits(run: Pick<Run, 'control' | 'resources'>): { cpus: numb
   };
 }
 
+/** Memory used of its limit, one unit for both: `3.6 of 4 GB`, `512 of 768 MB`; `–` for what is not known. */
+export function memoryUse(used: number | null | undefined, max: number | null): string {
+  if (max !== null && max < 1024) return `${used == null ? '–' : Math.round(used)} of ${Math.round(max)} MB`;
+  const gb = (v: number) => (v / 1024).toFixed(1);
+  return `${used == null ? '–' : gb(used)} of ${max === null ? '–' : Number(gb(max))} GB`;
+}
+
 /** Active test sessions among the listed runs (task VM-333: several with `workflow.max_merge_test_runs`). */
 export function activeTestSessions(runs: readonly Pick<Run, 'mode' | 'status'>[]): number {
   const active: readonly string[] = STATUS_GROUPS.find((g) => g.key === 'active')!.statuses;

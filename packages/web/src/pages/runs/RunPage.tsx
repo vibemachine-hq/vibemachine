@@ -56,7 +56,7 @@ import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
 import { RunLogView, useRunLog } from './RunLog.js';
 import { DiagnoseButton } from '../settings/DiagnoseButton.js';
-import { FinishingNote, runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
+import { FinishingNote, runKey, StopButton, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
 import { EntityLink } from '../../ui/EntityLink.js';
@@ -299,7 +299,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           run={run}
           project={project}
           steer={canSteer(run) && !run.takeover ? <SteerBox run={run} down={down} /> : null}
-          stop={canStop(run) ? <StopControls run={run} /> : null}
+          stop={canStop(run) ? <StopButton run={run} label="Stop…" /> : null}
           offline={!!down}
         />
       ) : tab === 'transcript' ? (

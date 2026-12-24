@@ -169,7 +169,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `MiniMeter` | 44×5 px inline bar before a mono value, used in dense tables |
 | `ImageLineage` | "base → image" in mono with an accent arrow, `current` pill, digest, node, size, last used, rebuild/delete |
 | `PrunePreview` | "Clean up…" dialog (VM-1019): kinds + an age select (Any age / older than 1, 7, 30, 90 days), Preview, then a checklist of containers/images/volumes (all ticked; each with its reason and an image's size), "n of m items selected, frees ≈ X GB" + Select all/none, "Remove n selected items" (danger) runs the job for the ticked objects only and lists what was removed or failed |
-| `RunControlBar` | toolbar on s1: Pause/Resume, Stop gracefully, Kill (danger), time used/limit with −30/+30, CPU and RAM range sliders (accent) with "value / max", "all actions audited" |
+| `RunControlBar` | toolbar on s1, one row on desktop: Pause/Resume, time limit with −30/+30, time ran, one Stop… (danger) with the run header's dialog (Finish and stop, Stop gracefully, Kill now); the CPU and RAM limits are in the Resources card (VM-2807) |
 | `Composer` | every chat-style message box (controllers, chats, steer, takeover; task VM-70): one rounded box on s2 (1 px `--bd`, radius 8). Top: auto-growing textarea without its own border (max 40 % of the viewport). Toolbar inside the box under the text: left — borderless icon buttons attach file (paperclip) and add image, then context chips (mono 11 px on s1, e.g. `context 118k / 150k`, yellow past 80 %; hidden on phones); right — the model · effort chip, then a 32 px square send icon button (paper plane, accent fill, disabled at 40 % while empty, sending or the session starts; 44 px on phones). Focus ring on the box (accent border + 1 px accent ring), not on the textarea. Hint centered under the box, 11 px tx3: optional note · send keys · "paste or drop images and files". Attachment thumbnails sit inside the box above the text; a dragged file shows the "Drop to attach" overlay over the whole composer. Slash commands (task VM-80): `/` at the start opens `SlashMenu` above the box — a listbox on s1 (1 px `--bd`, radius 8, overlay shadow, max 320 px / 45 % of the viewport, scrolls), one row per command: `/name` mono 12 px tx, argument hint mono 11 px tx3 (hidden on phones), description tx2 truncated, an `agent` tag (mono 10 px, outlined) for the session's own commands; the active row on s3, unavailable rows at 55 % with the reason after the description; 40 px rows on phones. Results are `SystemLines` at the end of the chat: dashed 1 px `--bd` box (red for errors), header `/cmd · only you see this` mono 11 px tx3, body 12 px tx2 Drafts (task VM-83): the typed text (localStorage `vm-draft:<target>`, saved 300 ms after typing, on page hide and on leaving) and pending attachments (IndexedDB `vibem-drafts`) come back after a tab switch or a reload; a successful send clears them, a failed one keeps them; older than 30 days pruned; signing out clears all; `Make main chat` swaps the drafts of the two chats with their conversations (VM-2527). Pending request windows (text, form with its files, questions, plan, the reason of a rejection; VM-2653) keep what was typed or picked the same way under `request:<id>` until they are resolved; secret and login windows keep nothing. A 6 px accent "draft" dot follows the Controller / Chats tab label and the chat's title in the chat list while an unsent draft waits there |
 | `SteerInput` | `Composer` with accent border also without focus, label "Steer · send a note to the running agent", hint "delivered at the next turn — no takeover", Send note |
 | `SteerEvent` | transcript item: accent 1 px border + 3 px left edge, 8 % accent tint, mono header "owner · steer · time", note text |
@@ -612,16 +612,17 @@ rebuild / delete) and Volumes (kind, size, last used). Node page gets the same i
 ## Run monitor panel (SPEC §17.29, added 2026-11-25, drawn: `RunLive`, `RunLivePhone`)
 Drawn as the run tab **Live** (Transcript · Artifacts · Live · Usage & versions) rather than a narrow side panel:
 `RunControlBar` under the tabs; transcript left with the `SteerEvent` and the owner's audited kill shown as an owner
-tool row (accent diamond), `SteerInput` at the bottom (accent border); right column: `ResourceMeter`s with a request
-marker (2 px accent tick) and "used / request / limit" values, `ProcessTree`, then a 2×2 grid (background jobs,
-listening ports with **Open preview**, child containers with stop + link to Containers, browser session view/close),
-and "Now" (current tool call, subagent pills, open files, disk written). Phone: control card (Pause / Stop / Kill,
-time ±30, CPU/RAM bars), compact process list with kill, ports with Open preview, last steer event, steer input
+tool row (accent diamond), `SteerInput` at the bottom (accent border); right column, one card per row (VM-2807): "Now"
+(last tool call, subagent calls, last event), Resources (`ResourceMeter`s with a request marker, memory as "3.6 of
+4 GB", Limits…), `ProcessTree` (one line per command, its number small behind it), then background jobs, listening
+ports with **Open preview**, child containers with stop + link to Containers and browser session view/close, each only
+while it has something to show. Simple mode: Now, Resources and the previews only. Phone: control card (Pause / Stop…,
+time ±30), compact process list with kill, ports with Open preview, last steer event, steer input
 pinned above the keyboard.
 Run page right panel (tab "Live" next to Artifacts): process tree (mono, CPU/RSS columns, kill button per row),
 background jobs, listening ports with "Open preview" links, child containers (from the Containers tab), browser
 sessions, current tool call + active subagents, resource meters vs requests/limits. Control bar at the top: Pause /
-Resume, Stop gracefully, Kill, Time limit (+30 min / −), Limits (CPU/RAM sliders within node max), and a **Steer**
+Resume, Time limit (+30 min / −), Stop…, and a **Steer**
 input ("Send a note to the running agent") — the note appears in the transcript as an owner event (accent border).
 
 ## Packages (SPEC §17.32, added 2026-11-26, drawn: `Packages`)
