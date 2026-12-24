@@ -157,9 +157,9 @@ export function MoveProviderView({
           <li>Create an empty repo on the new provider.</li>
           <li>
             {'Push the whole history there: '}
-            <code className="font-mono text-[12px] [overflow-wrap:anywhere]">
-              {'git clone --mirror <old address>, then git push --mirror <new address>'}
-            </code>
+            <code className="font-mono text-[12px] [overflow-wrap:anywhere]">{'git clone --mirror <old address>'}</code>
+            {', then in it '}
+            <code className="font-mono text-[12px] [overflow-wrap:anywhere]">{'git push --mirror <new address>'}</code>
           </li>
           <li>Change the repo's remote here to the new address (Edit in the list of repos).</li>
         </ol>

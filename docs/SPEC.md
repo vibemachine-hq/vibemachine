@@ -5879,7 +5879,9 @@ project takes the provider of the same name on the target (missing: linked by UR
 `missing_refs.git_providers`; the project keeps that name as its provider, so it needs it and is held — see below —
 until the integration exists; `move-git` onto that name then gives the repos it hosts its access, VM-1544). The archive records the provider's kind (`source.git_provider_kind`); in an older
 archive without it only the provider named `builtin` was the built-in git — repos of any other provider are connected
-again by URL and their bundles are not pushed, with a note naming them (VM-1545). Missing secrets come with where they are used (`missing_secret_uses`).
+again by URL and their bundles are not pushed, with a note naming them (VM-1545). The web UI's Import dialog offers
+the provider and an address per repo for a new project (expert mode, VM-2832); after a change the archive is checked
+again before it can be imported. Missing secrets come with where they are used (`missing_secret_uses`).
 Needs secrets (task VM-1517): a project whose secrets or git provider are missing on this master (repo/mirror
 credentials, secret settings and `{{secret:…}}` references of its config, its MCP servers and automations; not those
 switched off, nor global automations, whose own delivery reports it, VM-2438) is held —
@@ -6983,7 +6985,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     resolve the provider per project. The built-in hosting is served whenever the master has a data dir.
     Moving a project (task VM-1355): the owner pushes its repos to the new provider and points their remotes there,
     then `POST /projects/:id/git-provider` switches `git_provider` (refused while a repo the old provider still hosts
-    is not on the new one); the old provider's PR/issue links are dropped. A provider whose credential expires within
+    is not on the new one); the old provider's PR/issue links are dropped. In the web UI: project settings,
+    Repos & Git, "Move to another provider…" (expert mode, VM-2832), with the check per repo before the move. A provider whose credential expires within
     a session (a GitHub App installation token) serves the node's clones and pushes through the master's git proxy
     (node token, `VIBEM_GIT_NODE_PROXY_REPOS`), never a copy held on the node.
   Implemented (task 332): `repo.credential` names the vault secret of a generic http(s) remote; the master sends it

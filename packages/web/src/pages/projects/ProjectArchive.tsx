@@ -339,7 +339,7 @@ export function ImportGitFields({
       <label className={LABEL}>
         Git provider
         <select className={INPUT} value={provider} onChange={(e) => onProvider(e.target.value)}>
-          <option value="">Automatic: the archived one if it is here, else the default</option>
+          <option value="">Automatic (archived, else default)</option>
           {providers.map((g) => (
             <option key={g.name} value={g.name}>
               {providerLabel(g)}
@@ -371,6 +371,9 @@ export function ImportGitFields({
     </div>
   );
 }
+
+/** A plan that appears below the fields is brought into sight (phones). */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
 
 /** Projects › New › Import an archive (task VM-773). */
 export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
@@ -577,7 +580,11 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
             />
           </ExpertOnly>
         ) : null}
-        {plan ? <ImportPlan result={plan} /> : null}
+        {plan ? (
+          <div ref={intoView}>
+            <ImportPlan result={plan} />
+          </div>
+        ) : null}
         {error ? (
           <p className="text-[13px] text-red" role="alert">
             {errorMessage(error)}
