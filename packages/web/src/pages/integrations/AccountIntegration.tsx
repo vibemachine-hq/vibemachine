@@ -4,13 +4,10 @@
  * it is a problem (a green "health ok" repeats the state; VM-2205, both modes since VM-2781); the Test (account state,
  * node logins and, for an API key, the provider's model list) sits in the account's menu.
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { IntegrationTestResult } from '@vibem/shared';
-import { useState } from 'react';
-import { api, errorMessage } from '../../lib/api.js';
 import { Pill } from '../../ui/kit.js';
 import { HEALTH_TONE, healthText } from './model.js';
-import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
+import { useIntegrationTest, useIntegrations } from './query.js';
 
 /** One line of a Test result: `ok · subscription · max_5x` or the error. */
 export function accountTestLine(r: IntegrationTestResult): string {
@@ -20,15 +17,8 @@ export function accountTestLine(r: IntegrationTestResult): string {
 
 /** The Test of an account's integration and its last result (the account's menu on the AI tab). */
 export function useAccountTest(id: string) {
-  const qc = useQueryClient();
-  const [result, setResult] = useState<IntegrationTestResult | string | null>(null);
-  const test = useMutation({
-    mutationFn: () => api.ops.testIntegration({ params: { ref: id } }) as Promise<IntegrationTestResult>,
-    onSuccess: (r) => setResult(r),
-    onError: (err) => setResult(errorMessage(err)),
-    onSettled: () => void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY }),
-  });
-  return { test, result };
+  const entry = useIntegrations().data?.find((i) => i.id === id);
+  return useIntegrationTest(id, entry);
 }
 
 /** A Test result under the account. */

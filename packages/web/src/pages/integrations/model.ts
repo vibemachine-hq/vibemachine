@@ -22,6 +22,7 @@ import {
   type IntegrationRateLimit,
   type IntegrationProviderInfo,
   type IntegrationRole,
+  type IntegrationTestResult,
   type ProjectIntegrations,
   type RunMode,
   type Secret,
@@ -1155,6 +1156,27 @@ export function pollSettings(
 /** A status line as a sentence (VM-1250): adapters word failures in lower case ('the registry is unreachable …'). */
 export function sentence(text: string): string {
   return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+}
+
+/** The Test just pressed: its result (or why the request failed) and what the integration was when it was pressed. */
+export interface PressedTest {
+  result: IntegrationTestResult | string;
+  version: number | undefined;
+  /** The integration's stored test at that time. */
+  before: string | null;
+}
+
+/** A pressed Test's result while it still counts (VM-2561): gone once the integration was changed or tested again. */
+export function currentTest(
+  test: PressedTest | null,
+  entry: Pick<Integration, 'version' | 'last_test'> | undefined,
+): PressedTest['result'] | null {
+  if (!test) return null;
+  if (!entry) return test.result;
+  if (test.version !== undefined && entry.version !== test.version) return null;
+  const at = typeof test.result === 'string' ? test.before : test.result.tested_at;
+  const stored = entry.last_test?.tested_at;
+  return stored && (!at || stored > at) ? null : test.result;
 }
 
 /**

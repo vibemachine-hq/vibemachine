@@ -3,7 +3,9 @@
  * working and merging while a test session runs, so the session verifies `merge_to` as of its start. It takes only the
  * tasks in `review` that reached review before it was created and whose runs had ended by then (the scheduler starts
  * it only when no merge of an ended run is in flight, so their work is on `merge_to`). Tasks that reach review later
- * stay in `review` for the next test session — they are not skipped, only not offered to this one.
+ * stay in `review` for the next test session — they are not skipped, only not offered to this one. A run's merge can also
+ * land long after the run ended and its tasks reached review (held for the owner's approval, waiting for its node): work
+ * that landed after the session started is not in its checkout either (VM-2984, {@link landedAfter}).
  *
  * The same rule holds for parallel test sessions (`workflow.max_merge_test_runs` > 1, task VM-333): there a review task
  * also goes to one session only — {@link claimedByOtherTests} names the tasks other active test sessions hold.
@@ -16,12 +18,13 @@
  * With `workflow.mode` direct and one session nothing else of the project runs beside a test session and every
  * review task is in scope.
  */
-import { claimIds } from './claims.js';
+import { claimIds, superseded } from './claims.js';
 import { workCycle, type Run, type Task } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 
-type ScopeRepos = Pick<Repositories, 'runs' | 'projects'> & Partial<Pick<Repositories, 'history' | 'config'>>;
+type ScopeRepos = Pick<Repositories, 'runs' | 'projects'> &
+  Partial<Pick<Repositories, 'history' | 'config' | 'events' | 'tasks'>>;
 
 const ACTIVE = new Set(['queued', 'starting', 'running', 'idle']);
 /** Runs created longer ago than this before the test session are not looked at (a work run lasts hours at most). */
@@ -36,6 +39,37 @@ export function reviewSince(repos: Pick<ScopeRepos, 'history'>, task: Pick<Task,
     since = r.at;
   }
   return since;
+}
+
+/**
+ * Whether a task's work reached its merge branch only after `start` (VM-2984): a run-end merge (`run.merged` that moved
+ * the branch) of a work run that did the task, or of the merge task its conflicting branch waited for. Not when the same
+ * run's review had merged the task before `start` (VM-1603: only later commits landed), nor for a run whose work a later
+ * run replaced.
+ */
+function landedAfter(repos: ScopeRepos, projectId: string, start: string): (task: Task) => boolean {
+  const late = new Map<string, Run[]>();
+  const seen = new Set<string>();
+  for (const e of repos.events?.list({ project_id: projectId, type: 'run.merged', since: start }) ?? []) {
+    const status = (e.data as { result?: { status?: unknown } }).result?.status;
+    if (e.ts <= start || !e.run_id || seen.has(e.run_id) || (status !== 'merged' && status !== 'fast_forward'))
+      continue;
+    seen.add(e.run_id);
+    const r = repos.runs.get(e.run_id) as Run | undefined;
+    if (!r || r.mode === 'test') continue;
+    for (const id of claimIds(r)) late.set(id, [...(late.get(id) ?? []), r]);
+  }
+  const isLate = (task: Task) =>
+    (late.get(task.id) ?? []).some(
+      (r) => !superseded(r, task) && !Object.values(task.merged ?? {}).some((m) => m.run_id === r.id && m.at <= start),
+    );
+  return (task) =>
+    late.size > 0 &&
+    (isLate(task) ||
+      task.depends_on.some((id) => {
+        const dep = late.has(id) ? repos.tasks?.get(id) : undefined;
+        return dep?.type === 'merge' && isLate(dep);
+      }));
 }
 
 /**
@@ -56,8 +90,10 @@ export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: T
     const open = r.ended_at ? r.ended_at > start : ACTIVE.has(r.status);
     if (open) for (const id of claimIds(r)) unmerged.add(id);
   }
+  const landedLate = landedAfter(repos, run.project_id, start);
   return (task) => {
     if (task.status !== 'review') return true;
+    if (landedLate(task)) return false;
     // Merged on review before the session started (VM-1603): its work is in the session's checkout.
     const mergedBefore = Object.values(task.merged ?? {}).some((m) => m.at <= start);
     if (unmerged.has(task.id) && !mergedBefore) return false;
@@ -67,8 +103,8 @@ export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: T
 }
 
 /**
- * Whether a parallel test session's checkout lacks a review task's work because it reached review after the session
- * started (VM-1962): `verify` refuses it like `tasks/next` does. Work merged before the start is in the checkout; a
+ * Whether a parallel test session's checkout lacks a review task's work because it reached review (VM-1962) or its
+ * merge branch (VM-2984) after the session started: `verify` refuses it like `tasks/next` does. Work merged before the start is in the checkout; a
  * session in a project without parallel tests (one session per pass, not beside dev) is never refused.
  */
 export function reviewedAfterCheckout(repos: ScopeRepos, run: Run, task: Task): boolean {
@@ -76,6 +112,7 @@ export function reviewedAfterCheckout(repos: ScopeRepos, run: Run, task: Task): 
   const config = projectConfigOf({ config: repos.config, projects: repos.projects }, run.project_id);
   if (!workCycle(config).testsBeside && workCycle(config).testSessions <= 1) return false;
   const start = run.created_at;
+  if (landedAfter(repos, run.project_id, start)(task)) return true;
   if (Object.values(task.merged ?? {}).some((m) => m.at <= start)) return false;
   const since = reviewSince(repos, task);
   return since !== null && since > start;
@@ -143,7 +180,9 @@ export function mergedByRun(task: Pick<Task, 'merged'>, run: Pick<Run, 'id'>): b
  * - `lost` less than {@link LOST_SALVAGE_GRACE_MS} ago: its node may still salvage the work, which then becomes a
  *   merge task the task depends on (VM-528). Merged = a merge task the task depends on, or any merge task naming the
  *   run's branch (`vibem/run-<id>`, filed by hand or by the salvage; VM-654), reached review/verified/done;
- * - ended with work its node still tries to push (`stamps.work_kept`, VM-2283): the same.
+ * - ended with work its node still tries to push (`stamps.work_kept`, VM-2283): the same;
+ * - ended with its merge still queued or waiting for its node (`stamps.merge_pending`, VM-2984), e.g. a held merge the
+ *   owner just approved: until it is through.
  * Merge conflicts and salvaged branches are dependencies (merge tasks), which `next` checks on its own.
  */
 export function unmergedReview(
@@ -171,6 +210,10 @@ export function unmergedReview(
       // Merged on review (VM-1603): its work is on the merge branch while the run goes on.
       if (mergedByRun(task, r)) continue;
       out.set(task.id, `its run ${r.id} is still ${r.status}; its work is merged when the run ends`);
+      continue;
+    }
+    if (r.stamps?.merge_pending?.length && !mergedByRun(task, r)) {
+      out.set(task.id, `the merge of its run ${r.id} has not finished yet`);
       continue;
     }
     if (r.status !== 'lost' && !r.stamps?.work_kept) continue;

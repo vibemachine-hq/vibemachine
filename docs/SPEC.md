@@ -7537,7 +7537,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   VM-1141: "merge waits: merges of ended runs are in flight", "test waits: …"). The test session verifies `merge_to` **as of its start**:
   `vibem next` and its run context offer only tasks in `review` that entered review before the session was created
   and whose runs (dev/merge, any run holding the task) had ended by then; tasks reaching review later stay in
-  `review` for the next test session. Its prompt gets a block saying dev runs merge meanwhile, to `git pull --rebase`
+  `review` for the next test session, and so do tasks whose run-end merge landed after the session was created (a merge
+  held for the owner's approval or waiting for its node, VM-2984); while that merge is still queued no test run is
+  offered them. Its prompt gets a block saying dev runs merge meanwhile, to `git pull --rebase`
   before committing fixes and to check newer merges before rejecting; its own branch is merged through the same
   serialized queue (conflict → merge task). The work cycle does not narrow it (VM-1874; VM-1608 held back review
   tasks of a cycle later than the testing one, which deadlocked a full cycle behind a testing cycle left over from a
@@ -7570,7 +7572,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
   a review task an active test session holds is not offered to another one, not listed in another session's run
   context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772).
-  A review task that reached review after a session started (and was not merged before) is not in its checkout: the
+  A review task that reached review after a session started (and was not merged before), or whose run's merge landed
+  after it (VM-2984), is not in its checkout: the
   session's `vibem next` does not offer it, and its `verify` or `reject` answers 409 `conflict` (`details.reason:
   not_in_checkout`, VM-1962); a later session verifies it. Since
   VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
