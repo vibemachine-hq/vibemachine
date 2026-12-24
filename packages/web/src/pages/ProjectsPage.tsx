@@ -28,6 +28,7 @@ import { usePins } from '../ui/pins.js';
 import { useKitMode } from '../ui/simple.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
+import { loadMilestones } from './milestones/model.js';
 import { TrashList } from './settings/DeleteProject.js';
 import { DEFAULT_TEMPLATE_NAME } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
@@ -114,12 +115,7 @@ export function shownFilters(
 /** A project's milestones (the list rows and simple mode's column choice share the query). */
 export const milestonesQuery = (projectId: string) => ({
   queryKey: milestonesKey(projectId),
-  queryFn: async () =>
-    (
-      (await api.ops.listMilestones({ params: { id: projectId }, query: { limit: 100 } as never })) as {
-        items: MilestoneView[];
-      }
-    ).items,
+  queryFn: () => loadMilestones(projectId),
   staleTime: 60_000,
 });
 

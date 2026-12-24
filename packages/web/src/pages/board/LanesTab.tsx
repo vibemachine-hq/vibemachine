@@ -16,7 +16,7 @@ import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
 import { LoadError, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
-import { allPages } from './TaskAttachments.js';
+import { allPages } from '../../lib/allPages.js';
 import { LaneOrder } from './LaneOrder.js';
 import {
   CloseLaneDialog,

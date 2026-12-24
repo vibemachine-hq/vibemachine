@@ -84,7 +84,7 @@ import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { Segmented } from '../controls.js';
-import { milestonesKey } from '../ProjectsPage.js';
+import { milestonesQuery } from '../ProjectsPage.js';
 import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
 import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js';
 import { CostMark, TaskCostIndex, useTaskCostIndex } from './TaskCost.js';
@@ -205,16 +205,7 @@ export function useBoardTasks(projectId: string) {
 }
 
 export function useMilestones(projectId: string) {
-  return useQuery({
-    queryKey: milestonesKey(projectId),
-    queryFn: async () =>
-      (
-        (await api.ops.listMilestones({ params: { id: projectId }, query: { limit: 100 } as never })) as {
-          items: MilestoneView[];
-        }
-      ).items,
-    staleTime: 60_000,
-  });
+  return useQuery(milestonesQuery(projectId));
 }
 
 /** Task type → why no node runs its mode (task VM-770): ready cards of those types say so, with a link to the nodes. */

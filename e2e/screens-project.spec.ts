@@ -1220,7 +1220,8 @@ test('workshop: automations and schedules', async ({ page }, info) => {
                 await head.getByRole('button', { name: 'More actions' }).click();
                 await expect(head.getByRole('menuitem', { name: 'Turn into a software project…' })).toBeVisible();
                 await check(page, w, info, `vm2204-workshop-simple-menu-${width}`);
-                await head.getByRole('button', { name: 'More actions' }).click();
+                // A click beside it closes it (VM-2713).
+                await page.locator('#main').click({ position: { x: 4, y: 4 } });
                 await expect(head.getByRole('menu')).toHaveCount(0);
               }
             } else {

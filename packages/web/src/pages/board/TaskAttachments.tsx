@@ -9,6 +9,7 @@ import { FileText, Paperclip, Trash2 } from 'lucide-react';
 import { createContext, useMemo, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
+import { allPages } from '../../lib/allPages.js';
 import { formatSize } from '../../ui/attachmentsModel.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Lightbox } from '../../ui/Lightbox.js';
@@ -19,25 +20,6 @@ import { ErrorLine } from '../../ui/kit.js';
 
 export const taskAttachmentsKey = (id: string) => ['tasks', id, 'attachments'] as const;
 export const attachmentCountsKey = (projectId: string) => ['artifacts', 'task-counts', projectId] as const;
-
-/** Page size of each request (the API's maximum). */
-const PAGE = 500;
-
-/** Every item of a paged list. The oldest come last: the files the owner attached first of all (VM-2720). */
-export async function allPages<T>(
-  load: (page: { limit: number; cursor?: string }) => Promise<{ items: T[]; next_cursor?: string | null }>,
-): Promise<T[]> {
-  const items: T[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const page = await load({ limit: PAGE, ...(cursor ? { cursor } : {}) });
-    items.push(...page.items);
-    const next = page.next_cursor ?? undefined;
-    // A cursor that does not move (or an empty page) would loop forever: treat it as the end.
-    if (!next || next === cursor || page.items.length === 0) return items;
-    cursor = next;
-  }
-}
 
 /** Every file of a task, newest first: its own and those runs linked (the query of `taskAttachmentsKey`). */
 export function loadTaskArtifacts(taskId: string): Promise<Artifact[]> {

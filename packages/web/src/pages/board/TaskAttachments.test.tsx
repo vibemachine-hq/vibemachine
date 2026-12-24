@@ -5,7 +5,6 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { stepIndex } from '../../ui/Lightbox.js';
 import {
-  allPages,
   countTaskAttachments,
   groupTaskArtifacts,
   isViewableImage,
@@ -45,21 +44,6 @@ describe('task attachments (task VM-148)', () => {
       ['R2', ['r2a']],
       ['R1', ['r1a', 'r1b']],
     ]);
-  });
-
-  it('reads every page: the oldest file, the one the owner attached, is there (VM-2720)', async () => {
-    const files = Array.from({ length: 1201 }, (_, i) => i);
-    const asked: (string | undefined)[] = [];
-    const load = ({ limit, cursor }: { limit: number; cursor?: string }) => {
-      asked.push(cursor);
-      const from = Number(cursor ?? 0);
-      const to = from + limit;
-      return Promise.resolve({ items: files.slice(from, to), next_cursor: to < files.length ? String(to) : null });
-    };
-    expect(await allPages(load)).toEqual(files);
-    expect(asked).toEqual([undefined, '500', '1000']);
-    // A cursor that does not move ends the list instead of looping.
-    expect(await allPages(() => Promise.resolve({ items: [1], next_cursor: 'x' }))).toEqual([1, 1]);
   });
 
   it('counts run-less attachments per task for the board; only raster images open in the lightbox', () => {
