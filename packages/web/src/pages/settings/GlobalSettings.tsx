@@ -224,6 +224,7 @@ export function GlobalSettings() {
     next.delete('advanced');
     next.delete('view');
     next.delete('tool');
+    next.delete('role');
     const search = next.toString();
     void navigate({ pathname: k === 'general' ? '/settings' : `/settings/${k}`, search: search ? `?${search}` : '' });
   };

@@ -87,7 +87,7 @@ export function sourcesOf(rows: readonly ConfigRow[]): (path: string) => ConfigR
 /** Sections made of the project config alone: a failed read replaces them with the error (VM-2088). */
 const CONFIG_SECTIONS: readonly SectionKey[] = ['mcp', 'skills', 'permissions'];
 
-const NAV: { key: SectionKey; label: string }[] = [
+export const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   { key: 'integrations', label: 'Integrations' },
   { key: 'mcp', label: 'MCP' },
@@ -162,6 +162,7 @@ export function ProjectSettings({ project }: { project: Project }) {
     const next = new URLSearchParams(params);
     next.delete('setting');
     next.delete('advanced');
+    next.delete('role');
     if (k === 'general') next.delete('section');
     else next.set('section', k);
     setParams(next); // pushed, so Back returns to the previous section (task 430)

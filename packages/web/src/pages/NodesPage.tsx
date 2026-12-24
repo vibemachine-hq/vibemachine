@@ -75,6 +75,7 @@ import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeHistoryCard } from './NodeHistoryCard.js';
 import { FREE_DISK_PARAM, FreeDiskDialog, freeDiskBlocked, freeDiskHref } from './NodeFreeDisk.js';
+import { draftsOf, useNodeDrafts } from './node-drafts.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
 import { NodeToolsTab } from './tools/NodeToolsTab.js';
@@ -82,7 +83,6 @@ import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.j
 import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
 import { shortRun } from './runs/model.js';
 import { EntityLink } from '../ui/EntityLink.js';
-import { useHoldReload } from '../lib/update.js';
 import { useSimple } from '../ui/uiMode.js';
 import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
 
@@ -806,7 +806,7 @@ function NodeDetail() {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-4">
             <Warnings node={n} />
-            <ResourcesCard node={n} />
+            <ResourcesCard key={n.id} node={n} />
             <NodeHistoryCard node={n} />
             <GpusCard node={n} />
           </div>
@@ -826,7 +826,7 @@ function NodeDetail() {
           </div>
         </div>
       ) : tab === 'settings' ? (
-        <NodeSettingsCard node={n} actions={{ cordon: NODE_ACTIONS_OFFERED, drain: NODE_DRAIN_OFFERED }} />
+        <NodeSettingsCard key={n.id} node={n} actions={{ cordon: NODE_ACTIONS_OFFERED, drain: NODE_DRAIN_OFFERED }} />
       ) : tab === 'logs' ? (
         <NodeLogsCard node={n} />
       ) : (
@@ -1811,14 +1811,15 @@ function ResourcesCard({ node }: { node: Node }) {
   // The live "used" share of an unreachable node is an old heartbeat: greyed like the meters (task 342).
   const stale = nodeState(node) === 'unreachable';
   /** Staged cell edits: setting key → text. */
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts, savedDrafts] = useNodeDrafts('resources', node.id);
   const save = useMutation({
     mutationFn: (settings: Record<string, number | null>) =>
       api.ops.patchNode({ params: { id: node.id }, body: { settings } }, { ifVersion: node.version }) as Promise<Node>,
-    onSuccess: (updated) => {
+    onMutate: (settings) => draftsOf(drafts, Object.keys(settings)),
+    onSuccess: (updated, _settings, sent) => {
+      savedDrafts(sent);
       qc.setQueryData(NODES_KEYS.detail(node.id), updated);
       void qc.invalidateQueries({ queryKey: ['nodes'] });
-      setDrafts({});
     },
     onError: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
   });
@@ -1830,8 +1831,7 @@ function ResourcesCard({ node }: { node: Node }) {
     ['Used', (r) => r.used],
     ['Per-run max', (r) => r.perRunMax, 'per_run_max'],
   ];
-  useHoldReload(Object.keys(drafts).length > 0);
-  const parsed = Object.entries(drafts).map(([k, t]) => [k, parseResourceCell(k, t)] as const);
+  const parsed = Object.entries(drafts).map(([k, t]) => [k, parseResourceCell(k, t ?? '')] as const);
   const invalid = parsed.some(([, p]) => 'error' in p);
   const saveAll = () => {
     if (invalid || parsed.length === 0) return;

@@ -30,11 +30,11 @@ import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import { Card, CardHeader, SCROLL_FADE } from '../../ui/kit.js';
 import { GlossaryText } from '../../ui/Glossary.js';
-import { holdInView } from '../../ui/scroll.js';
+import { flash, holdInView } from '../../ui/scroll.js';
 import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
-import { settingHome } from '../../ui/settingHomes.js';
+import { onIntegrationsPage, settingHome } from '../../ui/settingHomes.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { GateHooks } from './GateHooks.js';
 import { isGateHookKey } from './gateHooksModel.js';
@@ -192,7 +192,7 @@ export function groupRows(
     // A dedicated section's key shows here only when a subgroup lists it (VM-1646).
     if (!m?.subgroup && DEDICATED.some((d) => under(r.path, d.prefix))) continue;
     // Integration roles and issue intake are edited on the Integrations page (VM-1757).
-    if (settingHome(r.path)) continue;
+    if (onIntegrationsPage(r.path)) continue;
     const g: SettingGroup = m?.group ?? 'advanced';
     const slot = by.get(g) ?? { shown: [], hidden: 0 };
     if (advanced || m?.basic || g === COLLAPSED_GROUP) slot.shown.push(r);
@@ -253,10 +253,13 @@ export function SettingsGroups({
   // as they were (VM-413). Judged once the rows are there: the index has every key of the schema, rows the values.
   // A per-mode group's default (`network.default.allow`, VM-1923) is a setting too: the folded row the page shows.
   const targetMeta = target ? settingMeta(target) : undefined;
-  // A key edited on the Integrations page (VM-1757): a note links there instead of a row.
-  const targetHome = target ? settingHome(target) : null;
   // A whole-master key (VM-2840) has no row in a project: a stored one is in the note, another gets a link.
   const targetMaster = !!target && !wholeMaster && masterOnlyKey(target) !== null;
+  // A key edited on the Integrations page (VM-1757) or in its own section (VM-2595): a note links there instead of a row.
+  const targetHome =
+    target && !targetMaster && (onIntegrationsPage(target) || !rows.some((r) => r.path === target))
+      ? settingHome(target)
+      : null;
   const unknownTarget =
     !!target &&
     rows.length > 0 &&
@@ -298,11 +301,7 @@ export function SettingsGroups({
     if (!el) return;
     // Held in view while the groups above it still load (VM-1374): a single jump could end off screen.
     const release = holdInView(el, { block: 'center' });
-    for (const e of below.length ? found : [el]) {
-      e.classList.remove('vm-flash');
-      void (e as HTMLElement).offsetWidth; // restart the animation on a repeated jump
-      e.classList.add('vm-flash');
-    }
+    for (const e of below.length ? found : [el]) flash(e);
     return release;
     // `below` follows from `asked` and the rows.
   }, [asked, target, rows.length, collapsedOpen]);
@@ -527,11 +526,11 @@ export function SettingsGroups({
           {`${targetMeta?.label ?? target} is edited `}
           {layer === 'project' ? (
             <Link className="text-blue hover:underline" to={sectionHref(targetHome.project)}>
-              in this project's Integrations section
+              {targetHome.where.project}
             </Link>
           ) : (
             <Link className="text-blue hover:underline" to={targetHome.global}>
-              on the Integrations page
+              {targetHome.where.global}
             </Link>
           )}
           .

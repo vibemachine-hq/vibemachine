@@ -12,6 +12,9 @@ import { Link, useSearchParams } from 'react-router';
 import { Card } from './kit.js';
 import { platformHref, platformSearchHref, projectHref, searchSettings } from './settingsSearchModel.js';
 
+/** Results listed at first; the rest on demand. */
+export const SEARCH_LIMIT = 20;
+
 export function SettingsSearch({
   project,
   valueOf,
@@ -32,10 +35,10 @@ export function SettingsSearch({
   const [params] = useSearchParams();
   // The platform page starts with the query a project page handed over (`?q=`).
   const [q, setQ] = useState(() => (project ? '' : (params.get('q') ?? '')));
-  const hits = searchSettings(
+  const found = searchSettings(
     q,
     valueOf,
-    20,
+    Infinity,
     project
       ? {
           project: true,
@@ -43,6 +46,9 @@ export function SettingsSearch({
         }
       : {},
   );
+  // A cut list says so (VM-2595); "Show all" holds for the query it was clicked on.
+  const [wholeFor, setWholeFor] = useState<string | null>(null);
+  const hits = wholeFor === q ? found : found.slice(0, SEARCH_LIMIT);
   const done = () => {
     setQ('');
     phone?.onClose();
@@ -143,6 +149,21 @@ export function SettingsSearch({
                   );
                 })}
               </ul>
+              {hits.length < found.length ? (
+                <p
+                  role="status"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-bd px-4 py-2 text-[12px] text-tx3"
+                >
+                  {`The first ${hits.length} of ${found.length} results. Type more to narrow them down.`}
+                  <button
+                    type="button"
+                    onClick={() => setWholeFor(q)}
+                    className="text-blue hover:underline max-md:min-h-11"
+                  >
+                    {`Show all ${found.length}`}
+                  </button>
+                </p>
+              ) : null}
               {toPlatform ? <p className="border-t border-bd px-4 py-2">{toPlatform}</p> : null}
             </>
           )}

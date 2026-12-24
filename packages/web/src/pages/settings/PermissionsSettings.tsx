@@ -28,6 +28,7 @@ import {
 import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
 import { AlertTriangle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { fullTime, until as untilText } from '../../ui/format.js';
@@ -197,8 +198,16 @@ export function PermissionsSettings({
   });
   const draftScope = permissionsDraftScope(project?.id ?? null);
   // Chosen once, with the first answer: a save that changes the diff does not switch the view under the owner.
-  const [mode, setMode] = useState<Mode | undefined>(undefined);
-  const [roleFilter, setRoleFilter] = useState<PermissionRole | 'all'>('all');
+  // `?role=dev` (a search result, VM-2595) opens every permission of that role.
+  const [params] = useSearchParams();
+  const askedRole = PERMISSION_ROLES.find((r) => r === params.get('role'));
+  const [mode, setMode] = useState<Mode | undefined>(askedRole ? 'matrix' : undefined);
+  const [roleFilter, setRoleFilter] = useState<PermissionRole | 'all'>(askedRole ?? 'all');
+  useEffect(() => {
+    if (!askedRole) return;
+    setMode('matrix');
+    setRoleFilter(askedRole);
+  }, [askedRole]);
   const [search, setSearch] = useState('');
   const [pending, setPending] = useState<Pending>(() => pendingFromDraft(readTabDraft(draftScope)));
   useTabDraft(draftScope, pendingToDraft(pending));

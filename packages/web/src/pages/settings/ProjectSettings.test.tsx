@@ -112,6 +112,7 @@ describe('project settings (task 70)', () => {
   it('a link to a setting without a row lands on the note about it (VM-2519)', () => {
     for (const [key, text] of [
       ['integrations.roles.repo_host', 'Integrations section'],
+      ['permissions.dev', 'Permissions section'],
       ['no_such.key', 'There is no setting'],
     ] as const) {
       const html = render(`/projects/shop/settings?setting=${key}`);

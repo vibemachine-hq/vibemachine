@@ -83,6 +83,13 @@ const BROWSER_CLOCK: HoldClock = {
   now: () => performance.now(),
 };
 
+/** Flashes the element a link jumped to; again on a repeated jump. */
+export function flash(el: Element): void {
+  el.classList.remove('vm-flash');
+  void (el as HTMLElement).offsetWidth; // restart the animation
+  el.classList.add('vm-flash');
+}
+
 /**
  * Scrolls `el` into view and keeps it there while the page settles (VM-1374): cards and hints that load above it
  * after the jump (a `?setting=` link opens a long page whose groups arrive one by one) would push it off screen, and

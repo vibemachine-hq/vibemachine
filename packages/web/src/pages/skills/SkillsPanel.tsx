@@ -106,10 +106,13 @@ export function SkillsPanel({
         ? api.ops.patchProjectConfig({ params: { id: project.id }, body }, { ifVersion: doc!.version })
         : api.ops.patchConfig({ body }, { ifVersion: doc!.version });
     },
+    // Awaited: the control stays locked until the new version is loaded, else the next click sends the old one (VM-2599).
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: configKey });
-      void qc.invalidateQueries({ queryKey: ['config'] });
       void qc.invalidateQueries({ queryKey: ['skills'] });
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: configKey }),
+        qc.invalidateQueries({ queryKey: ['config'] }),
+      ]);
     },
   });
   // The project's name, not its slug (VM-731).
