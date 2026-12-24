@@ -722,7 +722,7 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * `check_ci`); null when the ref does not exist. `history` (VM-1563): every run of each check, not only the newest
    * (GitHub: `filter=all`), so a completed run counts while a newer one of the same name still runs; hosts that keep
    * one result per name ignore it. The answer is complete: checks the token may not read, or too many to read, are an
-   * error, as no checks count as green (VM-2463). `partial` takes what can be read (GitHub), for a caller that only
+   * error, as no checks count as green (VM-2463). `partial` takes what can be read, for a caller that only
    * wants the commit.
    */
   commitChecks?(

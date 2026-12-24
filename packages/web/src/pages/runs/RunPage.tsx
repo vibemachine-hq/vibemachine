@@ -184,7 +184,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
     <div className="flex min-w-0 flex-col gap-3 max-md:gap-2">
       <QueryRefreshError what="this run" q={q} />
       <header className="flex flex-col gap-1.5 max-md:gap-1">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-md:gap-y-1">
           <Link
             to={back}
             aria-label="All runs"
@@ -210,7 +210,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           </GlossaryTerm>
           {parts.lane && lane ? <LaneBadge lane={lane} hint /> : null}
           <RunStatusPill status={run.status} />
-          <NodeDownPill node={down} />
+          {/* Phones: the status strip says it; the pill would push the actions onto a line of their own (VM-2969). */}
+          {inStrip ? null : <NodeDownPill node={down} />}
           {run.takeover ? <StatusPill status="takeover" /> : null}
           <RunPlacePills run={run} />
           <OomRetryPills run={run} retry={retry} />

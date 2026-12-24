@@ -56,10 +56,10 @@ export function registerRepoRoutes(
     const name = repoSshKeyName(slug, repo.name);
     const message = owner
       ? `no SSH key set: runs and merges use the project deploy key (vibem git key show), and fail to clone until it ` +
-        `is added on the remote; or set a key of its own: vibem repo set ${repo.name} --generate-key`
+        `is added on the remote; or set a key of its own: vibem repo set ${repo.name} --project ${slug} --generate-key`
       : `no SSH key set: runs and merges use the project deploy key and fail to clone until the remote knows it. Ask ` +
         `the owner for a key: vibem chat request secret '{"name":"${name}","type":"ssh_private_key","scope":"global",` +
-        `"public_key_hint":"deploy key (write access) of ${repo.remote}"}', then vibem repo set ${repo.name} ` +
+        `"public_key_hint":"deploy key (write access) of ${repo.remote}"}', then vibem repo set ${repo.name} --project ${slug} ` +
         `--credential ${name} (owner only: offered to the owner in the chat)`;
     return { ...repo, warnings: [...(repo.warnings ?? []), { code: 'ssh_key_missing', message }] };
   };

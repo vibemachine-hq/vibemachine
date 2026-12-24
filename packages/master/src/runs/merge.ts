@@ -1451,7 +1451,7 @@ export class MergeService {
       'rulesets, protected branches on the provider), or\n' +
       `- switch the repo to pull-request mode (Repos page: integration \`pull_request\`): runs then open a pull ` +
       `request into \`${repo.merge_to}\` instead of merging, or\n` +
-      `- give the repo another merge_to that VibeMachine may push to (Repos page, or \`vibem repo set ${repo.name} ` +
+      `- give the repo another merge_to that VibeMachine may push to (Repos page, or \`vibem repo set ${repo.name} --project ${repos.projects.get(run.project_id)?.slug ?? run.project_id} ` +
       '--merge-to <branch>`).';
     const open = repos.tasks
       .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })

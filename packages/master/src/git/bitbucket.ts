@@ -362,11 +362,22 @@ export class BitbucketProvider implements GitProvider {
     throw new GitProviderError('invalid', `Bitbucket refused the tag ${input.name}${serverMessage(r.body)}`, r.status);
   }
 
-  /** The CI checks of the commit `ref` names (task VM-1367): its build statuses (Pipelines and other apps). */
-  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+  /**
+   * The CI checks of the commit `ref` names (task VM-1367): its build statuses (Pipelines and other apps), all of them
+   * or an error (VM-2904).
+   */
+  async commitChecks(name: string, ref: string, opts: { partial?: boolean } = {}): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
     if (!sha) return null;
-    const statuses = await this.pages<BbStatus>(`${this.repoPath(name)}/commit/${sha}/statuses`);
+    const { items: statuses, complete } = await this.readPages<BbStatus>(
+      `${this.repoPath(name)}/commit/${sha}/statuses`,
+    );
+    if (!complete && !opts.partial) {
+      throw new GitProviderError(
+        'unavailable',
+        `${ref} has more build statuses on Bitbucket than the ${statuses.length} read: not all of them were read`,
+      );
+    }
     return { sha, checks: statuses.map(bbCheck) };
   }
 
@@ -772,15 +783,22 @@ export class BitbucketProvider implements GitProvider {
 
   /** A paged list, following `next` (on the API host only), at most 10 pages of 100. */
   private async pages<T>(path: string): Promise<T[]> {
+    return (await this.readPages<T>(path)).items;
+  }
+
+  /** {@link pages}, and whether that was the whole list: Bitbucket named no further page. */
+  private async readPages<T>(path: string): Promise<{ items: T[]; complete: boolean }> {
     const out: T[] = [];
+    let complete = false;
     let next: string | undefined = `${path}${path.includes('?') ? '&' : '?'}pagelen=100`;
     for (let i = 0; i < 10 && next; i++) {
       const r: JsonResponse<Page<T>> = await this.request<Page<T>>('GET', next);
       out.push(...(r.body?.values ?? []));
       const n = r.body?.next;
+      complete = !!r.body && !n;
       next = n && n.startsWith(`${BITBUCKET_API}/`) ? n.slice(BITBUCKET_API.length) : undefined;
     }
-    return out;
+    return { items: out, complete };
   }
 
   private auth(): string {
