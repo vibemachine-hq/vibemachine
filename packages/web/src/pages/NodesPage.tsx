@@ -1,5 +1,5 @@
 /**
- * Nodes (task 71, DESIGN §5 `Nodes` / `NodeResources`): the list at `/nodes` (table on desktop, cards on phones) and a
+ * Nodes (task 71, DESIGN §5 `Nodes` / `NodeResources`): the list at `/nodes` (table on desktop, cards on phones and tablets) and a
  * node's detail at `/nodes/:id` — Cordon/Uncordon/Drain, resource stacks (total, allocatable, requested, used,
  * per-run max), active runs, the node settings (every resource, runtime, scheduling and maintenance knob with default
  * and effective value, task VM-134; PATCH with If-Match), disk usage and the devices (discovered on the node;
@@ -472,45 +472,47 @@ function NodeList() {
         <UpdateAllPackagesButton disabled={ready === 0} />
         <AddNodeButton />
       </div>
-      <Card className="max-md:hidden">
-        <CardHeader
-          title="Nodes"
-          right={
-            <span className="flex items-center gap-3">
-              {toggleTest}
-              <span className="font-mono">{nodes.length}</span>
-            </span>
-          }
-        />
-        <div className="overflow-x-auto">
-          <table className="w-full text-[13px]">
-            <thead className="text-[12px] text-tx3">
-              <tr className="border-b border-bd">
-                <th className="px-4 py-2 font-normal">Node</th>
-                <th className="px-2 py-2 font-normal">Role</th>
-                <th className="px-2 py-2 font-normal">State</th>
-                <th className="px-2 py-2 font-normal">CPU</th>
-                <th className="px-2 py-2 font-normal">RAM</th>
-                <th className="px-2 py-2 font-normal">Temp</th>
-                <th className="px-2 py-2 text-right font-normal">Runs</th>
-                <th className="px-2 py-2 font-normal">Labels · taints</th>
-                <th className="px-4 py-2 font-normal">Version</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-bd">
-              {nodes.map((n) => (
-                <NodeRow key={n.id} node={n} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-      {toggleTest ? <div className="flex justify-end md:hidden">{toggleTest}</div> : null}
-      <ul className="flex flex-col gap-3 md:hidden">
-        {nodes.map((n) => (
-          <NodeCard key={n.id} node={n} />
-        ))}
-      </ul>
+      {/* The table from a 1100 px window on, where the open sidebar leaves it 900 px; else the cards, two side by side
+          from 768 px on (VM-2788). */}
+      <div className="@container flex flex-col gap-4">
+        <Card className="max-[1100px]:hidden @max-[900px]:hidden">
+          <CardHeader
+            title="Nodes"
+            right={
+              <span className="flex items-center gap-3">
+                {toggleTest}
+                <span className="font-mono">{nodes.length}</span>
+              </span>
+            }
+          />
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead className="text-[12px] text-tx3">
+                <tr className="border-b border-bd">
+                  <th className="px-4 py-2 font-normal">Node</th>
+                  <th className="px-2 py-2 font-normal">State</th>
+                  <th className="px-2 py-2 font-normal">CPU</th>
+                  <th className="px-2 py-2 font-normal">RAM</th>
+                  <th className="px-2 py-2 text-right font-normal">Runs</th>
+                  <th className="px-2 py-2 font-normal">Labels · taints</th>
+                  <th className="px-4 py-2 font-normal">Version</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-bd">
+                {nodes.map((n) => (
+                  <NodeRow key={n.id} node={n} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+        {toggleTest ? <div className="flex justify-end min-[1100px]:@min-[900px]:hidden">{toggleTest}</div> : null}
+        <ul className="grid gap-3 md:grid-cols-2 min-[1100px]:@min-[900px]:hidden">
+          {nodes.map((n) => (
+            <NodeCard key={n.id} node={n} />
+          ))}
+        </ul>
+      </div>
       <ProvisionsCard />
       <JoinTokensCard />
     </div>
@@ -525,9 +527,14 @@ function hardware(n: Node): string {
   return [n.arch, cpus ? `${cpus}c` : null, ram ? mb(ram) : null].filter(Boolean).join(' · ');
 }
 
-/** Role column (VM-794): from the master; an older master sends none. */
-function roleText(n: Node): string {
-  return n.role ?? '—';
+/** Marks the machine the master runs on (VM-2788): every other row would only say "node". */
+function MasterPill({ node: n }: { node: Node }) {
+  if (!n.role?.includes('master')) return null;
+  return (
+    <Pill tone="gray" title={`Role: ${n.role}`}>
+      master
+    </Pill>
+  );
 }
 
 function activeRuns(n: Node): number {
@@ -590,7 +597,7 @@ function Temp({ node }: { node: Node }) {
 
 function Tags({ node }: { node: Node }) {
   const labels = labelsToList(node.labels);
-  if (!labels.length && !node.taints.length) return <span className="text-[12px] text-tx3">no labels</span>;
+  if (!labels.length && !node.taints.length) return null;
   return (
     <div className="flex min-w-0 flex-wrap gap-1">
       {labels.map((l) => (
@@ -605,9 +612,11 @@ function Tags({ node }: { node: Node }) {
   );
 }
 
+/** The cells' largest widths add up to less than the table's 900 px, so no node makes it scroll (VM-2788). */
 function NodeRow({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const ram = ramOf(n);
+  const runs = nodeRunCounts(n);
   // An unreachable node's last values are greyed (task 327); the title says when they were reported.
   const stale = nodeState(n) === 'unreachable';
   const dim = stale ? STALE_VALUES : '';
@@ -615,12 +624,14 @@ function NodeRow({ node: n }: { node: Node }) {
   return (
     <tr {...rowProps()} className={`${ROW} align-middle`}>
       <td className="px-4 py-2.5">
-        <RowLink to={`/nodes/${n.id}`} className="font-[650] hover:underline">
-          {n.name}
-        </RowLink>
-        <div className="font-mono text-[11px] text-tx3">{hardware(n)}</div>
+        <div className="flex w-max max-w-[160px] min-w-[160px] @min-[1120px]:max-w-[240px] items-center gap-2">
+          <RowLink to={`/nodes/${n.id}`} title={n.name} className="min-w-0 truncate font-[650] hover:underline">
+            {n.name}
+          </RowLink>
+          <MasterPill node={n} />
+        </div>
+        <div className="font-mono text-[11px] whitespace-nowrap text-tx3">{hardware(n)}</div>
       </td>
-      <td className="px-2 py-2.5 font-mono text-[12px] whitespace-nowrap text-tx2">{roleText(n)}</td>
       <td className="px-2 py-2.5">
         <span className="flex flex-wrap items-center gap-1">
           <NodeStatePill state={nodeState(n)} />
@@ -629,22 +640,35 @@ function NodeRow({ node: n }: { node: Node }) {
           <UpdatePill node={n} />
           <MainProblemFix node={n} />
         </span>
-        <MainProblem node={n} />
+        <MainProblem
+          node={n}
+          className="@max-[1120px]:max-w-[150px] @max-[1120px]:whitespace-normal @min-[1120px]:max-w-[220px]"
+        />
       </td>
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="blue" pct={hb?.cpu ?? null} value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'} />
+        {typeof hb?.temperature === 'number' || isThrottled(hb?.throttling) ? <Temp node={n} /> : null}
       </td>
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="teal" pct={ram.pct} value={ram.value} />
       </td>
-      <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
-        <Temp node={n} />
+      <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap">
+        {runs.work}
+        {runs.sessions ? <div className="text-[11px] text-tx3">{plural(runs.sessions, 'session')}</div> : null}
       </td>
-      <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap">{nodeRunsText(n)}</td>
-      <td className="max-w-[320px] px-2 py-2.5">
-        <Tags node={n} />
+      <td className="px-2 py-2.5">
+        <div
+          className="max-w-[100px] @min-[960px]:max-w-[160px]"
+          title={[...labelsToList(n.labels), ...n.taints].join('\n') || undefined}
+        >
+          <Tags node={n} />
+        </div>
       </td>
-      <td className="px-4 py-2.5 font-mono text-[12px] text-tx2">{n.build ?? (n.vibem_version || '—')}</td>
+      <td className="px-4 py-2.5 font-mono text-[12px] whitespace-nowrap text-tx2">
+        <div className="max-w-[120px] truncate" title={n.build ?? n.vibem_version}>
+          {n.build ?? (n.vibem_version || '—')}
+        </div>
+      </td>
     </tr>
   );
 }
@@ -653,12 +677,14 @@ function NodeCard({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const ram = ramOf(n);
   return (
-    <li {...rowProps()}>
-      <Card className={`${ROW} px-4 py-3`}>
-        <div className="mb-2 flex min-w-0 items-center gap-2">
-          <RowLink to={`/nodes/${n.id}`} className="min-w-0 truncate font-[650] hover:underline">
+    <li {...rowProps()} className="min-w-0">
+      <Card className={`${ROW} h-full px-4 py-3`}>
+        {/* Wraps: in a half-width card the pills go below a long name instead of squeezing it away. */}
+        <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <RowLink to={`/nodes/${n.id}`} title={n.name} className="max-w-full truncate font-[650] hover:underline">
             {n.name}
           </RowLink>
+          <MasterPill node={n} />
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
           <TestMachinePill node={n} />
@@ -687,10 +713,7 @@ function NodeCard({ node: n }: { node: Node }) {
           <div className="min-w-0 flex-1">
             <Tags node={n} />
           </div>
-          <span className="shrink-0 font-mono text-[11px] text-tx3">
-            {n.role ? `${n.role} · ` : ''}
-            {n.build ?? n.vibem_version}
-          </span>
+          <span className="shrink-0 font-mono text-[11px] text-tx3">{n.build ?? n.vibem_version}</span>
         </div>
       </Card>
     </li>

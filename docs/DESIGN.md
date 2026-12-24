@@ -290,7 +290,7 @@ No emoji in UI.
   counts besides the chips'. Mode + status pills, Terminal / Takeover (primary) / Stop (danger); meta line (node,
   account, model+effort, image digest, tokens in/out/cache); time bar; read-only banner; transcript; right panel:
   task, agent todo list, branches per repo, devices.
-- **Nodes** (`Nodes`): table (node, role, state, CPU, RAM, temp/throttle, runs, labels·taints, version); detail of
+- **Nodes** (`Nodes`): table (node with a `master` pill on the master, state, CPU with temp/throttle, RAM, runs, labels·taints, version; below a 1100 px window or 900 px of list width cards, two side by side from 768 px on, VM-2788); detail of
   the selected node: Cordon/Drain/Update, CPU sparkline, capacity inputs, work windows; devices table with
   expose/exclusive switches, protect select, lock owner; system disk is locked (never exposable). Below the list:
   machines being added, then **Join tokens** (task VM-186): unused tokens with name, created, expiry (an expired one as

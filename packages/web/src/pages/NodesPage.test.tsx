@@ -234,11 +234,11 @@ describe('NodesPage (task 71)', () => {
       ]);
     });
     expect(html).toContain('<table');
-    // Role column and the hardware line under the name (VM-794); an older master without `role` shows a dash.
-    expect(html).toContain('>Role</th>');
-    expect(html).toContain('>master+node</td>');
+    // The hardware line under the name (VM-794); the role only as a pill on the master, in the row and on the card, the
+    // temperature under CPU (VM-2788).
+    expect(html).not.toMatch(/>(Role|Temp)<\/th>/);
+    expect(html.match(/title="Role: master\+node"/g)).toHaveLength(2);
     expect(html).toContain('arm64 · 4c · 8.0 GB');
-    expect(html).toContain('>—</td>');
     expect(html).toContain('href="/nodes/01N1"');
     expect(html).toContain('pi5');
     expect(html).toContain('master');
@@ -254,7 +254,16 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('grayscale');
     expect(html).not.toContain('opacity-45');
     expect(html).toMatch(/last seen|no heartbeat yet/);
-    expect(html).toContain('md:hidden');
+  });
+
+  it('cards below a 1100 px window or 900 px of list width, else the table; no labels say nothing (VM-2788)', () => {
+    const html = render('/nodes', (c) =>
+      c.setQueryData(NODES_KEYS.list, [node({ role: 'node', labels: {}, taints: [] })]),
+    );
+    expect(html).toMatch(/class="[^"]*max-\[1100px\]:hidden @max-\[900px\]:hidden/);
+    expect(html).toMatch(/<ul class="[^"]*md:grid-cols-2 min-\[1100px\]:@min-\[900px\]:hidden/);
+    expect(html).not.toContain('no labels');
+    expect(html).not.toContain('title="Role:');
   });
 
   it("a run's test machine node is hidden by default, shown with ?test=1 with a test machine pill (VM-535, VM-667)", () => {
