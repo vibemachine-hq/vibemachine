@@ -2191,7 +2191,7 @@
   "priority": "3",
   "where": "packages/master/src/integrations/mcp-proxy.ts: `readOnly` (:100) is only in memory and is filled by filterTools() (:465) from the tool lists that pass the proxy; toolAllowed() (:218) refuses every tool that is not in it unless write tools are on",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-mcp-proxy-tools-lost-after-restart.test.ts"
+   "packages/master/src/integrations/mcp-proxy.test.ts"
   ],
   "fail": "AssertionError: expected '{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"tool search_issues is not available through integration hub\"}}' to contain 'called search_issues'\nControl passes: after another run has listed the tools, the same call works again.",
   "reach": "1. An integration has 'MCP for agents' on, without write tools (the default). 2. A run or a chat uses it: its client listed the tools when it started. 3. The master restarts, for example for an update; runs and chats on the nodes go on. 4. The next tool call meets a master that has not seen a tool list yet, so it knows no tool as read-only and refuses it. The client does not notice the restart: the server's own session is still valid and the proxy offers no stream that could break (GET answers 405).",
