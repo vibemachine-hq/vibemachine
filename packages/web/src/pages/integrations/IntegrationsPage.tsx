@@ -124,10 +124,10 @@ export function ProviderTokenHelp({ choice, url }: { choice: ProviderChoice; url
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
 
-/** The roles of every project (who uses an integration); at most 50 projects are asked. */
+/** The roles of every project (who uses an integration): one left out would show as not using it (VM-2688). */
 function useProjectRoles(projects: readonly Project[]) {
   return useQueries({
-    queries: projects.slice(0, 50).map((p) => ({
+    queries: projects.map((p) => ({
       queryKey: projectRolesKey(p.id),
       queryFn: () => api.ops.getProjectIntegrations({ params: { id: p.id } }) as Promise<ProjectIntegrations>,
       staleTime: 30_000,
@@ -146,7 +146,8 @@ type NotifyRouting = { channels: string[]; routes: Record<string, string[]> };
 
 function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   const q = useIntegrations();
-  const projects = useProjects().data ?? [];
+  const projectList = useProjects();
+  const projects = projectList.data ?? [];
   const roleQueries = useProjectRoles(projects);
   const config = useQuery({
     queryKey: EFFECTIVE_CONFIG_KEY,
@@ -163,7 +164,8 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   const counts = Object.fromEntries(
     INTEGRATION_TABS.map((t) => [t.path, all.filter((i) => i.kinds.includes(t.kind)).length]),
   );
-  const withRoles = projects.slice(0, 50).map((p, i) => ({ ...p, roles: roleQueries[i]?.data }));
+  const withRoles = projects.map((p, i) => ({ ...p, roles: roleQueries[i]?.data }));
+  const rolesRead = projectList.data !== undefined && withRoles.every((p) => p.roles);
   const effective = config.data?.effective as
     { integrations?: { roles?: Record<string, unknown> }; notifications?: NotifyRouting } | undefined;
   const roles = effective?.integrations?.roles;
@@ -211,6 +213,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
                   entry={i}
                   projects={projects}
                   usedBy={usedBy(i.id, withRoles)}
+                  rolesRead={rolesRead}
                   globalRoles={globalRoles(i.name, roles)}
                   blockers={removalBlockers(i, withRoles, roles)}
                   config={config.data}
@@ -302,6 +305,7 @@ function IntegrationCard({
   entry: i,
   projects,
   usedBy: users,
+  rolesRead,
   globalRoles: global,
   blockers,
   config,
@@ -311,6 +315,8 @@ function IntegrationCard({
   entry: Integration;
   projects: readonly Project[];
   usedBy: ReturnType<typeof usedBy>;
+  /** Every project's roles are read: only then can nothing found mean nobody uses it. */
+  rolesRead: boolean;
   globalRoles: string[];
   blockers: ReturnType<typeof removalBlockers>;
   /** The effective global config: the card's "Used for" roles (VM-1757). */
@@ -411,7 +417,9 @@ function IntegrationCard({
             {global.length === 0 && users.length === 0 && routedEvents.length === 0 && pipelines.length === 0
               ? added
                 ? 'not routed'
-                : '—'
+                : rolesRead
+                  ? '—'
+                  : 'not read yet'
               : [
                   ...(routedEvents.length
                     ? [`notifications: ${routedEvents.length} event${routedEvents.length === 1 ? '' : 's'}`]
@@ -516,7 +524,9 @@ function IntegrationCard({
           )}
         </span>
       </div>
-      {removing ? <RemoveDialog entry={i} blockers={blockers} onClose={() => setRemoving(false)} /> : null}
+      {removing ? (
+        <RemoveDialog entry={i} blockers={blockers} rolesRead={rolesRead} onClose={() => setRemoving(false)} />
+      ) : null}
     </Card>
   );
 }
@@ -537,10 +547,12 @@ function RouteHint() {
 export function RemoveDialog({
   entry: i,
   blockers,
+  rolesRead,
   onClose,
 }: {
   entry: Integration;
   blockers: ReturnType<typeof removalBlockers>;
+  rolesRead: boolean;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -599,7 +611,7 @@ export function RemoveDialog({
       ) : (
         <div className="flex flex-col gap-3">
           <PipelineUsers users={pipelines} confirmed={confirmed} onConfirm={setConfirmed} />
-          <p>{`${pipelines.length ? '' : 'No project uses it. '}Nothing on the ${providerLabel(i.provider)} side is touched.`}</p>
+          <p>{`${pipelines.length || !rolesRead ? '' : 'No project uses it. '}Nothing on the ${providerLabel(i.provider)} side is touched.`}</p>
         </div>
       )}
       {!inUse && i.auth.secret && !credentialText(i.auth.secret).external ? (
