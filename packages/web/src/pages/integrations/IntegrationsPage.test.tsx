@@ -56,6 +56,7 @@ import {
   healthText,
   managedElsewhere,
   nameProblem,
+  showsUrlField,
   providerChoices,
   gitRemoteCredentials,
   tokenGuideFor,
@@ -562,6 +563,15 @@ describe('integrations model (VM-1037)', () => {
     expect(urlProblem('ftp://x', true)).toMatch(/http/);
     expect(urlProblem('https://u:p@x.example.com', true)).toMatch(/credentials/);
     expect(urlProblem('https://x.example.com', true)).toBeNull();
+  });
+
+  it('the URL field stays once edited, also when emptied (VM-2605)', () => {
+    const github = { needsUrl: false };
+    expect(showsUrlField(github, 'https://github.example.com', false)).toBe(true);
+    expect(showsUrlField(github, '', true)).toBe(true);
+    expect(showsUrlField(github, '', false)).toBe(false);
+    expect(showsUrlField({ needsUrl: true }, '', false)).toBe(true);
+    expect(showsUrlField({ needsUrl: false, optionalUrl: true }, '', false)).toBe(true);
   });
 
   it('health text, managed elsewhere, used by, global roles, allowed projects', () => {

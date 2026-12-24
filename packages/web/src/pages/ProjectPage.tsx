@@ -55,6 +55,8 @@ import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectPhaseLine, ReviewQueueLine, ReviewSkippedLine } from '../ui/phase.js';
 import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
+import { inTrash, ProjectTrashLine, TRASHED_COMPOSER } from './ProjectTrash.js';
+import { ComposersClosed } from '../ui/Composer.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
 import {
   DrainingLine,
@@ -291,50 +293,52 @@ function ProjectView({
   // Another section fades in (VM-1776): what follows the marker is the section's content.
   const fadeMark = useSwitchFade<HTMLSpanElement>(current.key);
   return (
-    <SectionExtraSlot.Provider value={setSectionExtra}>
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-        <ProjectHeader
-          project={project}
-          stats={stats}
-          current={current}
-          rest={rest}
-          sectionExtra={sectionExtra}
-          nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
-          notice={<MovedToast />}
-        />
-        <span ref={fadeMark} hidden />
-        {tab.path === 'board' ? (
-          taskPageRef(rest) ? (
-            <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+    <ComposersClosed.Provider value={inTrash(project) ? TRASHED_COMPOSER : null}>
+      <SectionExtraSlot.Provider value={setSectionExtra}>
+        <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+          <ProjectHeader
+            project={project}
+            stats={stats}
+            current={current}
+            rest={rest}
+            sectionExtra={sectionExtra}
+            nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
+            notice={<MovedToast />}
+          />
+          <span ref={fadeMark} hidden />
+          {tab.path === 'board' ? (
+            taskPageRef(rest) ? (
+              <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+            ) : (
+              <BoardTab project={project} />
+            )
+          ) : tab.path === 'memory' ? (
+            <MemoryPage key={project.id} project={project} />
+          ) : tab.path === 'workbench' ? (
+            <WorkbenchPage project={project} sub={rest.split('/')[1]} />
+          ) : tab.path === 'settings' ? (
+            <ProjectSettings key={project.id} project={project} />
+          ) : tab.path === 'automation' ? (
+            <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
+          ) : tab.path === 'runbooks' ? (
+            <RunbooksPage project={project} />
+          ) : tab.path === 'chats' ? (
+            <div className="flex min-w-0 flex-col gap-3">
+              {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
+              <ChatsPage project={project} chatId={runId} />
+            </div>
+          ) : tab.path === 'runs' ? (
+            runId ? (
+              <RunPage project={project} runId={runId} />
+            ) : (
+              <RunsPage project={project} />
+            )
           ) : (
-            <BoardTab project={project} />
-          )
-        ) : tab.path === 'memory' ? (
-          <MemoryPage key={project.id} project={project} />
-        ) : tab.path === 'workbench' ? (
-          <WorkbenchPage project={project} sub={rest.split('/')[1]} />
-        ) : tab.path === 'settings' ? (
-          <ProjectSettings key={project.id} project={project} />
-        ) : tab.path === 'automation' ? (
-          <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
-        ) : tab.path === 'runbooks' ? (
-          <RunbooksPage project={project} />
-        ) : tab.path === 'chats' ? (
-          <div className="flex min-w-0 flex-col gap-3">
-            {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
-            <ChatsPage project={project} chatId={runId} />
-          </div>
-        ) : tab.path === 'runs' ? (
-          runId ? (
-            <RunPage project={project} runId={runId} />
-          ) : (
-            <RunsPage project={project} />
-          )
-        ) : (
-          <ControllerTab project={project} />
-        )}
-      </div>
-    </SectionExtraSlot.Provider>
+            <ControllerTab project={project} />
+          )}
+        </div>
+      </SectionExtraSlot.Provider>
+    </ComposersClosed.Provider>
   );
 }
 
@@ -653,6 +657,8 @@ function ProjectHeader({
   const open = openAt === place;
   const detailsId = useId();
   const workshop = project.kind === 'workshop';
+  // Frozen until restored (VM-2600): the trash line stands in for the status line and the actions.
+  const trashed = inTrash(project);
   const refresh = (p: Project) => {
     client.setQueryData(projectKey(p.slug), p);
     void client.invalidateQueries({ queryKey: PROJECTS_KEY });
@@ -709,7 +715,7 @@ function ProjectHeader({
   const actions = (
     <div className="flex shrink-0 items-center gap-2">
       <NeedsYouButton project={project} count={stats.openInbox} />
-      {workshop ? (
+      {trashed ? null : workshop ? (
         <PromoteButton project={project} onDone={refresh} menu={simple} />
       ) : (
         <>
@@ -812,9 +818,9 @@ function ProjectHeader({
             <ProjectMenuBody
               project={project}
               close={close}
-              onRename={() => setEditing(true)}
+              onRename={trashed ? null : () => setEditing(true)}
               run={
-                workshop
+                workshop || trashed
                   ? null
                   : {
                       // Paused stops only automatic starts (VM-939): Run now works.
@@ -843,14 +849,15 @@ function ProjectHeader({
                       onResume: () => pause.mutate(),
                     }
               }
-              extra={workshop ? <PromoteButton project={project} onDone={refresh} /> : null}
+              extra={workshop && !trashed ? <PromoteButton project={project} onDone={refresh} /> : null}
             />
           )}
         />
         {/* Below the bar, scrolling away: rename in place, the status line, errors and the pills. */}
         <div className="hidden min-w-0 flex-col gap-2 has-[>:not(:empty)]:flex">
+          <ProjectTrashLine project={project} />
           {editing ? renameForm : null}
-          {!workshop && !editing && !inStrip ? (
+          {!workshop && !trashed && !editing && !inStrip ? (
             <div
               data-testid="project-status-line"
               className={`-mx-3 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
@@ -859,7 +866,9 @@ function ProjectHeader({
             </div>
           ) : null}
           {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
-          {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} warnOnly={simple} /> : null}
+          {!workshop && !trashed && !editing && !inStrip ? (
+            <ProjectPaceLine projectId={project.id} warnOnly={simple} />
+          ) : null}
           {error ? (
             <p role="alert" className="text-[13px] text-red">
               {errorMessage(error)}
@@ -872,7 +881,7 @@ function ProjectHeader({
               onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
             />
           ) : null}
-          {inStrip ? null : <SecretNeedsBanner project={project} />}
+          {inStrip || trashed ? null : <SecretNeedsBanner project={project} />}
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
             <KindPill kind={project.kind} />
             <ProjectFullAccess projectId={project.id} />
@@ -909,7 +918,7 @@ function ProjectHeader({
             {state}
             <KindPill kind={project.kind} />
             <ProjectFullAccess projectId={project.id} />
-            {workshop ? null : (
+            {workshop || trashed ? null : (
               <ProjectHeadline
                 project={project}
                 blocker={blocker}
@@ -923,7 +932,7 @@ function ProjectHeader({
           </div>
           {actions}
         </div>
-        {!workshop && open ? (
+        {!workshop && !trashed && open ? (
           <div id={detailsId} data-testid="project-status-details" className="flex min-w-0 flex-col gap-2">
             {status(true)}
             {/* How long the subscription accounts last at this pace (VM-1810); simple mode (VM-2198): only accounts that
@@ -950,7 +959,7 @@ function ProjectHeader({
           onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
         />
       ) : null}
-      <SecretNeedsBanner project={project} />
+      {trashed ? <ProjectTrashLine project={project} /> : <SecretNeedsBanner project={project} />}
       {notice}
       {nav}
     </div>
@@ -960,14 +969,16 @@ function ProjectHeader({
 function RenameAndPin({ project, onRename }: { project: Project; onRename: () => void }) {
   return (
     <>
-      <button
-        type="button"
-        aria-label="Rename project"
-        onClick={onRename}
-        className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
-      >
-        <Pencil size={14} />
-      </button>
+      {inTrash(project) ? null : (
+        <button
+          type="button"
+          aria-label="Rename project"
+          onClick={onRename}
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
+        >
+          <Pencil size={14} />
+        </button>
+      )}
       <PinButton project={project} />
     </>
   );
