@@ -106,17 +106,12 @@ export interface AutoAnswerHint {
   text: string;
   /** Under an hour: yellow and bold. */
   soon: boolean;
-  /**
-   * A rule, the same on every card of its kind ("Approvals never auto-answer", "No default · waits for you"), not a
-   * deadline: simple mode shows it on demand, as the clock's tooltip (VM-2202).
-   */
-  rule?: true;
 }
 
 /**
  * The foot line of a card: what applies on its own and when ("A · auto-answers in 38 min"; the letter says which,
  * the option itself carries "Recommended" or "default", VM-2759). Simple mode (VM-2202) words the rest plainly:
- * "OK'd automatically in …", "Waits for you".
+ * "OK'd automatically in …", and "Waits for you" on every card that has no deadline, approvals among them (VM-2507).
  */
 export function autoAnswerHint(
   item: Pick<InboxItem, 'status' | 'type' | 'options' | 'default_option' | 'auto_resolve_at'>,
@@ -125,12 +120,14 @@ export function autoAnswerHint(
 ): AutoAnswerHint | null {
   const simple = mode === 'simple';
   if (item.status !== 'open') return null;
-  if (item.type === 'approval') return { text: 'Approvals never auto-answer', soon: false, rule: true };
+  if (item.type === 'approval') {
+    return { text: simple ? 'Waits for you' : 'Approvals never auto-answer', soon: false };
+  }
   if (item.type === 'owner_task') return null;
   const at = item.auto_resolve_at;
   if (!at) {
     return item.options.length && !item.default_option
-      ? { text: simple ? 'Waits for you' : 'No default · waits for you', soon: false, rule: true }
+      ? { text: simple ? 'Waits for you' : 'No default · waits for you', soon: false }
       : null;
   }
   const soon = Date.parse(at) - now < 3_600_000;

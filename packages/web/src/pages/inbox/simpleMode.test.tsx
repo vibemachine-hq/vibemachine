@@ -40,7 +40,7 @@ const answers = (it: InboxItem) =>
   renderBothModes(<CardAnswers item={it} focused={false} armed={null} onAnswer={() => {}} onWords={() => {}} />);
 
 describe('CardAnswers in both modes (VM-2202)', () => {
-  it('an approval: the gate name is expert only, "Approvals never auto-answer" is a tooltip in simple mode', () => {
+  it('an approval: the gate name is expert only, "Approvals never auto-answer" reads "Waits for you" in simple mode (VM-2507)', () => {
     const approval = item({
       type: 'approval',
       gate: 'deploy',
@@ -53,17 +53,17 @@ describe('CardAnswers in both modes (VM-2202)', () => {
     expect(expert).toContain('gate <span class="font-mono text-tx2">deploy</span>');
     expect(expert).toMatch(/<span class="min-w-0 break-words">Approvals never auto-answer<\/span>/);
     expect(simple).not.toContain('deploy');
-    expect(simple).not.toMatch(/>Approvals never auto-answer</);
-    expect(simple).toContain('title="Approvals never auto-answer"');
+    expect(simple).not.toContain('Approvals never auto-answer');
+    expect(simple).toMatch(/<span class="min-w-0 break-words">Waits for you<\/span>/);
     // The answer buttons stay.
     for (const html of [simple, expert]) expect(html).toContain('data-answer-key="approve"');
   });
 
-  it('no default: "No default · waits for you" in expert mode, a "Waits for you" tooltip in simple mode', () => {
+  it('no default: "No default · waits for you" in expert mode, "Waits for you" as text in simple mode', () => {
     const { simple, expert } = answers(item({}));
     expect(expert).toContain('>No default · waits for you<');
     expect(simple).not.toContain('No default');
-    expect(simple).toContain('aria-label="Waits for you"');
+    expect(simple).toMatch(/<span class="min-w-0 break-words">Waits for you<\/span>/);
   });
 
   it('a deadline stays, in plain words: "OK\'d automatically in"; the letter names the answer in both modes', () => {
