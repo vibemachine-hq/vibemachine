@@ -1,8 +1,13 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { errorLine, failedTests, flakyFailures, flakyTests, githubReport } from './e2e-select.mjs';
 import {
   classify,
   failedFiles,
+  leakedErrors,
+  leakNote,
   loadFactor,
   overBudget,
   rerunOptions,
@@ -251,5 +256,63 @@ describe('quarantined tests in the vitest rerun (VM-1670)', () => {
       '/repo',
     );
     expect(r.files[0].errors).toEqual({ 'c > y': 'AssertionError: 1 !== 2' });
+  });
+});
+
+describe('unhandled errors of the first run (VM-2982)', () => {
+  const err = (file, message = 'The database connection is not open\n    at x (y.ts:1)') => ({
+    file,
+    name: 'TypeError',
+    message,
+  });
+  it('count unless they came up in a file whose rerun decides', () => {
+    const errors = [err('/repo/a.test.ts'), err('/repo/b.test.ts'), err(null)];
+    const leaked = leakedErrors(errors, ['a.test.ts'], '/repo');
+    expect(leaked.map((e) => e.file)).toEqual(['b.test.ts', null]);
+    expect(leakNote(leaked)).toBe(
+      '2 unhandled errors: TypeError: The database connection is not open (while b.test.ts ran)',
+    );
+    expect(leakNote([leaked[1]])).toBe('1 unhandled error: TypeError: The database connection is not open');
+    expect(leakedErrors(undefined, [])).toEqual([]);
+  });
+
+  // The real script on two files: `a` fails only the first time, `b` passes and leaks a rejection the first time.
+  it('fail the step although the failed file passed its rerun, and stay flaky without one', { timeout: 60_000 }, () => {
+    const root = resolve(import.meta.dirname, '..');
+    mkdirSync(join(root, 'node_modules/.tmp'), { recursive: true });
+    const dir = mkdtempSync(join(root, 'node_modules/.tmp/rerun-'));
+    const once = (name) => `const first = !existsSync(${JSON.stringify(join(dir, name))});
+      writeFileSync(${JSON.stringify(join(dir, name))}, '');`;
+    const head = `import { existsSync, writeFileSync } from 'node:fs';\nimport { expect, it } from 'vitest';\n`;
+    const run = () => {
+      for (const f of ['a.ran', 'b.ran', 'note']) rmSync(join(dir, f), { force: true });
+      const r = spawnSync(process.execPath, [join(root, 'scripts/test-rerun.mjs')], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          VIBEM_GATE_NOTE_FILE: join(dir, 'note'),
+          VIBEM_FLAKY_REGISTRY: '0',
+          VIBEM_TEST_RERUN: '1',
+        },
+      });
+      return { status: r.status, out: r.stdout + r.stderr, note: readFileSync(join(dir, 'note'), 'utf8') };
+    };
+    try {
+      writeFileSync(join(dir, 'vitest.config.mjs'), 'export default { test: { include: ["*.test.mjs"] } };');
+      writeFileSync(join(dir, 'a.test.mjs'), `${head}it('a', () => { ${once('a.ran')} expect(first).toBe(false); });`);
+      const leak = `if (first) void Promise.reject(new Error('leaked')); await new Promise((r) => setTimeout(r, 20));`;
+      writeFileSync(join(dir, 'b.test.mjs'), `${head}it('b', async () => { ${once('b.ran')} ${leak} });`);
+      const leaky = run();
+      expect(leaky.status, leaky.out).toBe(1);
+      expect(leaky.note.split('\n')[0]).toBe('1 unhandled error: Error: leaked (while b.test.mjs ran)');
+      expect(leaky.note).toContain('flaky (passed on rerun): a.test.mjs');
+      writeFileSync(join(dir, 'b.test.mjs'), `${head}it('b', () => { ${once('b.ran')} });`);
+      const clean = run();
+      expect(clean.status, clean.out).toBe(0);
+      expect(clean.note).not.toContain('unhandled');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
