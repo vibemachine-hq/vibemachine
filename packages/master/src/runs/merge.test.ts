@@ -8,7 +8,7 @@ import { EventBus } from '../events/bus.js';
 import { LaneService } from '../lanes/index.js';
 import { FakeGitProvider } from '../git/fake.js';
 import { PromptService } from '../prompts/service.js';
-import { reopenUnmergedReview } from '../tasks/release.js';
+import { releaseRunTasks, reopenUnmergedReview } from '../tasks/release.js';
 import { TaskService } from '../tasks/service.js';
 import {
   gateHoldTitle,
@@ -599,6 +599,71 @@ describe('paused lanes resume when the merge run lands (VM-480)', () => {
     mdb.repos.tasks.update(own.id, { status: 'done' } as never);
     lanes.refresh(projectId, 'system');
     expect(state()).toBeNull();
+  });
+
+  describe('a merge run that claimed two merge tasks (VM-2365)', () => {
+    /** The lane waits for two conflicts, one merge run claimed both and handed the first over. */
+    async function claimed() {
+      const w = setup();
+      const first = await conflict(w.service, w.a.id);
+      const second = await conflict(w.service, null, ['web/b.ts']);
+      const branch = /vibem\/run-\w+/.exec(second.title)![0];
+      const tasks = new TaskService({ db: mdb, events });
+      const run = endedRun('running', ['workspace'], 'merge');
+      const who = { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: 'merge' } as const;
+      for (const t of [first, second]) tasks.act(t, 'start', who, 'started by the master', { atDispatch: true });
+      const get = () => mdb.repos.tasks.get(second.id)!;
+      tasks.act(mdb.repos.tasks.get(first.id)!, 'review', who, 'resolved web/a.ts');
+      const end = async (status: Run['status']) => {
+        const ended = mdb.repos.runs.update(run.id, { status } as never) as Run;
+        releaseRunTasks({ repos: mdb.repos }, ended, status);
+        const [m] = await w.service.afterRun(mdb.repos.runs.get(run.id)!);
+        expect(m!.result.status).toBe('merged');
+      };
+      return { ...w, second, branch, tasks, who, get, end };
+    }
+
+    it.each([
+      ['blocked the second for the owner', 'succeeded', 'blocked'],
+      ['was stopped before the second', 'stopped', 'ready'],
+    ] as const)('%s: the lane stays paused on it until it lands', async (_what, status, left) => {
+      const { second, branch, tasks, who, get, end, state, service } = await claimed();
+      if (left === 'blocked') tasks.act(get(), 'block', who, 'the owner has to choose a side');
+      git.deleteOutcomes.set(`p-workspace:${branch}`, 'not_merged');
+      await end(status);
+      expect(get().status).toBe(left);
+      expect(state()).toBe(second.id);
+      expect(mdb.repos.events.list({ type: 'lane.resumed' })).toHaveLength(0);
+      // The next merge run resolves it: the lane resumes.
+      mdb.repos.tasks.update(second.id, { status: 'review' } as never);
+      await service.afterRun(endedRun('succeeded', ['workspace'], 'merge', [second.id]));
+      expect(state()).toBeNull();
+    });
+
+    it('waiting for the owner’s check counts as landed, waiting on another task does not', async () => {
+      const { second, branch, get, end, state, lanes, a } = await claimed();
+      git.deleteOutcomes.set(`p-workspace:${branch}`, 'not_merged');
+      const request = mdb.repos.tasks.create({ project_id: projectId, title: 'request' } as never);
+      mdb.repos.tasks.update(second.id, { status: 'waiting', waiting_on: request.id } as never);
+      await end('succeeded');
+      expect(state()).toBe(second.id);
+      const item = mdb.repos.inbox.create({
+        project_id: projectId,
+        type: 'owner_task',
+        title: 'Owner check needed',
+        created_by: 'system',
+      } as never);
+      mdb.repos.tasks.update(get().id, { status: 'waiting', waiting_on: item.id } as never);
+      lanes.resumeMerged({ project_id: projectId, task_ids: [second.id] }, ['main']);
+      expect(lanes.openLanes(projectId).find((l) => l.id === a.id)!.paused).toBeNull();
+    });
+
+    it('a conflict it merged without handing the task over resumes the lane too (VM-195)', async () => {
+      const { get, end, state } = await claimed();
+      await end('stopped');
+      expect(get().status).toBe('review');
+      expect(state()).toBeNull();
+    });
   });
 });
 

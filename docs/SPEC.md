@@ -7409,7 +7409,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). Another
   conflict involving an already paused lane adds its merge task instead (`paused.task_ids`, VM-2042): the lane resumes
   only when every merge task it waits for landed or finished (only a merge run's own re-conflict replaces the merge
-  tasks it worked on). A paused
+  tasks it worked on). A merge task the run claimed but left open (blocked for a decision, released to `ready` at its
+  end, waiting on another task) did not land with its branch: the lane stays paused on it (VM-2365). A paused
   lane whose merge task no active run holds while it is in `review`, `blocked`, `waiting` or `backlog` is **stuck**
   (VM-632: no merge run picks such a task up): the lane view's `stuck` says why ("its run was lost (VM-628 in
   review)", "its run failed …"), shown by `vibem lane ls/show` and on the Board (red dot, "paused (stuck)", the reason

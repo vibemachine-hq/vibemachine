@@ -642,19 +642,31 @@ export class LaneService {
   /**
    * The branch of a run that worked on lanes' merge tasks landed in its merge branch (VM-480): those lanes resume now,
    * while the merge task still waits in review for its test run — a lane that waits for another conflict's merge task
-   * too stays paused on that one (VM-2042). Returns the resumed lanes.
+   * too stays paused on that one (VM-2042). A merge task the run claimed but left open (blocked for the owner, released
+   * at its end) did not land: its lanes stay paused (VM-2365). Returns the resumed lanes.
    */
   resumeMerged(run: { project_id: string; task_ids: readonly string[] }, bases: readonly string[]): Lane[] {
     const resumed: Lane[] = [];
     for (const lane of this.openLanes(run.project_id)) {
       const pending = pendingMerges(lane);
-      const landed = pending.filter((id) => run.task_ids.includes(id));
+      const landed = pending.filter((id) => run.task_ids.includes(id) && !this.mergeOpen(id));
       if (landed.length === 0) continue;
       const keys = landed.map((id) => this.repos.tasks.get(id)?.key ?? 'merge task').join(', ');
       const u = this.settle(lane, pending, landed, `${keys} merged into ${bases.join(', ')}`, 'system');
       if (!u.paused) resumed.push(u);
     }
     return resumed;
+  }
+
+  /**
+   * Whether a merge task's conflict still needs work (VM-2365). Handed over = resolved: in review or later, or waiting
+   * for the owner's check; waiting on another task (a request) is still open.
+   */
+  private mergeOpen(id: string): boolean {
+    const task = this.repos.tasks.get(id);
+    if (!task) return false;
+    if (task.status === 'waiting') return !!task.waiting_on && !!this.repos.tasks.get(task.waiting_on);
+    return !['review', 'verified', 'done', 'cancelled'].includes(task.status);
   }
 
   /**
