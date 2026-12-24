@@ -43,6 +43,9 @@ export interface SkillServiceDeps {
   builtins?: readonly BuiltinSkill[];
 }
 
+/** What a history revert puts back of a skill. */
+export type SkillRestore = Pick<SkillRow, 'name' | 'description' | 'content' | 'files'>;
+
 const hashOf = (content: string, files: Record<string, string>): string =>
   createHash('sha256')
     .update(JSON.stringify([content, Object.entries(files).sort(([a], [b]) => a.localeCompare(b))]))
@@ -214,6 +217,43 @@ export class SkillService {
     });
   }
 
+  /** The name an earlier version gives a skill back, or the 409 when another skill of its scope has it now (VM-2292). */
+  assertRestorable(id: string, data: Partial<SkillRestore>): string | undefined {
+    const row = this.repos.skills.get(id);
+    const name = data.name ?? row?.name;
+    if (!row || !name || name === row.name) return name;
+    if (this.repos.skills.byName(row.project_id, name)) {
+      throw HttpError.conflict(
+        `the skill was called ${name} then, and another skill has that name now; rename or delete that one first`,
+        { reason: 'exists', field: 'name' },
+      );
+    }
+    return name;
+  }
+
+  /**
+   * Writes an earlier version back (history revert and undo, SPEC §17.18; VM-2292): with its name, which the file and
+   * the settings that list the skill follow like any rename. Returns the event's seq.
+   */
+  restore(id: string, data: Partial<SkillRestore>, actor: string, why: string): number | undefined {
+    const row = this.repos.skills.get(id);
+    if (!row) throw HttpError.conflict('the skill was deleted; it cannot be reverted');
+    const name = this.assertRestorable(id, data)!;
+    // A version recorded with another name in its file (a revert before VM-2292) is put right.
+    const content = withSkillName(data.content ?? row.content, name);
+    return this.atomic(() => {
+      const updated = this.repos.skills.update(id, { ...data, name, content })!;
+      if (name !== row.name) {
+        const config = this.renameInConfig(row, name);
+        this.publish('skill.renamed', updated, actor, `skill renamed ${row.name} → ${name}`, {
+          from: row.name,
+          config,
+        });
+      }
+      return this.publish('skill.updated', updated, actor, `skill ${name} ${why}`, { reverted: true })?.seq;
+    });
+  }
+
   /**
    * `skills.<mode>` lists follow a rename (task VM-104): a project skill's own project only; a global skill the global
    * config and every project that has no skill of the old name of its own (that one would still answer to it).
@@ -305,8 +345,8 @@ export class SkillService {
     return row;
   }
 
-  private publish(type: string, row: SkillRow, actor: string, summary: string, extra?: object): void {
-    this.deps.events?.publish({
+  private publish(type: string, row: SkillRow, actor: string, summary: string, extra?: object) {
+    return this.deps.events?.publish({
       type,
       actor,
       ...(row.project_id ? { project_id: row.project_id } : {}),

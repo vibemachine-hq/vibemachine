@@ -22,6 +22,7 @@ import type { ConfigService, ConfigWriter } from '../config/service.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { assertMayWritePipeline, pipelineCaller } from '../pipelines/service.js';
+import type { SkillRestore, SkillService } from '../skills/service.js';
 import {
   mayRestoreMark,
   type PlannedLinks,
@@ -62,6 +63,7 @@ export interface HistoryServiceOptions {
   tasks: TaskService;
   events?: EventBus;
   config: ConfigService;
+  skills: Pick<SkillService, 'restore' | 'assertRestorable'>;
   writer: (grant: Grant | null, projectId: string | null) => ConfigWriter;
   /** `permissions.<role>` (VM-898): a restored entity needs what its own edit route needs. */
   permissions?: PermissionService;
@@ -96,7 +98,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
  * its state bookkeeping (attempts, started/done timestamps, waiting_on) are not written directly: the status moves
  * through the state actions with their side effects (inbox items), see `taskStatusActions` (bug 189).
  */
-const RESTORED: Record<HistoryEntity, readonly string[]> = {
+export const RESTORED: Record<HistoryEntity, readonly string[]> = {
   task: [
     'title',
     'description',
@@ -130,7 +132,8 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
   // A milestone's status is derived from its tasks and acceptance check (task 21): never restored.
   milestone: ['title', 'acceptance', 'order'],
   config: ['data'],
-  skill: ['description', 'content', 'files'],
+  // With its name: the file and the settings that list the skill follow it (VM-2292, `SkillService.restore`).
+  skill: ['name', 'description', 'content', 'files'],
   // Never the name: a rename moves the project's automations and schedules along (VM-103), a revert would not.
   // Never the name nor approval/runs_may_run: those move only through PATCH and its owner-only rules
   // (§17.45.6), so a revert cannot switch an approval off.
@@ -516,17 +519,8 @@ export class HistoryService {
         return;
       }
       case 'skill': {
-        const skill = this.repos.skills.get(id);
-        if (!skill) throw new HttpError(409, 'conflict', 'the skill was deleted; it cannot be reverted');
-        this.repos.skills.update(id, values);
-        const ev = events?.publish({
-          type: 'skill.updated',
-          ...(skill.project_id ? { project_id: skill.project_id } : {}),
-          actor: who.actor,
-          summary: `skill ${skill.name} ${why}`,
-          data: { id, name: skill.name, reverted: true },
-        });
-        if (ev) this.repos.history.linkEvent('skill', id, ev.seq);
+        const seq = this.opts.skills.restore(id, values as Partial<SkillRestore>, who.actor, why);
+        if (seq !== undefined) this.repos.history.linkEvent('skill', id, seq);
         return;
       }
       case 'pipeline': {
@@ -588,6 +582,9 @@ export class HistoryService {
             this.assertAllowed(rec.entity, rec.entity_id, rec.project_id, data, grant, who);
             if (data) {
               this.assertConfigRestorable(rec.entity, rec.entity_id, data, grant, who, input.confirm_danger);
+              if (rec.entity === 'skill') {
+                this.opts.skills.assertRestorable(rec.entity_id, data as Partial<SkillRestore>);
+              }
             }
             return {};
           } catch (err) {
