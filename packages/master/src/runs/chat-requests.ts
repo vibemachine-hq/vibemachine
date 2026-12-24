@@ -128,7 +128,7 @@ export interface ChatRequestDeps {
   /** Datasets of tables and charts (VM-1003); without it a `dataset` reference is refused (inline rows work). */
   data?: Pick<ChatData, 'checkDataset' | 'resolve'>;
   /** Follow-ups (VM-1002); without it `follow_up` requests are refused. */
-  followUps?: Pick<ChatFollowUps, 'checkSpec' | 'outcome' | 'firesAt'>;
+  followUps?: Pick<ChatFollowUps, 'checkSpec' | 'outcome' | 'firesAt' | 'rerun'>;
   /** Login cards (VM-1005); without it `login` requests are refused. */
   logins?: Pick<ChatLogins, 'checkSpec' | 'start' | 'finish' | 'stop'>;
   /** Where a delivery that failed after an applied action is reported. */
@@ -1018,8 +1018,17 @@ export class ChatRequests {
       // Expiry and the end of a chat first; settle() tells the session of an expired follow-up.
       if (this.settle(req, run).state !== 'pending') return;
       const spec = req.spec as ChatRequestFollowUpSpec;
-      const outcome = this.deps.followUps.outcome(spec, req.created_at, run.project_id);
+      let outcome = this.deps.followUps.outcome(spec, req.created_at, run.project_id);
       if (!outcome) return;
+      if (outcome.recorded_run) {
+        // A CI run recorded before the follow-up may be running again (VM-2893): that attempt is the awaited one. At
+        // the expiry the session gets what is known.
+        const rerun = await this.deps.followUps.rerun(outcome);
+        if (rerun && Date.parse(req.expires_at) > this.now()) return;
+        // The host may just have reported a newer attempt.
+        outcome = this.deps.followUps.outcome(spec, req.created_at, run.project_id) ?? outcome;
+        if (rerun === 'running') outcome = { ...outcome, note: `${outcome.note}; it is still being run again` };
+      }
       const value: ChatRequestFollowUpAnswer = {
         fired_at: new Date(this.now()).toISOString(),
         met: outcome.met,

@@ -194,6 +194,46 @@ export function watchdogTarget(
   return null;
 }
 
+/**
+ * {@link watchdogTarget} by name for {@link watchdogConfig} (VM-2899): an added integration whose external secret ref
+ * has not been read is read, then `refresh` sends the nodes their settings again, as for the built-in channels.
+ */
+export function watchdogTargets(
+  repos: Pick<Repositories, 'integrations'>,
+  integrations: WatchdogIntegrations & { prepare(row: IntegrationRow): Promise<void> },
+  refresh: () => void,
+): (name: string) => WatchdogTarget | null {
+  const sources = new Map<string, () => WatchdogTarget | null>();
+  const rowOf = (name: string) => {
+    const row = repos.integrations.byName(name);
+    return row?.enabled && addedNotify(row) && (row.provider === 'ntfy' || row.provider === 'telegram') ? row : null;
+  };
+  return (name) => {
+    let source = sources.get(name);
+    if (!source) {
+      source = watchdogChannel(
+        {
+          configured: () => {
+            try {
+              return watchdogTarget(repos, integrations, name);
+            } catch {
+              return null; // a secret that is not read yet, or gone
+            }
+          },
+          setUp: () => rowOf(name) !== null,
+          prepare: async () => {
+            const row = rowOf(name);
+            if (row) await integrations.prepare(row);
+          },
+        },
+        refresh,
+      );
+      sources.set(name, source);
+    }
+    return source();
+  };
+}
+
 export interface MasterDownItemsOptions {
   repos: Pick<Repositories, 'inbox' | 'nodes'>;
   events?: Pick<EventBus, 'publish'> | undefined;

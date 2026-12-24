@@ -22,6 +22,12 @@ export const CI_POLL_MS = 2.5 * 60_000;
  */
 export const CI_TRIGGER_LOOKBACK_MS = 6 * 3_600_000;
 
+/** Failed reads of a run in a row after which its recorded completion counts, when none ever worked (VM-2893). */
+export const RERUN_READ_TRIES = 3;
+
+/** `running`: queued or running again; `unread`: the host could not be asked, try again later. */
+export type RerunState = 'running' | 'unread';
+
 export interface CiWorkflowRunsDeps {
   repos: Pick<Repositories, 'repos' | 'events' | 'chatRequests' | 'runs'> & Partial<Pick<Repositories, 'pipelines'>>;
   events?: Pick<EventBus, 'publish'>;
@@ -142,6 +148,8 @@ function isRecorded(
 export class CiWorkflowRuns {
   private timer: ReturnType<typeof setInterval> | undefined;
   private polling = false;
+  /** Runs asked about by {@link rerun} that are not settled: the last answer, when, and the failed reads in a row. */
+  private readonly reruns = new Map<string, { state: RerunState; at: number; failures: number }>();
 
   constructor(private readonly deps: CiWorkflowRunsDeps) {}
 
@@ -210,6 +218,66 @@ export class CiWorkflowRuns {
       if (git.failedJobs && remote) failed = await git.failedJobs(remote, run.id).catch(() => []);
     }
     return this.record(repo, { ...run, failed_jobs: failed }, 'webhook');
+  }
+
+  /**
+   * Whether a run recorded as completed is being run again (VM-2893): the host is asked, at most every
+   * {@link CI_POLL_MS} per run. Null: it is not, or nobody can tell (the run or repo is gone, a host that cannot say,
+   * {@link RERUN_READ_TRIES} failed reads and none that worked). A newer attempt that completed is recorded first.
+   */
+  async rerun(repoId: string, runId: string): Promise<RerunState | null> {
+    const repo = this.deps.repos.repos.get(repoId);
+    const remote = repo?.provider_access ? remoteName(repo) : null;
+    const git = repo && remote ? this.deps.gitFor.forProject(repo.project_id) : undefined;
+    if (!repo || !remote || !git?.ciRun) return null;
+    const key = `${repoId}:${runId}`;
+    const now = (this.deps.now ?? Date.now)();
+    const last = this.reruns.get(key);
+    if (last && now - last.at < CI_POLL_MS) return last.state;
+    try {
+      const run = await git.ciRun(remote, runId);
+      if (run && run.status !== 'completed') {
+        this.reruns.set(key, { state: 'running', at: now, failures: 0 });
+        return 'running';
+      }
+      this.reruns.delete(key);
+      if (run?.conclusion) {
+        const file = workflowFileOf(run.path);
+        const completed: WorkflowRunInfo = {
+          id: run.id,
+          attempt: run.attempt,
+          event: run.event,
+          ...(run.head_repo !== undefined ? { head_repo: run.head_repo } : {}),
+          ...(run.fork !== undefined ? { fork: run.fork } : {}),
+          name: run.workflow,
+          ...(file ? { file } : {}),
+          branch: run.branch,
+          sha: run.sha,
+          conclusion: run.conclusion,
+          url: run.url,
+          completed_at: run.updated_at,
+          failed_jobs: run.failed_jobs,
+        };
+        this.record(repo, completed, 'poll');
+      }
+      return null;
+    } catch (err) {
+      this.deps.log?.('CI run not read', {
+        project_id: repo.project_id,
+        repo: repo.name,
+        run: runId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      const failures = (last?.failures ?? 0) + 1;
+      // Known to run again: a host that is away does not make the old attempt the answer.
+      const state = last?.state ?? 'unread';
+      if (state === 'unread' && failures >= RERUN_READ_TRIES) {
+        this.reruns.delete(key);
+        return null;
+      }
+      this.reruns.set(key, { state, at: now, failures });
+      return state;
+    }
   }
 
   /**

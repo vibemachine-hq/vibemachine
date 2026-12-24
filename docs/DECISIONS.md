@@ -7165,3 +7165,11 @@ built-in git is the default: a project on it could not use LFS at all. The conte
 one shared store: nothing has to be counted or cleaned across repos, and backups, sizes and removal cover them without
 code of their own. The price is that two repos with the same file keep it twice. Contents no commit points to any more
 stay, as git objects do on this server (`gc.auto 0`).
+
+### 2026-12-24 — A pinned `ci:` follow-up waits for a rerun in progress (VM-2893)
+
+A run id pins a run, not an attempt, so the failure recorded before "Re-run failed jobs" answered the follow-up at once.
+Before a completion older than the follow-up counts, the master now asks the host whether the run is queued or running
+again, and waits for that attempt if so. A host that cannot be read is asked three times, 2.5 min apart; then the
+recorded completion counts, as before. Once a rerun is known, a host that is away no longer ends the wait. At the
+follow-up's expiry the session gets the recorded attempt with a note that the run is still being run again.
