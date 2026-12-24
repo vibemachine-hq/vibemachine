@@ -1,7 +1,19 @@
 // Zod-free (task 227): used by the CLI through `@vibem/shared/light`.
+/** Records whose keys may hold dots themselves: nixpkgs attributes (`python312Packages.requests`) and node names. */
+const DOTTED_KEY_RECORDS = ['tools.pins', 'tools.exclude'] as const;
+
+/**
+ * The object keys of a dotted config path. In a record of free keys the rest of the path is one key (VM-2661):
+ * `tools.pins.python312Packages.requests` → `['tools', 'pins', 'python312Packages.requests']`.
+ */
+export function configPathKeys(path: string): string[] {
+  const record = DOTTED_KEY_RECORDS.find((r) => path.startsWith(`${r}.`));
+  return record ? [...record.split('.'), path.slice(record.length + 1)] : path.split('.');
+}
+
 /** Builds a one-path override document, e.g. `('modes.dev.max_run_minutes', 90)` → `{modes: {dev: {max_run_minutes: 90}}}`. */
 export function overrideAtPath(path: string, value: unknown): Record<string, unknown> {
-  const keys = path.split('.');
+  const keys = configPathKeys(path);
   let doc: unknown = value;
   for (let i = keys.length - 1; i >= 0; i--) doc = { [keys[i] as string]: doc };
   return doc as Record<string, unknown>;

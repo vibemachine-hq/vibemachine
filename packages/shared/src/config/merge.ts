@@ -1890,4 +1890,4 @@ export function pruneEmptyObjects(doc: unknown, path = ''): unknown {
   return out;
 }
 
-export { overrideAtPath, EXPLICIT_NULL, isExplicitNull, storedAsPatch } from './path.js';
+export { configPathKeys, overrideAtPath, EXPLICIT_NULL, isExplicitNull, storedAsPatch } from './path.js';
