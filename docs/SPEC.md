@@ -5589,8 +5589,9 @@ types or prefixes; `when.if` holds conditions on the event context (`data.run.mo
 fields of actions take `{{path}}` placeholders. Actions: create task, inbox item, start run (mode or the
 scheduler's choice), signed webhook. Each rule runs at most once per event (`automation_executions` is unique per
 rule and event seq), logs `automation.executed` / `automation.failed`, and failures keep one open, non-blocking inbox
-item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). No rule can
-loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
+item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). An
+action a master crash cut off is not repeated, since it may have taken effect: after the restart its execution ends as
+failed ("interrupted by a master restart") and is reported like any failure (VM-2447). No rule can loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
 `max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). Rules with a removed action are
 refused by the VM-991 migration (§17.45.8), never dropped silently.
 
@@ -9502,7 +9503,8 @@ the mode, and a test summary's "go on" nudge never applies. The run reports `vib
 {result, message, at}`, a later one replaces it; event `run.verdict`). The target polls the run until it ends and
 passes on `pass` only: `fail`, no verdict and a stopped or failed run fail the step. The step log gets the run id, how
 it ended, its summary (`vibem summary` or the generated one) and the verdict; outputs `run_id` and `verdict`
-(`pass|fail|none`). Timeout, cancel and shutdown stop the run. Scenario:
+(`pass|fail|none`). Timeout, cancel and shutdown stop the run; after a master crash the next start stops the runs its
+agent steps left behind, once their node is back (VM-2440). Scenario:
 `packages/master/test/scenarios-pipeline-agent.e2e.test.ts`.
 
 *Token cap (VM-1191).* Before the start the step is **skipped** with a note (step status `skipped`, the note as its
