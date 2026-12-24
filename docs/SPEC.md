@@ -304,7 +304,11 @@ one project.
   macOS native install; the run dir and read-write mounts are handed to it) by a root node (a LaunchDaemon), as the
   node's own user by one that is not (a LaunchAgent). macOS has no mount namespaces: container paths of mounts and
   files are mapped to their host paths in argv, env and the working directory (whole path components, longest first),
-  mounts under the run's home are symlinks there. Secrets go into the child's environment only. `network: none` (the
+  mounts under the run's home are symlinks there. A session ends with its main process: what is left in its group is
+  killed then, and output still held by a program that left the group is closed after 3 s (VM-2419). After a node
+  restart a leftover group is killed only when its leader is still the session's process (same boot session and start
+  time, kept in the state file); otherwise only the file is removed, as the number may belong to a foreign program.
+  Secrets go into the child's environment only. `network: none` (the
   node's own commit jobs) runs under `sandbox-exec` with the network denied except loopback and Unix sockets; agent
   sessions are not sandboxed (Xcode and SwiftPM sandbox themselves, which cannot nest). Full machine access gets the
   sudoers drop-in as on Linux (root nodes only); restricted egress is refused. What macOS cannot enforce is listed,
@@ -1607,7 +1611,9 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
 - Implemented (task 132, node protocol 6): the node measures its VibeMachine disk usage in the background at most once a
   minute (`du -skx` of `<data>/cache` and `<data>/workspaces` — the workspace root of the node — plus the sizes of
   `vibem` images and of run containers' writable layers) and reports it in the heartbeat as `disk_usage {images_mb,
-  caches_mb, workspaces_mb, total_mb}` and `run_disk_mb {<run id>: MB}` (session directory + writable layer). Image
+  caches_mb, workspaces_mb, total_mb}` and `run_disk_mb {<run id>: MB}` (session directory + writable layer). A size
+  that cannot be told (a `du` over 30 minutes, a Docker that does not answer) is no measurement: the last finished one
+  stays and the node logs it once (VM-2433); a GC gives one `du` 4 minutes and fails after that. Image
   sizes count shared layers per image, so usage is over- rather than under-estimated. `vibem` images are those with a
   `vibem.*` label, a `vibem-`/`vibemachine` tag or the title label of VibeMachine's own images
   (`org.opencontainers.image.title` `vibemachine` / `vibemachine-run`: published ones have a registry in their name, or
@@ -1616,8 +1622,10 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   image an owner built on the run image inherits the title: it counts, but is never removed under its own name. `effective_resources.disk`
   shows `used_mb`, `budget_mb` (= `allocatable.disk_gb`), `host_free_pct`, `pressure` (> 90 % of the budget),
   `below_floor` (host < 10 % free) and `accepting_runs` (neither). The master starts a node GC (`disk.gc`) above 90 %,
-  at most every 10 min, down to 80 % of the budget; projects are `active` (status active with a run in the last 7
-  days), `inactive` (others) or `archived` (archived, or unknown to the master). If the GC cannot get below 90 % the
+  at most every 10 min, down to 80 % of the budget; projects are `active` (a queued,
+  starting or running run, whatever the project's status and the run's age, or status active with a run created or
+  ended in the last 7 days), `inactive` (others) or `archived` (archived, or unknown to the master). The node also
+  keeps the cache of every listed project with a live session on it (VM-2421). If the GC cannot get below 90 % the
   owner gets one `node` inbox item per episode. A run's quota is its `resources.limits.disk_gb` (task 212; the node's
   `limits_per_run_max.disk_gb` for runs from before): a `run.disk_warning` event at 90 %, at 100 % the master stops the run
   (`reason: disk_quota`, `blocked` inbox item, `run.ended`) and sends `run.stop` to the node so the container stops
