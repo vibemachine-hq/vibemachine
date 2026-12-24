@@ -48,6 +48,11 @@ export interface FollowUpOutcome {
   note: string;
 }
 
+/** Workflow run events read per query. */
+const CI_EVENTS_PAGE = 500;
+/** Most `ci:` follow-ups whose read position is kept. */
+const CI_SEEN_MAX = 1000;
+
 const RUN_ENDED: ReadonlySet<string> = new Set(PROGRESS_RUN_ENDED);
 const JOB_ENDED: ReadonlySet<string> = new Set(PROGRESS_JOB_ENDED);
 
@@ -88,6 +93,8 @@ export function storedTypeOf(event: Pick<EventEnvelope, 'type' | 'data'>): strin
 
 export class ChatFollowUps {
   private readonly now: () => number;
+  /** Per waiting `ci:` follow-up: the seq of the last workflow run event that was not the awaited one. */
+  private readonly ciSeen = new Map<string, number>();
 
   constructor(private readonly deps: ChatFollowUpDeps) {
     this.now = deps.now ?? Date.now;
@@ -189,23 +196,66 @@ export class ChatFollowUps {
         // VM-1421: the next run of the workflow (on the branch) that completed after the follow-up was set, also one
         // queued or running then (VM-1710: "trigger it, then follow it"). A pinned run (`ci_run`) counts whenever it
         // completed: its event may be older than the follow-up.
-        const since = Date.parse(createdAt);
-        const hit = r.events
-          .list({
-            type: WORKFLOW_RUN_EVENT,
-            project_id: w.project_id ?? projectId,
-            ...(w.ci_run ? { host_run_id: w.ci_run } : { since: createdAt }),
-            order: w.ci_run ? 'desc' : 'asc',
-            limit: 500,
-          })
-          .map((e) => e.data as unknown as WorkflowRunEventData | null)
-          .find(
-            (d) =>
-              d?.trusted === true && matchesWorkflow(d, w) && (!!w.ci_run || !(Date.parse(d.completed_at) < since)),
-          );
+        const scope = w.project_id ?? projectId;
+        const hit = w.ci_run
+          ? r.events
+              .list({
+                type: WORKFLOW_RUN_EVENT,
+                project_id: scope,
+                host_run_id: w.ci_run,
+                order: 'desc',
+                limit: CI_EVENTS_PAGE,
+              })
+              .map((e) => e.data as unknown as WorkflowRunEventData | null)
+              .find((d) => d?.trusted === true && matchesWorkflow(d, w))
+          : this.nextWorkflowRun(w, scope, createdAt);
         return hit ? { met: true, note: workflowRunNote(hit) } : null;
       }
     }
+  }
+
+  /**
+   * The first recorded run of the workflow that completed since `createdAt`. Webhooks record the runs of every workflow,
+   * so the log is read page by page to its end (VM-2884); the next check goes on after the last event this one saw.
+   */
+  private nextWorkflowRun(
+    w: Extract<FollowUpWhen, { on: 'ci_finished' }>,
+    projectId: string,
+    createdAt: string,
+  ): WorkflowRunEventData | undefined {
+    const since = Date.parse(createdAt);
+    // Follow-ups with the same key wait for the same run, so they may share the position.
+    const key = JSON.stringify([projectId, createdAt, w.workflow, w.branch ?? null]);
+    let seen = this.ciSeen.get(key);
+    this.ciSeen.delete(key);
+    for (;;) {
+      const page = this.deps.repos.events.list({
+        type: WORKFLOW_RUN_EVENT,
+        project_id: projectId,
+        since: createdAt,
+        ...(seen !== undefined ? { after_seq: seen } : {}),
+        order: 'asc',
+        limit: CI_EVENTS_PAGE,
+      });
+      for (const e of page) {
+        const d = e.data as unknown as WorkflowRunEventData | null;
+        // Not past the hit: until the follow-up is answered, a check finds it again.
+        if (d?.trusted === true && matchesWorkflow(d, w) && !(Date.parse(d.completed_at) < since)) {
+          if (seen !== undefined) this.rememberCiSeen(key, seen);
+          return d;
+        }
+        seen = e.seq;
+      }
+      if (page.length < CI_EVENTS_PAGE) break;
+    }
+    if (seen !== undefined) this.rememberCiSeen(key, seen);
+    return undefined;
+  }
+
+  /** Drops the longest unused position when full (an answered or expired follow-up's); a lost one is only read again. */
+  private rememberCiSeen(key: string, seq: number): void {
+    this.ciSeen.set(key, seq);
+    if (this.ciSeen.size > CI_SEEN_MAX) this.ciSeen.delete(this.ciSeen.keys().next().value!);
   }
 
   /**
