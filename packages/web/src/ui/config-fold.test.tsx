@@ -382,6 +382,16 @@ describe('a default edit saves what the page shows (VM-2530)', () => {
     }
   });
 
+  it.each([
+    [POLICY, { network: { default: { policy: 'none' } } }, 'full'],
+    ['inbox.auto_resolve_minutes.default.low', { inbox: { auto_resolve_minutes: { default: { low: 120 } } } }, 1440],
+  ])('a reset default row previews the value it goes back to: %s (VM-2523)', (key, global, back) => {
+    const pending = editDefault({ global }, 'global', key, { kind: 'reset' });
+    const shown = foldModeRows(rowsOf({ global }), pending, null, 'global').rows.find((r) => r.path === key)!;
+    // The row shows the last overridden layer's value while a reset is staged (SettingField).
+    expect(shown.overridden.at(-1)).toEqual({ source: 'default', value: back });
+  });
+
   it('undo of a mode beside a staged default: an exception gets its saved value, a follower follows', () => {
     const layers: Layers = {
       global: { network: { test: { policy: 'none' }, dev: { policy: 'full' }, merge: { policy: 'full' } } },
