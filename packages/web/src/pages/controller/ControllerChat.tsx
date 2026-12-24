@@ -251,8 +251,8 @@ export function ControllerChat({
     staleTime: 15_000,
   });
   useEventListener((e) => {
-    // The controller queue changed (task VM-645): an activity event of type `controller.pending`.
-    if (loadPending && e.type === 'activity' && (e.data as { type?: string } | null)?.type === 'controller.pending') {
+    // The controller queue changed (task VM-645).
+    if (loadPending && e.type === 'controller.pending') {
       if (!projectId || e.project_id === projectId) void qc.invalidateQueries({ queryKey: pendingKey });
       return;
     }
