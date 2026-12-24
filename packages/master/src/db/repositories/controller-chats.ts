@@ -66,6 +66,13 @@ export function controllerChatRepository({ db, newId, now }: RepoContext) {
         .get();
     },
 
+    /** Takes back a chat that never got its first message (VM-2397). */
+    remove(id: string): void {
+      db.delete(controllerChats)
+        .where(and(eq(controllerChats.id, id), eq(controllerChats.main, false)))
+        .run();
+    },
+
     /** The main chat's row (VM-2117), if its title was ever set. */
     main(projectId: string): ControllerChatRow | undefined {
       return db

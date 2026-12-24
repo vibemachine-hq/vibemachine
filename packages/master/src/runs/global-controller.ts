@@ -363,6 +363,8 @@ export class GlobalController {
   /**
    * `POST /controller/chats` (VM-2120): a new chat — its own provider session, started with `text` when given. At most
    * {@link CONTROLLER_CHAT_LIMIT} open chats, the main one included: another is refused (409 `chat_limit`).
+   * A first message held for the usage limit waits in the chat; one refused for any other reason leaves no chat
+   * behind (VM-2397).
    */
   async openChat(
     body: { title?: string | undefined; text?: string | undefined },
@@ -381,7 +383,21 @@ export class GlobalController {
     }
     const title = body.title?.trim() || chatTitle(body.text) || `Chat ${open.length + 2}`;
     const row = store.create({ project_id: project.id, title, created_by: actor });
-    if (body.text) await this.say(body.text, actor, [], { chat: row.id });
+    if (body.text) {
+      try {
+        await this.say(body.text, actor, [], { chat: row.id });
+      } catch (err) {
+        const held = (this.opts.repos.controllerPending?.list(project.id, row.id).length ?? 0) > 0;
+        const queued = (err as { details?: { reason?: string } }).details?.reason === 'controller_queued';
+        if (!(held && queued)) {
+          // Another client may have written in the listed chat meanwhile: then it stays.
+          const { runs } = this.opts;
+          const used = held || !!(runs.lastController?.(project, row.id) ?? runs.controllerOf(project, row.id));
+          if (!used) store.remove(row.id);
+          throw err;
+        }
+      }
+    }
     return this.chats().items.find((c) => c.id === row.id)!;
   }
 

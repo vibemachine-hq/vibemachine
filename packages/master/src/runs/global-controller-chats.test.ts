@@ -3,7 +3,7 @@
 // own session, held messages wait per chat.
 import { randomBytes } from 'node:crypto';
 import { CONTROLLER_CHAT_LIMIT, type Node, type Project, type Run } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
 import { ConfirmationService } from '../confirmations/service.js';
@@ -213,6 +213,50 @@ describe('global controller chats (VM-2120)', () => {
     expect(to(side)).toMatch(/side question$/);
     expect(to(side)).not.toMatch(/main question/);
     expect(mdb.repos.controllerPending.list(internal.id)).toEqual([]);
+  });
+
+  describe('a new chat whose first message is refused (VM-2397)', () => {
+    const nodeIs = (status: string) => mdb.repos.nodes.update(mdb.repos.nodes.list()[0]!.id, { status } as never);
+    const tryOpen = () =>
+      gc.openChat({ text: 'why is the shop slow?' }, 'owner').then(
+        () => 'opened',
+        (err: { details?: { reason?: string }; message: string }) => err.details?.reason ?? err.message,
+      );
+
+    it('leaves no chat behind: every try gets the real reason, and it opens once the node is back', async () => {
+      nodeIs('offline');
+      for (let i = 0; i < CONTROLLER_CHAT_LIMIT; i++) expect(await tryOpen()).toBe('no_placement');
+      expect(gc.chats().items.map((c) => c.id)).toEqual(['main']);
+      nodeIs('ready');
+      expect(await tryOpen()).toBe('opened');
+      expect(gc.chats().items).toHaveLength(2);
+    });
+
+    it('stays when another message was held in it meanwhile', async () => {
+      nodeIs('offline');
+      const say = gc.say.bind(gc);
+      let id = '';
+      vi.spyOn(gc, 'say').mockImplementationOnce(async (text, actor, files, opts) => {
+        id = opts!.chat!;
+        await say('a notice', 'system', [], { chat: id, hold_if_unavailable: true }).catch(() => undefined);
+        return say(text, actor, files, opts);
+      });
+      expect(await tryOpen()).toBe('no_placement');
+      expect(gc.chats().items.map((c) => c.id)).toEqual(['main', id]);
+    });
+
+    it('opens at the usage limit: the message waits in it and starts one session after the reset', async () => {
+      const a = mdb.repos.accounts.getByName('claude-a')!;
+      mdb.repos.accounts.update(a.id, { state: 'limited', limited_until: '2026-12-17T17:00:00.000Z' } as never);
+      const chat = await gc.openChat({ text: 'why is the shop slow?' }, 'owner');
+      expect(chat).toMatchObject({ title: 'why is the shop slow?', run_id: null, status: null });
+      expect(svc.controllerPending(internal, chat.id).items.map((m) => m.text)).toEqual(['why is the shop slow?']);
+      nowMs = Date.parse('2026-12-17T17:01:00.000Z');
+      mdb.repos.accounts.update(a.id, { state: 'ok', limited_until: null } as never);
+      await svc.deliverPending();
+      expect(sent.filter((s) => s.kind === 'start' && s.text.includes('why is the shop slow?'))).toHaveLength(1);
+      expect(gc.current(chat.id)).not.toBeNull();
+    });
   });
 
   it('refresh and compact act on one chat', async () => {
