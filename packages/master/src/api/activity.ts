@@ -1,19 +1,24 @@
-import { routes } from '@vibem/shared';
+import { routes, type ActivityEvent } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Repositories } from '../db/index.js';
+import { entryReadFilter } from '../events/read-rights.js';
 import { HttpError } from '../errors.js';
 import { decodeCursor, defaultLimit, encodeCursor } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
+/** Most entries one request looks through for a caller who reads only some; the cursor goes on from there. */
+const SCAN_MAX = 5000;
+const SCAN_PAGE = 500;
+
 /**
  * `GET /activity` (SPEC §11, API.md "Inbox, activity"): the activity / audit log, newest first. Owner and global
  * controllers see everything; a project controller only its project's entries (the guard rejects `?project=` of
- * another project with 403).
+ * another project with 403). A run gets the entries its direct reads answer (`read-rights.ts`, VM-2404).
  */
 export function registerActivityRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'events'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'events' | 'inbox'> },
 ): void {
   registerRoute(api, routes.listActivity, deps, ({ query, principal }) => {
     let projectId: string | undefined;
@@ -30,20 +35,39 @@ export function registerActivityRoutes(
       throw new HttpError(400, 'validation_failed', 'invalid cursor');
     const beforeSeq = cursorSeq ?? query.before_seq;
     const limit = query.limit ?? defaultLimit(principal);
-    const items = deps.repos.events.list({
+    const filter = {
       ...(projectId ? { project_id: projectId } : {}),
       ...(query.type ? { types: query.type } : {}),
       ...(query.since ? { since: query.since } : {}),
       ...(query.until ? { until: query.until } : {}),
       ...(query.actor ? { actor: query.actor } : {}),
       ...(query.run ? { run_id: query.run } : {}),
-      ...(beforeSeq !== undefined ? { before_seq: beforeSeq } : {}),
-      limit: limit + 1,
       // Job progress ticks are live state (the Jobs page), not history: one backup must not fill the feed (VM-383).
       without_progress: true,
-    });
-    const page = items.slice(0, limit);
-    const last = page.at(-1);
-    return { items: page, next_cursor: items.length > limit && last ? encodeCursor([last.seq]) : null };
+    };
+    const read = (before: number | undefined, count: number) =>
+      deps.repos.events.list({ ...filter, ...(before !== undefined ? { before_seq: before } : {}), limit: count });
+    const readable = entryReadFilter({ repos: deps.repos, permissions: api.permissions }, principal?.grant);
+    if (!readable) {
+      const items = read(beforeSeq, limit + 1);
+      const page = items.slice(0, limit);
+      const last = page.at(-1);
+      return { items: page, next_cursor: items.length > limit && last ? encodeCursor([last.seq]) : null };
+    }
+    // Entries the caller may not read are left out and the page is filled with older ones.
+    const items: ActivityEvent[] = [];
+    let before = beforeSeq;
+    for (let scanned = 0; scanned < SCAN_MAX;) {
+      const rows = read(before, SCAN_PAGE);
+      for (const row of rows) {
+        if (!readable(row)) continue;
+        if (items.length === limit) return { items, next_cursor: encodeCursor([items.at(-1)!.seq]) };
+        items.push(row);
+      }
+      if (rows.length < SCAN_PAGE) return { items, next_cursor: null };
+      scanned += rows.length;
+      before = rows.at(-1)!.seq;
+    }
+    return { items, next_cursor: encodeCursor([before!]) };
   });
 }
