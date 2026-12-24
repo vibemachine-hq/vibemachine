@@ -8173,7 +8173,7 @@ of VM-136 (root on joined nodes).
   patterns, the master's job log redacts vault values and patterns. Lines are redacted whole on both sides: the node
   sends a line over 64 Ki characters in pieces (`command.progress.continues`), the master joins them, redacts, and only
   then splits a line over 4000 characters for the job log and shortens the tails. Per stream the node keeps 1 MiB (then
-  `… output cut`, without the word the limit cut); the job log keeps 2000 lines. The job result is `NodeExecJobResult {exit_code, signal, timed_out, cancelled,
+  `… output cut`, without the word the limit cut); the job log keeps about 2000 lines, the first 500 and the newest (VM-2907). The job result is `NodeExecJobResult {exit_code, signal, timed_out, cancelled,
   duration_ms, stdout_bytes, stderr_bytes, truncated, user, error, node_id, node_name, as, stdout_tail, stderr_tail}`
   (tails: last 8 KiB, redacted). Exit 0 → `succeeded`; otherwise `failed` with the outcome as `error` and the result
   kept.
