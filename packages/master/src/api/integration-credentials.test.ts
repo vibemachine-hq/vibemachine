@@ -153,6 +153,30 @@ describe('credentials of an integration a controller adds (VM-2349)', () => {
     expect(seen.join('\n')).not.toContain(VALUE);
   });
 
+  it('tests a git remote with a pasted credential of the controller, with a stored secret only for the owner (VM-2947)', async () => {
+    const open = await call('PATCH', '/config?confirm_danger=1', owner, {
+      permissions: { global_controller: { repos: { known_hosts: 'allow', edit: 'allow' } } },
+    });
+    expect(open.status, JSON.stringify(open.body)).toBe(200);
+    const remote = `${url}/me/app.git`;
+    for (const [path, credential] of [
+      ['/git/test', 'BLOG_TOKEN'],
+      ['/git/remote-access', 'BLOG_TOKEN'],
+      ['/git/remote-access', { secret: 'BLOG_TOKEN' }],
+      ['/git/remote-access', 'NO_SUCH_SECRET'],
+    ] as const) {
+      const r = await call('POST', path, globalCtl, { remote, credential });
+      expect(r.status, `${path} ${JSON.stringify(r.body)}`).toBe(403);
+      expect(r.body.error.details).toMatchObject({ fields: ['credential'] });
+    }
+    expect(seen).toEqual([]);
+    expect((await call('POST', '/git/test', globalCtl, { remote })).status).toBe(200);
+    const own = { value: 'own-token-0001' }; // secret-scan: allow (fake)
+    const pasted = await call('POST', '/git/remote-access', globalCtl, { remote, credential: own });
+    expect(pasted.status, JSON.stringify(pasted.body)).toBe(200);
+    expect((await call('POST', '/git/test', owner, { remote, credential: 'BLOG_TOKEN' })).status).toBe(200);
+  });
+
   it('takes a pasted credential from the controller and a stored secret from the owner', async () => {
     await openCreate();
     const own = { method: 'token', secret: { value: 'own-token-0001' } }; // secret-scan: allow (fake)

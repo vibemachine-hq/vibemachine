@@ -4641,7 +4641,7 @@ routing stays in Settings.
   standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted. The inline
   owner checks inside handlers follow the same rule (task VM-917): an account's `secret`/`credential`/`enabled`
   (`accounts.edit`), a git provider's `url`/`token_secret` (`integrations.edit`; adding or testing a new integration or git provider,
-  `integrations.create`, takes only pasted credentials from anyone but the owner, VM-2349), deleting the secret with a provider
+  `integrations.create`, takes only pasted credentials from anyone but the owner, VM-2349, as does testing a git remote, `repos.known_hosts`, VM-2947), deleting the secret with a provider
   or automation and an automation's inline secret value (`secrets.write`), a node's owner-only runtime switches
   (`nodes.update`), root commands on a node (`nodes.host_exec`: deny refuses them even to the global controller, allow
   opens them to a role let onto the route by `nodes.exec`; the owner still confirms each controller call), and the
@@ -7408,7 +7408,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   overshoot — and while `tasks/next` for the main stream finds a task that may run beside theirs. A main-stream dev
   run's `tasks/next` (and the scheduler's question for the main stream) skips every task linked to a task in progress
   in another active run of the project — by `depends_on`, transitively in either direction, or as parent/subtask — or
-  whose footprint overlaps one of theirs — a task a run was started for counts from that start on (VM-2478); the `explain` reason names it ("VM-12 overlaps VM-9 in progress
+  whose footprint overlaps one of theirs — a task a run was started for counts from that start on (VM-2478), but not a `ready` parent with open
+  subtasks, which no run can take (VM-2971); the `explain` reason names it ("VM-12 overlaps VM-9 in progress
   (packages/web/src/pages/** / packages/web/**)", with ", learned from merged tasks" when a learned footprint did). With only such tasks left a run gets none and ends, and the
   scheduler starts nothing new for them until the blocking task leaves `in_progress` (review after its per-task
   merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `max_dev_runs` 1 apply no such filter. The dev harness

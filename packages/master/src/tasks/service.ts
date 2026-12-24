@@ -1085,7 +1085,13 @@ export class TaskService {
     }
     const others = [...new Set([...held, ...dispatched])]
       .map((id) => repos.tasks.get(id))
-      .filter((t): t is Task => !!t && (t.status === 'in_progress' || (t.status === 'ready' && dispatched.has(t.id))));
+      .filter((t): t is Task => !!t)
+      // Not a parent back in `ready` for a new subtask (VM-247): no run can take it, its former one may still be active.
+      .filter(
+        (t) =>
+          t.status === 'in_progress' ||
+          (t.status === 'ready' && dispatched.has(t.id) && this.openSubtasks(t).length === 0),
+      );
     if (others.length === 0) return () => null;
     // The lane globs of a task in an open lane (lanes own their paths).
     const lanes = repos.lanes?.list(projectId, { status: 'open' }) ?? [];
@@ -2205,6 +2211,7 @@ export class TaskService {
           );
         }
         const next = repos.tasks.update(task.id, base);
+        if (next) this.checkReopened(from, next);
         // A move out of the filling work cycle leaves it, like an action's (VM-1607, VM-2241).
         return next ? cycleMoved(repos, next, from, false) : next;
       }) ?? task;
@@ -2334,6 +2341,7 @@ export class TaskService {
       byRun?: string;
       /** A reopen that only passes `ready` (a restore on its way to the backlog): approves no untrusted task. */
       passing?: boolean;
+      planned?: PlannedLinks;
     } = {},
   ): Task {
     // A run starting a task the master already started for it at dispatch (a merge run's, VM-195; a dev run's first,
@@ -2737,6 +2745,8 @@ export class TaskService {
       atDispatch?: boolean;
       byRun?: string;
       passing?: boolean;
+      /** Links of tasks the same undo restores after this one (as in {@link restore}). */
+      planned?: PlannedLinks;
     } = {},
   ): Task {
     // A run cancels only a backlog/ready duplicate no other run holds (tasks VM-243, VM-885); the note records what it
@@ -2802,6 +2812,7 @@ export class TaskService {
       this.opts.db.transaction(() => {
         if (approval.trust_approved_by) task = this.repos.tasks.update(task.id, approval) ?? task;
         const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy, duplicate?.id);
+        if (next) this.checkReopened(from, next, opts.planned);
         // A task a run acts on is the run's task (task 301): summaries, memory links, handoff enforcement and
         // `vibem next` of that run follow `run.task_ids`. A released task leaves them (task VM-885).
         if (who.kind === 'run' && action === 'release') this.unclaimForRun(who.runId, task.id);
@@ -3059,7 +3070,11 @@ export class TaskService {
     const task = m ? this.repos.tasks.get(m[2]!) : undefined;
     if (!m || !task || task.status !== 'cancelled') return task;
     const to = m[1] as 'backlog' | 'ready';
-    const updated = this.repos.tasks.update(task.id, { status: to, done_at: null, waiting_on: null }) ?? task;
+    const updated = this.opts.db.transaction(() => {
+      const next = this.repos.tasks.update(task.id, { status: to, done_at: null, waiting_on: null }) ?? task;
+      this.checkReopened(task.status, next);
+      return next;
+    });
     this.publish('task.updated', updated, who, `${task.key}: cancelled → ${to} (reopened from the duplicate notice)`, {
       action: 'reopen',
       from: 'cancelled',
@@ -3579,6 +3594,40 @@ export class TaskService {
     if (next.parent_id !== task?.parent_id) waits(next.parent_id, 'open subtasks');
     if (next.type === 'design' && (task?.type !== 'design' || next.for_task_id !== task.for_task_id)) {
       waits(next.for_task_id, 'design');
+    }
+  }
+
+  /**
+   * Refuses to open a closed task (done, cancelled) that would then wait for itself (VM-2943): closed, it held nobody,
+   * so its links were free to change. Called after the write, in its transaction. Tasks that wait for nothing any more
+   * end the search: closed ones, and the dependencies of one in review.
+   */
+  private checkReopened(from: TaskStatus, task: Task, planned?: PlannedLinks): void {
+    if (!CLOSED.has(from) || CLOSED.has(task.status)) return;
+    const waits = (t: Task) =>
+      t.status === 'review' || t.status === 'verified'
+        ? this.openSubtasks(t).map((c) => c.id)
+        : this.waitsFor(t, planned);
+    const seen = new Set<string>();
+    let paths = [[task]];
+    while (paths.length > 0) {
+      const longer: Task[][] = [];
+      for (const path of paths) {
+        for (const next of this.repos.tasks.getMany(waits(path.at(-1)!))) {
+          if (next.id === task.id) {
+            const loop = [...path, task].map((t) => t.key).join(' waits for ');
+            throw new HttpError(
+              400,
+              'validation_failed',
+              `cannot reopen ${task.key}: its dependencies would form a cycle (${loop}); change its dependencies or parent first`,
+            );
+          }
+          if (seen.has(next.id) || CLOSED.has(next.status)) continue;
+          seen.add(next.id);
+          longer.push([...path, next]);
+        }
+      }
+      paths = longer;
     }
   }
 
