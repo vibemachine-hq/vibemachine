@@ -134,7 +134,7 @@ export function MemoryStats({ project, doc }: { project: Project; doc: ConfigDoc
         },
         doc ? { ifVersion: doc.version } : {},
       ),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['config', 'project', project.id] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['config', 'project', project.id] }),
   });
   const now = currentMemory(doc);
   const set = memorySetBy(doc);

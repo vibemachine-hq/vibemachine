@@ -29,7 +29,7 @@ import { Button, Dialog, TagListEditor, Toggle } from './controls.js';
 import { NodeMountsPanel } from './NodeMountsPanel.js';
 import { STICKY_SAVE_BAR } from '../ui/phoneBars.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
-import { useHoldReload } from '../lib/update.js';
+import { draftsOf, useNodeDrafts } from './node-drafts.js';
 
 /** The sections of the Settings tab (VM-220), in order; Mounts & env (VM-135) has its own lists. */
 export const NODE_SETTING_SECTIONS = [
@@ -208,11 +208,13 @@ export function NodeSettingsCard({
   const [editing, setEditing] = useState<NodeSettingMeta | null>(null);
   const [resetting, setResetting] = useState<NodeSettingSection | null>(null);
   /** Staged row edits: key → the control's text, null = back to the default. */
-  const [drafts, setDrafts] = useState<Record<string, string | null>>({});
+  const [drafts, setDrafts, savedDrafts] = useNodeDrafts('settings', n.id);
   const patch = useMutation({
     mutationFn: (body: NodePatch) =>
       api.ops.patchNode({ params: { id: n.id }, body }, { ifVersion: n.version }) as Promise<Node>,
-    onSuccess: (updated) => {
+    onMutate: (body) => draftsOf(drafts, Object.keys(body.settings ?? {})),
+    onSuccess: (updated, _body, sent) => {
+      savedDrafts(sent);
       qc.setQueryData(['nodes', 'detail', n.id], updated);
       void qc.invalidateQueries({ queryKey: ['nodes'] });
     },
@@ -236,7 +238,6 @@ export function NodeSettingsCard({
     );
   const shown = searching ? found : sections.filter((s) => s.key === active);
   const changed = NODE_SETTINGS.filter((m) => drafts[m.key] !== undefined);
-  useHoldReload(changed.length > 0);
   const parsed = changed.map((m) => ({ meta: m, result: parseSettingInput(m, drafts[m.key]!) }));
   const invalid = parsed.some((p) => 'error' in p.result);
   const applies = [...new Set(changed.map((m) => m.applies))];
@@ -250,7 +251,7 @@ export function NodeSettingsCard({
   const saveDrafts = () => {
     if (invalid || changed.length === 0) return;
     const settings = Object.fromEntries(parsed.map((p) => [p.meta.key, (p.result as { value: unknown }).value]));
-    patch.mutate({ settings }, { onSuccess: () => setDrafts({}) });
+    patch.mutate({ settings });
   };
   // Choosing a section ends the search; each choice is a page of its own for Back, like the global Settings.
   const choose = (key: NodeSettingSection) => {
@@ -393,16 +394,7 @@ export function NodeSettingsCard({
           node={n}
           meta={editing}
           onClose={() => setEditing(null)}
-          save={(value) =>
-            patch.mutateAsync({ settings: { [editing.key]: value } }).then(() => {
-              setDrafts((d) => {
-                const next = { ...d };
-                delete next[editing.key];
-                return next;
-              });
-              setEditing(null);
-            })
-          }
+          save={(value) => patch.mutateAsync({ settings: { [editing.key]: value } }).then(() => setEditing(null))}
           error={patch.error}
           busy={patch.isPending}
         />
