@@ -1,6 +1,6 @@
 // Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
 import { loadProjectSlugs, taskKeys } from './slugs.js';
-import type { InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@vibem/shared';
+import type { FollowupView, InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@vibem/shared';
 import { ApiError, hideMarkers } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -758,6 +758,27 @@ export const inboxCommands: Command[] = [
       ctx.print(r, () => [
         `follow-up ${r.task.key} ${r.followup.status} (${r.followup.when}, for ${r.followup.for}): ${r.task.title}`,
       ]);
+    },
+  },
+  {
+    path: ['followup', 'ls'],
+    summary: "the project's deferred follow-ups: what waits for what, and what fired (task VM-2827)",
+    list: true,
+    options: {
+      project: projectOpt,
+      status: { type: 'string', value: 'waiting|fired|cancelled', description: 'only this status' },
+    },
+    async run(ctx) {
+      const id = ctx.project();
+      const status = ctx.str('status');
+      await ctx.list(
+        (query) =>
+          ctx.call('listFollowups', {
+            params: { id },
+            query: { ...query, ...(status ? { status } : {}) } as never,
+          }),
+        (f: FollowupView) => line(f.task_id, f.status, f.when, `for ${f.for}`, oneLine(f.ref?.title ?? '(gone)', 60)),
+      );
     },
   },
   {

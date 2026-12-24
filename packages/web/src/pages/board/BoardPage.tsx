@@ -90,6 +90,7 @@ import { CostMark, TaskCostIndex, useTaskCostIndex } from './TaskCost.js';
 import { shortRun } from '../runs/model.js';
 import { useRunNames } from '../runs/RunsPage.js';
 import { TaskFormDialog } from './TaskForm.js';
+import { FollowupNote, Followups, useFollowups } from './Later.js';
 import { heldIndex, runPath, startOffer, StartedNote, StartRunContext, StartRunDialog } from './StartRun.js';
 import {
   LaneBadge,
@@ -377,6 +378,7 @@ export function BoardPage({
   const attachmentCounts = useTaskAttachmentCounts(project.id);
   const taskCosts = useTaskCostIndex(project.id);
   const waits = useOwnerWaits(project.id, all);
+  const followups = useFollowups(project.id);
   const scheduler = useSchedulerStatus();
   const nowhere = modeNowhereIndex(scheduler.data, project.id);
   const drop = (task: Task, zone: Zone) => {
@@ -422,214 +424,222 @@ export function BoardPage({
     <LaneContext.Provider value={laneIndex(openLanes)}>
       <LiveRuns.Provider value={liveRuns}>
         <OwnerWaits.Provider value={waits}>
-          <ModeNowhere.Provider value={nowhere}>
-            <AttachmentCounts.Provider value={attachmentCounts}>
-              <TaskCostIndex.Provider value={taskCosts}>
-                <StartRunContext.Provider value={startRun}>
-                  <div className="flex flex-col gap-3 land:gap-2 max-md:gap-2">
-                    <Toolbar
-                      lanes={
-                        view === 'lanes' || simple ? null : (
-                          <LanesPanel
-                            project={project}
-                            lanes={openLanes}
-                            known={lanes.data !== undefined}
-                            maxLanes={maxLanes}
-                            runs={runs.data ?? []}
-                            tasks={all}
-                            milestones={ms}
-                          />
-                        )
-                      }
-                      viewExtra={view === 'lanes' ? lanesBar : null}
-                      view={view}
-                      filter={filter}
-                      set={set}
-                      clear={clearFilters}
-                      milestones={ms}
-                      labels={allLabels(all)}
-                      cycles={allCycles(all)}
-                      known={tasks.data !== undefined}
-                      count={shown.length}
-                      total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
-                      stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
-                      prefs={prefs}
-                      setPrefs={setPrefs}
-                      onNew={() => setForm({ task: null })}
-                    />
-                    {view === 'lanes' ? (
-                      // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
-                      <>
-                        {/* Phones keep the lane controls in the View sheet (VM-1633). */}
-                        {short ? null : lanesBar}
-                        <div className="flex flex-wrap items-center gap-2 empty:hidden">
-                          <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
-                        </div>
-                      </>
-                    ) : short ? (
-                      // Phones (VM-1628): the lanes strip is in the Filters sheet; filters that are on stay as chips.
-                      <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="board-filter-chips">
-                        <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
-                      </div>
-                    ) : simple ? (
-                      // Simple mode (VM-1779): no lanes strip, only the filters that are on.
-                      <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="board-filter-chips">
-                        <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
-                      </div>
-                    ) : (
-                      <LanesPanel
-                        project={project}
-                        lanes={openLanes}
-                        known={lanes.data !== undefined}
-                        maxLanes={maxLanes}
-                        runs={runs.data ?? []}
-                        tasks={all}
-                        milestones={ms}
-                        chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
-                      />
-                    )}
-                    {refusal ? (
-                      <p role="alert" className="text-[13px] text-red">
-                        {refusal}
-                      </p>
-                    ) : moveError ? (
-                      <p role="alert" className="text-[13px] text-red">
-                        {errorMessage(moveError)}
-                      </p>
-                    ) : null}
-                    <p role="status" aria-live="polite" className="sr-only" data-testid="board-moved">
-                      {moved}
-                    </p>
-                    {started ? <StartedNote project={project} run={started} /> : null}
-                    <QueryRefreshError what="the tasks" q={tasks} />
-                    {tasks.error && !tasks.data ? (
-                      <LoadError
-                        what="the tasks"
-                        error={tasks.error}
-                        retrying={tasks.isFetching}
-                        onRetry={() => void tasks.refetch()}
-                      />
-                    ) : tasks.isPending ? (
-                      <Note>Loading tasks…</Note>
-                    ) : all.length === 0 && view !== 'list' ? (
-                      <NoTasksYet />
-                    ) : view === 'lanes' ? (
-                      <>
-                        {shown.length === 0 ? (
-                          <EmptyState title="No task matches">Try other filters.</EmptyState>
-                        ) : (
-                          <SwimlaneBoard
-                            project={project}
-                            lanes={openLanes}
-                            tasks={shown}
-                            allTasks={all}
-                            runs={runs.data ?? []}
-                            onOpen={(t) => set('task', t.key)}
-                            only={params.get('lane')}
-                            allHref={(() => {
-                              const p = new URLSearchParams(params);
-                              p.delete('lane');
-                              return `?${p.toString()}`;
-                            })()}
-                            settingsHref={(l) => {
-                              const p = new URLSearchParams(params);
-                              p.set('lane_settings', l.key);
-                              return `?${p.toString()}`;
-                            }}
-                            taskHref={(key) => {
-                              const p = new URLSearchParams(params);
-                              p.set('task', key);
-                              return `?${p.toString()}`;
-                            }}
-                          />
-                        )}
-                        {lanesFooter}
-                        <RunsByLane project={project} lanes={openLanes} runs={runs.data ?? []} tasks={all} />
-                      </>
-                    ) : view === 'kanban' ? (
-                      <Kanban
-                        tasks={shown}
-                        filter={filter}
-                        prefs={prefs}
-                        setPrefs={setPrefs}
-                        msKey={msKey}
-                        projectName={projectName}
-                        onOpen={(t) => set('task', t.key)}
-                        onDrop={drop}
-                      />
-                    ) : (
-                      <TaskList
-                        project={project}
-                        tasks={shown}
-                        milestones={ms}
-                        labels={allLabels(all)}
-                        lanes={openLanes}
-                        msKey={msKey}
-                        projectName={projectName}
-                        onOpen={(t) => set('task', t.key)}
-                        empty={
-                          all.length ? (
-                            <EmptyState title="No task matches">Try other filters.</EmptyState>
-                          ) : (
-                            <NoTasksYet />
+          <Followups.Provider value={followups}>
+            <ModeNowhere.Provider value={nowhere}>
+              <AttachmentCounts.Provider value={attachmentCounts}>
+                <TaskCostIndex.Provider value={taskCosts}>
+                  <StartRunContext.Provider value={startRun}>
+                    <div className="flex flex-col gap-3 land:gap-2 max-md:gap-2">
+                      <Toolbar
+                        lanes={
+                          view === 'lanes' || simple ? null : (
+                            <LanesPanel
+                              project={project}
+                              lanes={openLanes}
+                              known={lanes.data !== undefined}
+                              maxLanes={maxLanes}
+                              runs={runs.data ?? []}
+                              tasks={all}
+                              milestones={ms}
+                            />
                           )
                         }
-                      />
-                    )}
-                    {openKey ? (
-                      <TaskDrawer
-                        project={project}
-                        taskRef={openKey}
-                        listed={open}
-                        all={all}
+                        viewExtra={view === 'lanes' ? lanesBar : null}
+                        view={view}
+                        filter={filter}
+                        set={set}
+                        clear={clearFilters}
                         milestones={ms}
-                        onClose={() => set('task', null)}
-                        onOpen={(key) => set('task', key)}
-                        onEdit={(t) => setForm({ task: t })}
+                        labels={allLabels(all)}
+                        cycles={allCycles(all)}
+                        known={tasks.data !== undefined}
+                        count={shown.length}
+                        total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+                        stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
+                        prefs={prefs}
+                        setPrefs={setPrefs}
+                        onNew={() => setForm({ task: null })}
                       />
-                    ) : null}
-                    {form ? (
-                      <TaskFormDialog
-                        project={project}
-                        task={form.task}
-                        all={all}
-                        milestones={ms}
-                        onClose={() => setForm(null)}
-                        onSaved={(t) => {
-                          setForm(null);
-                          set('task', t.key);
-                        }}
-                      />
-                    ) : null}
-                    {startFor ? (
-                      <StartRunDialog
-                        project={project}
-                        task={startFor}
-                        onClose={() => setStartFor(null)}
-                        onStarted={(r) => {
-                          setStartFor(null);
-                          setStarted(r);
-                        }}
-                      />
-                    ) : null}
-                    {pending ? (
-                      <NotePrompt
-                        task={pending.task}
-                        action={pending.action}
-                        busy={noted.isPending}
-                        error={noted.error ? errorMessage(noted.error) : null}
-                        onCancel={() => {
-                          setPending(null);
-                          if (!noted.isPending) noted.reset();
-                        }}
-                        onConfirm={(note) => moveWithNote(pending, note)}
-                      />
-                    ) : null}
-                  </div>
-                </StartRunContext.Provider>
-              </TaskCostIndex.Provider>
-            </AttachmentCounts.Provider>
-          </ModeNowhere.Provider>
+                      {view === 'lanes' ? (
+                        // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
+                        <>
+                          {/* Phones keep the lane controls in the View sheet (VM-1633). */}
+                          {short ? null : lanesBar}
+                          <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                            <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                          </div>
+                        </>
+                      ) : short ? (
+                        // Phones (VM-1628): the lanes strip is in the Filters sheet; filters that are on stay as chips.
+                        <div
+                          className="flex flex-wrap items-center gap-2 empty:hidden"
+                          data-testid="board-filter-chips"
+                        >
+                          <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                        </div>
+                      ) : simple ? (
+                        // Simple mode (VM-1779): no lanes strip, only the filters that are on.
+                        <div
+                          className="flex flex-wrap items-center gap-2 empty:hidden"
+                          data-testid="board-filter-chips"
+                        >
+                          <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                        </div>
+                      ) : (
+                        <LanesPanel
+                          project={project}
+                          lanes={openLanes}
+                          known={lanes.data !== undefined}
+                          maxLanes={maxLanes}
+                          runs={runs.data ?? []}
+                          tasks={all}
+                          milestones={ms}
+                          chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
+                        />
+                      )}
+                      {refusal ? (
+                        <p role="alert" className="text-[13px] text-red">
+                          {refusal}
+                        </p>
+                      ) : moveError ? (
+                        <p role="alert" className="text-[13px] text-red">
+                          {errorMessage(moveError)}
+                        </p>
+                      ) : null}
+                      <p role="status" aria-live="polite" className="sr-only" data-testid="board-moved">
+                        {moved}
+                      </p>
+                      {started ? <StartedNote project={project} run={started} /> : null}
+                      <QueryRefreshError what="the tasks" q={tasks} />
+                      {tasks.error && !tasks.data ? (
+                        <LoadError
+                          what="the tasks"
+                          error={tasks.error}
+                          retrying={tasks.isFetching}
+                          onRetry={() => void tasks.refetch()}
+                        />
+                      ) : tasks.isPending ? (
+                        <Note>Loading tasks…</Note>
+                      ) : all.length === 0 && view !== 'list' ? (
+                        <NoTasksYet />
+                      ) : view === 'lanes' ? (
+                        <>
+                          {shown.length === 0 ? (
+                            <EmptyState title="No task matches">Try other filters.</EmptyState>
+                          ) : (
+                            <SwimlaneBoard
+                              project={project}
+                              lanes={openLanes}
+                              tasks={shown}
+                              allTasks={all}
+                              runs={runs.data ?? []}
+                              onOpen={(t) => set('task', t.key)}
+                              only={params.get('lane')}
+                              allHref={(() => {
+                                const p = new URLSearchParams(params);
+                                p.delete('lane');
+                                return `?${p.toString()}`;
+                              })()}
+                              settingsHref={(l) => {
+                                const p = new URLSearchParams(params);
+                                p.set('lane_settings', l.key);
+                                return `?${p.toString()}`;
+                              }}
+                              taskHref={(key) => {
+                                const p = new URLSearchParams(params);
+                                p.set('task', key);
+                                return `?${p.toString()}`;
+                              }}
+                            />
+                          )}
+                          {lanesFooter}
+                          <RunsByLane project={project} lanes={openLanes} runs={runs.data ?? []} tasks={all} />
+                        </>
+                      ) : view === 'kanban' ? (
+                        <Kanban
+                          tasks={shown}
+                          filter={filter}
+                          prefs={prefs}
+                          setPrefs={setPrefs}
+                          msKey={msKey}
+                          projectName={projectName}
+                          onOpen={(t) => set('task', t.key)}
+                          onDrop={drop}
+                        />
+                      ) : (
+                        <TaskList
+                          project={project}
+                          tasks={shown}
+                          milestones={ms}
+                          labels={allLabels(all)}
+                          lanes={openLanes}
+                          msKey={msKey}
+                          projectName={projectName}
+                          onOpen={(t) => set('task', t.key)}
+                          empty={
+                            all.length ? (
+                              <EmptyState title="No task matches">Try other filters.</EmptyState>
+                            ) : (
+                              <NoTasksYet />
+                            )
+                          }
+                        />
+                      )}
+                      {openKey ? (
+                        <TaskDrawer
+                          project={project}
+                          taskRef={openKey}
+                          listed={open}
+                          all={all}
+                          milestones={ms}
+                          onClose={() => set('task', null)}
+                          onOpen={(key) => set('task', key)}
+                          onEdit={(t) => setForm({ task: t })}
+                        />
+                      ) : null}
+                      {form ? (
+                        <TaskFormDialog
+                          project={project}
+                          task={form.task}
+                          all={all}
+                          milestones={ms}
+                          onClose={() => setForm(null)}
+                          onSaved={(t) => {
+                            setForm(null);
+                            set('task', t.key);
+                          }}
+                        />
+                      ) : null}
+                      {startFor ? (
+                        <StartRunDialog
+                          project={project}
+                          task={startFor}
+                          onClose={() => setStartFor(null)}
+                          onStarted={(r) => {
+                            setStartFor(null);
+                            setStarted(r);
+                          }}
+                        />
+                      ) : null}
+                      {pending ? (
+                        <NotePrompt
+                          task={pending.task}
+                          action={pending.action}
+                          busy={noted.isPending}
+                          error={noted.error ? errorMessage(noted.error) : null}
+                          onCancel={() => {
+                            setPending(null);
+                            if (!noted.isPending) noted.reset();
+                          }}
+                          onConfirm={(note) => moveWithNote(pending, note)}
+                        />
+                      ) : null}
+                    </div>
+                  </StartRunContext.Provider>
+                </TaskCostIndex.Provider>
+              </AttachmentCounts.Provider>
+            </ModeNowhere.Provider>
+          </Followups.Provider>
         </OwnerWaits.Provider>
       </LiveRuns.Provider>
     </LaneContext.Provider>
@@ -1904,6 +1914,7 @@ export function TaskCard({
   const anyCost = useContext(TaskCostIndex).get(task.id);
   const cost = meta.cost === 'always' || anyCost?.outlier ? anyCost : undefined;
   const wait = useContext(OwnerWaits).get(task.id);
+  const followup = useContext(Followups).get(task.id);
   const live = useContext(LiveRuns).get(task.id);
   const nowhereText = useContext(ModeNowhere).get(task.type);
   const nowhere = meta.modeNowhere ? nowhereText : undefined;
@@ -2001,6 +2012,7 @@ export function TaskCard({
             {live ? <LiveMark live={live} links={false} /> : null}
           </div>
           {wait ? <OwnerWaitNote wait={wait} compact /> : null}
+          {followup ? <FollowupNote followup={followup} compact /> : null}
           {nowhere && task.status === 'ready' ? <ModeNowhereNote text={nowhere} compact /> : null}
         </>
       ) : (
@@ -2081,6 +2093,7 @@ export function TaskCard({
             </div>
           ) : null}
           {wait ? <OwnerWaitNote wait={wait} compact={compact} /> : null}
+          {followup ? <FollowupNote followup={followup} compact={compact} /> : null}
           {nowhere && task.status === 'ready' ? <ModeNowhereNote text={nowhere} compact={compact} /> : null}
         </>
       )}
@@ -2524,6 +2537,7 @@ function TaskList({
   const slug = useParams<{ slug: string }>().slug;
   const laneOf = useContext(LaneContext);
   const waits = useContext(OwnerWaits);
+  const followups = useContext(Followups);
   const lives = useContext(LiveRuns);
   // Sortable columns (VM-1015): default newest update first; status by its meaningful order.
   const table = useTableSort<Task>({
@@ -2616,6 +2630,7 @@ function TaskList({
             const flags = taskFlags(t).filter((f) => f.label !== t.status);
             const lane = laneOf.get(t.id);
             const wait = waits.get(t.id);
+            const followup = followups.get(t.id);
             const live = lives.get(t.id);
             return (
               <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
@@ -2695,6 +2710,11 @@ function TaskList({
                 {wait ? (
                   <div className="px-4 pb-2.5 -mt-1">
                     <OwnerWaitNote wait={wait} />
+                  </div>
+                ) : null}
+                {followup ? (
+                  <div className="px-4 pb-2.5 -mt-1">
+                    <FollowupNote followup={followup} />
                   </div>
                 ) : null}
               </li>

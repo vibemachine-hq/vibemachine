@@ -1012,7 +1012,12 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
-  follow-ups, not controller requests (run protocol, `vibem-protocol` skill).
+  follow-ups, not controller requests (run protocol, `vibem-protocol` skill). `GET /projects/:id/followups` (VM-2827,
+  `vibem followup ls`) lists them with the name of what each waits for; the owner and controllers may set the other
+  task fields too, and `refuse_held` answers 409 instead of creating one whose event already happened or never can.
+  In the UI (expert mode) New task › Start in › "Later, when…" files one and offers a normal task on that refusal; the
+  board card, list row and drawer say "Waits until SH-1 is merged". New task › Project files a request to another
+  project, with the task that asks for it.
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
   task 532 — so work goes on and one test run verifies both — but a dependency in `review` counts only once its work
   is on the merge branch (VM-923): not while the run that did it is still active (its branch is merged when it ends;

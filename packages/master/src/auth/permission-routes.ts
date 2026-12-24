@@ -68,6 +68,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getInboxSecret: 'inbox.secret_answer',
   createRequest: 'controller.request',
   addNotice: 'notice.create',
+  listFollowups: 'tasks.read',
   addFollowup: 'followup.create',
   listDiagnoses: 'diagnosis.read',
   reportDiagnosis: 'diagnosis.report',

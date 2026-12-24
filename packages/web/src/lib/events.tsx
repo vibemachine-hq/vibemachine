@@ -62,6 +62,8 @@ const ROOT: Record<string, string> = {
   // The Failures fold of the Runs page (VM-2828).
   diagnosis: 'diagnoses',
   backup: 'backups',
+  // A follow-up is a task with a trigger (VM-2827).
+  followup: 'tasks',
   git_provider: 'git',
   integration: 'integrations',
   job: 'jobs',

@@ -69,6 +69,7 @@ import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
 import { CancelTaskDialog, UndoTaskDialog, VerifyTaskDialog } from './TaskDialogs.js';
+import { FollowupWait, useFollowups } from './Later.js';
 import { UiShots } from './UiShots.js';
 import { TaskNotes } from './TaskNotes.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
@@ -729,6 +730,8 @@ export function DrawerBody({
   const filedFor = all.filter((t) => t.for_task_id === task.id).sort(byPriority);
   // Both ends of a cancelled duplicate (VM-2826).
   const original = task.duplicate_of ? byId.get(task.duplicate_of) : undefined;
+  // A follow-up that still waits (VM-2827).
+  const followup = useFollowups(project.id).get(task.id);
   const duplicates = all.filter((t) => t.duplicate_of === task.id).sort(byPriority);
   const dependents = all.filter((t) => t.depends_on.includes(task.id)).sort(byPriority);
   const flags = taskFlags(task).filter((f) => f.label !== task.status);
@@ -897,9 +900,7 @@ export function DrawerBody({
                   {task.waiting_on}
                 </a>
               ) : (
-                <span className="font-mono text-[12px] break-all">
-                  {byId.get(task.waiting_on)?.key ?? task.waiting_on}
-                </span>
+                <WaitingOn id={task.waiting_on} local={byId.get(task.waiting_on)} onOpen={onOpen} />
               )}
             </DrawerField>
           ) : null}
@@ -1114,6 +1115,12 @@ export function DrawerBody({
           ))}
         </div>
         {trust ? <div className="mt-2 text-[13px] leading-6">{trust}</div> : null}
+        {followup ? (
+          <FollowupWait
+            followup={followup}
+            link={<DependencyRow id={followup.ref_id} local={byId.get(followup.ref_id)} onOpen={onOpen} />}
+          />
+        ) : null}
         {original ? <DuplicateLinks label="Duplicate of" tasks={[original]} onOpen={onOpen} /> : null}
         {duplicates.length ? (
           <DuplicateLinks
@@ -1195,12 +1202,42 @@ function DependencyRow({ id, local, onOpen }: { id: string; local: Task | undefi
   const t = local ?? q.data;
   if (!t) return <span className="font-mono text-[12px] text-tx3">{q.error ? `${id} (not found)` : id}</span>;
   if (local) return <TaskLink t={t} onOpen={onOpen} />;
+  return <OtherTaskLink t={t} />;
+}
+
+/** A task of another project: a link to its own board (VM-2827). */
+function OtherTaskLink({ t }: { t: Pick<Task, 'key' | 'title' | 'status' | 'project_id'> }) {
+  const slug = useProjectMap().get(t.project_id)?.slug;
   return (
     <span className="flex min-w-0 items-center gap-2 px-1 py-1 text-[13px]">
-      <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
-      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      <EntityLink
+        to={slug ? { kind: 'task', project: slug, key: t.key } : null}
+        className="flex min-w-0 flex-1 items-center gap-2 max-md:min-h-11"
+      >
+        <span className="shrink-0 font-mono text-[12px]">{t.key}</span>
+        <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      </EntityLink>
       <StatusPill status={t.status} />
     </span>
+  );
+}
+
+/** What a waiting task waits for: a request, often in another project (VM-2827), or an inbox item (`wait-owner`). */
+function WaitingOn({ id, local, onOpen }: { id: string; local: Task | undefined; onOpen: (key: string) => void }) {
+  const q = useQuery({
+    queryKey: taskKey(id),
+    queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
+    enabled: !local,
+    staleTime: 60_000,
+    retry: false,
+  });
+  if (local) return <TaskLink t={local} onOpen={onOpen} />;
+  if (q.data) return <OtherTaskLink t={q.data} />;
+  // No such task: the id is an inbox item's.
+  return (
+    <EntityLink to={isNotFound(q.error) ? { kind: 'inbox', id } : null} className="font-mono text-[12px] break-all">
+      {id}
+    </EntityLink>
   );
 }
 

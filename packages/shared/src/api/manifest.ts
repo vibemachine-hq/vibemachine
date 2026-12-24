@@ -146,6 +146,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listInbox: { operationId: 'listInbox', method: 'GET', path: '/inbox', body: false },
   getNeedsMe: { operationId: 'getNeedsMe', method: 'GET', path: '/needs-me', body: false },
   createInboxItem: { operationId: 'createInboxItem', method: 'POST', path: '/inbox', body: true },
+  listFollowups: { operationId: 'listFollowups', method: 'GET', path: '/projects/:id/followups', body: false },
   addFollowup: { operationId: 'addFollowup', method: 'POST', path: '/projects/:id/followups', body: true },
   addNotice: { operationId: 'addNotice', method: 'POST', path: '/projects/:id/notices', body: true },
   listDiagnoses: { operationId: 'listDiagnoses', method: 'GET', path: '/projects/:id/diagnoses', body: false },

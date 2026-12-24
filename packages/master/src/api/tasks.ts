@@ -1,4 +1,5 @@
 import {
+  filtersOf,
   filterKinds,
   NEXT_NOTES_MAX,
   routes,
@@ -90,7 +91,7 @@ export function registerTaskRoutes(
   service: TaskService,
   inbox?: Pick<InboxService, 'recordAssumption'>,
   builds?: Pick<OwnerCheckBuilds, 'afterWaitOwner'>,
-  followups?: Pick<FollowupService, 'create'>,
+  followups?: Pick<FollowupService, 'create' | 'list'>,
 ): void {
   const now = deps.now ?? Date.now;
   const project = (ref: string) => {
@@ -278,6 +279,13 @@ export function registerTaskRoutes(
     service.request(project(params.id).id, body, who(principal)),
   );
   // Deferred follow-ups (task VM-887).
+  registerRoute(api, routes.listFollowups, deps, ({ params, query, principal }) => {
+    if (!followups) throw new HttpError(503, 'unavailable', 'follow-ups are not available');
+    return pageList(followups.list(project(params.id).id, query.status), query, principal, {
+      filters: filtersOf(routes.listFollowups),
+      sort: (f) => [f.created_at, f.id],
+    });
+  });
   registerRoute(api, routes.addFollowup, deps, ({ params, body, principal }) => {
     if (!followups) throw new HttpError(503, 'unavailable', 'follow-ups are not available');
     return followups.create(project(params.id).id, body, who(principal));
