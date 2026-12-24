@@ -134,6 +134,18 @@ export const dbMaintenanceCommands: Command[] = [
     },
   },
   {
+    path: ['admin', 'db', 'last'],
+    summary: 'what each maintenance action last did since the master started',
+    async run(ctx) {
+      const last = await ctx.call('getDbMaintenanceLast', {});
+      ctx.print(last, () =>
+        Object.entries(last).map(([action, r]) =>
+          r ? line(action, r.at, `${r.ms} ms`, r.error ? `failed: ${r.error}` : 'done') : line(action, 'not run'),
+        ),
+      );
+    },
+  },
+  {
     path: ['admin', 'db', 'integrity'],
     summary: 'SQLite integrity and foreign key check',
     async run(ctx) {

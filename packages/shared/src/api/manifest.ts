@@ -372,6 +372,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   deleteBackup: { operationId: 'deleteBackup', method: 'DELETE', path: '/backups/:name', body: false },
   getDbBackups: { operationId: 'getDbBackups', method: 'GET', path: '/admin/db/backups', body: false },
   createDbBackup: { operationId: 'createDbBackup', method: 'POST', path: '/admin/db/backup', body: true },
+  getDbMaintenanceLast: { operationId: 'getDbMaintenanceLast', method: 'GET', path: '/admin/db/last', body: false },
   getDbIntegrity: { operationId: 'getDbIntegrity', method: 'GET', path: '/admin/db/integrity', body: false },
   getDbMigrations: { operationId: 'getDbMigrations', method: 'GET', path: '/admin/db/migrations', body: false },
   applyDbMigrations: { operationId: 'applyDbMigrations', method: 'POST', path: '/admin/db/migrations/apply', body: false },

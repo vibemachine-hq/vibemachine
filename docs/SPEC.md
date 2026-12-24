@@ -5134,6 +5134,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `database`, on `ALLOW_ALL_NEVER_TAGS`, so `allow_all` never opens them); credential tables are refused to it in SQL
   (403); its SQL write is destructive — it waits for the owner's confirmation (§10, task 147), whose item shows the
   statement and the dry run ("Dry run (rolled back): N rows would change"), and is repeated with `--confirm <item>`.
+  **In the UI** (task VM-2835, expert mode, owner): Settings › Diagnostics › Database has the integrity check, the copies
+  with Copy now, the pending migrations with Apply and the secret scan; a node's page has "Set status…" with a reason in
+  its menu. The actions block the master while they run, so the result of the last run of each (or its error) is kept in
+  the master's memory (`GET /admin/db/last`) and a page reloaded meanwhile shows it. SQL stays with the CLI.
 - **Database statistics** (task VM-1135, part 1 of VM-1065): what the master's SQLite file looks like and how it
   grows, read-only and without SQL. Every minute (with the master's own memory history, `server.ts` only) the master
   samples the file and `-wal` size, `page_size`/`page_count` and `freelist_count` (stat calls and pragmas: about 0.1 ms)
