@@ -93,6 +93,7 @@ describe('RunsPage in both modes (VM-2200)', () => {
       'data-testid="cycle-metrics"',
       'data-testid="model-scorecard"',
       'data-testid="flaky-tests"',
+      'data-testid="failures"',
       'aria-label="Mode"',
       'All modes',
       '>Node · account<',

@@ -59,6 +59,8 @@ const ROOT: Record<string, string> = {
   // Pages that said "live" but waited for a reload (VM-2550).
   artifact: 'artifacts',
   automation: 'automations',
+  // The Failures fold of the Runs page (VM-2828).
+  diagnosis: 'diagnoses',
   backup: 'backups',
   git_provider: 'git',
   integration: 'integrations',
@@ -128,8 +130,9 @@ export function domainsOf(type: string): string[] {
   // The 'Needs me' queue (VM-1752) follows the inbox and the chat requests (not every run event).
   const needs = domain === 'inbox' || domain === 'budget' || type === 'run.chat_request' ? ['needs-me'] : [];
   // A run that ended changes what it cost (VM-2049): task costs, the Usage page and the dashboard's token KPIs
-  // (`usage`), the accounts' token counts (`accounts`) and the Runs model scorecard (`cycle`).
-  const ended = type === 'run.ended' ? ['usage', 'accounts', 'cycle'] : [];
+  // (`usage`), the accounts' token counts (`accounts`) and the Runs model scorecard (`cycle`). A failed one may repeat a
+  // known failure, which is counted without an event of its own (`diagnoses`, VM-2828).
+  const ended = type === 'run.ended' ? ['usage', 'accounts', 'cycle', 'diagnoses'] : [];
   // A run that is queued, starts or ends moves the project header's Running line (`scheduler`), its work cycle phase
   // (`next-mode`) and cycle chip (`cycle`) at once instead of on their 15-30 s polls (VM-2050), and why a lane idles.
   const lifecycle = RUN_LIFECYCLE.has(type) ? ['scheduler', 'next-mode', 'cycle', 'lanes'] : [];

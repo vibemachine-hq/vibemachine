@@ -6884,3 +6884,10 @@ AI and MCP: AI and MCP ask for the kind in the first step.
 Owner (2026-12-23): Cordon asks nothing, because one click on Uncordon undoes it; the result must be visible at once,
 also on an unreachable node, whose status stays `unreachable` while the cordon is held (VM-557). The node page shows a
 second pill `cordoned` and the button Uncordon then. Drain… asks first; Rename and Remove node… are in the ⋮ menu.
+
+### 2026-12-24 — The owner sends and closes failure diagnoses (VM-2828)
+
+The Failures fold of the Runs page needs two things the API lacked. `POST /diagnoses/:id/send` (owner only) sends a held
+diagnosis to its controller, past the hourly limit and `notify`, because the owner asks for that one turn; the global
+controller's own failure is still never sent to it. An outcome the owner records closes the open Inbox notice and makes
+no new one: the owner does not need to read what they just wrote. A controller's outcome still reaches them as a notice.

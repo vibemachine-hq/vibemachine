@@ -4,6 +4,7 @@
  * started, duration, tokens, cost); below 1024 px: cards. Live through the `runs` event domain.
  */
 import { CycleMetricsCard } from './CycleMetrics.js';
+import { FailuresCard } from './Failures.js';
 import { FlakyTestsCard } from './FlakyTests.js';
 import { ModelScorecardCard } from './ModelScorecard.js';
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
@@ -376,13 +377,14 @@ export function RunsPage({ project }: { project: Project }) {
           ) : null}
         </div>
       )}
-      {/* Work cycle, models and flaky tests (VM-1649) stand below the list at every width (VM-2757): the runs come
+      {/* Work cycle, models, flaky tests (VM-1649) and failures (VM-2828) stand below the list at every width (VM-2757): the runs come
           first. A workshop has no work cycle. */}
       {project.kind === 'workshop' ? null : (
         <div className="flex min-w-0 flex-col gap-3 empty:hidden">
           {parts.cycle ? <CycleMetricsCard projectId={project.id} /> : null}
           {parts.models ? <ModelScorecardCard projectId={project.id} /> : null}
           {parts.flaky ? <FlakyTestsCard projectId={project.id} /> : null}
+          {parts.failures ? <FailuresCard project={project} /> : null}
         </div>
       )}
     </div>

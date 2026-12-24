@@ -3089,6 +3089,9 @@ dev|test|merge] [--global]`.
     failed run's tasks and the ref. At most 6 (`DIAGNOSES_PER_HOUR`) new causes per project go to a controller
     in an hour. Further ones, causes with no controller to ask, and the global controller's own failures (never sent
     back to it) are `held`: the owner gets their facts as a notice instead.
+  - The Runs page lists the diagnoses in its Failures fold (expert mode, VM-2828): open ones (held, sent), done ones
+    behind a filter. The owner sends a held one to its controller (`POST /diagnoses/:id/send`, past the hourly limit
+    and `notify`; its notice closes) or records the outcome, which closes the open notice and makes no new one.
   - `notify`: every new cause is `held` (the facts as a notice, no controller turn). `off`: nothing; the morning
     digest still counts failed runs and merge problems.
   - Jobs (task VM-1122): a job that ends `failed` while the job of the same kind and owner (project, node) that ended
@@ -3101,8 +3104,8 @@ dev|test|merge] [--global]`.
     global or node job (or one of the internal project) goes to the global controller under the internal project.
     Same grouping, rate limit and `failures.auto_diagnose`.
   - Events `diagnosis.opened` / `diagnosis.done` `{diagnosis {id, kind, status, outcome, title, count}}`.
-    `vibem diagnosis ls` lists a project's diagnoses. Capabilities `diagnosis.read` and `diagnosis.report` belong to
-    controllers (runs: deny).
+    `vibem diagnosis ls` lists a project's diagnoses, `vibem diagnosis send <id>` (owner) sends a held one. Capabilities `diagnosis.read` and `diagnosis.report` belong to
+    controllers (runs: deny), `diagnosis.send` to the owner.
 
 ### 6.5 Git and merge
 - One active run per project (v1). Manual chats work on their own `vibem/chat-<id>` branches (task 80).

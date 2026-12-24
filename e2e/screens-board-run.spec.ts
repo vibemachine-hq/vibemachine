@@ -103,6 +103,28 @@ test(
     );
     await step(
       page,
+      'runs tab: the Failures fold lists the open failures, done ones on request (VM-2828)',
+      async () => {
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+          await page.goto(`${base()}/projects/shop/runs`);
+          await page.getByTestId('failures').click();
+          const rows = page.getByTestId('failure');
+          await expect(rows).toHaveCount(2);
+          const held = rows.filter({ hasText: 'agent exited with code 1' });
+          await expect(held).toContainText('seen 3 times');
+          await expect(held.locator('a[data-entity="run"]')).toHaveCount(1);
+          await expect(held.locator('a[data-entity="task"]')).toHaveText('SHO-1');
+          await expect(held.getByRole('button', { name: 'Send to the controller' })).toBeEnabled();
+          await check(page, w, info, `runs-failures-${width}`);
+          await page.getByRole('radiogroup', { name: 'Failures' }).getByRole('radio', { name: 'Done' }).click();
+          await expect(rows).toHaveCount(1);
+          await expect(rows).toContainText('Flaky under load; started again once and passed.');
+        }
+      },
+    );
+    await step(
+      page,
       'runs tab in simple mode: what each run worked on, no analytics or accounting, at 1280 and 390 px; expert unchanged (VM-2200)',
       async () => {
         const setMode = async (ui_mode: 'simple' | 'expert') => {
@@ -133,6 +155,7 @@ test(
               await expectShown(expert, main.getByTestId('cycle-metrics'), `Work cycle ${tag}`);
               await expectShown(expert, main.getByTestId('model-scorecard'), `Models ${tag}`);
               await expectShown(expert, main.getByTestId('flaky-tests'), `Flaky tests ${tag}`);
+              await expectShown(expert, main.getByTestId('failures'), `Failures ${tag}`);
               if (width === 1280) {
                 await expectShown(expert, main.getByRole('combobox', { name: 'Mode' }), `mode filter ${tag}`);
                 for (const col of ['Node · account', 'Model', 'Tasks', 'Tokens', 'Cost']) {
