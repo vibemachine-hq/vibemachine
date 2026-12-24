@@ -5390,7 +5390,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   (SHA + subject; else the run's last 10), the files changed (the node's `run.exit` changed paths, else the files the
   transcript shows edited), the gate state as far as the transcript tells (the last command running a `gate` script:
   still running in the background, its completion status and exit code, or run in the foreground), the previous
-  handoff and the agent's last 5 messages.
+  handoff and the agent's last 5 messages. With parallel runs (VM-2490) a run writes none on a task another active run
+  works on, and on the task a run left when it ended only its own, the owner's or a controller's handoff counts as
+  written, not one about another run or a note of the master.
 - A request never lives only in prose (task VM-158, owner 2026-11-30): runs cancel only backlog/ready duplicates no
   other run holds (`vibem task cancel <KEY> -m <why> --duplicate-of <KEY>`, VM-243, VM-885: the owner gets a notice
   with Reopen, §12.1); after a dev/test/merge/research run the
