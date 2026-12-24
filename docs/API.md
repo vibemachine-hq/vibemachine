@@ -237,8 +237,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   failed calls with their error status); the vibem MCP `tools/list` of the global controller lists the opened tools.
 - Guards (SPEC §17.19): every authenticated request takes a token from its credential's bucket
   (`guards.rate.{run,controller,owner}`: `per_minute` refill, `burst` size) → **429 `rate_limited`** with
-  `Retry-After`. Run tokens also count per run: every request (`api_calls`), task creates (incl. bulk create ops),
-  inbox items, prompt edits and memory entries against `guards.run.<mode>` (`guards.controller` for controller/chat
+  `Retry-After`. Run tokens also count per run: every request (`api_calls`), task creates (incl. bulk create ops,
+  cross-project requests, follow-ups), inbox items (incl. notices, controller requests, assumption cards), prompt edits and memory entries against `guards.run.<mode>` (`guards.controller` for controller/chat
   runs); an excess → **429 `guard_exceeded`** (`details: {guard, limit, count, stopped, refused?, hint?}`). It no
   longer means the run was stopped (VM-1309): over a creating guard only that call is refused (`stopped: false`,
   `refused` = calls refused so far, `hint` what to do) and a low-urgency notice per run and guard counts them; only
