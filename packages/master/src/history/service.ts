@@ -21,6 +21,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import type { ConfigService, ConfigWriter } from '../config/service.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { MilestoneService } from '../milestones/index.js';
 import { assertMayWritePipeline, pipelineCaller } from '../pipelines/service.js';
 import type { SkillRestore, SkillService } from '../skills/service.js';
 import {
@@ -61,6 +62,7 @@ type Repos = Pick<Repositories, 'history' | 'tasks' | 'projects' | 'milestones' 
 export interface HistoryServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
   tasks: TaskService;
+  milestones: Pick<MilestoneService, 'restore'>;
   events?: EventBus;
   config: ConfigService;
   skills: Pick<SkillService, 'restore' | 'assertRestorable'>;
@@ -497,15 +499,9 @@ export class HistoryService {
       case 'milestone': {
         const m = this.repos.milestones.get(id);
         if (!m) throw new HttpError(409, 'conflict', 'the milestone was deleted; it cannot be reverted');
-        this.repos.milestones.update(id, values);
-        const ev = events?.publish({
-          type: 'milestone.updated',
-          project_id: m.project_id,
-          actor: who.actor,
-          summary: `milestone ${m.key} ${why}`,
-          data: { id, fields: Object.keys(values), reverted: true },
-        });
-        if (ev) this.repos.history.linkEvent('milestone', id, ev.seq);
+        this.opts.milestones.restore(m, values, who.actor, why, (seq) =>
+          this.repos.history.linkEvent('milestone', id, seq),
+        );
         return;
       }
       case 'config': {
