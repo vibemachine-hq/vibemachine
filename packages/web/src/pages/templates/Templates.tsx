@@ -10,7 +10,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { ActionRow, Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -390,27 +390,26 @@ function DeleteTemplateDialog({ template, onClose }: { template: ProjectTemplate
 }
 
 /** Project settings › General: Save as template (its config, milestones, automations, skills, prompts). */
-export function SaveAsTemplateCard({ project }: { project: Project }) {
+export function SaveAsTemplateRow({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<ProjectTemplate | null>(null);
   return (
-    <Card>
-      <CardHeader title="Save as template" />
-      <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-        <p className="min-w-0 flex-1 basis-[260px] text-[13px] text-tx2">
-          {saved ? (
-            <>
-              Saved as <span className="font-mono text-tx">{saved.name}</span> ({bundleSummary(saved)}).{' '}
-              <Link to="/settings/templates" className="text-blue hover:underline">
-                All templates
-              </Link>
-            </>
-          ) : (
-            'New projects can start from this one: its config, milestones, automations, skills, prompts and the workspace files (rules, Dockerfile, setup). Secret values are never copied.'
-          )}
-        </p>
-        <Button onClick={() => setOpen(true)}>Save as template…</Button>
-      </div>
+    <ActionRow
+      title="Save as template"
+      text={
+        saved ? (
+          <>
+            Saved as <span className="font-mono text-tx">{saved.name}</span> ({bundleSummary(saved)}).{' '}
+            <Link to="/settings/templates" className="text-blue hover:underline">
+              All templates
+            </Link>
+          </>
+        ) : (
+          'New projects can start from this one. Secret values are never copied.'
+        )
+      }
+      action={<Button onClick={() => setOpen(true)}>Save as template…</Button>}
+    >
       {open ? (
         <SaveAsTemplateDialog
           project={project}
@@ -421,7 +420,7 @@ export function SaveAsTemplateCard({ project }: { project: Project }) {
           }}
         />
       ) : null}
-    </Card>
+    </ActionRow>
   );
 }
 
@@ -474,6 +473,10 @@ export function SaveAsTemplateDialog({
       }
     >
       <form onSubmit={submit} className="flex flex-col gap-3">
+        <p>
+          It takes the project's config, milestones, automations, skills, prompts and the workspace files (rules,
+          Dockerfile, setup).
+        </p>
         <label className={LABEL}>
           Name
           <input
