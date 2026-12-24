@@ -6984,3 +6984,12 @@ itself, also without `--purge`: nothing would watch them any more. It goes by th
 data, not by the unit name pattern, because another install on the machine may have sessions of its own. Without
 `--purge` the state files stay, so the node of a reinstall reports how the sessions ended. A session that survives
 SIGKILL is named and makes the uninstall exit 1.
+
+### 2026-12-24 — A pipeline run's rollback point is stored with the run (VM-2264)
+
+What the docker, portainer and kubernetes steps replaced lived in the master's memory, so a restart during a health check
+lost it. It is a table of its own, not a field of the run: runs go to the API and into lists, and a stack file can be large
+and hold credentials (the values are sealed with the master key). A rerun from a later step takes it over only while no
+other run of the pipeline started since, because an old version is a worse rollback than none. A portainer or kubernetes
+rollback step that does not know the version the run replaced fails: deploying its own files put the bad version there
+again and reported success.

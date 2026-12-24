@@ -1,29 +1,30 @@
 /**
- * VM-2222: the docker, kubernetes and portainer targets keep a run's rollback point (the image, revision or stack file
- * the deploy replaced) only in the memory of the master process. A run that a restart interrupts in a
- * `resume_after_restart` check goes on afterwards (VM-1025), but when the check then fails its rollback steps run
- * without the previous image: nothing is put back (kubernetes and portainer deploy the new files again).
- * Expected: SPEC §17.45.2 "so rollback redeploys the previous one" and §17.45.5 "continues on the restarted master with
- * the earlier steps' results".
+ * What a run's deploy steps replaced is kept with the run (VM-2264, SPEC §17.45.2): a run that goes on after a master
+ * restart (VM-1025) and a rerun from a later step roll back to it, and a kubernetes or portainer rollback step that does
+ * not know it fails instead of deploying the new version again.
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Node, NodeScriptRunMessage, ScriptRunResult } from '@vibem/shared';
+import type { Node, NodeScriptRunMessage, PipelineStep, ScriptRunResult } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { NodeScripts } from '../../../../packages/master/src/pipelines/node-scripts.js';
-import { DockerTarget } from '../../../../packages/master/src/pipelines/targets/docker.js';
-import { NodeTarget } from '../../../../packages/master/src/pipelines/targets/node.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { NodeScripts } from './node-scripts.js';
+import { DockerTarget } from './targets/docker.js';
+import { KubernetesTarget } from './targets/kubernetes.js';
+import { NodeTarget } from './targets/node.js';
+import { PortainerTarget } from './targets/portainer.js';
+import { SecretVault } from '../secrets/index.js';
+import { memoryDb } from '../../test/db.js';
+import { stepContext } from '../../test/pipeline-step-context.js';
+import { ReplacedVersions } from './replaced.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance | undefined;
@@ -196,5 +197,123 @@ describe('a deploy whose health check fails', () => {
     ]);
     expect(readFileSync(state, 'utf8')).toBe('web=app:v1\n');
     expect(run.steps[2]).toMatchObject({ name: 'restore', status: 'succeeded' });
+  });
+
+  const ended = (id: string) =>
+    until(() => {
+      const r = db.repos.pipelineRuns.get(id)!;
+      return r.ended_at ? r : undefined;
+    }, `run ${id} to end`);
+
+  it('a rerun from the check still knows the image before it, unless another run came between', async () => {
+    writeFileSync(join(dir, 'verdict'), 'bad');
+    expect((await call('POST', '/pipelines', { project: 'shop', yaml: YAML })).status).toBe(201);
+    const start = async (url: string, body: object) => ended((await call('POST', url, body)).body.id as string);
+    const first = await start('/pipelines/deploy-web/run?project=shop', {});
+    expect(readFileSync(state, 'utf8')).toBe('web=app:v1\n');
+    const rerun = await start(`/pipeline-runs/${first.id}/rerun`, { from_step: 'healthy' });
+    expect(rerun.steps[2]).toMatchObject({ name: 'restore', status: 'succeeded' });
+    // A rerun of the rerun is in the same chain.
+    const again = await start(`/pipeline-runs/${rerun.id}/rerun`, { from_step: 'healthy' });
+    expect(again.steps[2]).toMatchObject({ name: 'restore', status: 'succeeded' });
+
+    writeFileSync(state, 'web=app:v5\n');
+    await start('/pipelines/deploy-web/run?project=shop', {});
+    expect(readFileSync(state, 'utf8')).toBe('web=app:v5\n');
+    const late = await start(`/pipeline-runs/${first.id}/rerun`, { from_step: 'healthy' });
+    expect(late.steps[2]).toMatchObject({ name: 'restore', status: 'failed' });
+    expect(readFileSync(state, 'utf8')).toBe('web=app:v5\n');
+  });
+});
+
+describe('the record of a run', () => {
+  const newRun = () =>
+    db.repos.pipelineRuns.create({
+      pipeline_id: 'P',
+      pipeline_name: 'deploy',
+      pipeline_version: 1,
+      project_id: null,
+      trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
+      vars: {},
+      status: 'running',
+      steps: [],
+      rerun_of: null,
+      from_step: null,
+      created_by: 'owner',
+    });
+
+  it('keeps the first version, tells empty from unknown and is sealed', () => {
+    const { id } = newRun();
+    const kept = new ReplacedVersions(db.repos.pipelineRuns, vault.pipelineReplaced).of(id);
+    expect(kept.get('stack')).toBeUndefined();
+    kept.keep('stack', []);
+    expect(kept.get('stack')).toEqual(new Map());
+    kept.keep('stack', [['web', 'PASSWORD=x']]);
+    kept.keep('stack', [['web', 'later']]);
+    // Another process with the same master key reads it, one with another key does not know it.
+    const read = new ReplacedVersions(db.repos.pipelineRuns, vault.pipelineReplaced).of(id);
+    expect(read.get('stack')).toEqual(new Map([['web', 'PASSWORD=x']]));
+    expect(new ReplacedVersions(db.repos.pipelineRuns).of(id).get('stack')).toBeUndefined();
+    expect(JSON.stringify(db.repos.pipelineRuns.replaced(id))).not.toContain('PASSWORD');
+  });
+
+  const integration = (provider: string) => () => ({
+    provider,
+    url: 'http://192.0.2.9',
+    enabled: true,
+    settings: {},
+    secret: 'TOKEN',
+    extra: { ca: 'CA' },
+  });
+  const cases = [
+    {
+      kind: 'portainer',
+      target: { portainer: { integration: 'i', endpoint: 1, stack: 'web' } },
+      other: { portainer: { integration: 'i', endpoint: 1, stack: 'api' } },
+      line: 'previous_stack_b64=djE=',
+      env: ['VIBEM_PORTAINER_RESTORE', 'djE='],
+    },
+    {
+      kind: 'kubernetes',
+      target: { kubernetes: { integration: 'i', namespace: 'shop', manifests: ['k8s/'] } },
+      other: { kubernetes: { integration: 'i', namespace: 'shop', helm: { chart: './c', release: 'api' } } },
+      line: 'previous_state=deployment.apps/web=3',
+      env: ['VIBEM_K8S_RESTORE', 'deployment.apps/web=3'],
+    },
+  ] as const;
+
+  it.each(cases)('$kind: a restarted master restores it; without a record the rollback fails', async (c) => {
+    const seen: Record<string, string>[] = [];
+    // A new target object each time, as after a restart.
+    const target = () => {
+      const node = {
+        runOnNode: (_ctx: unknown, _t: object, extra: { env?: Record<string, string> } = {}) => {
+          seen.push(extra.env ?? {});
+          return Promise.resolve({ exit_code: 0, output: `${c.line}\n` });
+        },
+      };
+      const opts = { node, integration: integration(c.kind) };
+      return c.kind === 'portainer' ? new PortainerTarget(opts) : new KubernetesTarget(opts);
+    };
+    const ctxOf = (runId: string, phase: 'main' | 'rollback', deploy: object = c.target) => {
+      const deployStep = { name: 'deploy', target: deploy } as unknown as PipelineStep;
+      const ctx = stepContext({ name: 'restore', target: c.target } as unknown as PipelineStep, {
+        secrets: { TOKEN: 'fake-token', CA: 'pem' }, // secret-scan: allow (fake)
+        run: { id: runId, steps: [{ name: 'deploy', phase: 'main', status: 'succeeded', exit_code: 0 }] as never },
+      });
+      ctx.pipeline.steps = [deployStep];
+      return { ...ctx, phase, replaced: new ReplacedVersions(db.repos.pipelineRuns, vault.pipelineReplaced).of(runId) };
+    };
+    const run = newRun();
+    await target().run(ctxOf(run.id, 'main'));
+    await target().run(ctxOf(run.id, 'rollback'));
+    expect(seen[1]![c.env[0]]).toBe(c.env[1]);
+
+    const unknown = newRun();
+    await expect(target().run(ctxOf(unknown.id, 'rollback'))).rejects.toThrow(/not known, nothing was rolled back/);
+    expect(seen).toHaveLength(2);
+    // Nothing on this target was deployed by the run: the rollback step deploys its own files, as documented.
+    await target().run(ctxOf(unknown.id, 'rollback', c.other));
+    expect(seen[2]).not.toHaveProperty(c.env[0]);
   });
 });

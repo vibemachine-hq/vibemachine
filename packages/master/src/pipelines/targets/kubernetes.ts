@@ -19,12 +19,13 @@
  */
 import type { PipelineCheck, PipelineStep } from '@vibem/shared';
 import { parse as parseYaml } from 'yaml';
-import type {
-  DryRunSecret,
-  PipelineStepContext,
-  PipelineStepResult,
-  PipelineTargetPipeline,
-  PipelineTargetRunner,
+import {
+  deployedInRun,
+  type DryRunSecret,
+  type PipelineStepContext,
+  type PipelineStepResult,
+  type PipelineTargetPipeline,
+  type PipelineTargetRunner,
 } from '../targets.js';
 import { answerMessage, loginHttp, type LoginHttp, type LoginRequest } from './login-http.js';
 import { DEFAULT_TIMEOUT_MIN, MAX_TIMEOUT_S, type NodeTarget } from './node.js';
@@ -170,10 +171,22 @@ function settings(step: PipelineStep): KubernetesSettings {
   return t;
 }
 
-export class KubernetesTarget implements PipelineTargetRunner {
-  /** `<run>|<integration>|<namespace>` → object → the revision a step of the run replaced (`-`: created). */
-  private readonly recorded = new Map<string, Map<string, string>>();
+/**
+ * The step's record (`ctx.replaced`): object → the revision a step of the run replaced (`-`: created). One per Helm
+ * release and one for the manifests of a namespace.
+ */
+const replacedScope = (t: KubernetesSettings) =>
+  `kubernetes|${t.integration}|${t.namespace}|${t.helm ? `helm/${t.helm.release}` : 'manifests'}`;
 
+/** A step's `previous_state` (`<object>=<revision>,…`), empty when it changes no workload. */
+function revisions(previous: string): [string, string][] {
+  return previous.split(',').flatMap((entry): [string, string][] => {
+    const at = entry.lastIndexOf('=');
+    return at > 0 ? [[entry.slice(0, at), entry.slice(at + 1)]] : [];
+  });
+}
+
+export class KubernetesTarget implements PipelineTargetRunner {
   constructor(private readonly opts: KubernetesTargetOptions) {}
 
   validate(step: PipelineStep, pipeline: PipelineTargetPipeline): string[] {
@@ -297,14 +310,18 @@ export class KubernetesTarget implements PipelineTargetRunner {
       ? { VIBEM_K8S_CONFIG: credential }
       : this.tokenAuth(t.integration, row!, credential, ctx);
 
-    const key = `${ctx.run.id}|${t.integration}|${t.namespace}`;
-    const helmObject = t.helm ? `helm/${t.helm.release}` : null;
-    const restore =
-      ctx.phase === 'rollback'
-        ? [...(this.recorded.get(key) ?? new Map<string, string>())].filter(([o]) =>
-            helmObject ? o === helmObject : !o.startsWith('helm/'),
-          )
-        : [];
+    const scope = replacedScope(t);
+    const known = ctx.phase === 'rollback' ? ctx.replaced.get(scope) : undefined;
+    if (
+      ctx.phase === 'rollback' &&
+      !known &&
+      deployedInRun(ctx, (o) => !!o.kubernetes && replacedScope(o.kubernetes) === scope)
+    ) {
+      throw new Error(
+        `kubernetes: what this run replaced in namespace ${t.namespace} is not known, nothing was rolled back (deploying the step's ${t.helm ? 'chart' : 'manifests'} would put the new version there again)`,
+      );
+    }
+    const restore = [...(known ?? [])];
     const timeoutS = Math.min((ctx.step.timeout_minutes ?? DEFAULT_TIMEOUT_MIN) * 60, MAX_TIMEOUT_S);
     const env: Record<string, string> = {
       ...auth,
@@ -328,7 +345,7 @@ export class KubernetesTarget implements PipelineTargetRunner {
     const log = recordingLog((chunk) => ctx.log(chunk), env[RECORD_ENV]!);
     const record = (output: string) => {
       const previous = parseOutputsText(output).previous_state ?? log.records.previous_state;
-      if (previous && !restore.length) this.record(key, previous);
+      if (previous !== undefined && !restore.length) ctx.replaced.keep(scope, revisions(previous));
     };
     let res: PipelineStepResult;
     try {
@@ -357,16 +374,6 @@ export class KubernetesTarget implements PipelineTargetRunner {
     return { exit_code: res.exit_code, ...(kept.trim() ? { output: kept } : {}) };
   }
 
-  /** Adds a step's `previous_state` (`<object>=<revision>,…`) to the run's record; the first per object wins. */
-  private record(key: string, previous: string): void {
-    const objects = this.recorded.get(key) ?? new Map<string, string>();
-    for (const entry of previous.split(',')) {
-      const at = entry.lastIndexOf('=');
-      if (at > 0 && !objects.has(entry.slice(0, at))) objects.set(entry.slice(0, at), entry.slice(at + 1));
-    }
-    this.recorded.set(key, objects);
-  }
-
   /** A service-account token: the API server is the integration's url, its CA `auth.extra.ca`. */
   private tokenAuth(
     name: string,
@@ -382,11 +389,6 @@ export class KubernetesTarget implements PipelineTargetRunner {
       );
     }
     return { VIBEM_K8S_SERVER: row.url, VIBEM_K8S_TOKEN: token.trim(), VIBEM_K8S_CA: ctx.secret(ca) };
-  }
-
-  cleanup(runId: string): Promise<void> {
-    for (const key of [...this.recorded.keys()]) if (key.startsWith(`${runId}|`)) this.recorded.delete(key);
-    return Promise.resolve();
   }
 }
 

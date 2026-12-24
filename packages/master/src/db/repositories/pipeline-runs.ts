@@ -1,6 +1,6 @@
 import type { PipelineRun, PipelineRunStatus } from '@vibem/shared';
 import { and, count, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
-import { pipelineFires, pipelineRunLogs, pipelineRuns } from '../schema.js';
+import { pipelineFires, pipelineRunLogs, pipelineRunReplaced, pipelineRuns } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 export type PipelineRunInput = Omit<
@@ -112,6 +112,24 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
     logs(runId: string): Record<string, string> {
       const rows = db.select().from(pipelineRunLogs).where(eq(pipelineRunLogs.run_id, runId)).all();
       return Object.fromEntries(rows.map((r) => [r.step, r.text]));
+    },
+
+    /** What the run's deploy steps replaced (VM-2264); the values are sealed (pipelines/replaced.ts). */
+    replaced(runId: string): { scope: string; name: string; value: string }[] {
+      return db
+        .select({ scope: pipelineRunReplaced.scope, name: pipelineRunReplaced.name, value: pipelineRunReplaced.value })
+        .from(pipelineRunReplaced)
+        .where(eq(pipelineRunReplaced.run_id, runId))
+        .all();
+    },
+
+    /** Adds to {@link replaced}; the first value of an object stays. */
+    keepReplaced(runId: string, rows: readonly { scope: string; name: string; value: string }[]): void {
+      if (!rows.length) return;
+      db.insert(pipelineRunReplaced)
+        .values(rows.map((r) => ({ ...r, run_id: runId })))
+        .onConflictDoNothing()
+        .run();
     },
 
     /**
