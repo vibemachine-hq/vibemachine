@@ -209,7 +209,9 @@ describe('shell (task 60)', () => {
 
   it('the glossary route lists the shared plain-language definitions', () => {
     const html = render('/glossary');
-    expect(html).toContain('VibeMachine glossary');
+    expect(html).toContain('Plain-language explanations of terms');
+    // One h1 (the top bar's) and one main region (VM-2693).
+    expect([html.match(/<h1/g)?.length, html.match(/<main/g)?.length]).toEqual([1, 1]);
     expect(html).toContain('A lane groups tasks that can be worked on in parallel.');
     expect(html).toContain('id="work-cycle-mode"');
   });

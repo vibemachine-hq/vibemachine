@@ -519,6 +519,25 @@ describe('the setting label keys (VM-1992)', () => {
     expect(press('a', true)).toEqual({ prevented: false, selected: 0 });
   });
 
+  it('a last word that is a glossary button is not hidden from screen readers, another one is (VM-2693)', () => {
+    const label = (path: string, value: unknown) =>
+      wrap(
+        <SettingField
+          row={{ path, value, source: 'default', overridden: [] }}
+          layer="global"
+          edit={undefined}
+          onSelect={() => undefined}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+        />,
+      );
+    const hidden = /<span aria-hidden="true"[^>]*title="[^"]*where the value comes from"/;
+    const cycle = label('workflow.mode', 'direct');
+    expect(cycle).toMatch(/<button[^>]*>cycle<\/button>/);
+    expect(cycle).not.toMatch(hidden);
+    expect(label('models.dev.claude.effort', 'medium')).toMatch(hidden);
+  });
+
   it('a glossary term inside the label keeps its own Enter and Space: no provenance, its click not prevented', () => {
     expect(press('Enter', false)).toEqual({ prevented: false, selected: 0 });
     expect(press(' ', false)).toEqual({ prevented: false, selected: 0 });

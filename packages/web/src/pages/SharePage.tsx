@@ -61,7 +61,7 @@ export function SharePage() {
   return (
     <div className="mx-auto flex max-w-[560px] flex-col gap-3">
       <header>
-        <h1 className="text-[18px] font-[650]">Share to VibeMachine</h1>
+        <h2 className="text-[18px] font-[650]">Share to VibeMachine</h2>
         <p className="text-[13px] text-tx2">
           Turn what you shared into a task draft or a message to a project's controller.
         </p>
