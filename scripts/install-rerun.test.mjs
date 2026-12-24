@@ -86,6 +86,15 @@ describe('install.sh run again on an installed master (VM-2238)', () => {
     expect(again.env).toEqual({ port: '3107', host: '192.0.2.10', run: 'http://192.0.2.10:3107' });
   });
 
+  it('ends with the log and doctor commands for a master that does not answer (VM-2880)', () => {
+    const r = install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
+    expect(r.stdout.trimEnd().split('\n').slice(-3)).toEqual([
+      'If the master does not answer:',
+      `  read its log:         cd ${join(dir, 'vm')} && docker compose logs --tail 100 master`,
+      `  check and repair it:  cd ${join(dir, 'vm')} && docker compose run --rm --no-deps master vibem-master doctor --fix`,
+    ]);
+  });
+
   it('a plain re-run keeps the port, like the address', () => {
     install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
     const again = install();

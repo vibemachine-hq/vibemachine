@@ -83,10 +83,52 @@ async function sweep(page: Page, w: Watch, info: TestInfo, which: Area): Promise
   }
 }
 
-test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info) => {
+test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page, browser }, info) => {
   test.setTimeout(180_000);
   const w = watch(page);
   await sweep(page, w, info, 'shell');
+
+  await test.step('signed out: the folded repair commands, light and dark (VM-2880)', async () => {
+    const { viewport, isMobile, hasTouch } = info.project.use;
+    for (const colorScheme of ['light', 'dark'] as const) {
+      const ctx = await browser.newContext({
+        storageState: { cookies: [], origins: [] },
+        serviceWorkers: 'block',
+        colorScheme,
+        ...(viewport ? { viewport } : {}),
+        ...(isMobile ? { isMobile } : {}),
+        ...(hasTouch ? { hasTouch } : {}),
+      });
+      try {
+        const out = await ctx.newPage();
+        const seen = watch(out);
+        await out.goto(`${base()}/`);
+        await expect(out.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+        const reset = out.getByLabel('Reset password (Docker)', { exact: true });
+        await expect(reset).toBeHidden();
+        await out.getByText('Forgot the password?').click();
+        await expect(reset).toHaveText('docker exec -it vibem-master-1 vibem-master reset-password');
+        await expect(out.getByLabel('Reset password (standalone)', { exact: true })).toHaveText(
+          'sudo -u vibemachine vibem-master reset-password',
+        );
+        await expect(out.getByLabel('Create token (Docker)', { exact: true })).toBeVisible();
+        await expect(out.getByLabel('Create token (standalone)', { exact: true })).toBeVisible();
+        await check(out, seen, info, `login-forgot-password-${colorScheme}`);
+        // The master does not answer: the log and doctor commands.
+        await out.route('**/api/v1/**', (r) => r.abort());
+        await out.goto(`${base()}/`);
+        await expect(out.getByRole('heading', { name: 'Cannot reach the master' })).toBeVisible({
+          timeout: loadMs(20_000),
+        });
+        await out.getByText("Repair it on the master's machine").click();
+        await expect(out.getByLabel('Master log (Docker)', { exact: true })).toBeVisible();
+        await expect(out.getByLabel('Doctor (standalone)', { exact: true })).toBeVisible();
+        await check(out, seen, info, `master-unreachable-${colorScheme}`);
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
 
   await step(
     page,

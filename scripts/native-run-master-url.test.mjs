@@ -122,3 +122,24 @@ it('macOS: only with a running Docker (host runs keep 127.0.0.1)', () => {
   install({ os: 'darwin' });
   expect(urls()).toEqual(['VIBEM_RUN_MASTER_URL=http://10.0.1.44:3100']);
 });
+
+it('ends with the log and doctor commands for a master that does not answer (VM-2880)', () => {
+  const end = (o) => install(o).trimEnd().split('\n').slice(-3);
+  const doctor = `${at('bin/vibem-master')} doctor --fix`;
+  expect(end({})).toEqual([
+    'If the master does not answer:',
+    '  read its log:         journalctl -u vibemachine-master -n 100',
+    `  check and repair it:  ${doctor}`,
+  ]);
+  // As root: the log with sudo, doctor as the service user (it compares the owner of the data with who runs it).
+  const { username } = userInfo();
+  expect(end({ env: { VIBEM_INSTALL_UID: '0' } })).toEqual([
+    'If the master does not answer:',
+    '  read its log:         sudo journalctl -u vibemachine-master -n 100',
+    `  check and repair it:  sudo ${username === 'root' ? '' : `-u ${username} `}${doctor}`,
+  ]);
+  expect(end({ os: 'darwin' }).slice(1)).toEqual([
+    `  read its log:         tail -n 100 ${at('data/logs/vibemachine-master.log')}`,
+    `  check and repair it:  ${doctor}`,
+  ]);
+});

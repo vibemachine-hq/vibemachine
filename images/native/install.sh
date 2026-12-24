@@ -1069,3 +1069,20 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
     echo "The one-time setup code is in the master log: journalctl -u vibemachine-master | grep 'Setup code:'"
   fi
 fi
+if [ "$master_role" = 1 ]; then
+  # The repair commands for when the web UI is out of reach (VM-2880), as on its "Cannot reach the master" page. They
+  # run as the service user: doctor compares the owner of the data with who runs it.
+  as=""
+  as_user=""
+  if [ "$uid" = 0 ]; then
+    as="sudo "
+    if [ "$user" = root ]; then as_user="sudo "; else as_user="sudo -u $user "; fi
+  fi
+  echo "If the master does not answer:"
+  if [ "$mac" = 1 ]; then
+    echo "  read its log:         ${as}tail -n 100 $data/logs/vibemachine-master.log"
+  else
+    echo "  read its log:         ${as}journalctl -u vibemachine-master -n 100"
+  fi
+  echo "  check and repair it:  $as_user$bin/vibem-master doctor --fix"
+fi

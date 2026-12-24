@@ -9,6 +9,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { Logo } from '../shell/Logo.js';
 import { useModal } from '../ui/useModal.js';
+import { ForgotPasswordHelp, UnreachableHelp } from './RepairHelp.js';
 import { guidedPending, SetupWizard } from './SetupWizard.js';
 
 export const ME_KEY = ['auth', 'me'] as const;
@@ -51,15 +52,7 @@ export function AuthGate({ children }: { children: (me: AuthMe, signedOut: boole
     );
   // A failed refetch (master restarting) keeps the app on the last answer instead of unmounting it.
   if (!data) {
-    return (
-      <CenterCard>
-        <h1 className="mb-2 text-[22px] font-[650]">Cannot reach the master</h1>
-        <p className="mb-4 text-tx2">{errorMessage(me.error)}</p>
-        <button type="button" className={buttonPrimary} onClick={() => void me.refetch()}>
-          Retry
-        </button>
-      </CenterCard>
-    );
+    return <UnreachablePage error={me.error} onRetry={() => void me.refetch()} />;
   }
   if (data.setup_required) return <SetupPage onGuided={() => setGuided(true)} />;
   if (!data.authenticated) {
@@ -131,6 +124,20 @@ export function CenterCard({ children }: { children: ReactNode }) {
   );
 }
 
+/** No answer from the master at all: Retry, and the commands that repair it on its machine (VM-2880). */
+export function UnreachablePage({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <CenterCard>
+      <h1 className="mb-2 text-[22px] font-[650]">Cannot reach the master</h1>
+      <p className="mb-4 text-tx2">{errorMessage(error)}</p>
+      <button type="button" className={buttonPrimary} onClick={onRetry}>
+        Retry
+      </button>
+      <UnreachableHelp />
+    </CenterCard>
+  );
+}
+
 export function LoginPage() {
   return (
     <CenterCard>
@@ -195,6 +202,7 @@ function LoginForm({
       <button type="submit" className={`${buttonPrimary} mt-5 w-full`} disabled={login.isPending || !password}>
         {login.isPending ? 'Signing in…' : 'Sign in'}
       </button>
+      <ForgotPasswordHelp />
       {/* Artboard Login (task 387): where the master sees this sign-in coming from. */}
       {ip ? (
         <p className="mt-4 border-t border-bd pt-3 text-[12px] text-tx3">
