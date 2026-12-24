@@ -571,6 +571,9 @@ palette still jumps to Activity, Jobs and History by name.
 ## 6. Behaviour rules
 - Phone width 390 px: no horizontal page scroll; tables and kanban scroll inside their own box.
 - Touch targets ≥ 44 px on phone; focus rings visible (2 px `--ac` outline, offset 2).
+- Windows contrast themes (`forced-colors`, VM-2694) drop every background: a shape drawn with one only (switch, bar, meter,
+  legend swatch, dot) gets its outline from the rule at the end of `styles.css`; a new one is an empty `span`/`div` sized in
+  percent, with an inline background or `rounded-full`, or gets a rule there.
 - Modals (dialogs, sheets, modal drawers, the phone task drawer; `ui/useModal.ts`, VM-2052): focus moves in when one
   opens, Tab and Shift+Tab stay inside, the page behind is `inert`, Escape closes only the top one, and focus returns
   to the control that opened it (the menu's button when the opener was a menu item).

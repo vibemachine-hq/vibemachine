@@ -471,6 +471,15 @@ function RemoveMirrorDialog({
   );
 }
 
+/** What Push now does: a one-way mirror (`force`) loses the commits only it has (VM-2689). */
+export function pushMirrorText(mirror: Pick<RepoMirror, 'url' | 'force'>, branch: string): string {
+  const b = branch || 'the branch';
+  const push = `A job scans the new commits for secrets, then pushes ${b} to ${mirror.url}`;
+  return mirror.force
+    ? `${push}. This is a one-way mirror: commits that exist only on the mirror's ${branch || 'branch'} are overwritten; the dropped commits go to Activity.`
+    : `${push} without force.`;
+}
+
 function PushDialog({
   project,
   repo: r,
@@ -525,9 +534,7 @@ function PushDialog({
             ))}
           </datalist>
         </label>
-        <p className="[overflow-wrap:anywhere]">
-          {`A job scans the new commits for secrets, then pushes ${b || 'the branch'} to ${mirror.url} without force.`}
-        </p>
+        <p className="[overflow-wrap:anywhere]">{pushMirrorText(mirror, b)}</p>
         {push.error ? <ErrorLine>{errorMessage(push.error)}</ErrorLine> : null}
       </div>
     </Dialog>

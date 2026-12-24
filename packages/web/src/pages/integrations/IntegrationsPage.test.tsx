@@ -57,6 +57,7 @@ import {
   managedElsewhere,
   nameProblem,
   showsUrlField,
+  projectRolesKey,
   providerChoices,
   gitRemoteCredentials,
   tokenGuideFor,
@@ -634,11 +635,11 @@ describe('removing an integration in use (VM-2560)', () => {
       },
     ],
   });
-  const dialog = (blockers: ReturnType<typeof removalBlockers>, entry = base) =>
+  const dialog = (blockers: ReturnType<typeof removalBlockers>, entry = base, rolesRead = true) =>
     renderToString(
       <QueryClientProvider client={new QueryClient()}>
         <StaticRouter location="/integrations/trackers">
-          <RemoveDialog entry={entry} blockers={blockers} onClose={() => {}} />
+          <RemoveDialog entry={entry} blockers={blockers} rolesRead={rolesRead} onClose={() => {}} />
         </StaticRouter>
       </QueryClientProvider>,
     );
@@ -686,6 +687,34 @@ describe('removing an integration in use (VM-2560)', () => {
     expect(free).toContain('No project uses it.');
     expect(free).toContain('Also delete its secret');
     expect(removeOff(free)).toBe(false);
+    // The projects' roles not read (yet): no claim that nobody uses it (VM-2688).
+    expect(dialog({ global: [], projects: [] }, base, false)).not.toContain('No project uses it');
+  });
+
+  it('with more than 50 projects the card names a later one too; unread roles are not "unused" (VM-2688)', () => {
+    const many = Array.from({ length: 54 }, (_, n) => ({ id: `p${n}`, slug: `many-${n}`, name: `Many ${n}` }));
+    const page = (read: number) => {
+      const c = new QueryClient();
+      c.setQueryData(ME_KEY, { scope: 'owner' });
+      const reg = { ...base, provider: 'harbor', kinds: ['registry'], source: 'owner', migrated_from: null };
+      c.setQueryData(INTEGRATIONS_KEY, [reg]);
+      c.setQueryData(PROJECTS_KEY, many);
+      c.setQueryData(['config', 'effective'], { effective: {} });
+      many.slice(0, read).forEach((p, n) => {
+        c.setQueryData(projectRolesKey(p.id), n === 53 ? role('project') : { project_id: p.id, roles: [] });
+      });
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location="/integrations/registry">
+            <Routes>
+              <Route path="/integrations/:tab" element={<IntegrationsPage />} />
+            </Routes>
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    expect(page(54)).toContain('many-53: Trackers');
+    expect(page(53)).toContain('not read yet');
   });
 });
 

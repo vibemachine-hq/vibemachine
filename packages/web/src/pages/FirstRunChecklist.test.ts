@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@vibem/shared';
 import { loginConfirmed } from './AccountLogins.js';
-import { checklistProject, checklistSteps, progressText } from './FirstRunChecklist.js';
+import { checklistProject, checklistSteps, noReadyTask, progressText } from './FirstRunChecklist.js';
 
 describe('first-run checklist mirrors the wizard (VM-1657, VM-1750)', () => {
   const none = { accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
@@ -80,5 +80,27 @@ describe('the checklist keeps the project it works on (VM-2071)', () => {
     expect(checklistProject([old, empty, newer], { A: [{ status: 'done' }], B: [], C: [] })).toBe(old);
     expect(checklistProject([old, empty], {})).toBe(empty);
     expect(checklistProject([], {})).toBeNull();
+  });
+});
+
+describe('no ready task (VM-2691)', () => {
+  const t = (key: string, status: string) => ({ key, status }) as never;
+
+  it('names the task closest to a run and why it is held; the last step says it', () => {
+    expect(noReadyTask([])).toBeNull();
+    expect(noReadyTask([t('A-1', 'backlog'), t('A-2', 'ready')])).toBeNull();
+    const held = noReadyTask([t('A-1', 'cancelled'), t('A-2', 'blocked'), t('A-3', 'backlog')]);
+    expect(held).toMatchObject({
+      task: { key: 'A-3' },
+      note: 'No task is ready: A-3 is in the backlog. Reopen it (⋯) to make it ready.',
+    });
+    expect(noReadyTask([t('A-2', 'blocked')])!.note).toContain('A-2 is blocked');
+    expect(noReadyTask([t('A-1', 'cancelled')])).toEqual({
+      task: null,
+      note: 'No task is ready: add one on the board.',
+    });
+    const input = { accounts: 1, project: { name: 'Alpha' }, tasks: 1, running: false, firstRun: false };
+    expect(checklistSteps({ ...input, notReady: held!.note })[4]!.note).toBe(held!.note);
+    expect(checklistSteps({ ...input, running: true, notReady: held!.note })[4]!.note).toBe('running…');
   });
 });

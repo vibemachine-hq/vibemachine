@@ -2,7 +2,7 @@
 import type { Project, Repo } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { renderBothModes, renderInMode } from '../../ui/renderModes.js';
-import { MirrorsSection, ResetMirrorDialog } from './Mirrors.js';
+import { MirrorsSection, ResetMirrorDialog, pushMirrorText } from './Mirrors.js';
 import { mirrorStatus, type MirrorDivergence } from './model.js';
 
 const project = { id: 'P1', slug: 'shop' } as Project;
@@ -49,6 +49,15 @@ describe('which mirror branches have diverged (jobs newest first)', () => {
       diverged(),
     ];
     expect(mirrorStatus(jobs, 'R0', 'gh').diverged).toMatchObject([{ mirror_sha: 'e'.repeat(40), dropped_count: 2 }]);
+  });
+});
+
+describe('Push now', () => {
+  it('promises no force only for an ordinary mirror; a one-way mirror is overwritten (VM-2689)', () => {
+    expect(pushMirrorText(mirror, 'main')).toMatch(/pushes main to https:\S+ without force\.$/);
+    const oneWay = pushMirrorText({ ...mirror, force: true }, 'main');
+    expect(oneWay).toContain("commits that exist only on the mirror's main are overwritten");
+    expect(oneWay).not.toContain('without force');
   });
 });
 
