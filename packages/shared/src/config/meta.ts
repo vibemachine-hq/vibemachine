@@ -66,7 +66,7 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     id: 'agents',
     title: 'How agents work',
     description:
-      'Providers, models and effort per mode, model policy, context limits and the rules of research and design tasks.',
+      'Providers, models and effort per mode, model rules, context limits and the rules of research and design tasks.',
   },
   {
     id: 'cadence',

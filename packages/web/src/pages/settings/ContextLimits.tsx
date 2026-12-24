@@ -68,7 +68,7 @@ export function ContextLimitsTable({
             return (
               <tr key={kind} data-row={kind} className="border-t border-bd align-top">
                 <th scope="row" className="py-1.5 pe-2 text-start font-normal text-tx">
-                  <span className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 max-md:min-h-11">
                     {label}
                     {env ? <Pill tone="yellow">{`set by ${env.name}`}</Pill> : null}
                     {here && !staged ? (
