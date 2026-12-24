@@ -7855,7 +7855,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   channel stays down for `after_minutes` — the master process, the network, or the database (the handshake needs it,
   and a failing database closes the channel) — the node alerts once per outage on every channel it has, urgent, with
   no LLM and no provider, and always appends it to `<data>/watchdog/alerts.log` and its own log (the local fallback);
-  quiet hours do not apply. Before the alert the node asks the master with its token: a master that answers 401 in its
+  quiet hours do not apply. A channel that did not take the alert is tried again while the outage lasts, 1, 5 and 15
+  minutes after the try before and then every hour, until it took it once (VM-2472). Before each try the node asks the master with its token: a master that answers 401 in its
   own error format is not down, it removed the node (VM-2457) — no alert, the reason in the node log, and the stored
   push settings are deleted. The outage is queued on disk (survives a node restart, at most 100). When the master is
   back the node sends "master reachable again" on the same channels and reports the queue (`watchdog.events`); the

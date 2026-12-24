@@ -250,6 +250,72 @@ describe('master-down watchdog (task VM-144)', () => {
     expect(event!.pushed.sort()).toEqual(['ntfy-phone', 'tg-ops']);
   });
 
+  /** Down for `minutes`, one check a minute; the HTTP answer of each channel comes from `answer(minute, channel)`. */
+  async function outage(
+    minutes: number,
+    answer: (minute: number, channel: 'ntfy' | 'telegram') => number | Error,
+    refused?: (minute: number) => boolean,
+  ) {
+    let minute = 0;
+    const tries = { ntfy: [] as number[], telegram: [] as number[] };
+    const titles: string[] = [];
+    const t = await setup({
+      http: async (url, init) => {
+        const channel = url.includes('telegram') ? 'telegram' : 'ntfy';
+        tries[channel].push(minute);
+        const status = answer(minute, channel);
+        if (status instanceof Error) throw status;
+        if (channel === 'ntfy' && status === 200) titles.push((JSON.parse(init.body) as { title: string }).title);
+        return { status, body: '' };
+      },
+      ...(refused ? { refused: () => Promise.resolve(refused(minute)) } : {}),
+    });
+    await t.wd.configure(config());
+    t.wd.onState('connected');
+    t.wd.onState('waiting');
+    while (minute < minutes) {
+      minute++;
+      t.advance(60_000);
+      t.wd.tick();
+      await t.wd.idle();
+    }
+    return { ...t, tries, titles };
+  }
+
+  it('a push that fails is tried again until it arrives once (VM-2472)', async () => {
+    const t = await outage(120, (minute) => (minute < 5 ? new Error('getaddrinfo EAI_AGAIN ntfy.example.com') : 200));
+    expect(t.titles).toEqual(['VibeMachine master unreachable']);
+    expect(t.tries).toEqual({ ntfy: [3, 4, 9], telegram: [3, 4, 9] });
+    expect((await readFile(join(t.dir, 'alerts.log'), 'utf8')).trim().split('\n')).toHaveLength(1);
+    t.wd.onState('connected');
+    expect((await t.wd.pending())[0]).toMatchObject({ pushed: ['ntfy', 'telegram'], errors: [] });
+    expect(t.titles).toEqual(['VibeMachine master unreachable', 'VibeMachine master reachable again']);
+  });
+
+  it('only the channel without the alert is tried again, hourly in the end, and not after the outage (VM-2472)', async () => {
+    const t = await outage(150, (_minute, channel) => (channel === 'ntfy' ? 200 : 503));
+    expect(t.tries).toEqual({ ntfy: [3], telegram: [3, 4, 9, 24, 84, 144] });
+    t.wd.onState('connected');
+    expect((await t.wd.pending())[0]).toMatchObject({
+      pushed: ['ntfy'],
+      errors: ['telegram: Telegram answered 503'],
+    });
+    t.advance(3 * 3_600_000);
+    t.wd.tick();
+    await t.wd.idle();
+    expect(t.tries.telegram).toHaveLength(7); // the seventh is "reachable again"
+  });
+
+  it('a node removed before the next try sends no late alert (VM-2472)', async () => {
+    const t = await outage(
+      120,
+      (minute) => (minute < 4 ? 503 : 200),
+      (minute) => minute >= 4,
+    );
+    expect(t.tries).toEqual({ ntfy: [3], telegram: [3] });
+    expect(t.titles).toEqual([]);
+  });
+
   it('records failing channels and is off when disabled', async () => {
     const t = await setup({
       http: async (url) =>
