@@ -157,6 +157,20 @@ describe('DashboardPage (task 61)', () => {
     expect(offlineRunsNote({ node_id: null }, [run({})], [down])).toBeNull();
   });
 
+  it("a live run's time bar takes the limit fixed at its start, not today's global one (VM-2731)", () => {
+    const label = (over: Partial<Run>) =>
+      /time used: [^"]+/.exec(
+        render((c) => {
+          c.setQueryData(DASH_KEYS.runs, [run({ started_at: iso(130 * 60_000), ...over })]);
+          c.setQueryData(DASH_KEYS.config, { modes: { dev: { max_run_minutes: 120 } } });
+        }),
+      )?.[0];
+    const stamps = { max_run_minutes: 480 } as Run['stamps'];
+    expect(label({ stamps })).toBe('time used: 130 of 480 min');
+    expect(label({ stamps, control: { max_run_minutes: 200 } as Run['control'] })).toBe('time used: 130 of 200 min');
+    expect(label({})).toBe('time used: 130 of 120 min');
+  });
+
   it('a node with a problem shows it on the Nodes card (VM-608)', () => {
     const docker = {
       code: 'docker_unavailable',
@@ -280,6 +294,7 @@ describe('DashboardPage (task 61)', () => {
       c.setQueryData(DASH_KEYS.inbox, []);
       c.setQueryData(DASH_KEYS.nodes, []);
       c.setQueryData(DASH_KEYS.accounts, []);
+      c.setQueryData(needsMeKey, { items: [], count: 0, acceptable: 0 });
     });
     expect(html).toContain('Nothing running: no node has joined yet.');
     expect(html).toContain('Nothing waits for you.');
@@ -357,6 +372,40 @@ describe('missing data is not a fact (VM-2086)', () => {
     expect(html).not.toContain('Stale question');
     expect(html).not.toContain('Morning digest');
     expect(html).toMatch(/href="\/needs-me"[^>]*>3 open/);
+  });
+});
+
+describe('Needs you lists what waits in a chat (VM-2732)', () => {
+  const request = {
+    source: 'chat_request',
+    id: 'C1',
+    project: { id: 'P1', slug: 'shop', name: 'Shop', internal: false },
+    kind: 'chat:questions',
+    title: 'Which release first?',
+    urgency: 'normal',
+    blocking: false,
+    created_at: iso(60_000),
+    blocks: [{ type: 'session', id: 'R1', label: 'Chat', status: 'running', mode: 'chat' }],
+  };
+  const page = (inbox: InboxItem[], items: unknown[] | null) =>
+    render((c) => {
+      c.setQueryData(DASH_KEYS.inbox, inbox);
+      if (items) c.setQueryData(needsMeKey, { items, count: items.length, acceptable: 0 });
+    });
+
+  it('the request alone, and beside inbox items', () => {
+    const alone = page([], [request]);
+    expect(alone).toContain('Which release first?');
+    expect(alone).toContain('href="/projects/shop/chats/R1"');
+    expect(alone).not.toContain('Nothing waits for you.');
+    const both = page([item({ title: 'Which database?', created_at: iso(120_000) })], [request]);
+    expect(both.indexOf('Which database?')).toBeGreaterThan(-1);
+    expect(both.indexOf('Which release first?')).toBeGreaterThan(both.indexOf('Which database?'));
+  });
+
+  it('says that nothing waits only once the queue is known', () => {
+    expect(page([], null)).not.toContain('Nothing waits for you.');
+    expect(page([], [])).toContain('Nothing waits for you.');
   });
 });
 

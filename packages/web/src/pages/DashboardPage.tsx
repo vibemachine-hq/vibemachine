@@ -9,9 +9,9 @@
  */
 import { ExpertOnly, OnDemand, plainTerm, useKitMode } from '../ui/simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { inboxNeedsMe, nodeDockerState } from '@vibem/shared';
+import { inboxNeedsMe, needsMeKindLabel, nodeDockerState, type NeedsMeItem } from '@vibem/shared';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
-import { needsMeKey } from './needs-me/model.js';
+import { itemHref, needsMeKey } from './needs-me/model.js';
 import { useNeedsMe } from './needs-me/query.js';
 import {
   CalendarRange,
@@ -52,7 +52,7 @@ import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { PROJECTS_KEY, runHref, useProjectMap } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
-import { monitorPollMs, shortRun } from './runs/model.js';
+import { monitorPollMs, shortRun, timeLimit } from './runs/model.js';
 import {
   ACTIVE_RUN,
   GLOBAL_EFFECTIVE_KEY,
@@ -317,9 +317,11 @@ export function DashboardPage() {
   const needs = (
     <NeedsYou
       items={openItems}
+      requests={(needsMe.data?.items ?? []).filter((i) => i.source === 'chat_request')}
       count={needsCount ?? openItems.length}
-      loading={d.inbox.isPending}
-      error={errorWithoutData(d.inbox)}
+      // Without inbox items only the queue can tell that nothing waits (VM-2732).
+      loading={d.inbox.isPending || (!openItems.length && needsMe.isPending)}
+      error={errorWithoutData(d.inbox) ?? (openItems.length ? null : errorWithoutData(needsMe))}
       projects={projects}
     />
   );
@@ -528,7 +530,7 @@ function LiveRuns({
                 project={projects.get(r.project_id)}
                 node={nodes?.find((n) => n.id === r.node_id)}
                 account={accounts?.find((a) => a.id === r.account_id)}
-                limitMin={r.control?.max_run_minutes ?? config?.modes?.[r.mode]?.max_run_minutes ?? null}
+                limitMin={timeLimit(r, config?.modes?.[r.mode]?.max_run_minutes)}
               />
             ))}
           </ul>
@@ -704,28 +706,33 @@ export function inboxTone(item: Pick<InboxItem, 'type' | 'urgency'>): Tone {
 }
 
 /** Most pressing first: urgent, then blocking, then approvals, then oldest. */
-export function topItems(items: InboxItem[], n = 3): InboxItem[] {
-  const rank = (i: InboxItem) =>
-    (i.urgency === 'urgent' ? 0 : 4) + (i.blocking ? 0 : 2) + (i.type === 'approval' ? 0 : 1);
+export function topItems<T extends Pick<InboxItem, 'urgency' | 'blocking' | 'created_at'> & { type: string }>(
+  items: readonly T[],
+  n = 3,
+): T[] {
+  const rank = (i: T) => (i.urgency === 'urgent' ? 0 : 4) + (i.blocking ? 0 : 2) + (i.type === 'approval' ? 0 : 1);
   return [...items].sort((a, b) => rank(a) - rank(b) || a.created_at.localeCompare(b.created_at)).slice(0, n);
 }
 
 function NeedsYou({
   items,
+  requests,
   count,
   loading,
   error,
   projects,
 }: {
-  /** The inbox's owner actions (the card shows the top 3). */
+  /** The inbox's owner actions (the card shows the top 3 of these and the requests). */
   items: InboxItem[];
+  /** What waits in a chat (VM-2732): plans, questions, sign-ins …, from the Needs me queue. */
+  requests: NeedsMeItem[];
   /** The Needs me count (VM-2080: chat requests too), linked to the queue. */
   count: number;
   loading: boolean;
   error: unknown;
   projects: ProjectMap;
 }) {
-  const top = topItems(items);
+  const top = topItems([...items, ...requests.map((request) => ({ ...request, type: request.kind, request }))]);
   return (
     <Card className={count ? 'border-[color-mix(in_srgb,var(--ac)_45%,var(--bd))]' : ''}>
       <CardHeader title="Needs you" right={count > 0 ? <CardLink to="/needs-me">{`${count} open`}</CardLink> : null} />
@@ -734,37 +741,58 @@ function NeedsYou({
           <Note>Nothing waits for you.</Note>
         ) : (
           <ul className="divide-y divide-bd">
-            {top.map((i) => (
-              // The item opens in the Inbox; its project is a link of its own under it (VM-2163).
-              <li key={i.id} {...rowProps()} className={`${ROW} relative`}>
-                {i.type === 'health' ? <GotItButton id={i.id} /> : null}
-                <RowLink
-                  to={`/inbox?item=${i.id}`}
-                  className={`block px-4 pt-2.5 pb-1 ${i.type === 'health' ? 'pr-20 max-md:pr-24' : ''}`}
-                >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Pill tone={inboxTone(i)}>
-                      {i.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
-                      {i.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
-                      {i.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
-                      {i.type === 'report' ? <CalendarRange size={12} aria-hidden="true" /> : null}
-                      {i.urgency === 'urgent' ? `urgent ${typeLabel(i.type)}` : typeLabel(i.type)}
-                    </Pill>
-                    {i.blocking && <Pill tone="ac">blocking</Pill>}
+            {top.map((i) =>
+              'request' in i ? (
+                <ChatRequestRow key={i.id} item={i.request} projects={projects} />
+              ) : (
+                // The item opens in the Inbox; its project is a link of its own under it (VM-2163).
+                <li key={i.id} {...rowProps()} className={`${ROW} relative`}>
+                  {i.type === 'health' ? <GotItButton id={i.id} /> : null}
+                  <RowLink
+                    to={`/inbox?item=${i.id}`}
+                    className={`block px-4 pt-2.5 pb-1 ${i.type === 'health' ? 'pr-20 max-md:pr-24' : ''}`}
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Pill tone={inboxTone(i)}>
+                        {i.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
+                        {i.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
+                        {i.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
+                        {i.type === 'report' ? <CalendarRange size={12} aria-hidden="true" /> : null}
+                        {i.urgency === 'urgent' ? `urgent ${typeLabel(i.type)}` : typeLabel(i.type)}
+                      </Pill>
+                      {i.blocking && <Pill tone="ac">blocking</Pill>}
+                    </div>
+                    <div className="mt-1 line-clamp-2 text-[13px] break-words">{i.title}</div>
+                  </RowLink>
+                  <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 text-[12px] text-tx3">
+                    <ProjectOf id={i.project_id} projects={projects} />
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0">{ago(i.created_at)}</span>
                   </div>
-                  <div className="mt-1 line-clamp-2 text-[13px] break-words">{i.title}</div>
-                </RowLink>
-                <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 text-[12px] text-tx3">
-                  <ProjectOf id={i.project_id} projects={projects} />
-                  <span aria-hidden="true">·</span>
-                  <span className="shrink-0">{ago(i.created_at)}</span>
-                </div>
-              </li>
-            ))}
+                </li>
+              ),
+            )}
           </ul>
         )}
       </Loading>
     </Card>
+  );
+}
+
+/** A request that waits in a chat, as a row of the Needs you card: it opens the chat it is answered in. */
+function ChatRequestRow({ item, projects }: { item: NeedsMeItem; projects: ProjectMap }) {
+  return (
+    <li {...rowProps()} className={`${ROW} relative`}>
+      <RowLink to={itemHref(item)} className="block px-4 pt-2.5 pb-1">
+        <Pill tone="blue">{needsMeKindLabel(item.kind)}</Pill>
+        <div className="mt-1 line-clamp-2 text-[13px] break-words">{item.title}</div>
+      </RowLink>
+      <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 text-[12px] text-tx3">
+        <ProjectOf id={item.project?.id ?? null} projects={projects} />
+        <span aria-hidden="true">·</span>
+        <span className="shrink-0">{ago(item.created_at)}</span>
+      </div>
+    </li>
   );
 }
 
