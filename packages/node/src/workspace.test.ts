@@ -958,7 +958,7 @@ describe('the session commit identity (VM-1337)', () => {
 });
 
 describe('the read proxy over TLS (VM-580)', () => {
-  it("git trusts the master's CA for the proxy URL only", async () => {
+  it("git trusts the master's CA for the master only", async () => {
     const proxy = 'https://vibem-master:3100/git-proxy';
     const config = sessionGitConfig(
       '/h',
@@ -983,7 +983,9 @@ describe('the read proxy over TLS (VM-580)', () => {
     };
     expect(get(`${proxy}/code.git`)).toBe('/tmp/vibem-master-ca.pem');
     expect(get('https://git.example/o/code.git')).toBeNull();
-    expect(get('https://vibem-master:3100/api/v1')).toBeNull();
+    // By host too: git-lfs finds no CA under a URL with a path (VM-2902). Another port is another server.
+    expect(get('https://vibem-master:3100/')).toBe('/tmp/vibem-master-ca.pem');
+    expect(get('https://vibem-master:3101/')).toBeNull();
     expect(get(`${proxy}/code.git`, 'http.curloptResolve')).toBeNull();
     // Host-runtime runs (VM-660): the name pinned to the master's address, for the proxy URL only.
     await writeFile(
