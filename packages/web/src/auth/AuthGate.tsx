@@ -5,10 +5,11 @@
  */
 import type { AuthMe } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { Logo } from '../shell/Logo.js';
 import { useModal } from '../ui/useModal.js';
+import { awaitMaster } from './masterReturn.js';
 import { ForgotPasswordHelp, UnreachableHelp } from './RepairHelp.js';
 import { guidedPending, SetupWizard } from './SetupWizard.js';
 
@@ -39,6 +40,16 @@ export function gateView(me: Pick<AuthMe, 'authenticated'>, wasIn: boolean, sign
  */
 export function AuthGate({ children }: { children: (me: AuthMe, signedOut: boolean) => ReactNode }) {
   const me = useMe();
+  const client = useQueryClient();
+  const unreachable = !me.data && !me.isPending;
+  // The page loads by itself when the master answers again (VM-2681), without "Loading…" flashing on every try.
+  useEffect(() => {
+    if (!unreachable) return;
+    return awaitMaster(
+      (signal) => api.ops.getAuthMe({}, { signal }) as Promise<AuthMe>,
+      (answer) => client.setQueryData(ME_KEY, answer),
+    );
+  }, [unreachable, client]);
   const [guided, setGuided] = useState(guidedPending);
   // The last signed-in answer: the app keeps rendering with it while the overlay asks to sign in again.
   const [last, setLast] = useState<AuthMe | null>(null);

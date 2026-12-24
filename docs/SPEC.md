@@ -4987,7 +4987,8 @@ service worker, Web Push — M6) are offered only on HTTPS/localhost and say so 
 **PWA (task 85):** `manifest.webmanifest` (standalone, theme `#0D0F12`, any + maskable PNG icons, shortcuts Inbox and
 Projects) and a hand-written service worker `/sw.js` (production builds, secure contexts only): `/api/*` and non-GET
 requests are never touched; navigations are network-first with the cached app shell as the offline fallback (the app
-then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 120 kept); other static files (a path
+then shows "Cannot reach the master" and loads by itself once the master answers: it asks when the browser comes online
+and every 5 s, VM-2681); hashed `/assets/*` cache-first (newest 120 kept); other static files (a path
 with a file extension) stale-while-revalidate. Anything else — app paths fetched as data, `only-if-cached` and range
 requests — the worker does not answer at all, and an answer it cannot serve falls back to the network (VM-2177).
 Transcripts kept live from the events socket (runs, controller chats) read again what they missed after a reconnect
