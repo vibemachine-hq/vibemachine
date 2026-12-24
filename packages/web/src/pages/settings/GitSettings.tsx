@@ -875,7 +875,13 @@ function KnownHosts() {
   });
   const done = () => void qc.invalidateQueries({ queryKey: KNOWN_HOSTS_KEY });
   const accept = useMutation({
-    mutationFn: (host: string) => api.ops.acceptKnownHost({ params: { host } }),
+    // The fingerprints on the page: refused when the host offers another key by now.
+    mutationFn: (h: KnownHost) =>
+      api.ops.acceptKnownHost({
+        params: { host: h.host },
+        body: h.pending_fingerprints ? { fingerprints: h.pending_fingerprints } : {},
+      }),
+    onError: done,
     onSuccess: done,
   });
   const del = useMutation({
@@ -906,7 +912,7 @@ function KnownHosts() {
                   <Pill tone="tx3">{`pinned ${ago(h.pinned_at)}`}</Pill>
                 )}
                 {h.pending_keys ? (
-                  <Button kind="danger" disabled={accept.isPending} onClick={() => accept.mutate(h.host)}>
+                  <Button kind="danger" disabled={accept.isPending} onClick={() => accept.mutate(h)}>
                     Accept new key
                   </Button>
                 ) : null}

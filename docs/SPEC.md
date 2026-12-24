@@ -5869,8 +5869,8 @@ names the project uses, and the vault's redactor runs over every string. Danger 
 and import drop the preset markers (`permissions_presets`), the old `controllers.*` switches and the permission keys
 they wrote (import notes the switches that were on); they go on only with the owner password. An older archive's
 config is read as its current form before the merge and the dry run (VM-2028): pre-VM-1735 run instructions
-(`prompt_builder[.<mode>].extra`) become the project's rules prompts, retired keys their successors
-(`migrateConfigLayer`), each with a note. Import creates a new project with new ids
+(`prompt_builder[.<mode>].extra`) become rules prompts of the archive (one of a name the project has is kept or refused
+like any archived prompt, VM-2294), retired keys their successors (`migrateConfigLayer`), each with a note. Import creates a new project with new ids
 (the same archive may come back to its own master); task keys keep their numbers under the new key prefix (the archived
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote

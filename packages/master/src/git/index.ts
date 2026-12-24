@@ -55,6 +55,7 @@ export {
   hostPattern,
   KnownHosts,
   knownHostView,
+  lineFingerprint,
   publicKeyOf,
   sshKeyScan,
   sshRemote,

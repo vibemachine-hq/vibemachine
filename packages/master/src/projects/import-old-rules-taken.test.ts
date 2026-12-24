@@ -1,19 +1,16 @@
-// VM-2222: importing an older archive (before VM-1735) into an existing project overwrites the project's own `rules`
-// prompt with the rules made from the archive's old run instructions, though prompts of a name it has are kept. The
-// import's note (dry run too) names the prompt it writes, but not that one of the project is replaced. The
-// global controller's own project loses its rules the same way, where a prompt of a taken name refuses the import.
-// Expected (SPEC §17.16, VM-1487): "prompts … of a name it has … are kept as they are", internal project: 409 on a
-// taken name (VM-1542); VM-2028 only turns the old instructions into rules prompts of the archive.
+// VM-2294 (found by VM-2222): run instructions of an archive from before VM-1735 are rules prompts of the archive, so the
+// import treats them like any archived prompt of a name the project has: an existing project keeps its own (SPEC §17.16,
+// VM-1487), the global controller's project refuses the archive (VM-1542).
 import type { Project, ProjectArchive, ProjectImportResult, Prompt } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+import { memoryDb } from '../../test/db.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;
@@ -35,7 +32,11 @@ afterEach(async () => {
   db.close();
 });
 
-async function call<T = Record<string, unknown>>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, payload?: object) {
+async function call<T = Record<string, unknown>>(
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH',
+  url: string,
+  payload?: object,
+) {
   const res = await app.inject({
     method,
     url: `/api/v1${url}`,
@@ -50,21 +51,38 @@ const MINE = 'My project rules: never touch the billing code.\n';
 async function oldArchive(): Promise<ProjectArchive> {
   const p = (await call<Project>('POST', '/projects', { name: 'Template', key_prefix: 'TP' })).body;
   const archive = (await call<ProjectArchive>('GET', `/projects/${p.slug}/export`)).body;
-  (archive.project as Record<string, unknown>).config_overrides = { prompt_builder: { extra: 'Archived instructions.' } };
+  (archive.project as Record<string, unknown>).config_overrides = {
+    prompt_builder: { extra: 'Archived instructions.' },
+  };
   archive.entities.prompts = [];
   archive.entities.prompt_versions = [];
   return archive;
 }
 
-describe('VM-2222 rules of an older archive over an existing project', () => {
+describe('rules of an older archive over an existing project', () => {
   it('the rules the project has are kept', async () => {
     const archive = await oldArchive();
     const p = (await call<Project>('POST', '/projects', { name: 'Shop', key_prefix: 'SH' })).body;
     expect((await call('PUT', `/projects/${p.slug}/prompts/rules`, { body: MINE })).status).toBe(200);
     const res = await call<ProjectImportResult>('POST', '/projects/import', { archive, into: p.slug });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.changes?.skipped).toMatchObject({ prompts: 1 });
+    expect(res.body.counts.prompts).toBe(0);
     const now = (await call<Prompt>('GET', `/projects/${p.slug}/prompts/rules`)).body;
     expect(now.body, `import notes: ${res.body.notes.join(' | ')}`).toBe(MINE);
+  });
+
+  it('without rules of its own the project gets them, and the dry run counts them', async () => {
+    const archive = await oldArchive();
+    const p = (await call<Project>('POST', '/projects', { name: 'Shop', key_prefix: 'SH' })).body;
+    const dry = await call<ProjectImportResult>('POST', '/projects/import', { archive, into: p.slug, dry_run: true });
+    expect(dry.body.counts.prompts).toBe(1);
+    expect(db.repos.prompts.getByName(p.id, 'rules')).toBeUndefined();
+    expect((await call('POST', '/projects/import', { archive, into: p.slug })).status).toBe(201);
+    const rules = db.repos.prompts.getByName(p.id, 'rules')!;
+    expect(rules).toMatchObject({ body: 'Archived instructions.', version: 1, agent_editable: false });
+    expect((await call('PUT', `/projects/${p.slug}/prompts/rules`, { body: MINE })).status).toBe(200);
+    expect(db.repos.prompts.getByName(p.id, 'rules')!.version).toBe(2);
   });
 
   it('control: a rules prompt that is in the archive itself does not replace the one the project has', async () => {
@@ -85,6 +103,7 @@ describe('VM-2222 rules of an older archive over an existing project', () => {
     const archive = await oldArchive();
     archive.source.internal = true;
     const res = await call<ProjectImportResult>('POST', '/projects/import', { archive });
+    expect(res.status).toBe(409);
     const now = (await call<Prompt>('GET', `/projects/${internal.id}/prompts/rules`)).body;
     expect(now.body, `import ${res.status}: ${(res.body.notes ?? []).join(' | ')}`).toBe(MINE);
   });

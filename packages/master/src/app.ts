@@ -1899,6 +1899,13 @@ export async function buildApp({
               app.log.warn({ err }, 'host key item could not be created');
             }
           }),
+        settle: (item) => {
+          try {
+            inboxService?.resolve(item, { kind: 'controller', actor: 'system' });
+          } catch (err) {
+            app.log.warn({ err }, 'host key item could not be closed');
+          }
+        },
         log: (msg) => app.log.warn(msg),
       })
     : undefined;
