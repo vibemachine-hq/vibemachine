@@ -254,3 +254,123 @@ describe('cordon of an offline node (task VM-557)', () => {
     expect(nodes.uncordon('pi', 'owner')).toMatchObject({ status: 'ready' });
   });
 });
+
+// Found by the core bug hunt VM-2222: the master's protocol cordon replaced the owner's when the node was offline or
+// still draining, and the node's update then put it back into service.
+describe('out of service while the master is updated (task VM-2364)', () => {
+  let clock: number;
+  let id: string;
+  let db: MasterDatabase;
+  let nodes: NodeService;
+
+  const state = () => {
+    const n = db.repos.nodes.get(id)!;
+    return { status: n.status, reason: n.cordon_reason ?? null };
+  };
+  const greet = (proto: number) => {
+    const sock = new FakeSocket();
+    nodes.attach(id, sock);
+    sock.emit({ type: 'hello', proto, vibem_version: '0.4.0', arch: 'arm64' });
+    return sock;
+  };
+  /** Connected with the current protocol, one heartbeat sent. */
+  const online = () => {
+    const sock = greet(PROTOCOL_VERSION);
+    sock.emit({ type: 'heartbeat', heartbeat: { at: new Date(clock).toISOString(), cpu: 5 } });
+    return sock;
+  };
+  const switchOff = (sock: FakeSocket) => {
+    sock.drop();
+    clock += 3_600_000;
+    nodes.sweep();
+  };
+  /** The old node is refused and its connection closed. */
+  const refused = () => greet(OLD).drop();
+
+  beforeEach(() => {
+    clock = Date.parse('2026-12-22T12:00:00.000Z');
+    db = memoryDb();
+    nodes = new NodeService({
+      db,
+      tokens: new TokenService({ repos: db.repos }),
+      events: new EventBus({ repos: db.repos, now: () => clock }),
+      helloTimeoutMs: 60_000,
+      now: () => clock,
+    });
+    id = db.repos.nodes.create({ name: 'pi', arch: 'arm64' }).id;
+  });
+  afterEach(() => {
+    nodes.stop();
+    db.close();
+  });
+
+  it('control: a drained node that was only switched off comes back drained', () => {
+    const sock = online();
+    nodes.drain('pi', 'owner');
+    switchOff(sock);
+    expect(state()).toEqual({ status: 'unreachable', reason: 'drain' });
+    greet(PROTOCOL_VERSION);
+    expect(state()).toEqual({ status: 'cordoned', reason: 'drain' });
+  });
+
+  it('control: a node nobody cordoned that was switched off is ready after its update', () => {
+    switchOff(online());
+    refused();
+    expect(state()).toEqual({ status: 'cordoned', reason: 'protocol_mismatch' });
+    greet(PROTOCOL_VERSION);
+    expect(state()).toEqual({ status: 'ready', reason: null });
+  });
+
+  it.each(['drain', 'owner'] as const)(
+    'a node switched off after a %s stays out of service after its update',
+    (how) => {
+      const sock = online();
+      if (how === 'drain') nodes.drain('pi', 'owner');
+      else nodes.cordon('pi', 'owner');
+      switchOff(sock);
+      refused();
+      expect(state()).toEqual({ status: 'cordoned', reason: how });
+      greet(PROTOCOL_VERSION);
+      expect(state()).toEqual({ status: 'cordoned', reason: how });
+    },
+  );
+
+  it('a node that was still draining when the master was updated stays drained', () => {
+    const project = db.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    online();
+    const run = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: id,
+    });
+    expect(nodes.drain('pi', 'owner').status).toBe('draining');
+    refused();
+    expect(state()).toEqual({ status: 'cordoned', reason: 'drain' });
+    db.repos.runs.update(run.id, { status: 'succeeded' });
+    online();
+    nodes.sweep();
+    expect(state()).toEqual({ status: 'cordoned', reason: 'drain' });
+  });
+
+  it('a cordoned node that keeps being refused stays cordoned; it is offline once it stops trying', () => {
+    const sock = online();
+    nodes.cordon('pi', 'owner');
+    switchOff(sock);
+    const before = db.repos.events.list({ types: ['node.status'], limit: 50 }).length;
+    for (let i = 0; i < 10; i++) {
+      refused();
+      clock += 70_000;
+      expect(nodes.sweep()).toEqual([]);
+      expect(state()).toEqual({ status: 'cordoned', reason: 'owner' });
+    }
+    // One event for its return, none for the further tries.
+    expect(db.repos.events.list({ types: ['node.status'], limit: 50 }).length).toBe(before + 1);
+    clock += 5 * 60_000;
+    nodes.sweep();
+    expect(state()).toEqual({ status: 'unreachable', reason: 'owner' });
+  });
+});
