@@ -3,9 +3,10 @@
  * tab and the project header all say so instead of looking healthy.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Node, Run } from '@vibem/shared';
+import type { Node, Run, UiMode } from '@vibem/shared';
 import { api } from '../lib/api.js';
 import { ago } from './format.js';
+import { plainTerm } from './simple.js';
 import { ACTIVE_RUN } from './slots.js';
 
 /** A node that reports: not marked unreachable and a heartbeat in the last 2 min (as the node pill shows it). */
@@ -19,10 +20,18 @@ export function runNodeDown(run: Pick<Run, 'status'>, node: Node | undefined, no
   return !!node && ACTIVE_RUN.has(run.status) && !nodeReports(node, now);
 }
 
-/** "node pi5-master unreachable · last seen 7 min ago" (VM-683). */
-export function nodeDownText(node: Pick<Node, 'name' | 'last_heartbeat'>, now = Date.now()): string {
+/**
+ * "node pi5-master unreachable · last seen 7 min ago" (VM-683); simple mode "machine pi5-master offline · …", the words
+ * of its pills (VM-2511).
+ */
+export function nodeDownText(
+  node: Pick<Node, 'name' | 'last_heartbeat'>,
+  mode: UiMode = 'expert',
+  now = Date.now(),
+): string {
   const at = node.last_heartbeat?.at;
-  return `node ${node.name} unreachable${at ? ` · last seen ${ago(at, now)}` : ''}`;
+  const what = `${plainTerm('node', mode)} ${node.name} ${mode === 'simple' ? 'offline' : 'unreachable'}`;
+  return `${what}${at ? ` · last seen ${ago(at, now)}` : ''}`;
 }
 
 /** The node list (`NODES_KEYS.list` of the Nodes page: one cache entry for every screen). */

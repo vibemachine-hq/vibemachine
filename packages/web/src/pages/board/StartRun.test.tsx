@@ -7,6 +7,7 @@ import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { api, ApiError } from '../../lib/api.js';
+import { renderBothModes } from '../../ui/renderModes.js';
 import { BoardPage } from './BoardPage.js';
 import { boardKey, taskKey } from './model.js';
 import {
@@ -221,6 +222,28 @@ describe('Start run on a task (task VM-499)', () => {
     );
     expect(lane).toContain('Nodes and resources');
     expect(lane).toContain('lane B model');
+  });
+
+  it('in simple mode it is a plain confirmation: no mode, model, node, lane or overcommit (VM-2510)', () => {
+    const dialog = (t: Task, mode: RunPreview['mode']) =>
+      renderBothModes(<StartRunDialog project={project} task={t} onClose={() => {}} onStarted={() => {}} />, {
+        seed: (c) => {
+          c.setQueryData(ME_KEY, { authenticated: true, scope: 'owner' });
+          c.setQueryData(runPreviewKey(P, { task: t.key }, t.version), { ...preview, mode });
+        },
+      });
+    const { simple, expert } = dialog(task(3), 'dev');
+    expect(simple).toContain('Start a run on SH-3');
+    expect(simple).toContain('An agent starts working on this task now.');
+    // The usual run of the preview can be started.
+    expect(simple).not.toMatch(/<button[^>]*disabled=""/);
+    for (const part of ['<select', '<dl', 'claude-sonnet', 'start-run-lane', 'start-run-nodes', 'overcommit']) {
+      expect(simple, part).not.toContain(part);
+    }
+    expect(expert).toContain('id="start-run-mode-select"');
+    expect(expert).toContain('data-testid="start-run-force"');
+    expect(expert).not.toContain('An agent starts');
+    expect(dialog(task(4, { status: 'review' }), 'test').simple).toContain('An agent starts checking this task now.');
   });
 
   it('a refusal shows its message in place and Start anyway only for the owner when forceable', () => {

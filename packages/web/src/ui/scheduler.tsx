@@ -217,7 +217,7 @@ export function ProjectSchedulerLine({
   const down = runsOnDownNodes(runs.data ?? [], nodes.data ?? [], projectId);
   const downNote = down.length ? (
     <span data-testid="project-node-down" className="text-red">
-      {` · ${down.length > 1 ? `${down.length} runs: ` : ''}${[...new Set(down.map((d) => nodeDownText(d.node)))].join(', ')}`}
+      {` · ${down.length > 1 ? `${down.length} runs: ` : ''}${[...new Set(down.map((d) => nodeDownText(d.node, simple ? 'simple' : 'expert')))].join(', ')}`}
     </span>
   ) : null;
   const label = STATE_LABEL[entry.state];

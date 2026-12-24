@@ -73,6 +73,7 @@ import { runHref } from '../../ui/projects.js';
 import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
 
 export { runKey, StopButton } from './RunStop.js';
+import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { CiBranchLink } from '../repos/Ci.js';
 import { runTabs, runViewParts, splitRunFacts, type RunTab, type RunViewParts } from './model.js';
@@ -267,7 +268,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         {inStrip ? <RunStatus run={run} down={down} readOnly={live && !run.takeover} /> : null}
         {down && !inStrip ? (
           <p data-testid="run-node-down-text" className="pl-10 text-[12px] break-words text-red max-md:pl-0">
-            <GlossaryText>{`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}</GlossaryText>
+            <GlossaryText>{`${nodeDownText(down, mode)}: nothing new arrives from the agent until the ${plainTerm('node', mode)} reports again`}</GlossaryText>
           </p>
         ) : null}
         <GuardHoldBanner run={run} />
@@ -712,6 +713,7 @@ export function readOnlyText(run: Run): string {
 
 /** The run's items in the phone status strip (VM-1626): its node offline, read-only. */
 function RunStatus({ run, down, readOnly }: { run: Run; down: Node | null; readOnly: boolean }) {
+  const mode = useKitMode();
   usePageStatus(`run:${run.id}`, [
     ...(down
       ? [
@@ -719,9 +721,13 @@ function RunStatus({ run, down, readOnly }: { run: Run; down: Node | null; readO
             key: 'run-node',
             tone: 'red' as const,
             short: `${down.name} offline`,
-            text: `${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`,
+            text: `${nodeDownText(down, mode)}: nothing new arrives from the agent until the ${plainTerm('node', mode)} reports again`,
             order: STATUS_ORDER.node,
-            action: { kind: 'link' as const, label: 'Open node', to: `/nodes/${encodeURIComponent(down.id)}` },
+            action: {
+              kind: 'link' as const,
+              label: `Open ${plainTerm('node', mode)}`,
+              to: `/nodes/${encodeURIComponent(down.id)}`,
+            },
           },
         ]
       : []),

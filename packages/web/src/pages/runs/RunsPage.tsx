@@ -36,6 +36,7 @@ import {
   runsListKey,
   shortRun,
   STATUS_GROUPS,
+  statusGroupLabels,
   type RunFilter,
   type StatusGroup,
   isFailedLike,
@@ -53,7 +54,7 @@ import {
 } from './model.js';
 import { useProjectTaskNames } from './taskNames.js';
 import { useSimple } from '../../ui/uiMode.js';
-import { useKitMode, usePlain } from '../../ui/simple.js';
+import { plainTerm, useKitMode, usePlain } from '../../ui/simple.js';
 import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
 import { useLanesById } from '../board/Lanes.js';
 import { AccountDot } from '../../ui/accountColors.js';
@@ -232,7 +233,7 @@ export function RunsPage({ project }: { project: Project }) {
               onClick={() => set('status', g.key)}
               className={`${SHEET_ROW} ${filter.group === g.key ? SHEET_ROW_ON : ''}`}
             >
-              {g.label}
+              {statusGroupLabels(mode)[g.key]}
             </button>
           ))}
           {modeFilter ? <p className={SHEET_LABEL}>Mode</p> : null}
@@ -244,7 +245,7 @@ export function RunsPage({ project }: { project: Project }) {
               onClick={() => set('mode', m)}
               className={`${SHEET_ROW} ${filter.mode === m ? SHEET_ROW_ON : ''}`}
             >
-              {m ?? 'All modes'}
+              {m ? plainTerm(m, mode) : 'All modes'}
             </button>
           ))}
         </Sheet>
@@ -256,7 +257,7 @@ export function RunsPage({ project }: { project: Project }) {
             label="Status"
             value={filter.group}
             options={STATUS_GROUPS.map((s) => s.key)}
-            labels={Object.fromEntries(STATUS_GROUPS.map((s) => [s.key, s.label]))}
+            labels={statusGroupLabels(mode)}
             onChange={(v) => set('status', v)}
           />
         </div>
@@ -270,7 +271,7 @@ export function RunsPage({ project }: { project: Project }) {
             <option value="">All modes</option>
             {listModeOptions(filter.mode).map((m) => (
               <option key={m} value={m}>
-                {m}
+                {plainTerm(m, mode)}
               </option>
             ))}
           </select>
@@ -552,7 +553,7 @@ function RunsPhoneBar({
           label="Status"
           value={group}
           options={options}
-          labels={Object.fromEntries(STATUS_GROUPS.map((s) => [s.key, s.label]))}
+          labels={statusGroupLabels(useKitMode())}
           onChange={(v) => set('status', v)}
         />
       </div>
@@ -706,8 +707,8 @@ export function NodeDownPill({ node }: { node: Node | null }) {
   if (!node) return null;
   return (
     <span data-testid="run-node-down" className="inline-flex">
-      <Pill tone="red" title={nodeDownText(node)}>
-        {simple ? 'machine offline' : 'node offline'}
+      <Pill tone="red" title={nodeDownText(node, simple ? 'simple' : 'expert')}>
+        {plainTerm('node offline', simple ? 'simple' : 'expert')}
       </Pill>
     </span>
   );

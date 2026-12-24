@@ -315,7 +315,7 @@ describe('simple mode, rest of page B (VM-2214)', () => {
     expect(drawerExtras('simple')).toEqual({
       acceptanceTitle: 'Done when',
       verificationTitle: 'Extra checks',
-      assumptionsTitle: "Agent's assumptions",
+      assumptionsTitle: "Agent's decisions",
       runDetail: false,
     });
     const states = ['open', 'ok', 'changed', 'auto', 'dismissed'] as const;
@@ -445,7 +445,7 @@ describe('simple mode, rest of page B (VM-2214)', () => {
     for (const [e, s] of [
       ['>Acceptance<', '>Done when<'],
       ['>Verification<', '>Extra checks<'],
-      ['>Assumptions<', '>Agent&#x27;s assumptions<'],
+      ['>Assumptions<', '>Agent&#x27;s decisions<'],
     ] as const) {
       expect(expert).toContain(e);
       expect(expert).not.toContain(s);

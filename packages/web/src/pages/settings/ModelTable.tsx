@@ -185,7 +185,9 @@ export function ModelTable({
   const ruleCount = Array.isArray(rules) ? rules.length : 0;
   const plain = useKitMode() === 'simple';
   const item = (r: (typeof MODEL_TABLE_ROWS)[number]) => {
-    const { row, label } = r;
+    const { row } = r;
+    // Simple mode names the run kinds as the Runs page does (Build, Check, Merge in; VM-2511).
+    const label = plain && r.label.endsWith(' runs') ? plainTerm(row, 'simple') : r.label;
     const taskType = 'taskType' in r;
     const typeRules = taskType && !plain ? rulesNaming(rules, row) : 0;
     return (
@@ -198,7 +200,7 @@ export function ModelTable({
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 @min-[740px]:pl-3">
             <span className="text-[13px] font-medium text-tx">{label}</span>
             <span className="text-[12px] text-tx3">
-              dev task type
+              {plain ? 'a kind of Build run' : 'dev task type'}
               {typeRules
                 ? ` · ${typeRules} model rule${typeRules === 1 ? '' : 's'} for ${row} tasks can change it`
                 : ''}
@@ -229,7 +231,7 @@ export function ModelTable({
     <p className="max-w-[72ch] text-[13px] text-tx2">
       The model and effort each kind of session uses, per provider. A session uses the column of the provider of its
       account: the first usable account by priority decides; when a usage limit switches it to the other provider, that
-      provider&apos;s cell applies. Dev runs of research and design tasks use their own rows.
+      provider&apos;s cell applies. {plain ? 'Build' : 'Dev'} runs of research and design tasks use their own rows.
     </p>
   );
   const body = (

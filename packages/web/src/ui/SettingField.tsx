@@ -56,7 +56,7 @@ import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 import { FieldChangeLine } from './ConfigChanges.js';
-import { ExpertOnly, useKitMode } from './simple.js';
+import { ExpertOnly, PLAIN_CHOICES, useKitMode } from './simple.js';
 
 /**
  * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
@@ -1416,6 +1416,7 @@ export function SettingInput({
 }) {
   const c = meta.control;
   const label = meta.label;
+  const plainChoices = useKitMode() === 'simple' ? PLAIN_CHOICES[path] : undefined;
   const nullable = settingNullable(path);
   const nullLabel = meta.nullLabel ?? 'not set';
   const fromText = (v: string) => onChange(v === '' && nullable ? null : v);
@@ -1478,7 +1479,7 @@ export function SettingInput({
           onChange={onChange}
           label={label}
           disabled={disabled}
-          {...(c.labels ? { labels: c.labels } : {})}
+          {...((plainChoices ?? c.labels) ? { labels: plainChoices ?? c.labels } : {})}
           hints={c.hints}
         />
       );
