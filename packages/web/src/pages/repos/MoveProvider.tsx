@@ -172,6 +172,9 @@ export function MoveProviderView({
 }
 
 function repoState(r: ProjectGitProviderMoveRepo, to: string): string {
+  if (r.hosted && !r.provider_access && r.remote_trusted === false) {
+    return `is on ${to}, but gets no access: you did not set its remote. To connect it: vibem repo set ${r.name} --remote ${r.remote}`;
+  }
   if (r.hosted) return `is on ${to}`;
   if (r.provider_access_before) return `is not on ${to}; it keeps its address but loses the provider's access`;
   return 'keeps its own address and credential';

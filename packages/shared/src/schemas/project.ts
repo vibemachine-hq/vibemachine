@@ -165,6 +165,8 @@ export const ProjectGitProviderMoveRepo = named(
     /** Whether the repo had / gets the provider's credential (false for repos with their own credential). */
     provider_access_before: z.boolean(),
     provider_access: z.boolean(),
+    /** The owner set the remote (`Repo.remote_trusted`); a hosted repo without it gets no access (VM-2856). */
+    remote_trusted: z.boolean().optional(),
   }),
 );
 export type ProjectGitProviderMoveRepo = z.infer<typeof ProjectGitProviderMoveRepo>;
