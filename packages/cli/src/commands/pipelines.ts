@@ -128,11 +128,11 @@ async function started(ctx: Context, run: PipelineRun): Promise<number> {
     ctx.print(run, () => [`${run.status} ${run.id}  ${run.pipeline_name}  (vibem pipeline logs ${run.id})`]);
     return run.status === 'skipped' ? 1 : 0;
   }
-  ctx.io.err(`${run.status} ${run.id}  ${run.pipeline_name}`);
+  ctx.err(`${run.status} ${run.id}  ${run.pipeline_name}`);
   const reached = await wait(ctx, { kind: 'pipeline_run', id: run.id });
   if (reached !== 0) return reached;
   const end = await ctx.call('getPipelineRun', { params: { id: run.id } });
-  if (!ctx.json) for (const l of stepLines(end)) ctx.io.out(l);
+  if (!ctx.json) for (const l of stepLines(end)) ctx.out(l);
   return end.status === 'succeeded' ? 0 : 1;
 }
 

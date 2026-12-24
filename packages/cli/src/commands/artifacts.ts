@@ -146,7 +146,7 @@ export const artifactCommands: Command[] = [
           const where = /task (\S+) is not in the run's project \([^)]*\) but in ([^\s:]+):/.exec(err.message);
           if (where) {
             const [, key, slug] = where;
-            ctx.io.err(
+            ctx.err(
               `hint: the task is in another project: vibem task attach ${key} ${file} -p ${slug} ` +
                 `(or add -p ${slug} to this command)`,
             );

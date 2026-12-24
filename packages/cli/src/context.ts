@@ -227,8 +227,14 @@ export class Context {
     return p;
   }
 
+  /** A line on stdout, as plain text ({@link clean}); `io.out` is for output handed through as it is. */
   out(line: string): void {
-    this.io.out(line);
+    this.io.out(clean(line));
+  }
+
+  /** A line on stderr, as plain text like {@link out}. */
+  err(line: string): void {
+    this.io.err(clean(line));
   }
 
   /**
@@ -237,7 +243,7 @@ export class Context {
    */
   renamedHint(kind: string, ref: string, name: string | undefined): void {
     if (!name || ref === name || /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(ref)) return;
-    this.io.err(`note: ${kind} ${ref} was renamed to ${name}; use the new name (the old one may stop working)`);
+    this.err(`note: ${kind} ${ref} was renamed to ${name}; use the new name (the old one may stop working)`);
   }
 
   /**
@@ -268,7 +274,7 @@ export class Context {
       }
     }
     if (this.json) this.io.out(json(value));
-    else for (const l of lines()) this.io.out(l);
+    else for (const l of lines()) this.out(l);
   }
 
   /**
@@ -296,7 +302,7 @@ export class Context {
     // A deprecated command already warned (one line); its own routes do not warn again (VM-819 aliases).
     if (meta.deprecated && !this.command.deprecated && !this.warned.has(operationId)) {
       this.warned.add(operationId);
-      this.io.err(`warning: ${deprecationNotice(`${meta.method} ${meta.path}`, meta.deprecated)}`);
+      this.err(`warning: ${deprecationNotice(`${meta.method} ${meta.path}`, meta.deprecated)}`);
     }
     const ifVersion = this.command.write ? this.int('if-version', { min: 1 }) : undefined;
     const req: RequestOptions = {
@@ -341,9 +347,7 @@ export class Context {
     const id = typeof d.inbox_item_id === 'string' ? d.inbox_item_id : undefined;
     const waitS = id && d.executes_on_approval === true ? this.approvalWait(String(d.actor ?? '')) : 0;
     if (!id || waitS <= 0) throw err;
-    this.io.err(
-      `vibem: waiting up to ${waitS}s for the owner's approval of inbox item ${id} (the master runs the call)`,
-    );
+    this.err(`vibem: waiting up to ${waitS}s for the owner's approval of inbox item ${id} (the master runs the call)`);
     // The server does the waiting (`?wait=`, it answers early once the call ran): the budget counts what was asked.
     // The clock counts too: a master that is away (VM-2381) uses the budget up without having waited.
     const now = this.io.now ?? Date.now;
@@ -361,7 +365,7 @@ export class Context {
       if (c.state === 'done' || c.state === 'failed') {
         const r = c.result;
         if (r && r.status >= 200 && r.status < 300) {
-          this.io.err(`vibem: approved; executed (inbox item ${id})`);
+          this.err(`vibem: approved; executed (inbox item ${id})`);
           return r.body;
         }
         const e = (r?.body as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
@@ -447,13 +451,13 @@ export class Context {
         // Not a session with chat requests (a dev run) or the master refused the card: the original refusal stands.
         throw err;
       }
-    this.io.err(`vibem: ${d.method} ${d.path} is owner only; asked the owner in the chat (owner_action ${req.id})`);
+    this.err(`vibem: ${d.method} ${d.path} is owner only; asked the owner in the chat (owner_action ${req.id})`);
     const waitS = this.approvalWait(d.actor);
     const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const now = this.io.now ?? Date.now;
     const deadline = now() + waitS * 1000;
     const patient = outlast(this.io, deadline);
-    if (waitS > 0) this.io.err(`vibem: waiting up to ${waitS}s for the owner to apply or reject it`);
+    if (waitS > 0) this.err(`vibem: waiting up to ${waitS}s for the owner to apply or reject it`);
     for (;;) {
       if (waitS > 0) {
         const c = await patient(() => this.call('getChatRequest', { params: { id: req.id } }));
@@ -466,7 +470,7 @@ export class Context {
             reason?: string;
           };
           if (a.decision === 'applied') {
-            this.io.err(`vibem: applied by the owner (${req.id})`);
+            this.err(`vibem: applied by the owner (${req.id})`);
             return this.appliedResult(a.result, operationId, input, req.id);
           }
           if (a.decision === 'rejected') {
@@ -559,7 +563,7 @@ export class Context {
           RATE_LIMIT_MAX_WAIT_S,
           Math.max(Number.isFinite(after) && after > 0 ? Math.ceil(after) : 0, 2 ** attempt),
         );
-        this.io.err(
+        this.err(
           `vibem: rate limited after ${done} item${done === 1 ? '' : 's'}; waiting ${waitS}s (try ${attempt + 1} of ${RATE_LIMIT_RETRIES})`,
         );
         await sleep(waitS * 1000);
@@ -612,10 +616,10 @@ export class Context {
         .map((f) => f.trim())
         .filter((f) => f !== '');
       const print = fields && fields.length > 0 ? (item: T) => fieldsLine(item, fields) : format;
-      for (const item of items) this.io.out(print(item));
+      for (const item of items) this.out(print(item));
       // On stderr, and loud (task VM-854): a script grepping stdout sees this page only — say how to get the rest.
       if (next) {
-        this.io.err(
+        this.err(
           `more: --cursor ${next}  (only ${items.length} item${items.length === 1 ? '' : 's'} shown, more exist: use --all for every page)`,
         );
       }

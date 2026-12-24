@@ -206,7 +206,7 @@ async function sshKeyFor(
     return generate();
   }
   if (!ssh || given || !ctx.io.prompt || ctx.json) return {};
-  ctx.io.err(`${remote} is an ssh remote and no key was given (without one, runs use the project deploy key).`);
+  ctx.err(`${remote} is an ssh remote and no key was given (without one, runs use the project deploy key).`);
   const answer = (await ctx.io.prompt('SSH key: [g]enerate a key pair, [e]xisting vault secret, [f]ile, [n]one? [g] '))
     .trim()
     .toLowerCase();
@@ -551,8 +551,8 @@ async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promis
   const doc = ctx.flag('global')
     ? await ctx.call('patchConfig', { body: patch, ...query } as never)
     : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch, ...query } as never);
-  for (const w of doc.warnings ?? []) ctx.io.err(`warning: ${w}`);
-  for (const line of deprecatedLines(doc)) ctx.io.err(line);
+  for (const w of doc.warnings ?? []) ctx.err(`warning: ${w}`);
+  for (const line of deprecatedLines(doc)) ctx.err(line);
   ctx.print(doc, () => [`${doc.layer} config v${doc.version}`, ...configLines(doc, ctx)]);
 }
 
@@ -675,8 +675,8 @@ export const adminCommands: Command[] = [
         });
       } catch (err) {
         // The project stays (API.md): say so, and how to retry the chat without creating it again.
-        ctx.io.err(`created ${projectLine(p)}`);
-        ctx.io.err(`vibem: its first chat did not start — retry: vibem chat new -p ${p.slug} "<text>"`);
+        ctx.err(`created ${projectLine(p)}`);
+        ctx.err(`vibem: its first chat did not start — retry: vibem chat new -p ${p.slug} "<text>"`);
         throw err;
       }
       ctx.print({ project: p, chat }, () => [
@@ -756,7 +756,7 @@ export const adminCommands: Command[] = [
           merged = await ctx.call('deleteRepoPushToken', { params, query: { merge: token.push_branch } });
         } catch (err) {
           await ctx.call('deleteRepoPushToken', { params }).catch(() => undefined);
-          ctx.io.err(`created ${projectLine(p)}`);
+          ctx.err(`created ${projectLine(p)}`);
           throw err;
         }
         const status = merged.merge?.status ?? 'unknown';
@@ -925,7 +925,7 @@ export const adminCommands: Command[] = [
         }
         throw err;
       }
-      for (const w of r.warnings ?? []) ctx.io.err(`warning: ${w.message}`);
+      for (const w of r.warnings ?? []) ctx.err(`warning: ${w.message}`);
       const g = key.generated;
       ctx.print(g ? { ...r, ssh_key: g } : r, () => [
         `added ${repoLine(r)}`,
@@ -1021,7 +1021,7 @@ export const adminCommands: Command[] = [
         throw err;
       }
       // E.g. the old host's credential dropped with a remote change (VM-1380), an empty remote (VM-69).
-      for (const w of r.warnings ?? []) ctx.io.err(`warning: ${w.message}`);
+      for (const w of r.warnings ?? []) ctx.err(`warning: ${w.message}`);
       const g = key.generated;
       ctx.print(g ? { ...r, ssh_key: g } : r, () => [repoLine(r), ...(g ? generatedKeyLines(g, r.remote) : [])]);
     },
@@ -1482,7 +1482,7 @@ export const adminCommands: Command[] = [
       // The file as it is: no line added or trimmed.
       const content = res.content ?? '';
       if (ctx.io.writeStdout) await ctx.io.writeStdout(new TextEncoder().encode(content));
-      else ctx.out(content.replace(/\n$/, ''));
+      else ctx.io.out(content.replace(/\n$/, ''));
     },
   },
   {
@@ -1685,8 +1685,7 @@ export const adminCommands: Command[] = [
       };
       // No project anywhere (the global controller, an owner without a default; task VM-854): the global layer.
       const global = ctx.flag('global') || (ctx.str('project') ?? ctx.settings.project) === undefined;
-      if (global && !ctx.flag('global'))
-        ctx.io.err('note: no project given: the global layer (--project <slug> for one)');
+      if (global && !ctx.flag('global')) ctx.err('note: no project given: the global layer (--project <slug> for one)');
       const doc = global
         ? await ctx.call('getConfig', { query })
         : await ctx.call('getProjectConfig', { params: { id: ctx.project() }, query });
@@ -1699,7 +1698,7 @@ export const adminCommands: Command[] = [
         );
         virtual.value = value;
         if (wantsValue && value === undefined) {
-          ctx.io.err(
+          ctx.err(
             `note: ${prefix} is not set in the ${doc.layer} layer${ctx.flag('effective') ? '' : ' (--effective for the merged value)'}`,
           );
         }

@@ -2,6 +2,7 @@
 // and a command whose job is to wait must not end on that with an exit code that means "rejected" or "failed".
 import { ApiError } from '@vibem/shared/light';
 import type { CliIO } from './io.js';
+import { clean } from './output.js';
 
 /** Time between two tries while the master is away. */
 export const AWAY_POLL_MS = 5000;
@@ -40,7 +41,7 @@ export function outlast(io: Pick<CliIO, 'err' | 'sleep' | 'now'>, deadline?: num
         until ??= deadline ?? now() + FOLLOW_AWAY_MS;
         const left = until - now();
         if (left <= 0) throw err;
-        if (first) io.err(`vibem: the master does not answer (${err.message}); still waiting…`);
+        if (first) io.err(clean(`vibem: the master does not answer (${err.message}); still waiting…`));
         await sleep(Math.min(AWAY_POLL_MS, left));
       }
     }

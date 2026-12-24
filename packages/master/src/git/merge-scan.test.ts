@@ -75,6 +75,7 @@ const hasGitleaks = (() => {
   }
 })();
 const CLEAN = 'vibem/run-clean';
+const NAMES = 'vibem/run-names';
 
 beforeAll(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-merge-scan-'));
@@ -101,6 +102,9 @@ beforeAll(async () => {
   git('-C', work, 'checkout', '--quiet', '-b', MARKED, 'main');
   commit(work, 'config.txt', `aws = ${AWS} # ${MARK}\n`, 'a marked fake key');
   git('-C', work, 'push', '--quiet', join(root, 'code.git'), MARKED);
+  git('-C', work, 'checkout', '--quiet', '-b', NAMES, 'main');
+  commit(work, 'grüße "neu".txt', 'x', 'names git would quote');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), NAMES);
   await listenOnTestPort(async (port) => {
     server = await startHttpGit(root, port, { username: 'u', password: 'pw' });
   });
@@ -196,6 +200,10 @@ describe('secret scan before the merge (VM-1133)', () => {
   it('branchPaths (VM-1702): every path of the whole branch against its merge base; null when unreadable', async () => {
     expect(await scanner().branchPaths(repo, LEAKY)).toEqual(['b.txt', 'leak.txt']);
     expect(await scanner().branchPaths(repo, CLEAN)).toEqual(['a.txt']);
+    // Names as they are (VM-2282).
+    const sha = git('-C', join(tmp, 'w'), 'rev-parse', NAMES);
+    expect(await scanner().branchPaths(repo, NAMES)).toEqual(['grüße "neu".txt']);
+    expect(await scanner().changedPaths(repo, NAMES, sha)).toEqual(['grüße "neu".txt']);
     expect(await scanner().branchPaths({ ...repo, remote: 'ssh://git@gitea.example.com/x.git' }, CLEAN)).toBeNull();
   });
 

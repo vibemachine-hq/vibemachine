@@ -6608,6 +6608,10 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   (smoke-tested, `current` untouched; a run start waits for a running update of that tool) and puts
   `tools/<name>/<pinned>/bin` on the session PATH; the run's `stamps.cli_version` is the pinned version. Updates keep
   every version pinned by the global config or a non-archived project (`tools.update {keep}`).
+  A version counts as installed only when its install and check finished (task VM-2266): `tools/<name>/.<version>.installing`
+  marks a running install, `.<version>.installed` a complete one. One that a node restart cut off is not listed, not used
+  by sessions and installed again when next asked for (or removed by the tool's next update); a version without a mark (installed
+  by an older node) is checked once when next asked for, kept when it works, else installed again unless a live session uses it.
 - **Accounts**: `vibem account login <name> [--node]` runs the provider's login (device-code flow where available) in
   a throwaway container writing into `accounts/<id>/`. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already
   used" → `invalid` + inbox item "re-login account X").

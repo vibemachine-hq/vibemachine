@@ -822,7 +822,7 @@
   "priority": "3",
   "where": "packages/node/src/tools.ts:534-536 (installVersion: a version counts as present when its directory exists; the directory is created before the install), :554 (only the same process removes it after a failure), :569 (a failed check keeps a directory that was there before), :471 (ensure, project pins) and :512-514 (ensureMcp, which then makes it current); packages/node/src/data-dir.ts:305-318 (tools(): every subdirectory is a version) and :492-501 (the check at a run start is the same: the directory exists)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rst-half-installed-tool-counts-as-installed.test.ts"
+   "packages/node/src/tools-cut-off-install.test.ts"
   ],
   "fail": "Three tests fail, their three controls (the install fails while the node process lives, then a new process installs again) pass. Pinned CLI and MCP server: expected { error: null, command: '2.2.0' }, received { error: null, command: 'no such command' }. Update of the CLI: received error 'smoke test of claude 2.2.0 failed: ENOENT …'.",
   "reach": "1. A project pins a CLI version, an MCP server gets a new version, or a tool is updated; the node already has another version of that tool. 2. The node downloads and installs the new version, which takes seconds to minutes. 3. The node restarts meanwhile: a reboot, a crash, `systemctl restart`, or a node update, which waits for running agents but not for tool installs. The new process removes the installing container. 4. From then on the node takes the half-filled directory for an installed version. The first version of a tool on a node is not affected.",

@@ -188,24 +188,24 @@ async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? APPROVAL_WAIT_S) * 1000;
   const patient = outlast(ctx.io, deadline);
-  ctx.io.err(`waiting for the owner to answer ${item.id} (gate ${item.gate ?? '-'})…`);
+  ctx.err(`waiting for the owner to answer ${item.id} (gate ${item.gate ?? '-'})…`);
   for (;;) {
     const current = await patient(() => ctx.call('getInboxItem', { params: { id: item.id } }));
     const answer = current.answer;
     if (answer?.option === 'approve') {
       const line = `approved by ${answer.by}${answer.text ? `: ${answer.text}` : ''}`;
       // With --json stdout stays the item (VM-2007): the line goes to stderr like the other progress.
-      if (ctx.json) ctx.io.err(line);
+      if (ctx.json) ctx.err(line);
       else ctx.out(line);
       return 0;
     }
     if (answer || current.status === 'resolved') {
       const said = answer ? [answer.option, answer.text].filter(Boolean).join(': ') || 'answered' : 'dismissed';
-      ctx.io.err(`vibem: not approved (${said}) — do not perform the gated action`);
+      ctx.err(`vibem: not approved (${said}) — do not perform the gated action`);
       return 1;
     }
     if (now() >= deadline) {
-      ctx.io.err(
+      ctx.err(
         `vibem: no answer after the timeout; the request stays open (vibem inbox show ${item.id}; ` +
           'continue with other work and check back)',
       );
@@ -241,15 +241,15 @@ async function waitForAnswers(ctx: Context, ids: readonly string[], group: strin
   const told = new Set<string>();
   let items = await patient(load);
   if (items.length === 0) {
-    ctx.io.err(`vibem: no inbox items${group ? ` in group ${group}` : ''}`);
+    ctx.err(`vibem: no inbox items${group ? ` in group ${group}` : ''}`);
     return 1;
   }
-  ctx.io.err(`waiting for answers to ${items.length} item(s)${group ? ` of group ${group}` : ''}…`);
+  ctx.err(`waiting for answers to ${items.length} item(s)${group ? ` of group ${group}` : ''}…`);
   for (;;) {
     for (const i of items.filter(settled)) {
       if (told.has(i.id)) continue;
       told.add(i.id);
-      ctx.io.err(`answered ${i.id} ${oneLine(i.title, 60)}: ${answerText(i)}`);
+      ctx.err(`answered ${i.id} ${oneLine(i.title, 60)}: ${answerText(i)}`);
     }
     const open = items.filter((i) => !settled(i));
     if (open.length === 0) {
@@ -257,7 +257,7 @@ async function waitForAnswers(ctx: Context, ids: readonly string[], group: strin
       return 0;
     }
     if (now() >= deadline) {
-      ctx.io.err(
+      ctx.err(
         `vibem: ${open.length} of ${items.length} still open after the timeout (${open.map((i) => i.id).join(', ')}); ` +
           'continue with other work and check back',
       );
