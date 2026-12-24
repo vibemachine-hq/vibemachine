@@ -33,6 +33,10 @@ export function dbSummary(db: DeletionPlan['db']): string {
   return parts.length ? parts.join(', ') : 'no rows besides the project';
 }
 
+/** While live runs block the deletion the dialog asks again, so it goes on once the last one ended (VM-2710). */
+export const planRefetchMs = (plan: Pick<DeletionPlan, 'live_runs'> | undefined): number | false =>
+  plan && plan.live_runs > 0 ? 3_000 : false;
+
 export function DeleteProjectCard({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
   return (
@@ -57,9 +61,11 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
   const navigate = useNavigate();
   const [keep, setKeep] = useState<ReadonlySet<string>>(new Set());
   const [typed, setTyped] = useState('');
+  const planKey = ['projects', project.id, 'deletion-plan'];
   const plan = useQuery({
-    queryKey: ['projects', project.id, 'deletion-plan'],
+    queryKey: planKey,
     queryFn: () => api.ops.getDeletionPlan({ params: { id: project.id }, query: {} }) as Promise<DeletionPlan>,
+    refetchInterval: (q) => planRefetchMs(q.state.data),
   });
   const del = useMutation({
     mutationFn: () =>
@@ -72,6 +78,8 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
       onClose();
       void navigate('/projects?status=trash');
     },
+    // Refused, e.g. for a run that started meanwhile: the plan says so.
+    onError: () => void qc.invalidateQueries({ queryKey: planKey }),
   });
   const p = plan.data;
   const ok = confirmsDeletion(project, typed) && p !== undefined && p.live_runs === 0;
