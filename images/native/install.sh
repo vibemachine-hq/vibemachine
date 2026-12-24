@@ -380,7 +380,28 @@ EOF
     if [ "$(conf_get USER_CREATED)" = 1 ]; then created_user="$(conf_get USER)"; fi
     created_run_user="$(conf_get RUN_USER_CREATED)"
   fi
+  # Another install on the machine can share the service and command directories (VM-2875): a service or command file is
+  # its own when the program it starts is in another app directory. One that names none goes, as an own one.
+  # program_of <file>: the program a unit, a command wrapper, or the wrapper a plist runs starts
+  program_of() {
+    case "$1" in
+      *.plist)
+        _po="$(sed -n 's#.*<string>\(/.*/vibem-[a-z]*\)</string>.*#\1#p' "$1" | head -n1)"
+        if [ -f "$_po" ]; then program_of "$_po"; fi
+        ;;
+      *) sed -n -e 's/^ExecStart=//p' -e "s/^exec '\([^']*\)'.*/\1/p" "$1" | head -n1 ;;
+    esac
+  }
+  others() {
+    [ -f "$1" ] || return 1
+    _ot="$(program_of "$1")"
+    case "$_ot" in */current/*) _ot="${_ot%%/current/*}" ;; */releases/*) _ot="${_ot%%/releases/*}" ;; *) return 1 ;; esac
+    [ "$(real_dir "$_ot")" != "$(real_dir "$prefix")" ] || return 1
+    echo "kept $1: it belongs to the install in $_ot"
+  }
   for u in $units; do
+    if [ "$mac" = 1 ]; then _uf="$unitdir/$(mac_label "$u").plist"; else _uf="$unitdir/$u.service"; fi
+    if others "$_uf"; then continue; fi
     if [ "$mac" = 1 ]; then
       mac_stop "$u"
       rm -f "$unitdir/$(mac_label "$u").plist"
@@ -396,7 +417,9 @@ EOF
   if [ "$mac" = 0 ] && systemd_up; then systemctl daemon-reload || true; fi
   for c in vibem vibem-master vibem-node; do
     # Only our own wrappers.
-    if [ -f "$bin/$c" ] && grep -q 'VibeMachine native install' "$bin/$c" 2>/dev/null; then rm -f "$bin/$c"; fi
+    if [ -f "$bin/$c" ] && grep -q 'VibeMachine native install' "$bin/$c" 2>/dev/null; then
+      others "$bin/$c" || rm -f "$bin/$c"
+    fi
   done
   # The app: what install.sh and self-update made in <prefix>, by name (VM-2371: it may hold other files, or the data).
   remove "$prefix/releases"

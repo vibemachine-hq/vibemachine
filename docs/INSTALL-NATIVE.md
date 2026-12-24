@@ -237,7 +237,8 @@ sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vi
 ```
 
 The paths are the ones the install was made with (`install.conf`), also when they were moved; an option such as `--data`
-overrides one. With the settings, the commands and the services all moved, add `--etc <dir>`. After an `--uninstall`
+overrides one. With the settings, the commands and the services all moved, add `--etc <dir>`. Services and commands of another install in
+the same directories stay, named in the output. After an `--uninstall`
 without `--purge` the paths stay in `/etc/vibemachine/uninstalled.conf`, so a bundle's `install.sh --uninstall --purge`
 still finds the data. Sessions of the host runtime that still run are stopped (10 s to end, then killed), with and
 without `--purge`. Only what VibeMachine made is removed: a directory that holds other files stays and is named.
