@@ -75,6 +75,7 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
         {/* The 'now: <suffix>' note wraps below the title on the phone instead of cutting it (VM-1828). */}
         <CardHeader
           wrap
+          phone="untitled"
           title="Preview DNS"
           right={
             settings.data ? (

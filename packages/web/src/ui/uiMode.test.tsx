@@ -100,6 +100,26 @@ describe('interface mode (VM-1779)', () => {
     expect(expert).toContain('History &amp; undo');
   });
 
+  it('phones: the section picker is the title and carries the action, search and history (VM-2779)', () => {
+    const html = render(
+      <SettingsSubNav
+        items={[{ key: 'tokens', label: 'API tokens' }]}
+        value="tokens"
+        onChange={() => undefined}
+        history="/h"
+        phoneSelect
+        phoneAction={<button type="button">Create token</button>}
+        phoneSearch={{ open: false, onToggle: () => undefined }}
+      />,
+      'expert',
+    );
+    const picker = html.slice(0, html.indexOf('<nav'));
+    expect(picker).toContain('aria-label="Settings section"');
+    expect(picker).toContain('Create token');
+    expect(picker).toMatch(/aria-label="Find a setting" aria-expanded="false"/);
+    expect(picker).toContain('aria-label="History &amp; undo"');
+  });
+
   it('the switch says the mode, and More lists the entries of the mode', () => {
     expect(render(<UiModeButton row />, 'simple')).toMatch(/role="switch" aria-checked="false"/);
     expect(render(<UiModeButton row />, 'expert')).toMatch(/role="switch" aria-checked="true"/);

@@ -258,6 +258,7 @@ export function PermissionsSettings({
           title={project ? 'Permissions of this project' : 'Permissions'}
           right={<Pill tone="tx3">owner-only</Pill>}
           wrap
+          phone={project ? undefined : 'hidden'}
         />
         <div className="flex flex-col gap-2 px-4 py-3 text-[13px] text-tx2 [&>p]:max-w-[72ch]">
           <p>
