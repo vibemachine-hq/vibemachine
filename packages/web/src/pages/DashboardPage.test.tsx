@@ -21,6 +21,7 @@ import {
   runProgress,
   topItems,
 } from './DashboardPage.js';
+import { SCHEDULER_KEY } from '../ui/scheduler.js';
 import { nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { renderBothModes } from '../ui/renderModes.js';
 
@@ -561,5 +562,37 @@ describe('Dashboard in both modes (VM-2204)', () => {
       expect(html).toContain('pi5');
       expect(html).toContain('claude-max');
     }
+  });
+});
+
+describe('the cards appear together (VM-2739)', () => {
+  /** Whether the cards are held back behind the grey rows. */
+  const held = (html: string) => {
+    const rows = html.includes('data-testid="dashboard-loading"');
+    expect(html.includes('<div class="hidden">')).toBe(rows);
+    return rows;
+  };
+  const answers: [readonly unknown[], unknown][] = [
+    [DASH_KEYS.runs, []],
+    [DASH_KEYS.inbox, []],
+    [DASH_KEYS.nodes, []],
+    [DASH_KEYS.accounts, []],
+    [DASH_KEYS.config, {}],
+    [needsMeKey, { items: [], count: 0 }],
+    [SCHEDULER_KEY, { setting: 'on', locked_by: null, projects: [] }],
+    [PROJECTS_KEY, []],
+  ];
+
+  it('grey rows while any read of the first screen is on its way, whichever it is', () => {
+    expect(held(render(() => undefined))).toBe(true);
+    for (const [missing] of answers)
+      expect(
+        held(render((c) => answers.forEach(([k, v]) => k !== missing && c.setQueryData(k, v)))),
+        String(missing),
+      ).toBe(true);
+  });
+
+  it('all cards at once when they answered, also on the way back to the page', () => {
+    expect(held(render((c) => answers.forEach(([k, v]) => c.setQueryData(k, v))))).toBe(false);
   });
 });
