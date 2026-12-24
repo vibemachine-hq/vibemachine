@@ -599,8 +599,8 @@ describe('paused projects (task VM-160, VM-939)', () => {
 
     mdb.repos.projects.update(project.id, { status: 'archived' } as never);
     const archived = mdb.repos.projects.get(project.id)!;
-    await expect(svc.startChat(archived, { text: 'hi' }, 'owner')).rejects.toThrow(/is archived/);
-    await expect(svc.start(archived, {}, 'owner')).rejects.toThrow(/is archived/);
+    await expect(svc.startChat(archived, { text: 'hi' }, 'owner')).rejects.toThrow(/is archived; unarchive it/);
+    await expect(svc.start(archived, {}, 'owner')).rejects.toThrow(/is archived; unarchive it/);
   });
 });
 

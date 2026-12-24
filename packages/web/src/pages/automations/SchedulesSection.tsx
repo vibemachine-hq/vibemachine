@@ -20,6 +20,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { REOPEN_WAY, saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
+import { isPutAway } from '../../ui/projects.js';
 import { cronWeekdayNumbers, describeCron } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
@@ -184,6 +185,7 @@ export function SchedulesSection({ project }: { project: Project | null }) {
               key={s.id}
               schedule={s}
               tz={tz}
+              putAway={project && isPutAway(project) ? project.status : null}
               runbookName={runbookName(s.action)}
               onEdit={() => setEditing(s)}
             />
@@ -206,11 +208,14 @@ function useRunbooks(project: Project | null, enabled: boolean) {
 function ScheduleRow({
   schedule: s,
   tz,
+  putAway,
   runbookName,
   onEdit,
 }: {
   schedule: Schedule;
   tz: string;
+  /** The status of an archived or done project: the schedule does not fire there (VM-2716). */
+  putAway: Project['status'] | null;
   runbookName: string | undefined;
   onEdit: () => void;
 }) {
@@ -230,7 +235,7 @@ function ScheduleRow({
   return (
     <AutomationRow
       label={`Schedule ${s.name}`}
-      off={!s.enabled}
+      off={!s.enabled || putAway !== null}
       narrow={s.project_id === null}
       icon={<CalendarClock size={14} aria-hidden="true" />}
       name={<span title={s.name}>{s.name}</span>}
@@ -242,7 +247,15 @@ function ScheduleRow({
       last={
         // Side by side where they fit, else below each other; neither breaks inside.
         <span className="flex flex-wrap gap-x-3 whitespace-nowrap">
-          <span>{s.enabled ? (s.next_run_at ? `next ${when(s.next_run_at, tz)}` : 'never fires') : 'disabled'}</span>
+          <span>
+            {!s.enabled
+              ? 'disabled'
+              : putAway
+                ? `off while ${putAway}`
+                : s.next_run_at
+                  ? `next ${when(s.next_run_at, tz)}`
+                  : 'never fires'}
+          </span>
           {s.last_run_at ? (
             <span className="inline-flex items-center gap-1.5">
               last <StatusPill status={s.last_status ?? 'succeeded'} />

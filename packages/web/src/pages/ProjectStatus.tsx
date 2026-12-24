@@ -9,6 +9,7 @@ import { usePageStatus } from '../ui/StatusStrip.js';
 import { runsOnDownNodes, useNodesQuery } from '../ui/nodeDown.js';
 import { ProjectSchedulerLine, useSchedulerStatus } from '../ui/scheduler.js';
 import { phaseText, reviewQueueText, reviewSkippedText, useNextMode } from '../ui/phase.js';
+import { isPutAway } from '../ui/projects.js';
 import { useKitMode } from '../ui/simple.js';
 import { useRunsOverview } from '../ui/slots.js';
 import { projectStatusItems, schedulerIsOff, type StatusItem } from '../ui/status.js';
@@ -35,7 +36,9 @@ export function useProjectStatusStrip(
   // Called for a workshop too: promoting it turns this same page into the product's (VM-2601).
   const subscriptions = useProjectSubscriptions(project.id);
   const limits = workshop ? null : limitsStatusItem(subscriptions);
-  const nextMode = useNextMode(project.id).data;
+  // The master keeps the cycle of an archived or done project, but nothing of it goes on (VM-2716).
+  const cycle = useNextMode(project.id).data;
+  const nextMode = isPutAway(project) ? undefined : cycle;
   // Simple mode (VM-2198): no phase item; the running item says what happens.
   const mode = useKitMode();
   const phase = mode === 'simple' ? null : phaseText(nextMode);

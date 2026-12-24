@@ -47,6 +47,8 @@ export interface ComposerProps {
   rows?: number;
   /** Ended (a closed chat): no input, no pickers, no hint. */
   closed?: boolean;
+  /** The message goes into a session that runs now: an archived or done project still takes it (VM-2716). */
+  running?: boolean;
   /** Sending or the session is starting: the message waits, the pickers too. */
   busy?: boolean;
   /** Accent border also without focus (steer and takeover, DESIGN `SteerInput`). */
@@ -147,8 +149,11 @@ export function composerHint(keysHint: string, attachments: boolean): string {
   return attachments ? `${keysHint} · paste or drop images and files` : keysHint;
 }
 
-/** Why nothing can be written in the composers below (a project in the trash, VM-2600): closed, with this text in them. */
-export const ComposersClosed = createContext<string | null>(null);
+/**
+ * Why nothing can be written in the composers below (a project in the trash, VM-2600; archived or done, VM-2716): closed,
+ * with this text in them. `exceptRunning`: a session that still runs goes on taking messages.
+ */
+export const ComposersClosed = createContext<{ text: string; exceptRunning: boolean } | null>(null);
 
 export function Composer({
   value,
@@ -163,6 +168,7 @@ export function Composer({
   maxLength = 20_000,
   rows = 2,
   closed: ownClosed = false,
+  running = false,
   busy = false,
   accent = false,
   left,
@@ -178,7 +184,8 @@ export function Composer({
   commands,
   onCommand,
 }: ComposerProps) {
-  const closedFor = useContext(ComposersClosed);
+  const closedHere = useContext(ComposersClosed);
+  const closedFor = closedHere && !(running && closedHere.exceptRunning) ? closedHere.text : null;
   const closed = ownClosed || closedFor !== null;
   const placeholder = closedFor ?? ownPlaceholder;
   const right = closedFor === null ? ownRight : null;

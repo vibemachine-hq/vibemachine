@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Run } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, MoreHorizontal, Pause, Pencil, Pin, Play } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
@@ -17,7 +17,14 @@ import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type Indi
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
 import { Sheet, SHEET_ROW, SHEET_ROW_ON } from '../ui/Sheet.js';
 import { useDismiss } from '../ui/useDismiss.js';
-import { PROJECTS_KEY, projectKey, projectRefQuery, reactivateLabel, useProjectByRef } from '../ui/projects.js';
+import {
+  isPutAway,
+  PROJECTS_KEY,
+  projectKey,
+  projectRefQuery,
+  reactivateLabel,
+  useProjectByRef,
+} from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import {
@@ -56,6 +63,7 @@ import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectPhaseLine, ReviewQueueLine, ReviewSkippedLine } from '../ui/phase.js';
 import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
+import { ProjectPutAwayLine, putAwayComposer } from './ProjectPutAway.js';
 import { inTrash, ProjectTrashLine, TRASHED_COMPOSER } from './ProjectTrash.js';
 import { ComposersClosed } from '../ui/Composer.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
@@ -294,8 +302,17 @@ function ProjectView({
   const [sectionExtra, setSectionExtra] = useState<SectionExtra | null>(null);
   // Another section fades in (VM-1776): what follows the marker is the section's content.
   const fadeMark = useSwitchFade<HTMLSpanElement>(current.key);
+  const composersClosed = useMemo(
+    () =>
+      inTrash(project)
+        ? { text: TRASHED_COMPOSER, exceptRunning: false }
+        : isPutAway(project)
+          ? { text: putAwayComposer(project), exceptRunning: true }
+          : null,
+    [project.status],
+  );
   return (
-    <ComposersClosed.Provider value={inTrash(project) ? TRASHED_COMPOSER : null}>
+    <ComposersClosed.Provider value={composersClosed}>
       <SectionExtraSlot.Provider value={setSectionExtra}>
         <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
           <ProjectHeader
@@ -665,7 +682,9 @@ function ProjectHeader({
     client.setQueryData(projectKey(p.slug), p);
     void client.invalidateQueries({ queryKey: PROJECTS_KEY });
   };
-  const reactivate = workshop ? null : reactivateLabel(project.status);
+  // Archived or done: its line has the button and says that nothing starts (VM-2716).
+  const putAway = isPutAway(project);
+  const reactivate = workshop || putAway ? null : reactivateLabel(project.status);
   const pause = useMutation({
     // Paused, archived and done projects turn active again; an active one pauses (VM-2099).
     mutationFn: () =>
@@ -787,11 +806,11 @@ function ProjectHeader({
       )}
       {/* The work cycle phase in direct mode (VM-1787). Simple mode (VM-2198): the phase and its time box are
           direct-mode internals; the Running line says what happens. */}
-      {simple ? null : <ProjectPhaseLine projectId={project.id} />}
+      {simple || putAway ? null : <ProjectPhaseLine projectId={project.id} />}
       {/* Dev paused by the review-queue limit (VM-2126): every mode. */}
-      <ReviewQueueLine projectId={project.id} />
+      {putAway ? null : <ReviewQueueLine projectId={project.id} />}
       {/* Review tasks no test run takes now, with why (VM-2175). */}
-      <ReviewSkippedLine projectId={project.id} />
+      {putAway ? null : <ReviewSkippedLine projectId={project.id} />}
       <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
     </>
@@ -866,6 +885,7 @@ function ProjectHeader({
         {/* Below the bar, scrolling away: rename in place, the status line, errors and the pills. */}
         <div className="hidden min-w-0 flex-col gap-2 has-[>:not(:empty)]:flex">
           <ProjectTrashLine project={project} />
+          <ProjectPutAwayLine project={project} />
           {editing ? renameForm : null}
           {!workshop && !trashed && !editing && !inStrip ? (
             <div
@@ -969,6 +989,7 @@ function ProjectHeader({
           onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
         />
       ) : null}
+      <ProjectPutAwayLine project={project} />
       {trashed ? <ProjectTrashLine project={project} /> : <SecretNeedsBanner project={project} />}
       {notice}
       {nav}

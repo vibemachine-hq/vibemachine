@@ -11,6 +11,7 @@ import { api } from '../lib/api.js';
 import { headlineRun, projectHeadline, runText } from '../ui/headline.js';
 import { phaseText, useNextMode } from '../ui/phase.js';
 import { schedulerOff, useSchedulerStatus } from '../ui/scheduler.js';
+import { isPutAway } from '../ui/projects.js';
 import { useKitMode } from '../ui/simple.js';
 import { useRunsOverview } from '../ui/slots.js';
 import type { StatusItem } from '../ui/status.js';
@@ -74,7 +75,7 @@ export function ProjectHeadline({
     entry,
     limited,
     running: live ? runText(live, task ?? null, simple) : null,
-    phase: simple ? null : (phase?.short ?? null),
+    phase: simple || isPutAway(project) ? null : (phase?.short ?? null),
     bannerSaysIt: schedulerOff(scheduler) && entry?.state === 'waiting' && entry.reason === scheduler?.reason,
   });
   const Icon = line.tone === 'red' ? AlertTriangle : CalendarClock;

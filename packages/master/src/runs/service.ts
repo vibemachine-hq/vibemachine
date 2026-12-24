@@ -815,7 +815,9 @@ export class RunService {
       );
     }
     if (project.status !== 'active' && project.status !== 'paused') {
-      throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
+      // With the word of the web UI's button (VM-2716); the trash refuses before this.
+      const back = { archived: 'unarchive', done: 'reopen', deleted: 'restore' }[project.status];
+      throw HttpError.conflict(`project ${project.slug} is ${project.status}; ${back} it before starting runs`);
     }
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });

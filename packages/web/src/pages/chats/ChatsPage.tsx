@@ -32,6 +32,7 @@ import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } fr
 import { Button, Dialog, Segmented } from '../controls.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { SummariesSection, WorkshopSide } from '../workshop/WorkshopSide.js';
+import { isPutAway } from '../../ui/projects.js';
 import { inTrash } from '../ProjectTrash.js';
 import { useSectionExtra } from '../sectionExtra.js';
 import { SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
@@ -116,7 +117,7 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
       <div className="flex items-center gap-2 border-b border-bd px-3.5 py-2">
         <h2 className="text-[13px] font-semibold">Chats</h2>
         <span className="ml-auto" />
-        {inTrash(project) ? null : (
+        {inTrash(project) || isPutAway(project) ? null : (
           <Button
             onClick={() => (chatId ? void navigate(href(), { state: FOCUS_START }) : box.current?.focus())}
             label="New chat"
@@ -222,8 +223,8 @@ export function ControllerChats({
   const [creating, setCreating] = useState(false);
   const selected = rows.find((r) => r.run.id === chatId);
   const controllerHas = useHasDraft(`controller:${project.id}`);
-  const trashed = inTrash(project);
-  const newChat = trashed ? null : (
+  const noNew = inTrash(project) || isPutAway(project);
+  const newChat = noNew ? null : (
     <Button onClick={() => setCreating(true)} label="New chat" square className="md:hidden">
       <Plus size={16} aria-hidden="true" />
     </Button>
@@ -263,7 +264,7 @@ export function ControllerChats({
               <span className="min-w-0 truncate">{switcherLabel(title)}</span>
             </Link>
           ))}
-          {trashed ? null : (
+          {noNew ? null : (
             <button
               type="button"
               className={SHEET_ROW}
@@ -279,7 +280,7 @@ export function ControllerChats({
         </>
       ),
     },
-    `${chatId ?? ''}|${trashed}|${controllerHas}|${rows.map((r) => `${r.run.id}:${r.title}`).join(',')}`,
+    `${chatId ?? ''}|${noNew}|${controllerHas}|${rows.map((r) => `${r.run.id}:${r.title}`).join(',')}`,
   );
   return (
     <div className="grid min-w-0 grid-cols-[248px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
@@ -300,7 +301,7 @@ export function ControllerChats({
           <h2 className="text-[12px] font-semibold text-tx2">Chats</h2>
           {rows.length ? <span className="text-[12px] text-tx3">{rows.length}</span> : null}
           <span className="ml-auto" />
-          {trashed ? null : (
+          {noNew ? null : (
             <Button onClick={() => setCreating(true)} label="New chat">
               <Plus size={14} aria-hidden="true" />
               <span>New</span>
