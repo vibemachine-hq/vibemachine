@@ -7,7 +7,7 @@
  * Live: events invalidate their domain (`runs`, `inbox`, `nodes`, `accounts`, `tasks`, `activity`); node heartbeats
  * and the usage total are also polled, as they change without domain events the UI listens for.
  */
-import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
+import { ExpertOnly, OnDemand, plainTerm, useKitMode } from '../ui/simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { inboxNeedsMe, nodeDockerState } from '@vibem/shared';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
@@ -598,8 +598,8 @@ function RunCard({
           {run.status !== 'running' && <RunStatusPill status={run.status} />}
           {/* Short here; what it means for the run stands once, in the Status card (VM-2748). */}
           {nodeDown ? (
-            <Pill tone="red" title={nodeDownText(node!)}>
-              {simple ? 'machine offline' : 'node offline'}
+            <Pill tone="red" title={nodeDownText(node!, simple ? 'simple' : 'expert')}>
+              {plainTerm('node offline', simple ? 'simple' : 'expert')}
             </Pill>
           ) : null}
           <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>

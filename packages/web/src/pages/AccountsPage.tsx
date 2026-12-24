@@ -47,7 +47,7 @@ import { markedInvalid, MarkWorkingDialog } from './MarkWorkingDialog.js';
 import { AccountHealth, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
 import { useIntegrations } from './integrations/query.js';
 import { RowMenu, type RowMenuItem } from './automations/AutomationRow.js';
-import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
+import { ExpertOnly, OnDemand, PLAIN_ON_LIMIT, useKitMode } from '../ui/simple.js';
 import { Button, Dialog, Segmented, Toggle } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
 import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
@@ -1259,13 +1259,6 @@ const POLICY_TEXT: Record<OnLimit, string> = {
   wait: 'Runs wait for the next account reset.',
   fallback: 'Runs switch to the other provider, with its model from the model table.',
   ask: 'An inbox item asks you whether to wait or fall back.',
-};
-
-/** Simple mode's names of the on-limit choices (VM-2205; the same words as Settings › General). */
-const PLAIN_ON_LIMIT: Record<OnLimit, string> = {
-  wait: 'Wait for the reset',
-  fallback: 'Use the other provider',
-  ask: 'Ask me',
 };
 
 function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined; loading: boolean; error: unknown }) {

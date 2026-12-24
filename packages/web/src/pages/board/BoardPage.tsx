@@ -158,6 +158,7 @@ import {
   type Zone,
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { plainTerm } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { useDismiss } from '../../ui/useDismiss.js';
@@ -2132,6 +2133,7 @@ export function LiveMark({
   const slug = useParams<{ slug: string }>().slug;
   // Simple mode (VM-2199): "working" links the run; no run mode, run id or node name.
   const simple = useSimple();
+  const mode = simple ? 'simple' : 'expert';
   const runLink = (
     <EntityLink to={links && slug ? { kind: 'run', project: slug, id: run.id, mode: run.mode } : null}>
       {simple ? 'working' : `${run.mode} ${shortRun(run.id)}`}
@@ -2145,8 +2147,8 @@ export function LiveMark({
       className={`inline-flex min-w-0 items-center gap-1 font-mono text-[11px] ${down ? 'text-red' : 'text-ac'}`}
       title={
         down
-          ? `${run.mode} ${shortRun(run.id)} is ${run.status}, but its ${nodeDownText(down)}`
-          : `${run.mode} ${shortRun(run.id)} is ${run.status} on ${node}`
+          ? `${plainTerm(run.mode, mode)} ${shortRun(run.id)} is ${run.status}, but its ${nodeDownText(down, mode)}`
+          : `${plainTerm(run.mode, mode)} ${shortRun(run.id)} is ${run.status} on ${node}`
       }
     >
       <span
@@ -2157,7 +2159,7 @@ export function LiveMark({
       <span className="min-w-0 truncate">
         {down ? (
           <>
-            {simple ? 'machine offline · ' : 'node offline · '}
+            {`${plainTerm('node offline', mode)} · `}
             {runLink}
           </>
         ) : simple ? (

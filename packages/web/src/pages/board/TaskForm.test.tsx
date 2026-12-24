@@ -80,7 +80,7 @@ describe('new task in simple mode (VM-1779)', () => {
 
   it('asks for title, description, acceptance and priority; More fields opens the rest', () => {
     const simple = html('simple');
-    for (const label of ['Title', 'Description', 'Acceptance', 'Priority', 'More fields'])
+    for (const label of ['Title', 'Description', 'Done when', 'Priority', 'More fields'])
       expect(simple).toContain(label);
     for (const label of ['Paths', 'Depends on', 'Parent', 'Owner review before done', 'Run profile', 'Max attempts']) {
       expect(simple).not.toContain(label);

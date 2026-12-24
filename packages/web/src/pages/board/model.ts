@@ -32,6 +32,7 @@ import {
   sameProfile,
   type RunProfileForm,
 } from '../../ui/runProfileModel.js';
+import { plainTerm } from '../../ui/simple.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -1454,9 +1455,9 @@ export interface DrawerExtras {
 export function drawerExtras(mode: UiMode): DrawerExtras {
   const simple = mode === 'simple';
   return {
-    acceptanceTitle: simple ? 'Done when' : 'Acceptance',
+    acceptanceTitle: plainTerm('Acceptance', mode),
     verificationTitle: simple ? 'Extra checks' : 'Verification',
-    assumptionsTitle: simple ? "Agent's assumptions" : 'Assumptions',
+    assumptionsTitle: plainTerm('Assumptions', mode),
     runDetail: !simple,
   };
 }

@@ -3,10 +3,11 @@
  * words for the 28 px strip and the full text with its action for the Status sheet. Pure, so the mapping is tested
  * without a browser; the shell and the pages turn the actions and details into buttons and components.
  */
-import type { Node, SchedulerStatus } from '@vibem/shared';
+import type { Node, SchedulerStatus, UiMode } from '@vibem/shared';
 import type { LiveState } from '../lib/events.js';
 import type { UpdateState } from '../lib/update.js';
 import { nodeDownText } from './nodeDown.js';
+import { plainTerm } from './simple.js';
 
 export type StatusTone = 'red' | 'yellow' | 'blue' | 'green' | 'gray';
 
@@ -160,6 +161,8 @@ export function projectStatusItems(input: {
   reviewQueue?: string | null;
   /** "VM-2168 waits for VM-2173 (blocked)" (VM-2175, `reviewSkippedText`) while review tasks are not tested; else null. */
   reviewSkipped?: string | null;
+  /** The words of the interface mode (default expert). */
+  mode?: UiMode;
   now?: number;
 }): StatusItem[] {
   const base = `/projects/${encodeURIComponent(input.slug)}`;
@@ -175,9 +178,13 @@ export function projectStatusItems(input: {
       key: `node-${node.id}`,
       tone: 'red',
       short: `${node.name} offline`,
-      text: `${nodeDownText(node, input.now)} · ${runs} run${runs === 1 ? '' : 's'} wait${runs === 1 ? 's' : ''} for it`,
+      text: `${nodeDownText(node, input.mode, input.now)} · ${runs} run${runs === 1 ? '' : 's'} wait${runs === 1 ? 's' : ''} for it`,
       order: STATUS_ORDER.node,
-      action: { kind: 'link', label: 'Open node', to: `/nodes/${encodeURIComponent(node.id)}` },
+      action: {
+        kind: 'link',
+        label: `Open ${plainTerm('node', input.mode ?? 'expert')}`,
+        to: `/nodes/${encodeURIComponent(node.id)}`,
+      },
     });
   }
   const cannot = input.entry?.cannot_start;

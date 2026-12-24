@@ -4,7 +4,10 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ModePill } from './kit.js';
 import { renderBothModes } from './renderModes.js';
-import { ExpertOnly, OnDemand, PLAIN_TERMS, plainTerm, usePlain } from './simple.js';
+import { nodeDownText } from './nodeDown.js';
+import { resolveSetting, SettingInput } from './SettingField.js';
+import { statusGroupLabels } from '../pages/runs/model.js';
+import { ExpertOnly, OnDemand, PLAIN_ON_LIMIT, PLAIN_TERMS, plainTerm, usePlain } from './simple.js';
 
 function Words({ terms }: { terms: string[] }) {
   const plain = usePlain();
@@ -65,6 +68,22 @@ describe('plain-words glossary', () => {
     expect(plainTerm('merge', 'simple')).toBe('Merge in');
     expect(plainTerm('controller', 'simple')).toBe('Controller');
     expect(plainTerm('chat', 'simple')).toBe('Chat');
+  });
+
+  it('one word per thing on every page (VM-2511): machine, Done when, Ended, the choices at a usage limit', () => {
+    const down = { name: 'pi5', last_heartbeat: null };
+    expect(nodeDownText(down, 'simple')).toBe('machine pi5 offline');
+    expect(plainTerm('node offline', 'simple')).toBe('machine offline');
+    expect(statusGroupLabels('simple').stopped.toLowerCase()).toBe(plainTerm('stopped', 'simple'));
+    expect(statusGroupLabels('expert').stopped).toBe('Stopped');
+    const meta = resolveSetting('limits.on_limit', 'wait');
+    const { simple, expert } = renderBothModes(
+      <SettingInput path="limits.on_limit" meta={meta} value="wait" onChange={() => {}} />,
+    );
+    for (const word of Object.values(PLAIN_ON_LIMIT)) {
+      expect(simple).toContain(word);
+      expect(expert).not.toContain(word);
+    }
   });
 
   it('expert mode returns every word unchanged; unknown words stay as they are in both modes', () => {

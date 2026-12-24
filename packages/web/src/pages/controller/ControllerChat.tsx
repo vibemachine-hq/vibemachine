@@ -685,7 +685,7 @@ export function ControllerChat({
                     {/* Wide cards: a pill in the bar; narrow ones get a line of its own below (task VM-286). */}
                     {nodeDown ? (
                       <span className="hidden shrink-0 @xl:inline-flex">
-                        <Pill tone="red">{simple ? 'computer offline' : 'node offline'}</Pill>
+                        <Pill tone="red">{plain('node offline')}</Pill>
                       </span>
                     ) : null}
                     {/* Simple mode: no meter; the refresh warning below still shows past the threshold. */}
@@ -804,14 +804,14 @@ export function ControllerChat({
             {run && nodeDown && !inStrip ? (
               <div
                 role="note"
-                aria-label="node offline"
+                aria-label={plain('node offline')}
                 className="flex items-center gap-1.5 border-b border-bd px-3 py-1.5 text-[12px] text-red max-md:px-2 @xl:hidden"
                 style={{ background: 'color-mix(in srgb, var(--red) 8%, transparent)' }}
               >
                 <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-red" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {simple
-                    ? `Computer ${nodeDown} is offline — your message waits until it is back.`
+                    ? `Machine ${nodeDown} is offline — your message waits until it is back.`
                     : `Node ${nodeDown} offline — messages reach the session once it is back.`}
                 </span>
               </div>

@@ -28,6 +28,12 @@ export const STATUS_GROUPS = [
 ] as const;
 export type StatusGroup = (typeof STATUS_GROUPS)[number]['key'];
 
+/** The groups' names; simple mode calls the stopped runs "Ended", the word on their rows (VM-2511). */
+export function statusGroupLabels(mode: UiMode): Record<StatusGroup, string> {
+  const labels = Object.fromEntries(STATUS_GROUPS.map((g) => [g.key, g.label])) as Record<StatusGroup, string>;
+  return mode === 'simple' ? { ...labels, stopped: 'Ended' } : labels;
+}
+
 /**
  * Modes the list's mode select offers. Research and design are task types of dev runs (VM-1727/VM-1841): runs
  * recorded before keep their mode and a saved `?mode=research|design` link still filters them
