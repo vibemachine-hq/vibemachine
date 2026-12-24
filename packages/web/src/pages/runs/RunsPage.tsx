@@ -801,7 +801,7 @@ function RunCard({
   return (
     <li className={`overflow-hidden rounded-lg border border-bd bg-s1 ${fresh ? 'vm-fade-in' : ''}`}>
       {/* The whole card opens the run (task 534's row pattern), so the node and account inside can be links (VM-2156). */}
-      <div {...rowProps()} className={`${ROW} flex flex-col gap-1 px-3 py-2 max-md:py-2.5`}>
+      <div {...rowProps()} className={`${ROW} flex flex-col gap-1 px-3 py-2 max-md:py-[13px]`}>
         {task ? (
           <>
             <span className="flex min-w-0 items-baseline gap-2">

@@ -231,16 +231,24 @@ function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** The glossary's entries as a reader looks them up: by the alphabet, the term with a capital (VM-2772). */
+const ENTRIES = (Object.keys(glossary) as GlossaryKey[])
+  .map((term) => {
+    const { label, description } = glossary[term];
+    return { term, label: label.charAt(0).toUpperCase() + label.slice(1), description };
+  })
+  .sort((a, b) => a.label.localeCompare(b.label, 'en'));
+
 export function GlossaryPage() {
   return (
     // The top bar has the page's h1 and the shell its main region (VM-2693).
     <div className="mx-auto flex max-w-3xl flex-col gap-5">
       <p className="text-sm text-tx2">Plain-language explanations of terms used across the workspace.</p>
       <dl className="flex flex-col divide-y divide-bd rounded-lg border border-bd bg-s1 px-4">
-        {(Object.keys(glossary) as GlossaryKey[]).map((term) => (
+        {ENTRIES.map(({ term, label, description }) => (
           <div id={term.replaceAll(' ', '-')} key={term} className="py-3">
-            <dt className="font-medium">{glossary[term].label}</dt>
-            <dd className="mt-1 text-sm text-tx2">{glossary[term].description}</dd>
+            <dt className="font-medium">{label}</dt>
+            <dd className="mt-1 text-sm text-tx2">{description}</dd>
           </div>
         ))}
       </dl>
