@@ -3,6 +3,7 @@
  * and its highlights — Playwright's summary (failed / flaky tests), the e2e-select and gate summaries, vitest's failed
  * files and the `##[error]` lines — so a run or the controller reads why a CI run failed without the owner pasting it.
  */
+import { plainText, type CiJobLog } from '@vibem/shared';
 import type { CheckAnnotation, CiJobInfo, CiRunInfo, GitProvider } from './provider.js';
 
 /** Default and largest tail (lines) a `ci.logs` call and a CI-failure attachment carry. */
@@ -11,16 +12,15 @@ export const CI_TAIL_MAX = 2000;
 /** Highlights at most. */
 const HIGHLIGHTS_MAX = 120;
 
-// eslint-disable-next-line no-control-regex -- strips the terminal colours of the tools' output
-const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 /** GitHub's per-line timestamp (`2026-12-10T05:41:39.1234567Z `). */
 const STAMP = /^\uFEFF?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
 
-/** The log's lines without timestamps, colours, carriage returns and `##[endgroup]` markers. */
+/** The log's lines without timestamps, terminal codes, carriage returns and `##[endgroup]` markers. */
 export function logLines(text: string): string[] {
   return text
     .split('\n')
-    .map((l) => l.replace(/\r$/, '').replace(STAMP, '').replace(ANSI, ''))
+    .map((l) => l.replace(/\r$/, '').replace(STAMP, ''))
+    .map(plainText)
     .filter((l) => l !== '##[endgroup]');
 }
 
@@ -75,18 +75,71 @@ export function logHighlights(text: string): string[] {
   return out;
 }
 
+/** What a tool prints for a failure, whatever else the log holds. */
+const STRONG_ERROR = /^##\[error\]|^\s*FAIL\s|^\s*[✘×]\s|: error [A-Z]+\d+:|^gate: FAILED/;
+/** GitHub's own last word on a failed step: it says that, not why. */
+const EXIT_CODE = /^##\[error\]Process completed with exit code/;
+const WEAK_ERROR = /^\s*(?:error|fatal|[A-Z]\w*Error|npm (?:ERR!|error))(?:[:[ ]|$)/i;
+
+/**
+ * Index of the line a reader wants first (VM-2838), or -1: the first failure a tool marks as one, else the first line
+ * that starts like an error (passing tests print such lines too), else the step's exit code.
+ */
+export function firstErrorLine(lines: readonly string[]): number {
+  const strong = lines.findIndex((l) => STRONG_ERROR.test(l) && !EXIT_CODE.test(l));
+  if (strong >= 0) return strong;
+  const weak = lines.findIndex((l) => WEAK_ERROR.test(l));
+  return weak >= 0 ? weak : lines.findIndex((l) => EXIT_CODE.test(l));
+}
+
+/** Lines shown before the first error when the last lines do not hold it. */
+const ERROR_LEAD = 50;
+
+/**
+ * At most `n` lines and {@link TAIL_CHARS_MAX} characters of a log that hold its first error: the last ones when they
+ * do, else those from a little before it. `from` = the number of the first line given, `error_line` = the error's.
+ */
+export function logAtError(
+  text: string,
+  n = CI_TAIL_DEFAULT,
+): { lines: number; tail: string; from: number; error_line: number | null } {
+  const all = logLines(text);
+  while (all.length && all[all.length - 1] === '') all.pop();
+  const keep = Math.min(Math.max(Math.trunc(n), 1), CI_TAIL_MAX);
+  const error = firstErrorLine(all);
+  let start = all.length;
+  for (let chars = 0; start > 0 && all.length - start < keep; start--) {
+    chars += all[start - 1]!.length + 1;
+    if (chars > TAIL_CHARS_MAX) break;
+  }
+  let end = all.length;
+  if (error >= 0 && error < start) {
+    // The lines before the error may take a quarter of the characters at most, so that the error always fits.
+    start = error;
+    for (let chars = 0; start > 0 && error - start < Math.min(ERROR_LEAD, keep - 1); start--) {
+      chars += all[start - 1]!.length + 1;
+      if (chars > TAIL_CHARS_MAX / 4) break;
+    }
+    end = start;
+    for (let chars = 0; end < all.length && end - start < keep; end++) {
+      chars += all[end]!.length + 1;
+      if (chars > TAIL_CHARS_MAX && end > error) break;
+    }
+  }
+  const tail = all.slice(start, end).join('\n');
+  return {
+    lines: all.length,
+    // One line longer than the cap is cut.
+    tail: tail.length > TAIL_CHARS_MAX ? tail.slice(0, TAIL_CHARS_MAX) : tail,
+    from: start + 1,
+    error_line: error >= 0 ? error + 1 : null,
+  };
+}
+
 /** The run and job ids in a GitHub Actions job URL (`…/actions/runs/<run>/job/<job>`), or null. */
 export function actionsJobOf(url: string | null | undefined): { run: string; job: string } | null {
   const m = /\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(url ?? '');
   return m ? { run: m[1]!, job: m[2]! } : null;
-}
-
-/** A job with its log's tail and highlights (`log`: none = the host has no log, e.g. still running or expired). */
-export interface CiJobLog extends CiJobInfo {
-  log: 'ok' | 'none';
-  lines: number;
-  tail: string;
-  highlights: string[];
 }
 
 /** Jobs a call reads at most, and the characters of one job's tail (the op's answer stays below its cap). */
@@ -100,12 +153,21 @@ const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'startup_failure'])
 /**
  * The logs of a CI run (VM-1382: `ci.logs`): the run `id`, else the newest completed run (else the newest) of
  * `workflow` / `branch` / `sha` — with `job`, the newest of the last few that has such a job. Jobs: those whose name
- * contains `job` (case-insensitive), else the failed ones, else all; at most five, each with the last `tail` lines.
+ * contains `job` (case-insensitive; a job's id names that job alone), else the failed ones, else all; at most five, each with the last `tail` lines
+ * (`firstError`: see {@link logAtError}).
  */
 export async function readCiLogs(
   git: Required<Pick<GitProvider, 'ciRun' | 'ciRuns' | 'ciJobs' | 'ciJobLog'>>,
   repo: string,
-  opts: { id?: string; workflow?: string; branch?: string; sha?: string; job?: string; tail?: number },
+  opts: {
+    id?: string;
+    workflow?: string;
+    branch?: string;
+    sha?: string;
+    job?: string;
+    tail?: number;
+    firstError?: boolean;
+  },
 ): Promise<{ run: CiRunInfo | null; jobs: CiJobLog[] }> {
   const want = opts.job?.trim().toLowerCase() ?? '';
   const matches = (j: CiJobInfo) => j.name.toLowerCase().includes(want);
@@ -138,12 +200,18 @@ export async function readCiLogs(
   if (!run) return { run: null, jobs: [] };
   jobs ??= await git.ciJobs(repo, run.id);
   const failed = jobs.filter((j) => j.conclusion !== null && FAILED.has(j.conclusion));
-  const picked = (want ? jobs.filter(matches) : failed.length ? failed : jobs).slice(0, JOBS_MAX);
+  const byId = want ? jobs.filter((j) => j.id.toLowerCase() === want) : [];
+  const named = byId.length ? byId : jobs.filter(matches);
+  const picked = (want ? named : failed.length ? failed : jobs).slice(0, JOBS_MAX);
   const out: CiJobLog[] = [];
   for (const j of picked) {
     const text = await git.ciJobLog(repo, j.id);
     if (text === null) {
       out.push({ ...j, log: 'none', lines: 0, tail: '', highlights: [] });
+      continue;
+    }
+    if (opts.firstError) {
+      out.push({ ...j, log: 'ok', ...logAtError(text, opts.tail), highlights: logHighlights(text) });
       continue;
     }
     const { lines, tail } = logTail(text, opts.tail ?? CI_TAIL_DEFAULT);

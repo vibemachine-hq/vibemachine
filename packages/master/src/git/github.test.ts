@@ -803,6 +803,8 @@ describe('GitHubProvider (VM-16)', () => {
       });
       const q = new URL(s.calls.at(-1)!.url).searchParams;
       expect(Object.fromEntries(q)).toEqual({ per_page: '5', branch: 'develop' });
+      await provider(s.fetchFn).ciRuns('shop', { workflow: 'nightly.yml', page: 2 });
+      expect(new URL(s.calls.at(-1)!.url).searchParams.get('page')).toBe('2');
       // Without a workflow: every run of the repo. Where the code came from and who started it (VM-1538).
       const own = { full_name: 'octo/shop' };
       const all = scripted({

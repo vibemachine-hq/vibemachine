@@ -46,6 +46,7 @@ import {
   type PushRuleField,
   type RepoForm,
 } from './model.js';
+import { CiSection } from './Ci.js';
 import { ReviewsCard } from './Reviews.js';
 import { projectRolesKey } from '../integrations/model.js';
 import { MoveProvider } from './MoveProvider.js';
@@ -389,6 +390,7 @@ export function ReposPage({ project }: { project: Project }) {
           </ul>
         </Card>
       )}
+      <ExpertOnly>{q.data ? <CiSection project={project} repos={repos} /> : null}</ExpertOnly>
       <DeployKeyCard project={project} usesSsh={repos.some((r) => isSsh(r.remote))} />
       {editing ? (
         <RepoDialog

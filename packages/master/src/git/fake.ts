@@ -370,9 +370,11 @@ export class FakeGitProvider implements GitProvider {
 
   async ciRuns(
     repo: string,
-    opts: { workflow?: string; branch?: string; sha?: string; limit?: number } = {},
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number; page?: number } = {},
   ): Promise<CiRunInfo[]> {
     this.guard(`ciRuns:${repo}`);
+    const limit = opts.limit ?? 20;
+    const from = ((opts.page ?? 1) - 1) * limit;
     return (this.ciRunList.get(repo) ?? [])
       .filter(
         (r) =>
@@ -380,7 +382,7 @@ export class FakeGitProvider implements GitProvider {
           (!opts.branch || r.branch === opts.branch) &&
           (!opts.sha || r.sha === opts.sha),
       )
-      .slice(0, opts.limit ?? 20);
+      .slice(from, from + limit);
   }
 
   async ciRun(repo: string, id: string): Promise<CiRunInfo | null> {

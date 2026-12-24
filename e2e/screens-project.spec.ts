@@ -2,6 +2,7 @@
 import { expect, loadMs, test, type Page } from './fixtures.js';
 import { join } from 'node:path';
 import { zip } from '../packages/master/test/folder-archives.js';
+import { fakeCi, FakeIntegrationAdapter } from '../packages/shared/src/testing/index.js';
 import { watch, openProjectStatus, settle, check, api, SHOTS, base, type Item } from './helpers.js';
 
 /** A former test as one step of its flow; the routes it played back end with it (VM-1436). */
@@ -268,6 +269,34 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     }
     await page.unroute('**/api/v1/git/providers*');
     await page.unroute('**/api/v1/projects/*/git-provider');
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+  await step(page, 'repos: the CI card lists a failed run and opens its log at the first error (VM-2838)', async () => {
+    const w = watch(page);
+    // Played back from the fake integration: the seed's repos are on no provider with CI.
+    const adapter = new FakeIntegrationAdapter().withCi(fakeCi());
+    await page.route('**/api/v1/integrations/repo_host/ops?*', (route) =>
+      route.fulfill({ json: { items: adapter.ops.map((o) => ({ ...o, allowed: true })) } }),
+    );
+    await page.route('**/api/v1/integrations/repo_host/ops/*', async (route) => {
+      const name = new URL(route.request().url()).pathname.split('/').at(-1)!;
+      const { args } = route.request().postDataJSON() as { args: Record<string, string | number | boolean> };
+      const op = adapter.ops.find((o) => o.name === name)!;
+      const result = await op.run({ auth: { secret: null } } as never, args, { repo: 'shop' });
+      await route.fulfill({ json: { integration: 'hub', op: name, untrusted: true, result, ms: 1 } });
+    });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      const card = page.getByRole('group', { name: /^CI of / }).first();
+      await card.getByRole('button', { name: /Cart: <i>tax<\/i>.*failure/ }).click();
+      await card.getByRole('button', { name: 'Show the log of test' }).click();
+      const log = card.getByRole('log', { name: 'Log of test' });
+      await expect(log.getByText('FAIL src/cart.test.ts > <b>total</b> adds the tax')).toBeInViewport();
+      await expect(card.getByRole('button', { name: 'Download the log of test' })).toBeVisible();
+      await check(page, w, info, `vm2838-ci-log-${width}`);
+    }
     await page.setViewportSize({ width: 1280, height: 860 });
   });
   await step(page, 'repos: adding an empty remote shows its warning', async () => {

@@ -4,6 +4,7 @@ export * from './markers.js';
 export * from './slug.js';
 export { deriveKeyPrefix, uniqueKeyPrefix } from '../key-prefix.js';
 export * from './run-log.js';
+export * from './plain-text.js';
 export * from './transcript-scan.js';
 export { deployKeyPage, genericRemoteInfo, isSshRemoteUrl, repoSshKeyName } from './generic-remote.js';
 export { INSTALL_SCRIPT_URL, nodeInstallCommand } from './node-install.js';

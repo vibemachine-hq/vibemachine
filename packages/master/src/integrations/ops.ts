@@ -198,14 +198,20 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
         { name: 'workflow', type: 'string', required: false, description: 'only this workflow (file name or id)' },
         { name: 'branch', type: 'string', required: false, description: 'only runs on this branch' },
         { name: 'limit', type: 'integer', required: false, description: 'at most this many (default 20, max 100)' },
+        { name: 'page', type: 'integer', required: false, description: 'older runs, limit per page (default 1)' },
       ],
       has: (g) => !!g.ciRuns,
-      run: (cfg, args, t) =>
-        git(cfg).ciRuns!(repo(t), {
+      run: (cfg, args, t) => {
+        if (typeof args.page === 'number' && args.page < 1) {
+          throw HttpError.badRequest('arg page starts at 1', { field: 'args.page' });
+        }
+        return git(cfg).ciRuns!(repo(t), {
           ...(typeof args.workflow === 'string' ? { workflow: args.workflow } : {}),
           ...(typeof args.branch === 'string' ? { branch: args.branch } : {}),
           ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
-        }),
+          ...(typeof args.page === 'number' ? { page: args.page } : {}),
+        });
+      },
     },
     {
       name: 'ci.run',
@@ -237,13 +243,19 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
           name: 'job',
           type: 'string',
           required: false,
-          description: 'jobs whose name contains this (default: failed)',
+          description: 'the job with this id, else jobs whose name contains this (default: failed)',
         },
         {
           name: 'tail',
           type: 'integer',
           required: false,
           description: `lines per job (default ${CI_TAIL_DEFAULT}, max ${CI_TAIL_MAX})`,
+        },
+        {
+          name: 'first_error',
+          type: 'boolean',
+          required: false,
+          description: 'when the last lines do not hold the first error, give the lines around it instead',
         },
       ],
       has: (g) => !!(g.ciRun && g.ciRuns && g.ciJobs && g.ciJobLog),
@@ -257,6 +269,7 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
           if (v) opts[k] = v;
         }
         if (typeof args.tail === 'number') opts.tail = args.tail;
+        if (args.first_error === true) opts.firstError = true;
         return readCiLogs(g, repo(t), opts);
       },
     },

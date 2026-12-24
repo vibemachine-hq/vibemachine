@@ -437,6 +437,18 @@ export interface CiJobInfo {
   failed_step: string | null;
 }
 
+/** A job with its log as `ci.logs` answers it (`log`: none = the host has no log, e.g. still running or expired). */
+export interface CiJobLog extends CiJobInfo {
+  log: 'ok' | 'none';
+  /** Lines of the whole log. */
+  lines: number;
+  tail: string;
+  highlights: string[];
+  /** With `first_error` (VM-2838): the number of the first line in `tail`, and the first error's (null: none found). */
+  from?: number;
+  error_line?: number | null;
+}
+
 /** An annotation of a check run (VM-1469: `::error`/`::warning` of a CI step, e.g. one per failed e2e test). */
 export interface CheckAnnotation {
   /** failure, warning or notice (GitHub's word). */
@@ -657,11 +669,12 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   workflowRuns?(repo: string, opts: WorkflowRunsQuery): Promise<WorkflowRunInfo[]>;
   /**
    * CI workflow runs of a repo in any state, newest first (VM-1470: GitHub Actions): of one `workflow` (file name like
-   * `nightly.yml` or its id), on `branch` and of the head commit `sha` when given, at most `limit` (default 20, max 100).
+   * `nightly.yml` or its id), on `branch` and of the head commit `sha` when given, at most `limit` (default 20, max 100);
+   * `page` (from 1) reads the older ones, `limit` per page (VM-2838).
    */
   ciRuns?(
     repo: string,
-    opts: { workflow?: string; branch?: string; sha?: string; limit?: number },
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number; page?: number },
   ): Promise<CiRunInfo[]>;
   /** The jobs of a CI workflow run (latest attempt), in the host's order (VM-1382). */
   ciJobs?(repo: string, runId: string): Promise<CiJobInfo[]>;

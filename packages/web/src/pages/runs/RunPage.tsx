@@ -74,6 +74,7 @@ import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
 
 export { runKey, StopButton } from './RunStop.js';
 import { useSimple } from '../../ui/uiMode.js';
+import { CiBranchLink } from '../repos/Ci.js';
 import { runTabs, runViewParts, splitRunFacts, type RunTab, type RunViewParts } from './model.js';
 
 /** The run that retried this one after an OOM kill (task VM-322): looked up only for runs killed for memory. */
@@ -886,7 +887,7 @@ function RunSide({
           )}
         </Card>
       )}
-      {parts.branches ? <RunBranches run={run} /> : null}
+      {parts.branches ? <RunBranches run={run} project={project} /> : null}
     </aside>
   );
 }
@@ -896,7 +897,7 @@ function RunSide({
  * pushed sha with newer local commits after it. A running run's node is asked through `GET /runs/:id/git` (it freezes
  * the run briefly, so the card polls slowly: the master answers from its last read within 20 s).
  */
-function RunBranches({ run }: { run: Run }) {
+function RunBranches({ run, project }: { run: Run; project: Project }) {
   const running = run.status === 'running';
   const q = useQuery({
     queryKey: ['run', run.id, 'git', run.status],
@@ -924,6 +925,7 @@ function RunBranches({ run }: { run: Run }) {
                 <span className="min-w-0 truncate font-mono text-tx2" title={l.branch}>
                   {l.branch}
                 </span>
+                <CiBranchLink project={project} repo={l.repo} branch={l.branch} />
               </span>
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[11.5px]">
                 {l.parts.map((p, i) => (
@@ -1178,7 +1180,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
           <dl className="border-t border-bd py-1.5">
             {branches.map(([repo, branch]) => (
               <Row key={repo} label={`branch · ${repo}`}>
-                <span className={mono}>{branch}</span>
+                <span className={mono}>{branch}</span> <CiBranchLink project={project} repo={repo} branch={branch} />
               </Row>
             ))}
           </dl>

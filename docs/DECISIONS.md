@@ -6940,3 +6940,12 @@ because it pushes later.
 `POST /secrets/cleanup` deleted whatever was unused at that moment, which can be more than the preview showed. It takes
 `names` now, and Settings › Secrets sends the names of its question. The master still checks each one: a secret in use
 again or made by hand stays. "Clean up now" asks nothing, because the same job runs every day with the same limits.
+
+### 2026-12-24 — The CI card uses the integration operations and starts a log at its first error (VM-2838)
+
+Settings › Repos & Git shows CI through the `ci.*` operations of the project's `repo_host`, with no route of its own: the
+master already checks the rights and the repo there and audits each call. The last 2000 lines of a long log can miss the
+failure, so `ci.logs` takes `first_error` and answers the lines around the first error instead. A failure a tool marks
+(`##[error]`, `FAIL`, `error TS…`) goes before a line that only starts like an error, because passing tests print such
+lines, and GitHub's "exit code" line comes last. The download holds the shown lines; the whole log is at the provider.
+"Run workflow…" takes a file name with suggestions from the listed runs: no operation lists a repo's workflows.

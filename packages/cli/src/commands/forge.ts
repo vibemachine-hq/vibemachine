@@ -400,6 +400,7 @@ export const forgeCommands: Command[] = [
       workflow: { type: 'string', value: '<file|id>', description: 'only this workflow, e.g. nightly.yml' },
       branch: { type: 'string', value: '<branch>', description: 'only runs on this branch' },
       limit: { type: 'string', value: '<n>', description: 'at most this many (default 20, max 100)' },
+      page: { type: 'string', value: '<n>', description: 'older runs, --limit per page (default 1)' },
       project: projectOpt,
     },
     async run(ctx) {
@@ -408,6 +409,7 @@ export const forgeCommands: Command[] = [
         workflow: ctx.str('workflow'),
         branch: ctx.str('branch'),
         limit: ctx.int('limit', { min: 1, max: 100 }),
+        page: ctx.int('page', { min: 1 }),
       });
       const runs = (r.result ?? []) as CiRun[];
       ctx.print(r, () => (runs.length ? runs.map(ciLine) : [`no CI runs (${r.integration})`]));

@@ -3163,6 +3163,10 @@ dev|test|merge] [--global]`.
   requests and workspace terminals are not held; trusted runs merge as before. Each untrusted source on the card says
   why (VM-1538): an op's own verdict (`trust_reason` of `integration.called`), else "text from outside the project" or
   "answers of an MCP server not marked trusted".
+- **CI in the web UI (task VM-2838):** Settings › Repos & Git (expert mode) shows the runs, jobs and logs of each own
+  repo through `ci.runs` (paged with `page`), `ci.jobs` and `ci.logs` (`first_error`: the lines around the first error
+  when the last ones do not hold it) on the role `repo_host`, and starts a workflow with `ci.dispatch`; the rights are
+  those of the operations. Task and run pages link to the runs of their branch.
 - **Trusted CI output (task VM-1538):** the CI ops `ci.runs`, `ci.run` and `ci.logs` judge each answer instead of
   being untrusted as a whole (`git/ci-trust.ts`). A CI run is trusted when it was started by `push`, `schedule` or
   `workflow_dispatch` (only the repo's writers or its own schedule start these), its code came from the repo itself

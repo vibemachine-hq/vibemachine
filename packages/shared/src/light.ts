@@ -35,6 +35,7 @@ export { codeChangeHint, taskRoute, taskRouteText, type TaskTypeRouting, type Ta
 export { quoteUntrusted, untrustedTaskBlock, untrustedTitle, UNTRUSTED_RULE } from './format/untrusted.js';
 export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
 export { hideMarkers, packageRequestAttrs, packageRequestMarker, packageRequestText } from './format/markers.js';
+export { plainText } from './format/plain-text.js';
 export { formatDuration, runLogEntryLines, runLogText } from './format/run-log.js';
 export * from './format/transcript-scan.js';
 export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';

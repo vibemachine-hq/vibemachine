@@ -77,6 +77,7 @@ import { heldRun, runPath, StartRunAction, StartRunDialog, startOffer } from './
 import { PauseAfter, PauseAfterDialog, pointFor, usePausePoints, useRemovePoint } from '../pause-points/PausePoints.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { SHEET_LABEL, SHEET_ROW, Sheet } from '../../ui/Sheet.js';
+import { CiBranchLink, useCiOffered } from '../repos/Ci.js';
 import { GitLinkAnchor, GitLinkState, useGitLinks } from '../repos/Reviews.js';
 import { useSimple } from '../../ui/uiMode.js';
 import {
@@ -920,6 +921,7 @@ export function DrawerBody({
             <PreGateField gate={task.pre_gate} hold={all.find((t) => t.key === task.pre_gate?.hold)} onOpen={onOpen} />
           ) : null}
           <TaskGitLinks task={task} />
+          <TaskCi task={task} project={project} />
           <DrawerField label="Created">
             <span title={fullTime(task.created_at)}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
           </DrawerField>
@@ -1889,6 +1891,27 @@ function TaskGitLinks({ task }: { task: Task }) {
           <li key={l.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
             <GitLinkAnchor link={l} className="min-w-0" />
             <GitLinkState link={l} />
+          </li>
+        ))}
+      </ul>
+    </DrawerField>
+  );
+}
+
+/** The CI of the task's newest run branch, per repo (VM-2838); nothing where the repo host has no CI to show. */
+function TaskCi({ task, project }: { task: Task; project: Project }) {
+  const offered = useCiOffered(project.id);
+  const runs = useTaskRuns(task.id).data;
+  const branches = Object.entries(runs?.find((r) => Object.keys(r.branches ?? {}).length > 0)?.branches ?? {});
+  if (!offered || !branches.length) return null;
+  return (
+    <DrawerField label="CI">
+      <ul className="flex min-w-0 flex-col gap-1 text-[12px]" data-testid="task-ci">
+        {branches.map(([repo, branch]) => (
+          <li key={repo} className="min-w-0 [overflow-wrap:anywhere]">
+            {`${repo} · `}
+            <span className="font-mono text-tx2">{branch}</span>{' '}
+            <CiBranchLink project={project} repo={repo} branch={branch} />
           </li>
         ))}
       </ul>

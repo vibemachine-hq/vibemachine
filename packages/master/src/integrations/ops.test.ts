@@ -244,11 +244,14 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     ]);
     const t = { repo: 'shop-app' };
     await byName('ci.runs').run({} as never, { workflow: 'nightly.yml', limit: 3 }, t);
+    await byName('ci.runs').run({} as never, { limit: 20, page: 2 }, t);
+    expect(() => byName('ci.runs').run({} as never, { page: 0 }, t)).toThrow('page starts at 1');
     await byName('ci.run').run({} as never, { id: '42' }, t);
     await byName('ci.dispatch').run({} as never, { workflow: 'nightly.yml', inputs: '{"force":true}' }, t);
     await byName('ci.dispatch').run({} as never, { workflow: 'nightly.yml', ref: 'main' }, t);
     expect(calls).toEqual([
       ['ciRuns', 'shop-app', { workflow: 'nightly.yml', limit: 3 }],
+      ['ciRuns', 'shop-app', { limit: 20, page: 2 }],
       ['ciRun', 'shop-app', '42'],
       ['dispatch', 'shop-app', { workflow: 'nightly.yml', ref: 'develop', inputs: { force: 'true' } }],
       ['dispatch', 'shop-app', { workflow: 'nightly.yml', ref: 'main' }],

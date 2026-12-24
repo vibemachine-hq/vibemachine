@@ -9,6 +9,9 @@ import type {
   AgentRunSpec,
   ArtifactPut,
   ArtifactStore,
+  CiJobInfo,
+  CiJobLog,
+  CiRunInfo,
   ContextProvider,
   ContextRequest,
   ContextSnippet,
@@ -354,12 +357,154 @@ export class FakeIntegrationStrategy implements IntegrationStrategy {
   }
 }
 
+export interface FakeCi {
+  /** Newest first. */
+  runs: CiRunInfo[];
+  jobs: Record<string, CiJobInfo[]>;
+  logs: Record<string, Pick<CiJobLog, 'tail' | 'lines' | 'from' | 'error_line' | 'highlights'>>;
+}
+
+const FAKE_CI_URL = 'https://hub.example.com/acme/shop/actions/runs';
+
+/** A failed run whose log holds HTML and terminal codes, a running one, and enough green ones for a second page. */
+export function fakeCi(now = Date.now()): FakeCi {
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  const run = (id: number, over: Partial<CiRunInfo> = {}): CiRunInfo => ({
+    id: String(id),
+    workflow: 'CI',
+    path: '.github/workflows/ci.yml',
+    title: `Change ${id}`,
+    branch: 'main',
+    sha: `${id}`.padEnd(40, 'a'),
+    event: 'push',
+    status: 'completed',
+    conclusion: 'success',
+    url: `${FAKE_CI_URL}/${id}`,
+    created_at: at(1000 - id),
+    started_at: at(1000 - id),
+    updated_at: at(990 - id),
+    duration_s: 600,
+    attempt: 1,
+    failed_jobs: [],
+    ...over,
+  });
+  const job = (id: string, name: string, conclusion: string, failed_step: string | null = null): CiJobInfo => ({
+    id,
+    name,
+    status: 'completed',
+    conclusion,
+    url: `${FAKE_CI_URL}/901/job/${id}`,
+    started_at: at(90),
+    completed_at: at(85),
+    failed_step,
+  });
+  const lines = Array.from({ length: 120 }, (_, i) => `  ok  test ${i + 1}`);
+  lines[79] = '\u001b[31mFAIL\u001b[39m src/cart.test.ts > <b>total</b> adds the tax';
+  lines.push('##[error]Process completed with exit code 1.');
+  return {
+    runs: [
+      run(902, { workflow: 'Nightly', path: '.github/workflows/nightly.yml', event: 'schedule' }),
+      run(901, { title: 'Cart: <i>tax</i>', branch: 'vibem/run-cart', conclusion: 'failure', failed_jobs: ['test'] }),
+      ...Array.from({ length: 30 }, (_, i) => run(900 - i)),
+    ].map((r, i) => (i === 0 ? { ...r, status: 'in_progress', conclusion: null, duration_s: null } : r)),
+    jobs: { '901': [job('11', 'lint', 'success'), job('12', 'test', 'failure', 'Run unit tests')] },
+    logs: {
+      '12': {
+        lines: 121,
+        from: 1,
+        error_line: 80,
+        tail: lines.join('\n'),
+        highlights: ['FAIL src/cart.test.ts > <b>total</b> adds the tax'],
+      },
+    },
+  };
+}
+
+function fakeCiOps(ci: FakeCi, calls: FakeIntegrationAdapter['opCalls']): IntegrationOpDef[] {
+  const op = (
+    name: string,
+    write: boolean,
+    args: readonly (readonly [name: string, type: 'string' | 'integer' | 'boolean', required?: boolean])[],
+    answer: (args: Record<string, unknown>) => unknown,
+  ): IntegrationOpDef => ({
+    name,
+    kind: 'git',
+    summary: name,
+    write,
+    target: 'repo',
+    args: [['repo', 'string'] as const, ...args].map(([n, type, required]) => ({
+      name: n,
+      type,
+      required: required ?? false,
+      description: n,
+    })),
+    run: (cfg, a, target) => {
+      calls.push({ op: name, args: { ...a }, target, secret: cfg.auth.secret });
+      return Promise.resolve(answer(a));
+    },
+  });
+  const find = (a: Record<string, unknown>) => ci.runs.find((r) => r.id === a.id) ?? null;
+  return [
+    op(
+      'ci.runs',
+      false,
+      [
+        ['workflow', 'string'],
+        ['branch', 'string'],
+        ['limit', 'integer'],
+        ['page', 'integer'],
+      ],
+      (a) => {
+        const limit = Number(a.limit ?? 20);
+        const from = (Number(a.page ?? 1) - 1) * limit;
+        return ci.runs
+          .filter((r) => (!a.branch || r.branch === a.branch) && (!a.workflow || r.path.endsWith(`/${a.workflow}`)))
+          .slice(from, from + limit);
+      },
+    ),
+    op('ci.jobs', false, [['id', 'string', true]], (a) => {
+      const run = find(a);
+      return { run, jobs: run ? (ci.jobs[run.id] ?? []) : [] };
+    }),
+    op(
+      'ci.logs',
+      false,
+      [
+        ['id', 'string'],
+        ['job', 'string'],
+        ['tail', 'integer'],
+        ['first_error', 'boolean'],
+      ],
+      (a) => {
+        const run = find(a);
+        const jobs = run ? (ci.jobs[run.id] ?? []).filter((j) => j.id === a.job) : [];
+        const none = { lines: 0, tail: '', highlights: [] };
+        return {
+          run,
+          jobs: jobs.map((j) => ({ ...j, log: ci.logs[j.id] ? 'ok' : 'none', ...(ci.logs[j.id] ?? none) })),
+        };
+      },
+    ),
+    op(
+      'ci.dispatch',
+      true,
+      [
+        ['workflow', 'string', true],
+        ['ref', 'string'],
+        ['inputs', 'string'],
+      ],
+      (a) => ({ workflow: a.workflow, ref: a.ref ?? 'main', run: null, runs_url: FAKE_CI_URL }),
+    ),
+  ];
+}
+
 /**
  * Integration adapter with scripted answers (SPEC §17.44.3, task VM-817): every capability of its kinds is detected
  * unless listed in `missing` (capability → scopes the credential lacks); `health` answers from `healthQueue` (then ok);
  * `failWith` makes `test` fail as unreachable; `acceptSecret` (when set) rejects any other credential like a provider
  * answering 401 (test: reachable but not ok; health: `revoked`). `calls` records the configs it got (credentials
  * included, for isolation tests). It passes the adapter contract suite (VM-822, `packages/master/test/integration-contract.ts`).
+ * `withCi` adds the `ci.*` ops (VM-2838; `fakeCi()` = a failed and a running run).
  * Ops (VM-821): `pr.list` (read) and `pr.comment` (write) on a repo answer from `pulls` and record `opCalls`.
  */
 export class FakeIntegrationAdapter implements IntegrationAdapter {
@@ -379,7 +524,12 @@ export class FakeIntegrationAdapter implements IntegrationAdapter {
     target: IntegrationOpTarget;
     secret: string | null;
   }[] = [];
-  readonly ops: readonly IntegrationOpDef[] = [
+  /** Offers the `ci.*` ops too, answered from `ci`. */
+  withCi(ci: FakeCi): this {
+    this.ops = [...this.ops, ...fakeCiOps(ci, this.opCalls)];
+    return this;
+  }
+  ops: readonly IntegrationOpDef[] = [
     {
       name: 'pr.list',
       kind: 'git',

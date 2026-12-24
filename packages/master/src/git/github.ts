@@ -881,13 +881,14 @@ export class GitHubProvider implements GitProvider {
   /** CI runs in any state (VM-1470: `vibem ci ls`), newest first; of one workflow and branch when given. */
   async ciRuns(
     name: string,
-    opts: { workflow?: string; branch?: string; sha?: string; limit?: number } = {},
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number; page?: number } = {},
   ): Promise<CiRunInfo[]> {
     const repo = await this.repoPath(name);
     const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 20), 1), 100);
     const q = new URLSearchParams({ per_page: String(limit) });
     if (opts.branch) q.set('branch', opts.branch);
     if (opts.sha) q.set('head_sha', opts.sha);
+    if (opts.page && opts.page > 1) q.set('page', String(Math.trunc(opts.page)));
     const base = opts.workflow
       ? `${repo}/actions/workflows/${enc(workflowFile(opts.workflow))}/runs`
       : `${repo}/actions/runs`;
