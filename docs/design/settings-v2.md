@@ -81,7 +81,9 @@ and a remove control that returns the mode to the default. Implemented in VM-168
   it (the layer keeps only differences). The listed exceptions are staged with their values (VM-2530): the layer's
   default would otherwise stand for one that comes from a lower layer or the built-in defaults. So the page shows
   before Save what is saved; each kept exception says so and counts as a change in the Save bar. Undo on the default
-  drops these edits too.
+  drops these edits too. An exception of a lower layer or the built-in defaults is kept even while the old default has
+  the same value and hides it (VM-2979): auto-resolve switched off for every kind and on again leaves proposals and
+  blocked items at their built-in "never". A mode whose own value was changed follows the default.
 - "+ exception for…" stages a mode with the default's value; "Use the default" on an exception resets it in this layer
   where that gives the default's value, else sets it to that value. Beside a staged default the mode follows it.
 - A `?setting=<group>.<mode>` deep link keeps that mode's row shown.
