@@ -9,6 +9,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   PROJECT_ARCHIVE_PARTS,
+  type GitProviderEntry,
   type Project,
   type ProjectArchive,
   type ProjectArchivePart,
@@ -20,7 +21,10 @@ import { api, errorMessage } from '../../lib/api.js';
 import { formatSize } from '../../ui/attachmentsModel.js';
 import { ActionRow, Pill } from '../../ui/kit.js';
 import { PROJECTS_KEY, useProjects } from '../../ui/projects.js';
+import { useGitProviders } from '../../ui/git.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { Button, Dialog, INPUT } from '../controls.js';
+import { providerLabel } from '../repos/MoveProvider.js';
 
 const LABEL = 'flex flex-col gap-1 text-[12px] text-tx2';
 /** The master's body limit of `POST /projects/import`. */
@@ -296,6 +300,81 @@ export function ImportPlan({ result }: { result: ProjectImportResult }) {
   );
 }
 
+/** The archive's repos that a new project gets: name and archived remote. */
+export function archiveRepos(archive: ProjectArchive): { name: string; remote: string }[] {
+  return (archive.entities?.repos ?? []).flatMap((r) =>
+    typeof r.name === 'string' ? [{ name: r.name, remote: typeof r.remote === 'string' ? r.remote : '' }] : [],
+  );
+}
+
+/** The import's `git_provider` and `remotes` (VM-2832): only what was chosen; an empty address keeps the default. */
+export function importGit(provider: string, remotes: Readonly<Record<string, string>>) {
+  const given = Object.entries(remotes)
+    .map(([repo, url]) => [repo, url.trim()] as const)
+    .filter(([, url]) => url);
+  return {
+    ...(provider ? { git_provider: provider } : {}),
+    ...(given.length ? { remotes: Object.fromEntries(given) } : {}),
+  };
+}
+
+/** Provider and address per repo of an import (VM-2832), for repos that live elsewhere now. */
+export function ImportGitFields({
+  providers,
+  repos,
+  provider,
+  remotes,
+  onProvider,
+  onRemote,
+}: {
+  providers: readonly GitProviderEntry[];
+  repos: readonly { name: string; remote: string }[];
+  provider: string;
+  remotes: Readonly<Record<string, string>>;
+  onProvider: (name: string) => void;
+  onRemote: (repo: string, url: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-testid="import-git">
+      <label className={LABEL}>
+        Git provider
+        <select className={INPUT} value={provider} onChange={(e) => onProvider(e.target.value)}>
+          <option value="">Automatic (archived, else default)</option>
+          {providers.map((g) => (
+            <option key={g.name} value={g.name}>
+              {providerLabel(g)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {repos.length ? (
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="mb-1 text-[12px] text-tx2">
+            Repo addresses. Fill in only those whose history is at another address now.
+          </legend>
+          {repos.map((r) => (
+            <label key={r.name} className={LABEL}>
+              <span className="font-mono [overflow-wrap:anywhere]">{r.name}</span>
+              <input
+                className={`${INPUT} font-mono`}
+                aria-label={`Address of ${r.name}`}
+                value={remotes[r.name] ?? ''}
+                placeholder={r.remote || 'https://… or ssh'}
+                autoCapitalize="off"
+                spellCheck={false}
+                onChange={(e) => onRemote(r.name, e.target.value)}
+              />
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+    </div>
+  );
+}
+
+/** A plan that appears below the fields is brought into sight (phones). */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
+
 /** Projects › New › Import an archive (task VM-773). */
 export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -304,23 +383,34 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const [fileError, setFileError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState('');
-  const [plan, setPlan] = useState<ProjectImportResult | null>(null);
+  // Where the repos live from now on (VM-2832): the provider ('' = the master's choice) and an address per repo.
+  const [provider, setProvider] = useState('');
+  const [remotes, setRemotes] = useState<Record<string, string>>({});
+  const providers = useGitProviders();
+  const [checked, setChecked] = useState<{ key: string; result: ProjectImportResult } | null>(null);
   // Into an existing project (VM-1487): its slug, and how the archived config meets its own.
   const [into, setInto] = useState('');
   const [settings, setSettings] = useState<'merge' | 'replace'>('merge');
   const projects = useProjects();
   // The Controller's workspace (VM-1542) goes into this master's internal project: no name, no prefix.
   const internal = Boolean(file?.archive.source.internal);
-  const body = (dry: boolean) => ({
-    archive: file!.archive,
+  const options = {
     ...(name.trim() && !internal && !into ? { name: name.trim() } : {}),
     ...(prefix.trim() && !internal && !into ? { key_prefix: prefix.trim().toUpperCase() } : {}),
     ...(into && !internal ? { into, settings } : {}),
-    ...(dry ? { dry_run: true } : {}),
-  });
+    // An existing project keeps its provider and repos; so does the Controller.
+    ...(internal || into ? {} : importGit(provider, remotes)),
+  };
+  const body = (dry: boolean) => ({ archive: file!.archive, ...options, ...(dry ? { dry_run: true } : {}) });
+  // A plan holds for the choices it was checked with: after a change the archive is checked again.
+  const key = JSON.stringify(options);
+  const plan = checked?.key === key ? checked.result : null;
   const check = useMutation({
-    mutationFn: () => api.ops.importProject({ body: body(true) as never }) as Promise<ProjectImportResult>,
-    onSuccess: setPlan,
+    mutationFn: async () => {
+      const result = (await api.ops.importProject({ body: body(true) as never })) as ProjectImportResult;
+      return { key, result };
+    },
+    onSuccess: setChecked,
   });
   const run = useMutation({
     mutationFn: () => api.ops.importProject({ body: body(false) as never }) as Promise<ProjectImportResult>,
@@ -334,7 +424,9 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const pick = async (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     setFile(null);
-    setPlan(null);
+    setChecked(null);
+    setProvider('');
+    setRemotes({});
     setFileError(null);
     check.reset();
     run.reset();
@@ -420,7 +512,6 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
                 value={into}
                 onChange={(e) => {
                   setInto(e.target.value);
-                  setPlan(null);
                 }}
               >
                 <option value="">a new project</option>
@@ -441,7 +532,6 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
                   value={settings}
                   onChange={(e) => {
                     setSettings(e.target.value as 'merge' | 'replace');
-                    setPlan(null);
                   }}
                 >
                   <option value="merge">merge</option>
@@ -461,7 +551,6 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
                 maxLength={100}
                 onChange={(e) => {
                   setName(e.target.value);
-                  setPlan(null);
                 }}
               />
             </label>
@@ -474,13 +563,28 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
                 placeholder={source?.key_prefix ?? 'auto'}
                 onChange={(e) => {
                   setPrefix(e.target.value);
-                  setPlan(null);
                 }}
               />
             </label>
           </div>
         ) : null}
-        {plan ? <ImportPlan result={plan} /> : null}
+        {file && !internal && !into ? (
+          <ExpertOnly>
+            <ImportGitFields
+              providers={providers.data ?? []}
+              repos={archiveRepos(file.archive)}
+              provider={provider}
+              remotes={remotes}
+              onProvider={setProvider}
+              onRemote={(repo, url) => setRemotes((r) => ({ ...r, [repo]: url }))}
+            />
+          </ExpertOnly>
+        ) : null}
+        {plan ? (
+          <div ref={intoView}>
+            <ImportPlan result={plan} />
+          </div>
+        ) : null}
         {error ? (
           <p className="text-[13px] text-red" role="alert">
             {errorMessage(error)}

@@ -215,6 +215,61 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     }
   });
 
+  await step(page, 'repos: the check of a move names a repo the new provider does not host (VM-2832)', async () => {
+    const w = watch(page);
+    // Played back: the seed has no second provider with repos.
+    const provider = {
+      kind: 'gitea',
+      name: 'office',
+      url: 'https://git.example.test',
+      owner: 'team',
+      is_default: false,
+    };
+    await page.route('**/api/v1/git/providers*', async (route) => {
+      const res = await route.fetch();
+      const list = (await res.json()) as { items: object[] };
+      await route.fulfill({
+        response: res,
+        json: { ...list, items: [...list.items, { ...list.items[0], ...provider }] },
+      });
+    });
+    await page.route('**/api/v1/projects/*/git-provider', (route) => {
+      expect(route.request().postDataJSON()).toEqual({ provider: 'office', dry_run: true });
+      const repo = (name: string, hosted: boolean) => ({
+        name,
+        remote: `https://git.example.test/team/${name}.git`,
+        hosted,
+        provider_access_before: true,
+        provider_access: hosted,
+      });
+      return route.fulfill({
+        json: {
+          dry_run: true,
+          from: 'builtin',
+          to: 'office',
+          repos: [repo('shop', true), repo('shop-infra', false)],
+          blocking: ['shop-infra'],
+          links_removed: 0,
+          project: {},
+        },
+      });
+    });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Move to another provider…' }).click();
+      const dialog = page.getByRole('dialog', { name: /to another provider$/ });
+      await dialog.getByLabel('New provider').selectOption('office');
+      await dialog.getByRole('button', { name: 'Check', exact: true }).click();
+      await expect(dialog.getByRole('alert')).toContainText('shop-infra is not on office');
+      await expect(dialog.getByRole('button', { name: 'Move project' })).toHaveCount(0);
+      await check(page, w, info, `vm2832-move-check-${width}`);
+    }
+    await page.unroute('**/api/v1/git/providers*');
+    await page.unroute('**/api/v1/projects/*/git-provider');
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
   await step(page, 'repos: adding an empty remote shows its warning', async () => {
     const w = watch(page);
     await page.route('**/api/v1/projects/*/repos', async (r) => {

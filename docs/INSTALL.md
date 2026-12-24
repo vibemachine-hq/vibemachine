@@ -406,7 +406,8 @@ master's built-in git server is the bundled git host. An install that ran the pr
   own with a memory limit and a published port, and set the provider's URL to that address in
   Integrations › Git (or `vibem git provider set gitea --url http://<host>:<port>`).
 - Or move to the built-in server: for each project push its repos to the built-in server, point their remotes there
-  (`vibem repo set <repo> --remote …`), then `vibem project move-git <project> --to builtin` (`--dry-run` first);
+  (`vibem repo set <repo> --remote …`), then `vibem project move-git <project> --to builtin` (`--dry-run` first)
+  or "Move to another provider…" on the project's Repos & Git settings;
   make it the default with `vibem git provider default builtin`. When no project uses `gitea` any more, remove the
   provider, the container (`docker rm -f <project>-gitea-1`) and, after a backup, its volumes.
 
