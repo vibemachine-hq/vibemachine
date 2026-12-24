@@ -82,6 +82,7 @@ import type { ChatData } from './chat-data.js';
 import type { ChatLogins } from './chat-logins.js';
 import { FOLLOW_UP_TRIGGER_TYPES, storedTypeOf, type ChatFollowUps } from './chat-follow-ups.js';
 import type { ChatSecrets } from './chat-secrets.js';
+import { refreshPending } from './service.js';
 
 /** The request a delivered message is about (VM-1150): `data.chat_request_id` / `data.chat_request_kind` of its input. */
 export interface ChatRequestLink {
@@ -1314,9 +1315,12 @@ export class ChatRequests {
   }
 }
 
-/** Whether the session a request belongs to can still take a message itself. */
+/**
+ * Whether the session a request belongs to can still take a message itself. One being refreshed is over, though its
+ * node has not confirmed it yet (VM-2363).
+ */
 export function sessionOpen(run: Run): boolean {
-  return OPEN.has(run.status);
+  return OPEN.has(run.status) && !refreshPending(run);
 }
 
 function parseStates(raw: string): ChatRequestState[] {

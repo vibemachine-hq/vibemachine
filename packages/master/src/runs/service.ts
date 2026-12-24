@@ -226,7 +226,14 @@ export interface RunServiceOptions {
     Partial<
       Pick<
         Repositories,
-        'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending' | 'controllerTurnInputs' | 'apiTokens'
+        | 'repos'
+        | 'devices'
+        | 'events'
+        | 'accounts'
+        | 'controllerPending'
+        | 'controllerTurnInputs'
+        | 'controllerChats'
+        | 'apiTokens'
       >
     >;
   accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose' | 'providerFor'>>;
@@ -2829,6 +2836,8 @@ export class RunService {
    * inbox item it answers (task VM-659) — instead of a turn that fails and loses it. Everything else is {@link input}.
    * `hold_if_unavailable` (VM-2226): a message nobody sends again that the controller session cannot take now (asleep
    * on a node that is away, still starting) is held in the same queue instead of refused; see {@link controllerSend}.
+   * A session being refreshed is over (VM-2363): the message goes to the chat's next session through
+   * {@link controllerSend}, to the main chat's when its chat was closed.
    */
   async controllerInput(
     run: Run,
@@ -2837,6 +2846,14 @@ export class RunService {
     attachments: AttachmentInput[] = [],
     opts: { item_id?: string | null; meta?: JsonObject; hold_if_unavailable?: boolean } = {},
   ): Promise<Run> {
+    const stored = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    // A `/compact` is only for the session it was sent to.
+    if (run.mode === 'controller' && !run.takeover && refreshPending(stored) && !isCompactInput(run.provider, text)) {
+      const closed = !!stored.chat_id && !!this.opts.repos.controllerChats?.get(stored.chat_id)?.closed_at;
+      const next = closed ? null : (stored.chat_id ?? null);
+      const sent = await this.controllerSend(this.projectOf(run), text, actor, attachments, { ...opts, chat: next });
+      return sent.run ?? stored;
+    }
     const limited =
       run.mode === 'controller' &&
       !run.takeover &&
@@ -3674,7 +3691,24 @@ export class RunService {
         mode: run.mode,
       },
     });
-    return this.stop(run, actor, `refreshed (${why})`);
+    const reason = `refreshed (${why})`;
+    if (run.status !== 'running' && run.status !== 'starting') return this.stop(run, actor, reason);
+    // Marked before the node is asked (VM-2363): what comes in while the stop is on its way goes to the next session,
+    // not behind the turn that is ending. The stop is stored as pending with it, so a master that stops right here
+    // sends it after its restart; `stop` clears it once the node took it.
+    this.opts.repos.runs.update(run.id, {
+      reason,
+      stamps: { stop_pending: { reason, actor, kill: false, at: new Date(this.now()).toISOString() } },
+    });
+    try {
+      return await this.stop(run, actor, reason);
+    } catch (err) {
+      const now = this.opts.repos.runs.get(run.id) as Run | undefined;
+      if (now && refreshPending(now)) {
+        this.opts.repos.runs.update(run.id, { reason: run.reason, unstamp: ['stop_pending'] });
+      }
+      throw err;
+    }
   }
 
   /** Validates a message's attachments against the project's config `attachments` (task 537). */

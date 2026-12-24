@@ -398,16 +398,19 @@ export class GlobalController {
     const project = this.project()!;
     const before = this.chats().items.find((c) => c.id === id)!;
     const current = this.opts.runs.controllerOf(project, id);
+    let ending: Promise<unknown> | undefined;
     if (current && !ENDED_RUN_STATUSES.has(current.status)) {
-      if (current.status === 'running' || current.status === 'idle') {
-        await this.opts.runs.controllerRefresh(project, actor, id);
-      } else {
-        await this.opts.runs.stop?.(current, actor, 'its chat was closed');
-      }
+      ending =
+        current.status === 'running' || current.status === 'idle'
+          ? this.opts.runs.controllerRefresh(project, actor, id)
+          : this.opts.runs.stop?.(current, actor, 'its chat was closed');
     }
+    // Closed before the node has answered (VM-2363): an answer that comes in meanwhile goes to the main chat instead of
+    // starting a session in this one.
+    this.opts.repos.controllerChats?.close(id!);
+    await ending;
     const pending = this.opts.repos.controllerPending;
     pending?.delete(pending.list(project.id, id).map((m) => m.id));
-    this.opts.repos.controllerChats?.close(id!);
     return { ...before, run_id: null, status: null };
   }
 
