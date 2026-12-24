@@ -273,10 +273,11 @@ one project.
   marker. The run start (task 42) sets `as_root` from the config, publishes the audit event and passes `root` to the
   adapter; a real container-root smoke is documented there.
   Implemented (task 466, the `host` runtime itself; selection/placement in task 467, `run_user`/`setup.sh` in 468):
-  `HostRuntime` (`packages/node/src/host/runtime.ts`) starts `systemd-run --unit vibem-run-<id> --service-type=exec
-  --wait --pipe --expand-environment=no` (systemd would expand `$`/`%` in a prompt otherwise); systemd < 254 (Debian 12,
-  Ubuntu 22.04) has no such option, so there every `$` of the command line is escaped as `$$` instead (`%` is not
-  expanded in a transient unit's command line; `systemctl --version` read once, VM-714). The container path
+  `HostRuntime` (`packages/node/src/host/runtime.ts`) starts `systemd-run --unit vibem-run-<id>
+  --service-type=exec`. The unit's command line is only `/bin/sh /vibem/run.sh`: the wrapper, the stdin relay and the
+  run's argv are in that staged file (VM-2889). In the command line systemd would expand `$` in a prompt, and systemd
+  252 could not read the transient unit back after a `daemon-reload` (package updates do one): `LoadState=error`, the
+  limits lost to `systemctl`, though the kernel's cgroup kept them. The container path
   layout is kept: mounts are `BindPaths=`/`BindReadOnlyPaths=` in the unit's mount namespace, top-level targets
   missing on the host (`/vibem`, `/nix`) get a `TemporaryFileSystem=` first (only the empty top directory appears on
   the host), `files` are staged in the node state dir and bound read-only, `/tmp` is private, `HOME` is a tmpfs
@@ -2363,7 +2364,7 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    that name: a unit gone without one was cut off (a reboot), never exit 0. A `systemctl` call that failed says nothing
    about the unit (VM-2418): the node asks again, takes the unit for running meanwhile, and repeats a signal of a stop
    until systemd took it. Whether a unit runs is its `ActiveState`; its `LoadState` can turn `error` while it runs (a
-   `daemon-reload` on systemd 252).
+   `daemon-reload` on systemd 252, units started before VM-2889).
    The adoption state of a host run names its unit and the byte offsets of both files the transcript has
    (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
    workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).

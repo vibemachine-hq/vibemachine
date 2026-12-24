@@ -10,18 +10,17 @@ import { OOM_MARKER } from '../docker/runtime.js';
 import {
   HOST_HOME,
   HOST_IO_DIR,
+  HOST_SCRIPT,
   HOST_WRAPPER,
   HostRuntime,
   hostCommands,
   envFileLine,
-  literalCommand,
-  parseSystemdVersion,
   hostUnitArgs,
   hostUnitName,
   sudoersDropIn,
   type HostCommands,
 } from './runtime.js';
-import { fakeSystemd as killableSystemd } from '../../test/run-harness.js';
+import { fakeSystemd as killableSystemd, unitCommand } from '../../test/run-harness.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -172,16 +171,12 @@ function systemdValue(line: string): string {
 }
 
 /**
- * A fake systemd: `systemd-run` starts `/bin/sh -c WRAPPER vibem-run argv…` locally with the -E env, its stdout and
+ * A fake systemd: `systemd-run` runs the unit's staged script locally with the -E env, its stdout and
  * stderr appended to the unit's StandardOutput/StandardError files and `/vibem/io` mapped to its BindPaths source;
  * `systemctl show` reports the process (running, failed with its status, gone after exit 0), `show` overrides it.
  * `kill` and `stop` do nothing (the commands end by themselves).
  */
-function fakeSystemd(
-  show: (unit: string, live: boolean) => Partial<Record<string, string>> = () => ({}),
-  /** `systemctl --version` output; below 254 the command line is unescaped (`$$` -> `$`) as systemd does (VM-714). */
-  version = '',
-) {
+function fakeSystemd(show: (unit: string, live: boolean) => Partial<Record<string, string>> = () => ({})) {
   const calls: string[][] = [];
   const spawned: string[][] = [];
   const units = new Map<
@@ -201,13 +196,7 @@ function fakeSystemd(
       if (argv[i] === '-p') props.push(argv[i + 1]!);
     }
     const prop = (k: string) => props.find((p) => p.startsWith(`${k}=`))?.slice(k.length + 1);
-    const io = props.find((p) => p.startsWith('BindPaths=') && p.endsWith(`:${HOST_IO_DIR}`));
-    const ioDir = io?.slice('BindPaths='.length, -`:${HOST_IO_DIR}`.length);
-    const old = (parseSystemdVersion(version) ?? 999) < 254;
-    const cmd = argv
-      .slice(at + 1)
-      .map((a) => (old ? a.replaceAll('$$', '$') : a))
-      .map((a) => (a === HOST_IO_DIR && ioDir ? ioDir : a));
+    const cmd = unitCommand(props);
     const out = openSync(prop('StandardOutput')!.replace(/^append:/, ''), 'a');
     const err = openSync(prop('StandardError')!.replace(/^append:/, ''), 'a');
     const child = spawn(cmd[0]!, cmd.slice(1), { stdio: ['ignore', out, err], env, cwd: tmpdir() });
@@ -253,7 +242,6 @@ function fakeSystemd(
         startUnit(argv);
         return { code: 0, stdout: '', stderr: '' };
       }
-      if (argv[1] === '--version') return { code: 0, stdout: version, stderr: '' };
       const unit = argv[2]?.replace(/\.service$/, '') ?? '';
       if (argv[1] === 'show') {
         const u = units.get(unit);
@@ -334,8 +322,6 @@ describe('HostRuntime', () => {
     expect(argv).toContain(`BindPaths=${join(dir, 'runs', h.id, 'io')}:${HOST_IO_DIR}`);
     expect(argv).toContain(`StandardOutput=append:${join(dir, 'runs', h.id, 'out.log')}`);
     expect(argv).toContain(`StandardError=append:${join(dir, 'runs', h.id, 'err.log')}`);
-    // Literal command line: systemd must not expand `$` / `%` in the wrapper or a prompt.
-    expect(argv).toContain('--expand-environment=no');
     const fileBind = argv.find((a) => a.startsWith('BindReadOnlyPaths=') && a.endsWith(':/tmp/vibem-mcp.json'))!;
     const staged = fileBind.slice('BindReadOnlyPaths='.length).split(':')[0]!;
     expect(await readFile(staged, 'utf8')).toBe('{"a":1}');
@@ -357,39 +343,20 @@ describe('HostRuntime', () => {
     expect(fake.calls).toContainEqual(['systemctl', 'reset-failed', `${h.id}.service`]);
   });
 
-  it('systemd < 254 (VM-714): no --expand-environment, every $ of the command line escaped as $$', async () => {
-    const fake = fakeSystemd(() => ({ LoadState: 'loaded' }), 'systemd 252 (252.39-1~deb12u2)\n+PAM +AUDIT');
-    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands, startTimeoutMs: 100 });
+  it('the command line is one plain line; the argv reaches the command unchanged (VM-2889, VM-714)', async () => {
+    // systemd expands `$` and `%` in a command line, and 252 cannot read one with line breaks back after a reload.
+    const fake = fakeSystemd();
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
+    const args = ['$HOME ${HOME} $$ 100% %n', "it's\n[ a section\n", '', '\\ "q" `id`'];
     const h = await rt.start({
       ...base,
-      argv: ['sh', '-c', 'echo "hi $GREETING ${GREETING} 100%"'],
-      env: { GREETING: 'x' },
+      argv: [process.execPath, '-e', 'console.log(JSON.stringify(process.argv.slice(1)))', '--', ...args],
     });
     const argv = fake.spawned[0]!;
-    expect(argv).not.toContain('--expand-environment=no');
-    const cmd = argv.slice(argv.indexOf('--') + 1);
-    expect(cmd.at(-1)).toBe('echo "hi $$GREETING $${GREETING} 100%"');
-    // No single `$` is left anywhere in the command line (the wrapper included).
-    expect(cmd.join(' ').replaceAll('$$', '')).not.toContain('$');
-    expect(await collect(h)).toContain('hi x x 100%');
-    // The version is read once per runtime.
-    const second = await rt.start({ ...base, runId: '01run0000000000000000000ac', argv: ['true'] });
-    await collect(second);
-    expect(fake.calls.filter((c) => c[1] === '--version')).toHaveLength(1);
-  });
-
-  it('literalCommand and parseSystemdVersion (VM-714)', () => {
-    expect(parseSystemdVersion('systemd 257 (257.9-1~deb13u1)\n+PAM')).toBe(257);
-    expect(parseSystemdVersion('')).toBeNull();
-    expect(literalCommand(['sh', '-c', 'a $X ${Y} $$'], 254)).toEqual({
-      flags: ['--expand-environment=no'],
-      argv: ['sh', '-c', 'a $X ${Y} $$'],
-    });
-    expect(literalCommand(['sh', '-c', 'a $X'], null).flags).toEqual(['--expand-environment=no']);
-    expect(literalCommand(['sh', '-c', 'a $X ${Y} $$ 5%'], 249)).toEqual({
-      flags: [],
-      argv: ['sh', '-c', 'a $$X $${Y} $$$$ 5%'],
-    });
+    expect(argv.slice(argv.indexOf('--') + 1)).toEqual(['/bin/sh', HOST_SCRIPT]);
+    expect(argv.filter((a) => /[\n$]/.test(a))).toEqual([]);
+    expect(JSON.parse((await collect(h))[0]!)).toEqual(args);
+    expect((await h.wait()).exitCode).toBe(0);
   });
 
   it('the secrets file outlives a loaded-but-inactive unit and goes once the unit is active (task 466)', async () => {
@@ -769,8 +736,8 @@ describe('HostRuntime and failed systemctl calls (VM-2418)', () => {
   afterEach(() => systemd.killAll());
 
   /** Commands whose next `n` calls of a systemctl verb fail as they do while systemd is away. */
-  function flaky(version = '') {
-    systemd = killableSystemd(() => ({}), version);
+  function flaky(version = 999) {
+    systemd = killableSystemd();
     const left: Record<string, number> = {};
     const failed: string[] = [];
     const commands: HostCommands = {
@@ -783,7 +750,7 @@ describe('HostRuntime and failed systemctl calls (VM-2418)', () => {
           return Promise.resolve({ code: 1, stdout: '', stderr: 'Failed to connect to bus: Connection refused\n' });
         }
         // `--kill-whom` exists since systemd 252 (`--kill-who` before).
-        if (verb === 'kill' && (parseSystemdVersion(version) ?? 999) < 252 && argv.some((a) => /^--kill-whom/.test(a)))
+        if (verb === 'kill' && version < 252 && argv.some((a) => /^--kill-whom/.test(a)))
           return Promise.resolve({ code: 1, stdout: '', stderr: "systemctl: unrecognized option '--kill-whom=all'\n" });
         return systemd.commands.run(argv);
       },
@@ -857,7 +824,7 @@ describe('HostRuntime and failed systemctl calls (VM-2418)', () => {
   });
 
   it.each([249, 252])('systemd %i: a stop interrupts the run', async (version) => {
-    const { commands } = flaky(`systemd ${version} (${version}.11)\n`);
+    const { commands } = flaky(version);
     const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands });
     const h = await working(rt);
     expect(await h.stop(5_000)).toMatchObject({ killed: false, signal: 'SIGINT' });

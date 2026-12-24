@@ -7157,3 +7157,13 @@ while the session sleeps: the next turn pushes anyway, and the master gives an i
 kept session do not apply to one with such work, because the dir is the only copy; it stays until the session ends.
 A stop that did not reach the node is repeated when the node connects: waiting for its next restart could take longer
 than the 7 days in which the master still gives credentials.
+
+### 2026-12-24 — A host run's command is a staged script, not the unit's command line (VM-2889)
+
+The wrapper, the stdin relay and the argv were passed to `systemd-run` as text of several lines. systemd 252 writes
+them into the transient unit file unescaped and cannot read the file back after a `daemon-reload`. The unit then runs
+on as `LoadState=error`, and systemd no longer knows its limits and `OOMPolicy`. Checked on Debian 12: the cgroup kept
+the limits, also after a `daemon-reexec`. The script is now a file bound at `/vibem/run.sh` like the run's other files,
+and the command line is `/bin/sh /vibem/run.sh`. It has no `$` or `%`, so `--expand-environment=no` and the `$$`
+escaping for systemd < 254 (VM-714) are gone, and the node no longer asks for systemd's version. Environment values with
+line breaks stay unit properties: systemd escapes those correctly.

@@ -137,29 +137,6 @@ export function sudoersDropIn(runId: string, user: string): string {
   );
 }
 
-/** The first systemd with `systemd-run --expand-environment=` (VM-714). */
-export const EXPAND_ENVIRONMENT_SINCE = 254;
-
-/** The version in `systemctl --version` output (`systemd 252 (252.39-1~deb12u2)`), or null. */
-export function parseSystemdVersion(out: string): number | null {
-  const m = /^systemd (\d+)/m.exec(out);
-  return m ? Number(m[1]) : null;
-}
-
-/**
- * The command line systemd runs literally (VM-714): systemd expands `${VAR}` and whole-word `$VAR` in it — the
- * wrapper's shell variables and any `$` in a prompt (task 466). From systemd 254 `--expand-environment=no` turns that
- * off; older ones (Debian 12: 252, Ubuntu 22.04: 249) reject the option, so every `$` is escaped as `$$` instead.
- * `%` needs nothing: transient units get no specifier expansion in their command line (checked on systemd 252).
- * Unknown version: the option (a current systemd).
- */
-export function literalCommand(argv: string[], systemd: number | null): { flags: string[]; argv: string[] } {
-  if (systemd !== null && systemd < EXPAND_ENVIRONMENT_SINCE) {
-    return { flags: [], argv: argv.map((a) => a.replaceAll('$', '$$$$')) };
-  }
-  return { flags: ['--expand-environment=no'], argv };
-}
-
 /** Wrapper that runs the command as a foreground child and reports OOM kills of the unit's cgroup (see the header). */
 export const HOST_WRAPPER = [
   // The exit code goes to the io dir too (VM-2285): systemd forgets a unit that exited 0, and every unit at a reboot.
@@ -176,6 +153,21 @@ export const HOST_WRAPPER = [
   'echo "$status" 2>/dev/null >"$exit_file"',
   'exit "$status"',
 ].join('\n');
+
+/** Where a unit sees its {@link hostScript}. */
+export const HOST_SCRIPT = '/vibem/run.sh';
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * What a unit runs: the wrapper around the stdin relay around the run's argv, as one script file (VM-2889). None of it
+ * may be in the unit's command line: systemd 252 writes line breaks into the transient unit file as they are and cannot
+ * read that file back after a `daemon-reload` (`LoadState=error`, the unit's limits and OOMPolicy are lost to it), and
+ * systemd expands `$` in it (task 466, VM-714).
+ */
+export function hostScript(ioDir: string, argv: readonly string[]): string {
+  return `set -- ${[ioDir, ...relayArgv(ioDir, argv)].map(shq).join(' ')}\n${HOST_WRAPPER}\n`;
+}
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -358,8 +350,8 @@ const RUNNING_STATES = new Set(['active', 'activating', 'deactivating', 'reloadi
 
 /**
  * Whether a unit runs by systemd's answer; no answer (null) says nothing about it, so it counts as running. Not by its
- * LoadState: after a `daemon-reload` a unit that runs on can be `error` (systemd 252 cannot read a transient unit's
- * command line of several lines back, VM-2418). A unit that is gone is `inactive`.
+ * LoadState: after a `daemon-reload` a unit that runs on can be `error` (systemd 252 cannot read back the command line
+ * of several lines that units of nodes before VM-2889 have, VM-2418). A unit that is gone is `inactive`.
  */
 const isRunning = (show: Readonly<Record<string, string>> | null) =>
   !show || RUNNING_STATES.has(show.ActiveState ?? '');
@@ -529,17 +521,6 @@ export class HostRuntime implements Runtime {
     return join(this.opts.stateDir, 'volumes', name.replace(/[^A-Za-z0-9_.-]/g, '_'));
   }
 
-  private systemd?: Promise<number | null>;
-
-  /** The host's systemd version (once; null when `systemctl --version` says nothing usable). */
-  private systemdVersion(): Promise<number | null> {
-    this.systemd ??= this.systemctl('--version').then(
-      (r) => parseSystemdVersion(r.stdout),
-      () => null,
-    );
-    return this.systemd;
-  }
-
   private async systemctl(...args: string[]): Promise<HostCommandResult> {
     return this.cmd.run(['systemctl', ...args]);
   }
@@ -645,7 +626,10 @@ export class HostRuntime implements Runtime {
     await mkdir(join(dir, 'files'), { recursive: true, mode: 0o700 });
     const files: StagedFile[] = [];
     let n = 0;
-    const builtin = { [`${HOST_BIN}/git-remote-vibem-push-denied`]: PUSH_DENIED_HELPER };
+    const builtin = {
+      [`${HOST_BIN}/git-remote-vibem-push-denied`]: PUSH_DENIED_HELPER,
+      [HOST_SCRIPT]: hostScript(HOST_IO_DIR, spec.argv),
+    };
     for (const [target, content] of Object.entries({ ...builtin, ...spec.files })) {
       const source = join(dir, 'files', String(n++));
       const mode = target.startsWith(`${HOST_BIN}/`) ? 0o755 : 0o644;
@@ -698,10 +682,6 @@ export class HostRuntime implements Runtime {
       ...(spec.fullAccess ? { fullAccess: true } : {}),
     };
     await writeFile(join(this.unitsDir(), `${unit}.json`), JSON.stringify(state), { mode: 0o600 });
-    const command = literalCommand(
-      ['/bin/sh', '-c', HOST_WRAPPER, 'vibem-run', HOST_IO_DIR, ...relayArgv(HOST_IO_DIR, spec.argv)],
-      await this.systemdVersion(),
-    );
     // Without `--wait`/`--pipe` (VM-1673): the unit outlives this process; its output goes to files read below.
     const started = await this.cmd.run([
       'systemd-run',
@@ -709,11 +689,11 @@ export class HostRuntime implements Runtime {
       unit,
       '--service-type=exec',
       '--quiet',
-      // The command line is passed literally (task 466, VM-714): see literalCommand.
-      ...command.flags,
       ...props,
       '--',
-      ...command.argv,
+      // One plain line, never the script itself: see hostScript.
+      '/bin/sh',
+      HOST_SCRIPT,
     ]);
     const dropSecrets = async () => {
       if (envFile) await unlink(envFile).catch(() => undefined);
