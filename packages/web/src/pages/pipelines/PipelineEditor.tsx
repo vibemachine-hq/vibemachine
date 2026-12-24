@@ -96,6 +96,17 @@ const NARROW = INPUT.replace('w-full ', '');
 /** Pickers' data: nodes, integrations and vault secrets (names only). */
 type PickerRead = Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isFetching' | 'refetch'>;
 
+/**
+ * What the editor's parts show of a read, taken while the hook renders: TanStack re-renders the hook's component only
+ * for the fields it read there, so an error first read inside a folded section would never arrive (VM-2628).
+ */
+export const pickerRead = ({ data, error, isFetching, refetch }: PickerRead): PickerRead => ({
+  data,
+  error,
+  isFetching,
+  refetch,
+});
+
 /** The help under a picker whose list could not be read; undefined when it was, or is still loading. */
 const unreadHelp = (what: string, read: PickerRead) =>
   read.error && read.data === undefined ? `Could not load ${what}: ${errorMessage(read.error)}` : undefined;
@@ -121,7 +132,11 @@ export function usePickers() {
     integrations: integrations.data ?? [],
     secrets: secrets.data ?? [],
     /** Behind each list: an empty one that is not read does not say there is none (VM-2628). */
-    reads: { nodes, integrations, secrets } satisfies Record<string, PickerRead>,
+    reads: {
+      nodes: pickerRead(nodes),
+      integrations: pickerRead(integrations),
+      secrets: pickerRead(secrets),
+    },
   };
 }
 type Pickers = ReturnType<typeof usePickers>;
