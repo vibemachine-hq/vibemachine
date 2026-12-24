@@ -5,13 +5,14 @@
  * four and lists the runs that were active in it.
  */
 import { EntityLink } from '../../ui/EntityLink.js';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NodeUsage, NodeUsageQuery, NodeUsageReport, NodeUsageRun, NodeUsageSample } from '@vibem/shared';
 import { useState, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
 import { Card, CardHeader, ModePill, Note, Pill } from '../../ui/kit.js';
+import { movingWindow } from './period.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
 
 export const nodeUsageKey = (q: NodeUsageQuery) =>
@@ -500,10 +501,13 @@ function NodeBlock({ n, report, alone }: { n: NodeUsage; report: NodeUsageReport
 }
 
 export function NodesSection({ query, slug = '' }: { query: NodeUsageQuery; slug?: string }) {
+  const client = useQueryClient();
   const q = useQuery({
     queryKey: nodeUsageKey(query),
     queryFn: () => api.ops.getNodeUsage({ query }) as Promise<NodeUsageReport>,
     refetchInterval: query.until ? false : 60_000,
+    // Custom days up to today end now: the end moves with the clock, the days (`slug`) stay.
+    ...movingWindow<NodeUsageReport>(client, query.until && slug ? { id: slug } : {}, 'nodes'),
   });
   return (
     <Card>
@@ -523,7 +527,7 @@ export function NodesSection({ query, slug = '' }: { query: NodeUsageQuery; slug
         }
         wrap
       />
-      {q.error ? (
+      {q.error && !q.data ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
         <Note>Loading…</Note>

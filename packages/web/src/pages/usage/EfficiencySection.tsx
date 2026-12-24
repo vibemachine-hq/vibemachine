@@ -4,7 +4,7 @@
  * mean, by type) and per day as a trend, and tasks done / verified / merged per day.
  */
 import { EntityLink } from '../../ui/EntityLink.js';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UsageEfficiency, WasteReason } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -21,13 +21,14 @@ export const efficiencyKey = (win: UsageWindow, project: string | null) =>
   ['usage', 'efficiency', win.since, win.until, project] as const;
 
 function useEfficiency(win: UsageWindow, project: string | null) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: efficiencyKey(win, project),
     queryFn: () =>
       api.ops.getUsageEfficiency({
         query: { ...windowQuery(win), ...(project ? { project } : {}) },
       }) as Promise<UsageEfficiency>,
-    ...movingWindow(win, project),
+    ...movingWindow<UsageEfficiency>(client, win, project),
   });
 }
 
@@ -197,7 +198,7 @@ export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps)
   // The previous period of the same length, for the deltas (VM-1012).
   const before = useEfficiency(prev, project).data;
   const e = q.data;
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !e) return <Note tone="red">{errorMessage(q.error)}</Note>;
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label="Efficiency" data-testid="usage-efficiency">
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
@@ -256,7 +257,7 @@ export function EfficiencyDetails({ win, prev, vs, slug, project, lead }: Period
         <WastedKpi e={e} before={before} vs={vs} label="Spent on failed work" />
         <CostPerTaskKpi e={e} before={before} vs={vs} label="Average cost of a finished task" />
       </div>
-      {q.error ? <Note tone="red">{errorMessage(q.error)}</Note> : null}
+      {q.error && !e ? <Note tone="red">{errorMessage(q.error)}</Note> : null}
       {e ? (
         <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
           <Trend e={e} slug={slug} />

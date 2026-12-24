@@ -9,7 +9,7 @@
  * is deleted (`DELETE /projects/:id/prompts/:name`) and the project follows the global prompt again.
  */
 import { STICKY_SAVE_BAR } from '../../ui/phoneBars.js';
-import { keepPreviousData, useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, ConfigLayer, HistoryEntry, Project, PromptPreview } from '@vibem/shared';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -59,13 +59,10 @@ interface KeptDraft {
 export function PromptBuilder({
   project,
   doc,
-  configKey,
 }: {
   /** null = the global layer. */
   project: Project | null;
   doc: ConfigDocument | undefined;
-  /** Query key of `doc`, refreshed after a save. */
-  configKey: readonly unknown[];
 }) {
   const qc = useQueryClient();
   const layer: 'global' | 'project' = project ? 'project' : 'global';
@@ -105,9 +102,6 @@ export function PromptBuilder({
       ).items as HistoryEntry[],
   });
   const versions = useMemo(() => builderVersions(history.data ?? [], layer), [history.data, layer]);
-  // A Revert right after a save must wait for the refreshed document and history: with the old ones it would revert
-  // to the wrong version and patch against stale options (VM-1140).
-  const docFetching = useIsFetching({ queryKey: configKey }) > 0;
 
   const preview = useQuery({
     queryKey: ['harness', 'preview', project?.id ?? 'global', mode, JSON.stringify(draft)],
@@ -135,11 +129,15 @@ export function PromptBuilder({
     },
     onMutate: () => keptText,
     onSuccess: (_doc, _target, sent) => dropSentTabDraft(draftScope, sent),
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: configKey });
-      void qc.invalidateQueries({ queryKey: ['config'] });
-      void qc.invalidateQueries({ queryKey: ['history'] });
+    // A save is pending until the document and the history are loaded again: a Revert with the old ones would revert to
+    // the wrong version and patch against stale options (VM-1140). Only that load holds Revert back, not every refetch
+    // after a live event: those disabled the button under the pointer, and the click was lost (VM-2864).
+    onSettled: async () => {
       void qc.invalidateQueries({ queryKey: ['harness'] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['config'] }),
+        qc.invalidateQueries({ queryKey: ['history'] }),
+      ]);
     },
   });
 
@@ -354,7 +352,7 @@ export function PromptBuilder({
             loading={!history.data}
             error={history.error ? errorMessage(history.error) : null}
             onRevert={(v) => save.mutate(v.builder)}
-            reverting={save.isPending || history.isFetching || docFetching}
+            reverting={save.isPending}
           />
         </div>
       </div>
