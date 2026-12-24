@@ -39,13 +39,15 @@ describe('git ops through a migrated git integration (VM-821)', () => {
       remote: 'https://gitea.example.com/vibem/shop-app.git',
     });
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
-    const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 6), redactor: new Redactor() });
+    const redactor = new Redactor();
+    const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 6), redactor });
     integrations = new IntegrationService({
       repos: mdb.repos,
       registry: new ExtensionRegistry(),
       vault,
       inline: new InlineSecrets(vault, events),
       events,
+      redact: (text, own, mask) => redactor.redactString(text, own, mask), // as app.ts wires it
     });
     const created = integrations.create(
       {
@@ -99,6 +101,31 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     const res = await ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');
     expect(res.result).toEqual([expect.objectContaining({ number: 4, title: 'Bug' })]);
     expect(git.calls).toContain('listIssues:shop-app');
+  });
+
+  it('an answer arrives whole, with the secrets in its texts removed (VM-2449)', async () => {
+    const hex = 'ab12'.repeat(10); // secret-scan: allow (fake)
+    const issue = {
+      number: 4,
+      title: 'Bug',
+      body: 'run `docker run -e "DEPLOY_TOKEN=abcdefgh" app`', // secret-scan: allow (fake)
+      url: 'https://ci.example.com',
+      author: 'dev@example.com',
+      token: hex,
+      sha: hex,
+      labels: ['fake-gitea-token-for-ops'],
+      state: 'open',
+    };
+    git.issues.set('shop-app', [issue as never]);
+    const call = () => ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');
+    const { token: _t, labels: _l, body: _b, ...kept } = issue;
+    const [got] = (await call()).result as Record<string, unknown>[];
+    expect(got).toMatchObject({ ...kept, body: 'run `docker run -e "DEPLOY_TOKEN=[REDACTED]" app`', labels: ['***'] });
+    // A name-bound secret is still known by its key; the same digits elsewhere are a commit.
+    expect(got!.token).toBe('[REDACTED]');
+    // The size limit counts what is sent.
+    git.issues.set('shop-app', [{ ...issue, body: 'x'.repeat(600_000) } as never]);
+    await expect(call()).rejects.toMatchObject({ details: { reason: 'result_too_large' } });
   });
 
   it('is not usable once the project uses another git provider (and no role names it)', () => {

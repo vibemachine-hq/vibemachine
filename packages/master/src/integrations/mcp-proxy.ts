@@ -458,7 +458,7 @@ export class IntegrationMcpProxy {
         ? await this.viaSidecar(row, server, cfg.auth.secret ?? null, msg, scrub)
         : await this.viaHttp(row, server, cfg.auth.secret ?? null, msg, headers, scrub);
     if (sent.raw === null) return { status: 202, body: null, session: sent.session };
-    let answer = JSON.parse(scrub(JSON.stringify(sent.raw))) as {
+    let answer = this.deps.integrations.scrubAnswer(sent.raw, cfg) as {
       result?: { tools?: unknown[]; nextCursor?: unknown };
     } | null;
     if (msg.method === 'tools/list' && answer?.result && Array.isArray(answer.result.tools)) {
