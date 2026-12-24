@@ -9,6 +9,7 @@ import type {
 } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { detail, line } from '../output.js';
+import { shellLine } from './nodes.js';
 
 function sessionLine(s: ProvisionSession): string {
   const steps = s.plan
@@ -256,7 +257,7 @@ export const provisionCommands: Command[] = [
         throw new UsageError('give the script or --file, not both', ctx.command);
       if (file === undefined && words.length === 0)
         throw new UsageError('missing <script> (or --file <file>)', ctx.command);
-      const script = file !== undefined ? await ctx.io.readFile(file) : words.join(' ');
+      const script = file !== undefined ? await ctx.io.readFile(file) : shellLine(words);
       const report = ctx.flag('report');
       const note = ctx.str('note');
       if (report && !ctx.str('step')) throw new UsageError('--report needs --step', ctx.command);

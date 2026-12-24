@@ -4,7 +4,7 @@
 // lists (`tools.preinstall`, `tools.project`); search, pin, sync, gc and update-nixpkgs stay as the Nix machinery.
 import type { PackageSearchResult, PackagesOverview, ToolList } from '@vibem/shared';
 import { ApiError, type Deprecation } from '@vibem/shared/light';
-import type { Command } from '../command.js';
+import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { outlast } from '../outlast.js';
 import { line } from '../output.js';
@@ -276,8 +276,7 @@ export const packageCommands: Command[] = [
     async run(ctx) {
       const revision = ctx.flag('unpin') ? null : (ctx.arg('revision') ?? null);
       if (revision === null && !ctx.flag('unpin')) {
-        ctx.out('give a nixpkgs commit to pin to, or --unpin');
-        return 2;
+        throw new UsageError('give a nixpkgs commit to pin to, or --unpin', ctx.command);
       }
       const res = await ctx.call('pinPackage', { body: { attr: ctx.arg('attr') as string, revision } });
       ctx.print(res, () =>

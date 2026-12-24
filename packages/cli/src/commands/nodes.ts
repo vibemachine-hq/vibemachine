@@ -29,7 +29,7 @@ import {
   parseNodeSettingText,
   reserveExplanation,
 } from '@vibem/shared/light';
-import { UsageError, type Command } from '../command.js';
+import { UsageError, numberOf, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { outlast } from '../outlast.js';
 import { detail, json, line, oneLine } from '../output.js';
@@ -432,7 +432,7 @@ function resourceOpt(ctx: Context, name: string): Record<string, number | null> 
       throw new UsageError(`--${name}: expected key=value with keys ${keys.join(', ')}`, ctx.command);
     }
     if (v === 'default') out[k] = null;
-    else if (Number.isFinite(Number(v)) && Number(v) >= 0) out[k] = Number(v);
+    else if (numberOf(v) >= 0 && Number.isFinite(numberOf(v))) out[k] = numberOf(v);
     else throw new UsageError(`--${name}: ${k} must be a non-negative number or "default"`, ctx.command);
   }
   return out;

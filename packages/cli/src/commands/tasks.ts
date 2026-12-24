@@ -1439,7 +1439,10 @@ export const taskCommands: Command[] = [
       if (ctx.flag('passed') === ctx.flag('failed')) {
         throw new UsageError('pass exactly one of --passed or --failed', ctx.command);
       }
-      const note = await textArg(ctx, ctx.str('message'));
+      if (ctx.str('note') !== undefined && ctx.str('message') !== undefined) {
+        throw new UsageError('-m and --note both given: use -m', ctx.command);
+      }
+      const note = await textArg(ctx, ctx.str('message') ?? ctx.str('note'));
       const m = await ctx.call('checkMilestone', {
         params: { id: ctx.project(), mid: ctx.arg('milestone') as string },
         body: { passed: ctx.flag('passed'), ...(note !== undefined ? { note } : {}) },

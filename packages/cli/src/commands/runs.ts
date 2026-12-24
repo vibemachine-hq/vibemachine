@@ -995,7 +995,6 @@ export const runCommands: Command[] = [
     path: ['controller', 'chat', 'ls'],
     summary:
       "the global controller's open chats (VM-2117): id, main, state (working / active / sleeping), last activity, title",
-    list: true,
     async run(ctx) {
       const r = await ctx.call('getControllerChats', {});
       ctx.print(r, () => [
