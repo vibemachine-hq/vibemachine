@@ -15,8 +15,8 @@ import {
   type PushSubscription,
 } from '@vibem/shared';
 import { BellRing, Send, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -25,6 +25,7 @@ import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, ConfirmDialog } from '../controls.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
+import { flash, holdInView } from '../../ui/scroll.js';
 import { ScrollX } from '../../ui/ScrollX.js';
 import { ExpertOnly, OnDemand, useKitMode } from '../../ui/simple.js';
 import { addedNotify } from '../integrations/model.js';
@@ -964,6 +965,18 @@ function BuiltinChannelRow({
  * approvals per channel) and the link target. The channels themselves (web push devices, Telegram, ntfy, Discord) are under Integrations › Notifications.
  */
 export function NotificationsSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  // `?setting=` (a search result, VM-2595): the key's cell, or the table while its channel has no column.
+  const asked = useSearchParams()[0].get('setting');
+  const loaded = !useIntegrations().isPending;
+  const table = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!asked || !loaded) return;
+    const el = document.querySelector(`[data-setting="${CSS.escape(asked)}"]`) ?? table.current;
+    if (!el) return;
+    const release = holdInView(el, { block: el === table.current ? 'start' : 'center' });
+    flash(el);
+    return release;
+  }, [asked, loaded]);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Card>
@@ -976,7 +989,9 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
           notifications open.
         </p>
       </Card>
-      <NotificationTableCard rows={rows} editing={editing} />
+      <div ref={table} className="min-w-0 rounded-lg">
+        <NotificationTableCard rows={rows} editing={editing} />
+      </div>
       <LinksCard rows={rows} editing={editing} />
     </div>
   );

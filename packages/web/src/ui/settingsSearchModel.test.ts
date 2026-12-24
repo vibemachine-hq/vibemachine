@@ -1,5 +1,7 @@
 // Settings search (task 549): ranking over labels, keys, descriptions and values; sections; platform/project links.
 import { describe, expect, it } from 'vitest';
+import { SETTINGS_NAV } from '../pages/settings/GlobalSettings.js';
+import { NAV } from '../pages/settings/ProjectSettings.js';
 import { settingJumps } from '../shell/CommandPalette.js';
 import {
   platformHref,
@@ -55,6 +57,41 @@ describe('searchSettings', () => {
     expect(platformHref({ kind: 'section', id: 'git' })).toBe('/integrations/git');
     expect(projectHref({ kind: 'section', id: 'git' }, 'shop')).toBeNull();
     expect(projectHref({ kind: 'section', id: 'secrets' }, 'shop')).toBe('/projects/shop/settings?section=secrets');
+  });
+});
+
+describe('every setting and section is found where it is edited (VM-2595)', () => {
+  it('each section of both navigations comes up by its name, with its address', () => {
+    for (const n of SETTINGS_NAV) {
+      const hit = searchSettings(n.label).find((h) => h.kind === 'section' && h.label === n.label);
+      expect(hit, n.label).toBeDefined();
+      expect(platformHref(hit!)).toBe(n.key === 'general' ? '/settings' : `/settings/${n.key}`);
+    }
+    for (const n of NAV) {
+      const hrefs = searchSettings(n.label, undefined, 20, { project: true })
+        .filter((h) => h.kind === 'section')
+        .map((h) => projectHref(h, 'shop'));
+      expect(hrefs, n.label).toContain(`/projects/shop/settings?section=${n.key}`);
+    }
+    // A project's own sections stay out of the platform's search.
+    expect(searchSettings('danger zone').map((h) => h.id)).not.toContain('project-danger');
+    expect(searchSettings('backup').some((h) => h.id === 'updates')).toBe(true);
+  });
+
+  it('permissions, tool records and approval flags open their own section', () => {
+    const at = (id: string) => platformHref({ kind: 'setting', id });
+    expect(at('permissions.dev')).toBe('/settings/permissions?role=dev');
+    expect(at('permissions_until.merge')).toBe('/settings/permissions?role=merge');
+    for (const k of ['policy', 'pins', 'custom', 'skip', 'exclude']) expect(at(`tools.${k}`)).toBe('/settings/tools');
+    expect(at('tools.project')).toBe('/settings?setting=tools.project');
+    expect(at('notifications.approvals.telegram')).toBe(
+      '/settings/notifications?setting=notifications.approvals.telegram',
+    );
+    expect(projectHref({ kind: 'setting', id: 'permissions.dev' }, 'shop')).toBe(
+      '/projects/shop/settings?section=permissions&role=dev',
+    );
+    // A key of the whole master is not set in a project: the palette goes to the platform page.
+    expect(projectHref({ kind: 'setting', id: 'tools.policy' }, 'shop')).toBeNull();
   });
 });
 

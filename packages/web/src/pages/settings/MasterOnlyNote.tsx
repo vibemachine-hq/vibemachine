@@ -5,6 +5,7 @@
  */
 import { MASTER_ONLY_REASON, settingMeta, settingScope } from '@vibem/shared';
 import { Link } from 'react-router';
+import { platformHref } from '../../ui/settingsSearchModel.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { displayValue, type ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
@@ -79,7 +80,7 @@ export function MasterOnlyNoteView({
                     {`${key} = ${values.join(', ')}`}
                   </span>
                   <Link
-                    to={`/settings?setting=${encodeURIComponent(key)}`}
+                    to={platformHref({ kind: 'setting', id: key })}
                     className="w-fit text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
                   >
                     Platform setting
@@ -124,7 +125,7 @@ export function MasterOnlyTarget({ path }: { path: string }) {
       {`${settingMeta(path)?.label ?? path} ${MASTER_ONLY_REASON.split(';')[0]}. `}
       <Link
         className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
-        to={`/settings?setting=${encodeURIComponent(path)}`}
+        to={platformHref({ kind: 'setting', id: path })}
       >
         Open it in the platform settings
       </Link>

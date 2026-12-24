@@ -774,8 +774,9 @@ stops; a done project shows **Reopen** there.
 
 *Task 549:* both Settings pages have a **Search settings** box above the section: it matches labels, keys,
 descriptions, group titles and current values of every setting plus the settings sections (MCP, Git, Secrets, …;
-`ui/settingsSearchModel.ts`), lists up to 20 results (label, group, "· Advanced", key, description) with links — **Open**
-on the platform page and on a project page (keys of a dedicated section open that section). A project page
+`ui/settingsSearchModel.ts`), lists 20 results (label, group, "· Advanced", key, description), says how many there are in all and shows the rest on
+demand (VM-2595), with links — **Open** on the platform page and on a project page (keys of a dedicated section open
+that section: Permissions with the key's role, Tools, the notification table). A project page
 (VM-1020) searches only what the project can set — the keys of its config (the platform-only `controllers.danger_mode*`
 left out) and the sections it has — marks each key "set here" or "inherited", and ends the list with **Search in
 platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctrl K** palette adds up to 4 matching settings to
