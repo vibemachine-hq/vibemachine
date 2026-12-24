@@ -6891,3 +6891,11 @@ The Failures fold of the Runs page needs two things the API lacked. `POST /diagn
 diagnosis to its controller, past the hourly limit and `notify`, because the owner asks for that one turn; the global
 controller's own failure is still never sent to it. An outcome the owner records closes the open Inbox notice and makes
 no new one: the owner does not need to read what they just wrote. A controller's outcome still reaches them as a notice.
+
+### 2026-12-24 — A cancelled duplicate keeps its original; undo is previewed (VM-2826)
+
+`duplicate_of` was read for runs only and stored nowhere, so nothing could link the two tasks. It is a field of the
+cancelled task now, for whoever cancels it, and goes with the cancelled status. The caller's own undo got a read-only
+preview (`GET /tasks/:id/revert`) instead of a diff computed in the browser: which fields come back is the master's rule.
+The "no node can meet this" warning of the task form is computed in the browser from the node list, by the placement
+rules moved to `packages/shared/src/node-fit.ts`; offline, full or busy nodes count as able, because that passes.

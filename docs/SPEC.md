@@ -970,6 +970,12 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   restores the version before the caller's own last write as a new version (fields as a history revert; status only
   through a legal action); 409 when the caller never wrote the task (`reason: none`), when someone else wrote since
   (`changed_since`: theirs is a controller's history revert) or when its last write created the task (`created`).
+  `GET /tasks/:id/revert` (VM-2826) says before it what the undo changes and what stays; the UI's "Undo my last
+  change…" (task ⋯ menu, task history) shows it and sends its version as `If-Match`. A task goes back to the backlog
+  too, from `ready` or `cancelled`.
+- **Duplicates** (task VM-2826): a cancel with `duplicate_of` keeps the task it doubles on the cancelled one
+  (`tasks.duplicate_of`: another task of the project, not cancelled; the owner and controllers may name it, runs must).
+  The drawer and task page link both ways. Any other status drops the link; deleting the original clears it.
 - **Task notes** (task VM-879, VM-803 §12.1 `tasks.note`): anyone who may read a task (every run type of its project,
   controllers, the owner) appends a note — evidence, a finding, a remark — with `POST /tasks/:id/notes {text}`
   (`vibem task note <KEY> "<text>"`, `-` for stdin or `@file`; MCP `add_task_note`). A note is signed with the actor,
@@ -1042,8 +1048,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   task, else 409 `browser_check_missing` `{task, ui}`. A UI task is one with a label `ui`, `web`, `frontend` or
   `e2e`, or one named by a commit of a dev run of the project whose conventional-commit scope is one of these
   (`feat(web): … (KEY)`); the master keeps no file lists of run commits. `no_browser: true` with a reason in `note`
-  lets the verify through; the history note reads `no browser check: <reason>`. The owner and controllers are not
-  gated; a project without a web UI has no UI tasks. A test run's summary (its own or the generated one) gets a line
+  lets the verify through; the history note reads `no browser check: <reason>`, for the owner and controllers too
+  (VM-2826; a missing reason is a 400), who are not gated; a project without a web UI has no UI tasks. A test run's summary (its own or the generated one) gets a line
   `**UI checks:** in a browser <keys> · skipped <key (reason)> · not UI <keys>.` for the tasks it verified or
   rejected.
 - **Extra verification checks** (task VM-1746, owner 2026-12-13): a task's `verification` field (set by the owner,

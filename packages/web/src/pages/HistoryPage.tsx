@@ -25,6 +25,7 @@ import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { boardKey, loadBoard } from './board/model.js';
+import { UndoTaskDialog } from './board/TaskDialogs.js';
 import { Button, Dialog } from './controls.js';
 
 export type HistoryKind = 'config' | 'project' | 'task' | 'milestone' | 'skill' | 'pipeline';
@@ -353,6 +354,7 @@ export function HistoryPage() {
                 ? `project · ${project?.name ?? ''}`
                 : `${kind} · ${items.find((i) => i.id === entityId)?.label ?? entityId}`
           }
+          task={kind === 'task' ? ((tasks.data ?? []).find((t) => t.key === entityId) ?? null) : null}
           link={entityLink()}
           project={byProject ? project : scopedProject}
           selected={params.get('v')}
@@ -392,6 +394,7 @@ function Versions({
   title,
   link,
   project,
+  task = null,
   selected,
   onSelect,
 }: {
@@ -402,6 +405,8 @@ function Versions({
   link?: EntityRef | null | undefined;
   /** Its project: a `run:<id>` actor links to that run. */
   project?: { slug: string } | null | undefined;
+  /** A live task: its history offers Undo my last change (VM-2826). */
+  task?: Task | null;
   selected: string | null;
   onSelect: (v: string | null) => void;
 }) {
@@ -412,6 +417,7 @@ function Versions({
       (await api.ops.listHistory({ query: { entity: kind, id: entityId, limit: 100 } })).items as HistoryEntry[],
   });
   const [confirm, setConfirm] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const table = useTableSort(VERSION_SORT_COLUMNS);
   const revert = useMutation({
     mutationFn: (version: number) =>
@@ -509,6 +515,7 @@ function Versions({
               {` · ${ago(current.at)}${current.event_seq ? ` · event #${current.event_seq}` : ''}`}
             </Pill>
             <span className="flex-1" />
+            {task ? <Button onClick={() => setUndoing(true)}>Undo my last change…</Button> : null}
             {canRevert ? (
               <Button kind="primary" disabled={revert.isPending} onClick={() => setConfirm(true)}>
                 {`Revert to v${previous.version}`}
@@ -538,6 +545,7 @@ function Versions({
           ) : null}
           {revert.error ? <ErrorLine className="px-3 pb-2 text-[12px]">{errorMessage(revert.error)}</ErrorLine> : null}
         </Card>
+        {undoing && task ? <UndoTaskDialog task={task} historyHref={null} onClose={() => setUndoing(false)} /> : null}
         {confirm && previous ? (
           <Dialog
             title={`Revert to v${previous.version}?`}

@@ -1,11 +1,23 @@
 // The task form says which run mode takes the chosen type (VM-1618, of VM-1596).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Project } from '@vibem/shared';
+import type { Node, Project, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { PREFERENCES_KEY } from '../../ui/pins.js';
-import { EMPTY_FORM, moreFieldsSet, routeSentence } from './model.js';
-import { TaskFormDialog, TaskRouteNote } from './TaskForm.js';
+import {
+  createBody,
+  EMPTY_FORM,
+  EMPTY_REQUIREMENTS,
+  formOf,
+  formProblem,
+  moreFieldsSet,
+  patchBody,
+  requirementsBody,
+  routeSentence,
+  type FormField,
+  type RequirementsForm,
+} from './model.js';
+import { RequirementsFields, TaskFormDialog, TaskRouteNote } from './TaskForm.js';
 
 const modes = {
   research: { enabled: true, task_types: ['research'], write_paths: ['docs/proposals/**', 'docs/research/**'] },
@@ -157,5 +169,97 @@ describe('More fields count and the line under Type (VM-2745)', () => {
     expect(routeSentence('feature', { mode: 'dev', kind: null, write_paths: null })).toBe(
       'A feature is built by a dev run.',
     );
+  });
+});
+
+describe('requirements and May file ready tasks (VM-2826)', () => {
+  const req = (over: Partial<RequirementsForm>) => ({ ...EMPTY_REQUIREMENTS, ...over });
+  const node = {
+    name: 'deck',
+    arch: 'amd64',
+    labels: {},
+    taints: [],
+    devices: [],
+    last_heartbeat: null,
+  } as unknown as Node;
+  const fields = (value: RequirementsForm, invalid: { field: FormField; message: string } | null = null) => {
+    const client = new QueryClient();
+    client.setQueryData(['nodes', 'list'], [node]);
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <RequirementsFields id="x" value={value} onChange={() => undefined} projectId="P1" invalid={invalid} />
+      </QueryClientProvider>,
+    );
+  };
+  const dialog = (ui_mode: 'simple' | 'expert', task: Task | null) => {
+    const client = new QueryClient();
+    client.setQueryData(PREFERENCES_KEY, { pinned_projects: [], ui_mode, version: 1, updated_at: null });
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <TaskFormDialog
+          project={{ id: 'P1', slug: 'shop' } as Project}
+          task={task}
+          all={[]}
+          milestones={[]}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+          openMore
+        />
+      </QueryClientProvider>,
+    );
+  };
+  const stored = (over: Partial<Task>) =>
+    ({
+      id: 'T1',
+      key: 'SH-1',
+      version: 1,
+      title: 'x',
+      description: '',
+      acceptance: [],
+      labels: [],
+      depends_on: [],
+      ...over,
+    }) as Task;
+
+  it('warns only when no node can meet them', () => {
+    expect(fields(EMPTY_REQUIREMENTS)).not.toContain('requirements-unmet');
+    expect(fields(req({ labels: 'arch=amd64' }))).not.toContain('requirements-unmet');
+    const unmet = fields(req({ labels: 'arch=arm64' }));
+    expect(unmet).toContain('No node can run this task now');
+    expect(unmet).toContain('deck: no label arch=arm64');
+  });
+
+  it('refuses what is no requirement, at its field', () => {
+    const problem = (r: RequirementsForm) => formProblem({ ...EMPTY_FORM, title: 'x', requirements: r })?.field;
+    expect(problem(req({ labels: 'arm64' }))).toBe('req_labels');
+    expect(problem(req({ gpus: '0' }))).toBe('req_gpus');
+    expect(problem(req({ gpus: '1', gpu_vram: 'much' }))).toBe('req_vram');
+    expect(problem(req({ labels: 'arch=arm64, os=linux', gpus: '2' }))).toBeUndefined();
+    expect(fields(req({ labels: 'arm64' }), { field: 'req_labels', message: 'wrong' })).toContain(
+      'aria-invalid="true"',
+    );
+  });
+
+  it('sends them, and an edit keeps what the form does not show', () => {
+    const requirements = { labels: { arch: 'arm64' }, devices: ['usb'], gpu: { count: 1, vram_mb: 4096 } };
+    const before = formOf(stored({ requirements }));
+    expect(requirementsBody(before.requirements)).toEqual(requirements);
+    expect(patchBody(before, before)).toEqual({});
+    const after = { ...before, requirements: { ...before.requirements, labels: '' } };
+    expect(patchBody(before, after)).toEqual({ requirements: { devices: ['usb'], gpu: { count: 1, vram_mb: 4096 } } });
+    const create = { ...EMPTY_FORM, title: 'x', requirements: req({ devices: 'usb' }), allow_tasks: true };
+    expect(createBody(create)).toMatchObject({ requirements: { devices: ['usb'] } });
+    expect(createBody(create)).not.toHaveProperty('allow_tasks');
+    expect(createBody({ ...create, type: 'research' })).toMatchObject({ allow_tasks: true });
+    expect(moreFieldsSet(create, 'expert', true)).toBe(2);
+    expect(moreFieldsSet(create, 'simple', true)).toBe(0);
+  });
+
+  it('expert only; the box shows for research and design, and where a task has it already', () => {
+    expect(dialog('simple', null)).not.toContain('Requirements');
+    expect(dialog('expert', null)).toContain('Requirements');
+    expect(dialog('expert', null)).not.toContain('May file ready tasks');
+    expect(dialog('expert', stored({ type: 'research' }))).toContain('May file ready tasks');
+    expect(dialog('expert', stored({ type: 'bug', allow_tasks: true }))).toContain('May file ready tasks');
   });
 });

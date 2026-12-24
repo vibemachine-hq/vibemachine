@@ -496,7 +496,7 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
           'no-browser': {
             type: 'boolean' as const,
             description:
-              'verify a UI task without a browser check (test runs, task VM-161); -m gives the reason, shown to the owner',
+              'verify a UI task without a browser check (tasks VM-161, VM-2826); -m gives the reason, kept in the history',
           },
         }
       : {}),
@@ -1120,9 +1120,21 @@ export const taskCommands: Command[] = [
       'undo your own last write on a task (restores the version before it as a new version); refused when someone ' +
       "else wrote since — their changes are the project controller's to revert",
     args: [{ name: 'key', required: true }],
+    options: {
+      preview: { type: 'boolean', description: 'only show what it would put back (task VM-2826)' },
+    },
     write: true,
     async run(ctx) {
       const key = ctx.arg('key') as string;
+      if (ctx.flag('preview')) {
+        const p = await ctx.call('previewTaskRevert', { params: { id: key } });
+        ctx.print(p, () => [
+          `your last write on ${key.toUpperCase()} (now v${p.version}) would go back to v${p.restores}`,
+          ...p.changes.map((c) => `  ${c.field}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`),
+          ...(p.kept.length ? [`  stays as it is: ${p.kept.join(', ')}`] : []),
+        ]);
+        return;
+      }
       const h = await ctx.call('revertTask', { params: { id: key } });
       ctx.print(h, () => [`reverted your last write on ${key.toUpperCase()} → now v${h.version}`]);
     },

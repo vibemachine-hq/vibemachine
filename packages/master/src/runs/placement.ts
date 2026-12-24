@@ -30,6 +30,8 @@
 import {
   inWorkWindows,
   isTestNode,
+  nodeLabels,
+  parseTaint,
   nodeDockerState,
   nodeSetting,
   type Node,
@@ -111,28 +113,7 @@ export interface PlacementResult<A> {
   candidates: PlacementCandidate[];
 }
 
-/** `key=value:Effect` (value optional). */
-export function parseTaint(t: string): { key: string; value: string | null; effect: string } | null {
-  const m = /^([^=:\s]+)(?:=([^:\s]*))?:(NoSchedule|PreferNoSchedule|NoExecute)$/.exec(t.trim());
-  return m ? { key: m[1]!, value: m[2] ?? null, effect: m[3]! } : null;
-}
-
-/**
- * The node's labels plus `arch` and `name` from its own fields and, from its last system facts (VM-2167), `os` (the
- * node's platform: `linux`, `darwin`) and on a Mac with Xcode `xcode` (its version), so a task can target a Mac node
- * with `requirements.labels`. Owner labels win.
- */
-export function nodeLabels(
-  node: Pick<Node, 'labels' | 'arch' | 'name'> & { last_heartbeat?: Node['last_heartbeat'] },
-): Record<string, string> {
-  // Facts may be partial (an older node, a heartbeat without the collector's os block): read every level optionally.
-  const system = node.last_heartbeat?.system as
-    { os?: { platform?: string | null } | null; macos?: { xcode?: string | null } | null } | null | undefined;
-  const facts: Record<string, string> = {};
-  if (system?.os?.platform) facts.os = system.os.platform;
-  if (system?.macos?.xcode) facts.xcode = system.macos.xcode;
-  return { arch: node.arch, name: node.name, ...facts, ...node.labels };
-}
+export { nodeLabels, parseTaint };
 
 /** Raspberry Pi `get_throttled` style flags: bit 2 = throttled now, bit 3 = soft temperature limit active. */
 export function throttledNow(throttling: string | null | undefined): boolean {

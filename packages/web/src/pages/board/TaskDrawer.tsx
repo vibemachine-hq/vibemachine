@@ -9,6 +9,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  describeGpuRequest,
   preGateLine,
   runProfileSet,
   type LaneView,
@@ -34,6 +35,7 @@ import {
   Pencil,
   Play,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -66,6 +68,7 @@ import { RunProfileBadge, RunProfileDialog } from '../../ui/RunProfile.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
+import { CancelTaskDialog, UndoTaskDialog, VerifyTaskDialog } from './TaskDialogs.js';
 import { UiShots } from './UiShots.js';
 import { TaskNotes } from './TaskNotes.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
@@ -79,6 +82,7 @@ import {
   ACTION_LABEL,
   actionLabel,
   actOnTask,
+  asksFirst,
   assumptionLabel,
   pauseAfterLabel,
   assumptionState,
@@ -91,10 +95,10 @@ import {
   drawerFields,
   drawerSections,
   priorityWord,
-  NOTE_ACTIONS,
   priorityTone,
   taskFlags,
   taskKey,
+  requirementsFormOf,
   TEST_RUN_LABEL,
   testRunOf,
   upsert,
@@ -418,6 +422,7 @@ function PhoneActionBar({
   const [model, setModel] = useState(false);
   const [del, setDel] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const [pausing, setPausing] = useState(false);
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
   const points = usePausePoints(project.id);
@@ -488,7 +493,7 @@ function PhoneActionBar({
                   act.run(a);
                 }}
               >
-                {`${actionLabel(a, mode)}${NOTE_ACTIONS.has(a) ? '…' : ''}`}
+                {`${actionLabel(a, mode)}${asksFirst(a, mode) ? '…' : ''}`}
               </button>
             ))}
           <p className={SHEET_LABEL}>Task</p>
@@ -539,6 +544,17 @@ function PhoneActionBar({
             <Link2 size={14} aria-hidden="true" className="shrink-0 text-tx3" />
             {copied ? 'Link copied' : 'Copy link'}
           </button>
+          <button
+            type="button"
+            className={SHEET_ROW}
+            onClick={() => {
+              close();
+              setUndoing(true);
+            }}
+          >
+            <Undo2 size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+            Undo my last change…
+          </button>
           <div className="mt-1 border-t border-bd" />
           {bar.rest.includes('cancel') ? (
             <button
@@ -549,7 +565,7 @@ function PhoneActionBar({
                 act.run('cancel');
               }}
             >
-              Cancel task
+              Cancel task…
             </button>
           ) : null}
           <button
@@ -577,6 +593,9 @@ function PhoneActionBar({
       {model ? <ModelOverrideDialog task={task} onClose={() => setModel(false)} /> : null}
       {pausing ? (
         <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
+      ) : null}
+      {undoing ? (
+        <UndoTaskDialog task={task} historyHref={taskHistoryHref(project, task)} onClose={() => setUndoing(false)} />
       ) : null}
       {del ? <DeleteTaskDialog task={task} onClose={() => setDel(false)} onDeleted={onDeleted} /> : null}
     </>
@@ -708,6 +727,9 @@ export function DrawerBody({
   // Research tasks: the task they answer, and the ones filed for this task (VM-225).
   const asking = task.for_task_id ? byId.get(task.for_task_id) : undefined;
   const filedFor = all.filter((t) => t.for_task_id === task.id).sort(byPriority);
+  // Both ends of a cancelled duplicate (VM-2826).
+  const original = task.duplicate_of ? byId.get(task.duplicate_of) : undefined;
+  const duplicates = all.filter((t) => t.duplicate_of === task.id).sort(byPriority);
   const dependents = all.filter((t) => t.depends_on.includes(task.id)).sort(byPriority);
   const flags = taskFlags(task).filter((f) => f.label !== task.status);
   const closed = task.status === 'done' || task.status === 'verified';
@@ -825,6 +847,13 @@ export function DrawerBody({
           {show.has('model_override') ? (
             <DrawerField label="Model override">
               <ModelOverrideField task={task} />
+            </DrawerField>
+          ) : null}
+          {show.has('requirements') ? (
+            <DrawerField label="Requirements">
+              <span className="break-words" data-testid="task-requirements">
+                {requirementsText(task)}
+              </span>
             </DrawerField>
           ) : null}
           {show.has('attempts') ? (
@@ -1085,6 +1114,14 @@ export function DrawerBody({
           ))}
         </div>
         {trust ? <div className="mt-2 text-[13px] leading-6">{trust}</div> : null}
+        {original ? <DuplicateLinks label="Duplicate of" tasks={[original]} onOpen={onOpen} /> : null}
+        {duplicates.length ? (
+          <DuplicateLinks
+            label={duplicates.length === 1 ? 'Cancelled duplicate' : 'Cancelled duplicates'}
+            tasks={duplicates}
+            onOpen={onOpen}
+          />
+        ) : null}
       </div>
       {bar ? null : <TaskActionRow task={task} project={project} onDeleted={onClose} />}
       {blocks.description}
@@ -1098,6 +1135,38 @@ export function DrawerBody({
       {blocks.dependencies}
       {blocks.subtasks}
     </>
+  );
+}
+
+/** `arch=arm64, device usb-serial, 1 GPU` — what a task needs of its node. */
+function requirementsText(task: Pick<Task, 'requirements'>): string {
+  const f = requirementsFormOf(task.requirements);
+  return [
+    f.labels,
+    f.devices ? `device ${f.devices}` : '',
+    task.requirements.gpu ? describeGpuRequest(task.requirements.gpu) : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** The tasks at the other end of a duplicate, under the title (VM-2826). */
+function DuplicateLinks({
+  label,
+  tasks,
+  onOpen,
+}: {
+  label: string;
+  tasks: readonly Task[];
+  onOpen: (key: string) => void;
+}) {
+  return (
+    <div className="mt-2" data-testid="task-duplicates">
+      <p className="text-[12px] text-tx2">{label}</p>
+      {tasks.map((t) => (
+        <TaskLink key={t.id} t={t} onOpen={onOpen} />
+      ))}
+    </div>
   );
 }
 
@@ -1482,6 +1551,10 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
  * A status action on the task: block / reject ask for their note first (`prompt` renders that dialog). It closes when
  * the master took the action; a refusal shows in it, with the note kept (VM-2721).
  */
+/** The versions of a task (Activity › History). */
+const taskHistoryHref = (project: Pick<Project, 'slug'>, task: Pick<Task, 'id'>) =>
+  `/activity/history?entity=task&project=${project.slug}&id=${task.id}`;
+
 function useTaskAct(task: Task): {
   run: (a: TaskAction) => void;
   pending: boolean;
@@ -1489,9 +1562,12 @@ function useTaskAct(task: Task): {
   prompt: ReactNode;
 } {
   const client = useQueryClient();
+  const mode = useSimple() ? 'simple' : 'expert';
   const [asking, setAsking] = useState<TaskAction | null>(null);
+  type Extra = Parameters<typeof actOnTask>[4];
   const act = useMutation({
-    mutationFn: ({ action, note }: { action: TaskAction; note?: string }) => actOnTask(task, action, note),
+    mutationFn: ({ action, note, extra }: { action: TaskAction; note?: string; extra?: Extra }) =>
+      actOnTask(task, action, note, undefined, extra),
     onSuccess: (t) => {
       client.setQueryData(taskKey(t.key), t);
       client.setQueryData(taskKey(t.id), t);
@@ -1503,27 +1579,37 @@ function useTaskAct(task: Task): {
     onError: () => void client.invalidateQueries({ queryKey: ['tasks'] }),
   });
   const error = act.error ? errorMessage(act.error) : null;
+  const back = () => {
+    setAsking(null);
+    if (!act.isPending) act.reset();
+  };
+  const confirm = (action: TaskAction, note: string, extra?: Extra) =>
+    act.mutate({ action, note, ...(extra ? { extra } : {}) }, { onSuccess: () => setAsking(null) });
+  const question = { task, busy: act.isPending, error };
   return {
     run: (a) => {
-      if (!NOTE_ACTIONS.has(a)) return act.mutate({ action: a });
+      if (!asksFirst(a, mode)) return act.mutate({ action: a });
       act.reset(); // an earlier action's error does not belong in this dialog
       setAsking(a);
     },
     pending: act.isPending,
     error: asking ? null : error,
-    prompt: asking ? (
-      <NotePrompt
-        task={task}
-        action={asking}
-        busy={act.isPending}
-        error={error}
-        onCancel={() => {
-          setAsking(null);
-          if (!act.isPending) act.reset();
-        }}
-        onConfirm={(note) => act.mutate({ action: asking, note }, { onSuccess: () => setAsking(null) })}
-      />
-    ) : null,
+    prompt:
+      asking === 'cancel' ? (
+        <CancelTaskDialog
+          {...question}
+          onClose={back}
+          onConfirm={(note, original) => confirm('cancel', note, original ? { duplicate_of: original.id } : undefined)}
+        />
+      ) : asking === 'verify' ? (
+        <VerifyTaskDialog
+          {...question}
+          onClose={back}
+          onConfirm={(note, noBrowser) => confirm('verify', note, noBrowser ? { no_browser: true } : undefined)}
+        />
+      ) : asking ? (
+        <NotePrompt {...question} action={asking} onCancel={back} onConfirm={(note) => confirm(asking, note)} />
+      ) : null,
   };
 }
 
@@ -1542,9 +1628,10 @@ function TaskActionRow({ task, project, onDeleted }: { task: Task; project: Proj
   const pausePoint = pointFor(points.data, pauseTarget);
   const [pausing, setPausing] = useState(false);
   const [del, setDel] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const closed = ['done', 'verified', 'cancelled'].includes(task.status);
   const statusItem = (a: TaskAction): MenuItem => ({
-    label: `${actionLabel(a, mode)}${NOTE_ACTIONS.has(a) ? '…' : ''}`,
+    label: `${actionLabel(a, mode)}${asksFirst(a, mode) ? '…' : ''}`,
     onPick: () => act.run(a),
     danger: a === 'cancel',
   });
@@ -1553,6 +1640,7 @@ function TaskActionRow({ task, project, onDeleted }: { task: Task; project: Proj
     points.data && !closed && !pausePoint
       ? [{ label: `${pauseAfterLabel(mode)}…`, icon: <PauseCircle size={13} />, onPick: () => setPausing(true) }]
       : [],
+    [{ label: 'Undo my last change…', icon: <Undo2 size={13} />, onPick: () => setUndoing(true) }],
     [
       ...more.filter((a) => a === 'cancel').map(statusItem),
       { label: 'Delete task…', icon: <Trash2 size={13} />, onPick: () => setDel(true), danger: true },
@@ -1576,6 +1664,9 @@ function TaskActionRow({ task, project, onDeleted }: { task: Task; project: Proj
       {act.prompt}
       {pausing ? (
         <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
+      ) : null}
+      {undoing ? (
+        <UndoTaskDialog task={task} historyHref={taskHistoryHref(project, task)} onClose={() => setUndoing(false)} />
       ) : null}
       {del ? <DeleteTaskDialog task={task} onClose={() => setDel(false)} onDeleted={onDeleted} /> : null}
     </div>

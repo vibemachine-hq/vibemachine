@@ -5,18 +5,21 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import type {
+  GpuRequest,
   InboxItem,
   LaneView,
   Task,
   TaskAction,
   TaskCreate,
   TaskPatch,
+  TaskRequirements,
   TaskRoute,
   TaskSize,
   TaskStatus,
   TaskType,
   UiMode,
 } from '@vibem/shared';
+import { hasRequirements } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 import {
   EMPTY_PROFILE,
@@ -79,6 +82,11 @@ export const ACTION_LABEL: Record<TaskAction, string> = {
   cancel: 'Cancel task',
   release: 'Release',
 };
+
+/** Whether an action opens a dialog first: a note, what a cancelled task duplicates, the browser check (VM-2826). */
+export function asksFirst(a: TaskAction, mode: UiMode): boolean {
+  return NOTE_ACTIONS.has(a) || a === 'cancel' || (a === 'verify' && mode === 'expert');
+}
 
 /** Actions whose note matters: block (the inbox item's context) and reject (becomes the handoff). */
 export const NOTE_ACTIONS: ReadonlySet<TaskAction> = new Set(['block', 'reject']);
@@ -677,7 +685,36 @@ export interface TaskForm {
   status: 'ready' | 'backlog';
   /** Account, model and effort of the task's dev runs (VM-1913). */
   run_profile: RunProfileForm;
+  /** What the node of its runs must have (VM-2826). */
+  requirements: RequirementsForm;
+  /** Its research or design run may file ready tasks (VM-2826). */
+  allow_tasks: boolean;
 }
+
+/** `requirements` as the inputs hold them. */
+export interface RequirementsForm {
+  /** Comma-separated `key=value`. */
+  labels: string;
+  /** Comma-separated device labels. */
+  devices: string;
+  /** GPU count; '' = none needed. */
+  gpus: string;
+  gpu_vendor: '' | GpuVendor;
+  /** Least VRAM per GPU in MB; '' = any. */
+  gpu_vram: string;
+  /** The run's own VRAM limit: no input, kept as stored. */
+  gpu_limit: number | null;
+}
+
+export const EMPTY_REQUIREMENTS: RequirementsForm = {
+  labels: '',
+  devices: '',
+  gpus: '',
+  gpu_vendor: '',
+  gpu_vram: '',
+  gpu_limit: null,
+};
+type GpuVendor = NonNullable<GpuRequest['vendor']>;
 
 export const EMPTY_FORM: TaskForm = {
   title: '',
@@ -698,6 +735,8 @@ export const EMPTY_FORM: TaskForm = {
   max_attempts: 3,
   status: 'ready',
   run_profile: EMPTY_PROFILE,
+  requirements: EMPTY_REQUIREMENTS,
+  allow_tasks: false,
 };
 
 /** Whether the form differs from what it opened with; text of only spaces and line breaks is no input (VM-2529). */
@@ -739,6 +778,63 @@ export function testRunOf(t: Pick<Task, 'test_verification'>): TaskForm['test_ru
 
 const testVerification = (v: TaskForm['test_run']): boolean | null => (v === '' ? null : v === 'always');
 
+/** `requirements` as the form's inputs. */
+export function requirementsFormOf(req: TaskRequirements | null | undefined): RequirementsForm {
+  return {
+    labels: Object.entries(req?.labels ?? {})
+      .map(([k, v]) => `${k}=${v}`)
+      .join(', '),
+    devices: (req?.devices ?? []).join(', '),
+    gpus: req?.gpu ? String(req.gpu.count) : '',
+    gpu_vendor: req?.gpu?.vendor ?? '',
+    gpu_vram: req?.gpu?.min_vram_mb ? String(req.gpu.min_vram_mb) : '',
+    gpu_limit: req?.gpu?.vram_mb ?? null,
+  };
+}
+
+/** The form's requirements as the API takes them; `{}` = none. Entries that are not `key=value` are left out. */
+export function requirementsBody(f: RequirementsForm): TaskRequirements {
+  const labels = Object.fromEntries(
+    labelList(f.labels)
+      .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()] as const)
+      .filter(([k, v]) => k && v),
+  );
+  const devices = labelList(f.devices);
+  const count = Number(f.gpus.trim());
+  return {
+    ...(Object.keys(labels).length ? { labels } : {}),
+    ...(devices.length ? { devices } : {}),
+    ...(count
+      ? {
+          gpu: {
+            count,
+            ...(f.gpu_vendor ? { vendor: f.gpu_vendor } : {}),
+            ...(f.gpu_vram.trim() ? { min_vram_mb: Number(f.gpu_vram) } : {}),
+            ...(f.gpu_limit ? { vram_mb: f.gpu_limit } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+const wholeNumber = (s: string, max: number) => /^\d+$/.test(s.trim()) && Number(s) >= 1 && Number(s) <= max;
+
+function requirementsProblem(f: RequirementsForm): { field: FormField; message: string } | null {
+  const wrong = labelList(f.labels).find((l) => !/^[^=\s][^=]*=\s*\S/.test(l));
+  if (wrong) return { field: 'req_labels', message: `Write node labels as name=value, not “${wrong}”.` };
+  if (f.gpus.trim() && !wholeNumber(f.gpus, 16))
+    return { field: 'req_gpus', message: 'GPUs must be 1 to 16, or empty.' };
+  if (f.gpus.trim() && f.gpu_vram.trim() && !wholeNumber(f.gpu_vram, Number.MAX_SAFE_INTEGER))
+    return { field: 'req_vram', message: 'VRAM must be a whole number of MB, or empty.' };
+  return null;
+}
+
+const sameRequirements = (a: RequirementsForm, b: RequirementsForm) =>
+  JSON.stringify(requirementsBody(a)) === JSON.stringify(requirementsBody(b));
+
+/** Task types whose runs may be allowed to file ready tasks (VM-2826). */
+export const FILES_TASKS_TYPES: ReadonlySet<TaskType> = new Set(['research', 'design']);
+
 /** Form state of an existing task; `keyOf` turns dependency / parent ids into keys (falls back to the id). */
 export function formOf(t: Task, keyOf: (id: string) => string | undefined = () => undefined): TaskForm {
   return {
@@ -760,12 +856,14 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     max_attempts: t.max_attempts,
     status: t.status === 'backlog' ? 'backlog' : 'ready',
     run_profile: profileFormOf(t.run_profile),
+    requirements: requirementsFormOf(t.requirements),
+    allow_tasks: t.allow_tasks ?? false,
   };
 }
 
 /** Client-side checks before a request (the master validates again). Returns an error message or null. */
 /** The form field a validation problem belongs to (VM-418: the error shows at that field). */
-export type FormField = 'title' | 'labels' | 'max_attempts';
+export type FormField = 'title' | 'labels' | 'max_attempts' | 'req_labels' | 'req_gpus' | 'req_vram';
 
 /** The first validation problem with its field, or null. */
 export function formProblem(f: TaskForm): { field: FormField; message: string } | null {
@@ -776,7 +874,7 @@ export function formProblem(f: TaskForm): { field: FormField; message: string } 
     return { field: 'labels', message: 'Labels are at most 50 characters each.' };
   if (!Number.isInteger(f.max_attempts) || f.max_attempts < 1)
     return { field: 'max_attempts', message: 'Max attempts must be 1 or more.' };
-  return null;
+  return requirementsProblem(f.requirements);
 }
 
 export function validateForm(f: TaskForm): string | null {
@@ -810,6 +908,10 @@ export function createBody(f: TaskForm): TaskCreate {
   if (f.max_attempts !== EMPTY_FORM.max_attempts) body.max_attempts = f.max_attempts;
   const profile = profileBody(f.run_profile);
   if (profile) body.run_profile = profile;
+  const requirements = requirementsBody(f.requirements);
+  if (Object.keys(requirements).length) body.requirements = requirements;
+  // Ticked for a research task that then became another type: the box is gone, so is its answer.
+  if (f.allow_tasks && FILES_TASKS_TYPES.has(f.type)) body.allow_tasks = true;
   return body;
 }
 
@@ -844,6 +946,8 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
     p.parent_id = after.parent.trim() || null;
   if (after.max_attempts !== before.max_attempts) p.max_attempts = after.max_attempts;
   if (!sameProfile(before.run_profile, after.run_profile)) p.run_profile = profileBody(after.run_profile);
+  if (!sameRequirements(before.requirements, after.requirements)) p.requirements = requirementsBody(after.requirements);
+  if (after.allow_tasks !== before.allow_tasks) p.allow_tasks = after.allow_tasks;
   return p;
 }
 
@@ -950,8 +1054,10 @@ export async function actOnTask(
   action: TaskAction,
   note?: string,
   client: BoardClient = defaultApi,
+  /** Cancel: the task it duplicates; verify: without a browser check (VM-2826). */
+  extra: { duplicate_of?: string; no_browser?: boolean } = {},
 ): Promise<Task> {
-  const body = note?.trim() ? { note: note.trim() } : {};
+  const body = { ...(note?.trim() ? { note: note.trim() } : {}), ...extra };
   return (await client.ops[ACTION_OP[action]]({ params: { id: task.id }, body }, { ifVersion: task.version })) as Task;
 }
 
@@ -1155,6 +1261,7 @@ export const DRAWER_FIELDS = [
   'test_run',
   'run_profile',
   'model_override',
+  'requirements',
   'attempts',
   'cost',
   'parent',
@@ -1183,6 +1290,7 @@ const EXPERT_FIELDS: ReadonlySet<DrawerFieldKey> = new Set([
   'test_run',
   'run_profile',
   'model_override',
+  'requirements',
   'attempts',
   'pre_gate',
 ]);
@@ -1195,7 +1303,16 @@ const EXPERT_FIELDS: ReadonlySet<DrawerFieldKey> = new Set([
 export function drawerFields(
   task: Pick<
     Task,
-    'type' | 'priority' | 'milestone_id' | 'labels' | 'owner_review' | 'size' | 'source' | 'mode' | 'attempts'
+    | 'type'
+    | 'priority'
+    | 'milestone_id'
+    | 'labels'
+    | 'owner_review'
+    | 'size'
+    | 'source'
+    | 'mode'
+    | 'attempts'
+    | 'requirements'
   >,
   mode: UiMode,
 ): ReadonlySet<DrawerFieldKey> {
@@ -1209,6 +1326,7 @@ export function drawerFields(
     labels: task.labels.length === 0,
     owner_review: !task.owner_review,
     attempts: task.attempts === 0,
+    requirements: !hasRequirements(task.requirements),
   };
   return new Set(DRAWER_FIELDS.filter((f) => !isDefault[f] && (mode !== 'simple' || !EXPERT_FIELDS.has(f))));
 }
@@ -1286,6 +1404,8 @@ export const FORM_FIELDS = [
   'owner_review',
   'max_attempts',
   'run_profile',
+  'requirements',
+  'allow_tasks',
   'status',
 ] as const;
 export type FormFieldKey = (typeof FORM_FIELDS)[number];
@@ -1297,6 +1417,8 @@ const EXPERT_FORM_FIELDS: ReadonlySet<FormFieldKey> = new Set([
   'paths',
   'max_attempts',
   'run_profile',
+  'requirements',
+  'allow_tasks',
 ]);
 
 /** The full form's fields in `mode` (the short form of simple mode is Title, Description, Acceptance and Priority). */
@@ -1315,6 +1437,7 @@ export function moreFieldsSet(form: TaskForm, mode: UiMode, isNew: boolean): num
   const isSet = (k: FormFieldKey): boolean => {
     if (k === 'status') return isNew && form.status !== EMPTY_FORM.status; // Start in: new tasks only.
     if (k === 'run_profile') return profileBody(form.run_profile) !== null;
+    if (k === 'requirements') return !sameRequirements(form.requirements, EMPTY_REQUIREMENTS);
     const key = k === 'milestone' ? 'milestone_id' : k;
     const v = form[key];
     return (typeof v === 'string' ? v.trim() : v) !== EMPTY_FORM[key];

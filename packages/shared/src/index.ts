@@ -12,6 +12,7 @@ export * from './redact.js';
 export * from './rules.js';
 export * from './lanes.js';
 export * from './footprint.js';
+export * from './node-fit.js';
 export * from './permissions.js';
 export * from './mcp/index.js';
 export * from './deprecation.js';

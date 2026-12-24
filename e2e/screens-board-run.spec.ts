@@ -1619,6 +1619,41 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       expect(await now()).toEqual([2, 2]);
     }
   });
+  await step(page, 'task: cancel it as a duplicate, 1280 and 390 px (VM-2826)', async () => {
+    const music = await api<Item>(page, '/projects/sync-music');
+    type T = { id: string; key: string; status: string; duplicate_of?: string | null };
+    const create = (title: string) =>
+      page.request
+        .post(`${base()}/api/v1/projects/${music.id}/tasks`, {
+          data: { title, status: 'backlog', allow_duplicate: true },
+        })
+        .then(async (r) => (await r.json()) as T);
+    for (const width of [1280, 390]) {
+      const original = await create(`Loudness meter ${width}`);
+      const double = await create(`Second wish for a meter at ${width}`);
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base()}/projects/sync-music/board?task=${double.key}`);
+      await settle(page);
+      await page.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole(width === 390 ? 'button' : 'menuitem', { name: 'Cancel task…' }).click();
+      const dialog = page.getByRole('dialog', { name: `Cancel ${double.key}?` });
+      await dialog.getByLabel('Duplicate of').fill(`meter ${width}`);
+      await dialog.getByRole('button', { name: new RegExp(original.key) }).click();
+      await check(page, w, info, `task-cancel-duplicate-${width}`);
+      await dialog.getByRole('button', { name: 'Cancel as duplicate' }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await api<T>(page, `/tasks/${double.key}`)).toMatchObject({
+        status: 'cancelled',
+        duplicate_of: original.id,
+      });
+      // The link there and the link back.
+      const links = page.getByTestId('task-duplicates');
+      await expect(links).toContainText('Duplicate of');
+      await links.getByRole('button', { name: new RegExp(original.key) }).click();
+      await expect(links).toContainText('Cancelled duplicate');
+      await expect(links).toContainText(double.key);
+    }
+  });
   await step(page, 'board: long columns never overlap cards; only the columns scroll', async () => {
     const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
     const shop = projects.items.find((p) => p.slug === 'shop')!;

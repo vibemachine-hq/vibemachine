@@ -115,7 +115,18 @@ describe('simple mode deciders (VM-2199)', () => {
   });
 
   it('drawerFields: default values are left out (VM-2755); simple also hides the expert ones', () => {
-    const DEFAULTS = ['type', 'priority', 'size', 'source', 'mode', 'milestone', 'labels', 'owner_review', 'attempts'];
+    const DEFAULTS = [
+      'type',
+      'priority',
+      'size',
+      'source',
+      'mode',
+      'milestone',
+      'labels',
+      'owner_review',
+      'attempts',
+      'requirements',
+    ];
     expect([...drawerFields(task(1), 'expert')]).toEqual(DRAWER_FIELDS.filter((f) => !DEFAULTS.includes(f)));
     const every = task(1, {
       type: 'bug',
@@ -127,6 +138,7 @@ describe('simple mode deciders (VM-2199)', () => {
       labels: ['ui'],
       owner_review: true,
       attempts: 1,
+      requirements: { labels: { arch: 'arm64' } },
     });
     expect([...drawerFields(every, 'expert')]).toEqual([...DRAWER_FIELDS]);
     const plain = drawerFields(task(1), 'simple');

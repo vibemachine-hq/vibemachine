@@ -10,6 +10,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   codeChangeHint,
+  GPU_VENDORS,
+  hasRequirements,
+  unmetRequirements,
   taskRoute,
   type MilestoneView,
   type Project,
@@ -21,6 +24,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { flushSync } from 'react-dom';
 import { isTopModal, useModal } from '../../ui/useModal.js';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { useNodesQuery } from '../../ui/nodeDown.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { taskHref } from '../../ui/TaskRef.js';
 import { useSimple } from '../../ui/uiMode.js';
@@ -32,12 +36,14 @@ import {
   duplicateCandidates,
   editTask,
   EMPTY_FORM,
+  FILES_TASKS_TYPES,
   formDirty,
   formFields,
   formOf,
   formProblem,
   moreFieldsSet,
   priorityOption,
+  requirementsBody,
   routeSentence,
   TASK_MODES,
   TASK_TYPES,
@@ -45,6 +51,7 @@ import {
   taskKey,
   upsert,
   type FormField,
+  type RequirementsForm,
   type TaskForm,
 } from './model.js';
 
@@ -142,6 +149,114 @@ export function TaskRouteNote({
   );
 }
 
+/** What the node of the task's runs must have (VM-2826), with a warning when no node of the installation has it. */
+export function RequirementsFields({
+  id,
+  value,
+  onChange,
+  projectId,
+  invalid,
+}: {
+  id: string;
+  value: RequirementsForm;
+  onChange: (v: RequirementsForm) => void;
+  projectId: string;
+  invalid: { field: FormField; message: string } | null;
+}) {
+  const nodes = useNodesQuery();
+  const req = requirementsBody(value);
+  const unmet = unmetRequirements(req, nodes.data ?? [], projectId);
+  const set = (patch: Partial<RequirementsForm>) => onChange({ ...value, ...patch });
+  const errorOf = (field: FormField) => (invalid?.field === field ? invalid.message : null);
+  const text = (field: FormField, name: string) => ({
+    id: `${id}-${name}`,
+    className: `${bad(!!errorOf(field))} disabled:opacity-50`,
+    ...(errorOf(field) ? { 'aria-invalid': true, 'aria-describedby': `${id}-${name}-err` } : {}),
+  });
+  const noGpu = !value.gpus.trim();
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-3" data-testid="task-requirements">
+      <legend className="mb-1 text-[12px] font-semibold text-tx2">Requirements</legend>
+      <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+        <Row
+          label="Node labels"
+          htmlFor={`${id}-req-labels`}
+          hint="Comma-separated. Every node also has arch, name and os."
+          error={errorOf('req_labels')}
+        >
+          <input
+            {...text('req_labels', 'req-labels')}
+            value={value.labels}
+            onChange={(e) => set({ labels: e.target.value })}
+            placeholder="arch=arm64, os=linux"
+          />
+        </Row>
+        <Row label="Devices" htmlFor={`${id}-req-devices`} hint="Device labels from the node's page, comma-separated.">
+          <input
+            id={`${id}-req-devices`}
+            className={input}
+            value={value.devices}
+            onChange={(e) => set({ devices: e.target.value })}
+            placeholder="usb-serial"
+          />
+        </Row>
+      </div>
+      <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+        <Row label="GPUs" htmlFor={`${id}-req-gpus`} error={errorOf('req_gpus')}>
+          <input
+            {...text('req_gpus', 'req-gpus')}
+            inputMode="numeric"
+            value={value.gpus}
+            onChange={(e) => set({ gpus: e.target.value })}
+            placeholder="none"
+          />
+        </Row>
+        <Row label="GPU vendor" htmlFor={`${id}-req-vendor`}>
+          <select
+            id={`${id}-req-vendor`}
+            className={`${input} disabled:opacity-50`}
+            disabled={noGpu}
+            value={value.gpu_vendor}
+            onChange={(e) => set({ gpu_vendor: e.target.value as RequirementsForm['gpu_vendor'] })}
+          >
+            <option value="">Any</option>
+            {GPU_VENDORS.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <Row label="VRAM per GPU, MB" htmlFor={`${id}-req-vram`} error={errorOf('req_vram')}>
+          <input
+            {...text('req_vram', 'req-vram')}
+            inputMode="numeric"
+            disabled={noGpu}
+            value={value.gpu_vram}
+            onChange={(e) => set({ gpu_vram: e.target.value })}
+            placeholder="any"
+          />
+        </Row>
+      </div>
+      {unmet ? (
+        <div role="status" className="text-[12px] text-yellow" data-testid="requirements-unmet">
+          <p>No node can run this task now. It would wait until one can.</p>
+          <ul className="mt-0.5">
+            {unmet.slice(0, 4).map((u) => (
+              <li key={u.node} className="break-words">{`${u.node}: ${u.why}`}</li>
+            ))}
+            {unmet.length > 4 ? <li>{`and ${unmet.length - 4} more`}</li> : null}
+          </ul>
+        </div>
+      ) : nodes.error && !nodes.data && hasRequirements(req) ? (
+        <p role="status" className="text-[12px] text-tx3">
+          {`Could not load the nodes, so nobody checked whether one can run this: ${errorMessage(nodes.error)}`}
+        </p>
+      ) : null}
+    </fieldset>
+  );
+}
+
 export function TaskFormDialog({
   project,
   task,
@@ -173,8 +288,6 @@ export function TaskFormDialog({
   const [form, setForm] = useState<TaskForm>(base.form);
   const [invalid, setInvalid] = useState<{ field: FormField; message: string } | null>(null);
   const title = useRef<HTMLTextAreaElement>(null);
-  const labels = useRef<HTMLInputElement>(null);
-  const maxAttempts = useRef<HTMLInputElement>(null);
   // Always open: title, description, acceptance, type, priority, size and milestone; "More fields" opens the rest
   // (VM-2745). Simple mode (VM-1779) keeps only priority of that row and has the others under More fields; mode,
   // verification, test run, paths, max attempts and the run profile are expert only (VM-2199).
@@ -238,17 +351,24 @@ export function TaskFormDialog({
       setInvalid(problem);
       if (problem.field !== 'title') setMore(true);
     });
-    const el = { title, labels, max_attempts: maxAttempts }[problem.field].current;
+    const el = document.getElementById(f(fieldId[problem.field]));
     el?.focus({ preventScroll: true });
     el?.scrollIntoView({ block: 'center' });
   };
   const set = <K extends keyof TaskForm>(k: K, v: TaskForm[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
     // Editing the field at fault clears its error; the next submit validates again.
-    if (invalid?.field === k) setInvalid(null);
+    if (invalid?.field === k || (k === 'requirements' && invalid?.field.startsWith('req_'))) setInvalid(null);
   };
   const f = (name: string) => `${id}-${name}`;
-  const fieldId: Record<FormField, string> = { title: 'title', labels: 'labels', max_attempts: 'max' };
+  const fieldId: Record<FormField, string> = {
+    title: 'title',
+    labels: 'labels',
+    max_attempts: 'max',
+    req_labels: 'req-labels',
+    req_gpus: 'req-gpus',
+    req_vram: 'req-vram',
+  };
   const errorOf = (field: FormField) => (invalid?.field === field ? invalid.message : null);
   const invalidProps = (field: FormField) =>
     invalid?.field === field ? { 'aria-invalid': true, 'aria-describedby': `${f(fieldId[field])}-err` } : {};
@@ -444,7 +564,6 @@ export function TaskFormDialog({
               <Row label="Labels" htmlFor={f('labels')} hint="Comma-separated." error={errorOf('labels')}>
                 <input
                   id={f('labels')}
-                  ref={labels}
                   value={form.labels}
                   onChange={(e) => set('labels', e.target.value)}
                   placeholder="ui, api"
@@ -536,7 +655,6 @@ export function TaskFormDialog({
                   <Row label="Max attempts" htmlFor={f('max')} error={errorOf('max_attempts')}>
                     <input
                       id={f('max')}
-                      ref={maxAttempts}
                       type="number"
                       min={1}
                       value={form.max_attempts}
@@ -555,6 +673,33 @@ export function TaskFormDialog({
                     onChange={(v) => set('run_profile', v)}
                     accounts={accounts}
                   />
+                </div>
+              ) : null}
+              {shows('requirements') ? (
+                <RequirementsFields
+                  id={id}
+                  value={form.requirements}
+                  onChange={(v) => set('requirements', v)}
+                  projectId={project.id}
+                  invalid={invalid}
+                />
+              ) : null}
+              {/* Research and design runs only; also shown where another type has it, to take it back. */}
+              {shows('allow_tasks') && (FILES_TASKS_TYPES.has(form.type) || base.form.allow_tasks) ? (
+                <div className="flex flex-col">
+                  <label className="flex min-h-9 items-center gap-2 text-[13px] max-md:min-h-11">
+                    <input
+                      type="checkbox"
+                      checked={form.allow_tasks}
+                      onChange={(e) => set('allow_tasks', e.target.checked)}
+                      aria-describedby={f('allow-hint')}
+                      className="size-4 accent-[var(--ac)]"
+                    />
+                    May file ready tasks
+                  </label>
+                  <p id={f('allow-hint')} className="text-[11px] text-tx3">
+                    Tasks its run files start as ready. Without it they wait in the backlog.
+                  </p>
                 </div>
               ) : null}
               {!base.task ? (
