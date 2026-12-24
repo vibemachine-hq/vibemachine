@@ -307,6 +307,8 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     update(id: string, patch: TaskUpdate): Task | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
+      // Only a cancelled task doubles another (VM-2826): any other status drops the link in the same version.
+      if (values.status !== undefined && values.status !== 'cancelled') values.duplicate_of = null;
       const row = db
         .update(tasks)
         .set({ ...values, ...bump(), updated_at: now() })
@@ -379,6 +381,11 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     /** Tasks filed for `id` (VM-225: research tasks answering it). */
     filedFor(id: string): Task[] {
       return db.select().from(tasks).where(eq(tasks.for_task_id, id)).all().map(toTask);
+    },
+
+    /** Tasks cancelled as a duplicate of `id` (VM-2826). */
+    duplicatesOf(id: string): Task[] {
+      return db.select().from(tasks).where(eq(tasks.duplicate_of, id)).all().map(toTask);
     },
 
     /** Subtasks keep existing with `parent_id = null`. The key number is not reused. */

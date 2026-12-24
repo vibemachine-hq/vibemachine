@@ -154,6 +154,7 @@ import {
   HistoryDiff,
   HistoryDiffQuery,
   HistoryEntry,
+  TaskRevertPreview,
   HistoryQuery,
   HistoryRevert,
   HistoryUndo,
@@ -1697,6 +1698,16 @@ const coreRoutes = defineRoutes({
     scopes: [O, R, C],
     params: TaskParams,
     response: HistoryEntry,
+  },
+  previewTaskRevert: {
+    method: 'GET',
+    path: '/tasks/:id/revert',
+    summary:
+      "What undoing the caller's own last write on a task would change; refused like the undo itself (task VM-2826)",
+    tags: ['tasks'],
+    scopes: [O, R, C],
+    params: TaskParams,
+    response: TaskRevertPreview,
   },
   addTaskNote: {
     method: 'POST',

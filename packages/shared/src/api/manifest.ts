@@ -122,6 +122,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   waitOwner: { operationId: 'waitOwner', method: 'POST', path: '/tasks/:id/wait-owner', body: true },
   writeHandoff: { operationId: 'writeHandoff', method: 'POST', path: '/tasks/:id/handoff', body: true },
   revertTask: { operationId: 'revertTask', method: 'POST', path: '/tasks/:id/revert', body: false },
+  previewTaskRevert: { operationId: 'previewTaskRevert', method: 'GET', path: '/tasks/:id/revert', body: false },
   addTaskNote: { operationId: 'addTaskNote', method: 'POST', path: '/tasks/:id/notes', body: true },
   getTaskNotes: { operationId: 'getTaskNotes', method: 'GET', path: '/tasks/:id/notes', body: false },
   addAssumption: { operationId: 'addAssumption', method: 'POST', path: '/tasks/:id/assumptions', body: true },

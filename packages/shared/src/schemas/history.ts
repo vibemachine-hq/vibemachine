@@ -55,6 +55,25 @@ export const HistoryDiff = named(
 );
 export type HistoryDiff = z.infer<typeof HistoryDiff>;
 
+/** `GET /tasks/:id/revert` (VM-2826): what undoing the caller's own last write on a task would do now. */
+export const TaskRevertPreview = named(
+  'TaskRevertPreview',
+  z.object({
+    /** The task's present version; send it as `If-Match` so that nothing but this change is undone. */
+    version: Version,
+    /** The version whose content comes back. */
+    restores: Version,
+    /** When the write to undo was made. */
+    at: Timestamp,
+    /** `from` = the value now, `to` = the value after the undo. */
+    changes: z.array(z.object({ field: z.string(), from: z.unknown(), to: z.unknown() })),
+    /** Fields the write changed that an undo leaves as they are (e.g. a status only a run reaches). */
+    kept: z.array(z.string()),
+  }),
+  "What undoing the caller's own last write on a task changes (VM-2826)",
+);
+export type TaskRevertPreview = z.infer<typeof TaskRevertPreview>;
+
 export const HistoryRevert = named(
   'HistoryRevert',
   z.object({ entity: HistoryEntity, id: NonEmptyString, version: Version, confirm_danger: z.boolean().optional() }),

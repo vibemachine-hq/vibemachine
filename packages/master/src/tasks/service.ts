@@ -2009,6 +2009,8 @@ export class TaskService {
       if (milestone_id !== undefined) {
         links.milestone_id = milestone_id && this.repos.milestones.get(milestone_id) ? milestone_id : null;
       }
+      // The task it answers may be deleted since (VM-2826).
+      if (fields.for_task_id && !this.repos.tasks.get(fields.for_task_id)) fields.for_task_id = null;
       const updated = this.repos.tasks.update(task.id, { ...fields, ...links }) ?? task;
       const note = left.length ? ` (left out, it would form a cycle: ${left.join(', ')})` : '';
       this.publish('task.updated', updated, who, `${task.key} ${why}${note}`, {
@@ -2189,6 +2191,7 @@ export class TaskService {
       }
       for (const child of this.repos.tasks.children(task.id)) this.repos.tasks.update(child.id, { parent_id: null });
       for (const t of this.repos.tasks.filedFor(task.id)) this.repos.tasks.update(t.id, { for_task_id: null });
+      for (const t of this.repos.tasks.duplicatesOf(task.id)) this.repos.tasks.update(t.id, { duplicate_of: null });
       this.repos.tasks.delete(task.id);
     });
     if (task.type === 'request') this.releaseWaiters(task, 'deleted', undefined, who);
@@ -2229,7 +2232,7 @@ export class TaskService {
     who: TaskActor,
     note?: string,
     /**
-     * `duplicateOf`: a run cancelling a duplicate (task VM-243). `atDispatch`: the master starting a run's task when it
+     * `duplicateOf`: the task a cancelled one duplicates (tasks VM-243, VM-2826). `atDispatch`: the master starting a run's task when it
      * dispatches the run (VM-195, VM-1606) — recorded as `at_dispatch` so it is not the run's progress (VM-1883).
      */
     opts: {
@@ -2381,6 +2384,11 @@ export class TaskService {
     }
     if (!note?.trim()) throw HttpError.badRequest('cancelling a duplicate needs a reason (-m/--message)');
     if (!duplicateOf) throw HttpError.badRequest('cancelling a duplicate needs duplicate_of (--duplicate-of <KEY>)');
+    return this.duplicateTarget(task, duplicateOf);
+  }
+
+  /** The task a cancelled one duplicates: another task of the project that is not cancelled itself (400 otherwise). */
+  private duplicateTarget(task: Task, duplicateOf: string): Task {
     const original = this.repos.tasks.resolve(duplicateOf);
     if (!original || original.project_id !== task.project_id || original.id === task.id) {
       throw new HttpError(400, 'validation_failed', `duplicate_of ${duplicateOf} is not another task of this project`, {
@@ -2629,6 +2637,7 @@ export class TaskService {
     // A run cancels only a backlog/ready duplicate no other run holds (tasks VM-243, VM-885); the note records what it
     // duplicates and the owner gets a notice with Reopen.
     let duplicate: Task | undefined;
+    let byRunRule = false;
     if (
       !opts.force &&
       who.kind === 'run' &&
@@ -2643,6 +2652,7 @@ export class TaskService {
         });
       }
       duplicate = this.checkRunCancel(task, who, note, opts.duplicateOf);
+      byRunRule = true;
       note = `Duplicate of ${duplicate.key}: ${note!.trim()}`;
     } else if (!opts.force) {
       // Role refusals come first; a transition error of a run that lost a race names who took the task (VM-1772).
@@ -2653,6 +2663,11 @@ export class TaskService {
         throw err;
       }
       this.checkClaim(task, who, action);
+      // Whoever may cancel any task may name the one it duplicates (VM-2826); a reason is not required then.
+      if (action === 'cancel' && opts.duplicateOf) {
+        duplicate = this.duplicateTarget(task, opts.duplicateOf);
+        note = `Duplicate of ${duplicate.key}${note?.trim() ? `: ${note.trim()}` : ''}`;
+      }
     }
     // Giving a task back says why (task VM-885): the next run reads it.
     if (action === 'release' && !note?.trim()) {
@@ -2679,7 +2694,7 @@ export class TaskService {
     const updated =
       this.opts.db.transaction(() => {
         if (approval.trust_approved_by) task = this.repos.tasks.update(task.id, approval) ?? task;
-        const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy);
+        const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy, duplicate?.id);
         // A task a run acts on is the run's task (task 301): summaries, memory links, handoff enforcement and
         // `vibem next` of that run follow `run.task_ids`. A released task leaves them (task VM-885).
         if (who.kind === 'run' && action === 'release') this.unclaimForRun(who.runId, task.id);
@@ -2690,7 +2705,7 @@ export class TaskService {
             withdraw(this.repos, holder, task.id);
           }
         }
-        if (duplicate && next && who.kind === 'run')
+        if (duplicate && byRunRule && next && who.kind === 'run')
           created.push(this.duplicateNotice(next, duplicate, from, note!, who));
         resolved.push(...this.resolveStaleItems(task, next?.status ?? task.status, created, action === 'block'));
         // Work cycles (VM-1607): a dev run's start joins the filling cycle, a move back out of it leaves.
@@ -2710,7 +2725,7 @@ export class TaskService {
       from,
       to: updated.status,
       ...(note ? { note } : {}),
-      // Audit of a run's duplicate cancel (task VM-885): what it duplicates and the owner's notice.
+      // Audit of a duplicate cancel (tasks VM-885, VM-2826): what it duplicates and, for a run's, the owner's notice.
       ...(duplicate ? { duplicate_of: duplicate.key, notice_id: notice?.id ?? null } : {}),
       ...(opts.atDispatch ? { at_dispatch: true } : {}),
     });
@@ -2793,6 +2808,7 @@ export class TaskService {
     created: InboxItem[],
     note: string | undefined,
     blockedBy?: InboxItem,
+    duplicateOf?: string,
   ): Task | undefined {
     const repos = this.repos;
     switch (action) {
@@ -2879,7 +2895,11 @@ export class TaskService {
       case 'unready':
         return repos.tasks.update(task.id, { status: 'backlog' });
       case 'cancel':
-        return repos.tasks.update(task.id, { status: 'cancelled', waiting_on: null });
+        return repos.tasks.update(task.id, {
+          status: 'cancelled',
+          waiting_on: null,
+          duplicate_of: duplicateOf ?? null,
+        });
       case 'release': {
         // The note goes into the handoff (task VM-885), so the next run starts from why it was given back.
         const by = who.kind === 'run' ? `${who.mode} run ${who.runId}` : who.kind;

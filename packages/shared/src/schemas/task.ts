@@ -194,6 +194,8 @@ export const Task = named(
      * added to that task's handoff. Same project.
      */
     for_task_id: Ulid.nullable(),
+    /** The task this cancelled one doubles (VM-2826); null (or absent) unless it was cancelled as a duplicate. */
+    duplicate_of: Ulid.nullable().optional(),
     /** A side run working on this task may file implementation tasks, always as `backlog` (VM-225). */
     allow_tasks: z.boolean(),
     /** Task ids, may be cross-project. */
@@ -471,7 +473,10 @@ export type TaskAction = z.infer<typeof TaskAction>;
 /** Body of a status action (`vibem task <action> <key> -m note`). */
 export const TaskActionBody = named('TaskActionBody', z.object({ note: BodyText.optional() }));
 
-/** Body of `cancel` (task VM-243): runs also name the task this one duplicates (key or id) and say why in `note`. */
+/**
+ * Body of `cancel` (tasks VM-243, VM-2826): `duplicate_of` names the task this one duplicates (key or id), kept on the
+ * cancelled task; runs must give it and say why in `note`.
+ */
 export const TaskCancelBody = named(
   'TaskCancelBody',
   TaskActionBody.extend({ duplicate_of: z.string().min(1).max(64).optional() }),
@@ -479,7 +484,7 @@ export const TaskCancelBody = named(
 export type TaskCancelBody = z.input<typeof TaskCancelBody>;
 
 /**
- * Body of `verify` (task VM-161): a test run verifying a UI task without a browser check says so with `no_browser`
+ * Body of `verify` (task VM-161): who verifies a UI task without a browser check says so with `no_browser`
  * and gives the reason in `note` (recorded in the task history as "no browser check: <reason>").
  */
 export const TaskVerifyBody = named('TaskVerifyBody', TaskActionBody.extend({ no_browser: z.boolean().optional() }));

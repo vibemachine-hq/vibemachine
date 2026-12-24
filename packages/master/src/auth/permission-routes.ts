@@ -27,6 +27,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   deleteTask: 'tasks.delete',
   revertHistory: 'tasks.history_revert',
   revertTask: 'tasks.revert_own',
+  previewTaskRevert: 'tasks.revert_own',
   // VM-1928: owner-only calls the allow_all preset opens.
   lookupTasks: 'tasks.lookup',
   reportPreGate: 'tasks.gate_report',

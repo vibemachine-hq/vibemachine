@@ -335,6 +335,12 @@ export function registerTaskRoutes(
       // Extra checks of the task (VM-1746): each one reported in the handoff or the note before it is verified.
       checkVerificationReported(deps.repos.runs.get(grant.run) ?? undefined, task, note);
       if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
+    } else if (name === 'verify' && (body as { no_browser?: boolean }).no_browser) {
+      // The owner and controllers pass no browser gate, but the history says why nobody looked (VM-2826).
+      if (!note?.trim()) {
+        throw HttpError.badRequest('no_browser needs a reason in note (-m/--message)', { field: 'note' });
+      }
+      note = `${NO_BROWSER_PREFIX}${note.trim()}`;
     }
     // Only `cancel` takes duplicate_of (task VM-243).
     const duplicateOf = (body as { duplicate_of?: string }).duplicate_of;

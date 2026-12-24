@@ -808,6 +808,7 @@ export class ProjectImporter {
           milestone_id: known(m.milestone_id),
           parent_id: known(m.parent_id),
           for_task_id: known(m.for_task_id),
+          duplicate_of: known(m.duplicate_of),
           depends_on: ((m.depends_on as unknown[] | null) ?? []).filter((d) => known(d) !== null),
         };
       }),
@@ -938,12 +939,16 @@ export class ProjectImporter {
     insert('milestones', rows.milestones ?? []);
     insert(
       'tasks',
-      taskRows.map((r) => ({ ...r, parent_id: null, for_task_id: null })),
+      taskRows.map((r) => ({ ...r, parent_id: null, for_task_id: null, duplicate_of: null })),
     );
     for (const r of taskRows) {
-      if (r.parent_id || r.for_task_id) {
+      if (r.parent_id || r.for_task_id || r.duplicate_of) {
         db.update(t.tasks)
-          .set({ parent_id: r.parent_id as string | null, for_task_id: r.for_task_id as string | null })
+          .set({
+            parent_id: r.parent_id as string | null,
+            for_task_id: r.for_task_id as string | null,
+            duplicate_of: (r.duplicate_of as string | null | undefined) ?? null,
+          })
           .where(eq(t.tasks.id, r.id as string))
           .run();
       }

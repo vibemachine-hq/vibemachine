@@ -10,6 +10,8 @@ import type {
   HistoryUndo,
   HistoryUndoResult,
   JsonObject,
+  Task,
+  TaskRevertPreview,
 } from '@vibem/shared';
 import { projectRestriction } from '../auth/authorize.js';
 import { routeCapability } from '../auth/permission-routes.js';
@@ -25,22 +27,25 @@ import type { PlannedLinks, TaskActor, TaskRestore, TaskService } from '../tasks
 type TaskAction = Parameters<TaskService['act']>[1];
 
 /**
- * The state action that moves a task back to a reverted status, when there is a legal one for the owner/controller.
- * Statuses only a run reaches (in_progress, review, verified) are never restored: the current status stays.
+ * The state actions that move a task back to a reverted status, when there are legal ones for the owner/controller.
+ * Statuses only a run reaches (in_progress, review, verified) are never restored: the current status stays. A task
+ * that left the backlog goes back in two steps when it has to pass `ready` (VM-2826).
  */
-function taskStatusAction(from: string, to: unknown): TaskAction | undefined {
-  if (from === to) return undefined;
+function taskStatusActions(from: string, to: unknown): TaskAction[] {
+  if (from === to) return [];
   switch (to) {
+    case 'backlog':
+      return from === 'ready' ? ['unready'] : from === 'cancelled' ? ['reopen', 'unready'] : [];
     case 'ready':
-      return 'reopen';
+      return ['reopen'];
     case 'blocked':
-      return 'block';
+      return ['block'];
     case 'cancelled':
-      return 'cancel';
+      return ['cancel'];
     case 'done':
-      return 'done';
+      return ['done'];
     default:
-      return undefined;
+      return [];
   }
 }
 
@@ -67,7 +72,11 @@ const EDIT_ROUTE: Record<HistoryEntity, string> = {
 };
 const DELETE_ROUTE = { task: 'deleteTask', milestone: 'deleteMilestone' } as const;
 /** Task fields with a capability of their own (`PATCH /tasks/:id` asks for it too). */
-const TASK_FIELD_CAPABILITY = { priority: 'tasks.priority', depends_on: 'tasks.depends_on' } as const;
+const TASK_FIELD_CAPABILITY = {
+  priority: 'tasks.priority',
+  depends_on: 'tasks.depends_on',
+  allow_tasks: 'tasks.allow_tasks',
+} as const;
 const REVERT_CAPABILITY = 'tasks.history_revert';
 
 /** The 409 of a config write that grants dangerous permissions without `confirm_danger` (VM-900). */
@@ -79,7 +88,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 /**
  * Fields a revert restores per entity (identity, keys, creation data and bookkeeping are kept). A task's status and
  * its state bookkeeping (attempts, started/done timestamps, waiting_on) are not written directly: the status moves
- * through the state actions with their side effects (inbox items), see `taskStatusAction` (bug 189).
+ * through the state actions with their side effects (inbox items), see `taskStatusActions` (bug 189).
  */
 const RESTORED: Record<HistoryEntity, readonly string[]> = {
   task: [
@@ -88,15 +97,21 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
     'acceptance',
     'type',
     'priority',
+    'size',
     'milestone_id',
     'parent_id',
+    'for_task_id',
+    'allow_tasks',
     'depends_on',
     'labels',
+    'paths',
     'mode',
     'requirements',
     'model_override',
     'run_profile',
     'owner_review',
+    'verification',
+    'test_verification',
     'max_attempts',
     'handoff',
     'assumptions',
@@ -114,6 +129,17 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
   pipeline: ['description', 'enabled', 'triggers', 'rules', 'vars', 'secrets', 'steps', 'rollback_steps'],
 };
 const BOOKKEEPING = new Set(['version', 'updated_at']);
+/** What the system writes next to a task's status; an undo preview does not name them as left as they are (VM-2826). */
+const TASK_STATE_FIELDS = new Set([
+  'started_at',
+  'done_at',
+  'waiting_on',
+  'cycle_seq',
+  'merged',
+  'pre_gate',
+  'run_wait',
+  'trust_approved_by',
+]);
 
 /** What an undo does with one entity: the reported item, and the creation to remove or the version to restore. */
 interface Undone {
@@ -234,34 +260,11 @@ export class HistoryService {
    * wrote since (their versions are not the caller's to undo: the project controller reverts those), and when the
    * caller's last write created the task. A second revert undoes the first.
    */
-  revertOwn(ref: string, grant: Grant | null, who: TaskActor): HistoryEntry {
+  revertOwn(ref: string, grant: Grant | null, who: TaskActor, ifMatch?: number[]): HistoryEntry {
     const { id } = this.resolve('task', ref, grant);
     return this.atomic(() => {
-      const task = this.repos.tasks.get(id);
-      if (!task) throw new HttpError(409, 'conflict', 'the task was deleted; it cannot be reverted');
-      const versions = this.repos.history.list('task', id, 1000);
-      const me = who.actor.toUpperCase();
-      const index = versions.findIndex((v) => v.actor.toUpperCase() === me);
-      if (index < 0) {
-        throw new HttpError(409, 'conflict', `${task.key} has no write of ${who.actor} to revert`, { reason: 'none' });
-      }
-      if (index > 0) {
-        const newer = versions[0]!;
-        throw new HttpError(
-          409,
-          'conflict',
-          `${task.key} was changed by ${newer.actor} after your last write (version ${newer.version}); a run reverts ` +
-            `only its own last write — write a note (vibem task note ${task.key}) or ask the project controller`,
-          { reason: 'changed_since', version: newer.version, actor: newer.actor },
-        );
-      }
-      const own = versions[0]!;
-      const previous = own.op === 'create' ? undefined : this.repos.history.get('task', id, own.version - 1);
-      if (!previous || previous.op === 'delete') {
-        throw new HttpError(409, 'conflict', `your last write created ${task.key}; there is no earlier version`, {
-          reason: 'created',
-        });
-      }
+      const { task, previous } = this.ownLast(id, who);
+      checkVersion(task, ifMatch);
       this.apply(
         'task',
         id,
@@ -272,6 +275,74 @@ export class HistoryService {
       );
       return this.repos.history.list('task', id, 1)[0] as HistoryEntry;
     });
+  }
+
+  /**
+   * What `revertOwn` would do now (VM-2826), refused like it: the fields it puts back, from their present value to the
+   * earlier one, and the ones the last write changed that stay as they are (a status only a run reaches).
+   */
+  revertOwnPreview(ref: string, grant: Grant | null, who: TaskActor): TaskRevertPreview {
+    const { id } = this.resolve('task', ref, grant);
+    const { task, own, previous } = this.ownLast(id, who);
+    const now = task as unknown as Record<string, unknown>;
+    const changes: TaskRevertPreview['changes'] = [];
+    const kept: string[] = [];
+    for (const field of Object.keys(previous.data)) {
+      if (BOOKKEEPING.has(field) || same(now[field], previous.data[field])) continue;
+      const back =
+        field === 'status'
+          ? this.statusActions(task, previous.data.status, who).length > 0
+          : RESTORED.task.includes(field);
+      if (back) changes.push({ field, from: now[field] ?? null, to: previous.data[field] ?? null });
+      else if (!TASK_STATE_FIELDS.has(field)) kept.push(field);
+    }
+    // The link of a duplicate goes and comes with its cancelled status.
+    if (kept.includes('duplicate_of') && changes.some((c) => c.field === 'status')) {
+      kept.splice(kept.indexOf('duplicate_of'), 1);
+      changes.push({ field: 'duplicate_of', from: task.duplicate_of ?? null, to: previous.data.duplicate_of ?? null });
+    }
+    return { version: task.version, restores: previous.version, at: own.at, changes, kept };
+  }
+
+  /** The caller's last write on a task and the version before it, or the 409 of `revertOwn`. */
+  private ownLast(id: string, who: TaskActor) {
+    const task = this.repos.tasks.get(id);
+    if (!task) throw new HttpError(409, 'conflict', 'the task was deleted; it cannot be reverted');
+    const versions = this.repos.history.list('task', id, 1000);
+    const me = who.actor.toUpperCase();
+    const index = versions.findIndex((v) => v.actor.toUpperCase() === me);
+    if (index < 0) {
+      throw new HttpError(409, 'conflict', `${task.key} has no write of ${who.actor} to revert`, { reason: 'none' });
+    }
+    if (index > 0) {
+      const newer = versions[0]!;
+      throw new HttpError(
+        409,
+        'conflict',
+        `${task.key} was changed by ${newer.actor} after your last write (version ${newer.version}); a run reverts ` +
+          `only its own last write — write a note (vibem task note ${task.key}) or ask the project controller`,
+        { reason: 'changed_since', version: newer.version, actor: newer.actor },
+      );
+    }
+    const own = versions[0]!;
+    const previous = own.op === 'create' ? undefined : this.repos.history.get('task', id, own.version - 1);
+    if (!previous || previous.op === 'delete') {
+      throw new HttpError(409, 'conflict', `your last write created ${task.key}; there is no earlier version`, {
+        reason: 'created',
+      });
+    }
+    return { task, own, previous };
+  }
+
+  /** The status actions that take `task` to `to`, empty when the caller may not take one of them. */
+  private statusActions(task: Task, to: unknown, who: TaskActor): TaskAction[] {
+    const actions = taskStatusActions(task.status, to);
+    let at = task;
+    for (const action of actions) {
+      if (!this.opts.tasks.canAct(at, action, who)) return [];
+      at = { ...at, status: action === 'reopen' ? 'ready' : at.status };
+    }
+    return actions;
   }
 
   private current(entity: HistoryEntity, id: string): { version: number } | undefined {
@@ -373,10 +444,16 @@ export class HistoryService {
       case 'task': {
         const task = this.repos.tasks.get(id);
         if (!task) throw new HttpError(409, 'conflict', 'the task was deleted; it cannot be reverted');
-        const updated = this.opts.tasks.restore(task, values as TaskRestore, who, why, planned);
-        const action = taskStatusAction(updated.status, data.status);
-        if (action && this.opts.tasks.canAct(updated, action, who)) {
-          this.opts.tasks.act(updated, action, who, `${why} (status ${String(data.status)})`);
+        let updated = this.opts.tasks.restore(task, values as TaskRestore, who, why, planned);
+        for (const action of this.statusActions(updated, data.status, who)) {
+          const note = `${why} (status ${String(data.status)})`;
+          // A cancel that comes back brings its link to the task it doubles, while that one still counts (VM-2826).
+          const original =
+            action === 'cancel' && typeof data.duplicate_of === 'string'
+              ? this.repos.tasks.get(data.duplicate_of)
+              : undefined;
+          const link = original && original.status !== 'cancelled' ? { duplicateOf: original.id } : {};
+          updated = this.opts.tasks.act(updated, action, who, note, link);
         }
         return;
       }

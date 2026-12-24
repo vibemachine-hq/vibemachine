@@ -265,3 +265,83 @@ describe('revert and the task status machine (task 189)', () => {
     expect((await call<Task>('GET', `/tasks/${t.key}`)).body.title).toBe('c');
   });
 });
+
+describe('undo my last change, duplicates and no browser check (VM-2826)', () => {
+  type Preview = { version: number; changes: { field: string; from: unknown; to: unknown }[]; kept: string[] };
+  type Refused = { error: { details: Record<string, unknown> } };
+  const create = async (title: string, more: object = {}) =>
+    (await call<Task>('POST', '/projects/sync-music/tasks', { title, ...more })).body;
+  const load = async (t: Task) => (await call<Task>('GET', `/tasks/${t.key}`)).body;
+
+  it('a cancelled duplicate keeps the task it doubles; undo and reopen drop the link', async () => {
+    const original = await create('the original');
+    const t = await create('the double', { status: 'backlog' });
+    const cancelled = await call<Task>('POST', `/tasks/${t.key}/cancel`, { duplicate_of: original.key });
+    expect(cancelled.body).toMatchObject({ status: 'cancelled', duplicate_of: original.id });
+
+    const preview = (await call<Preview>('GET', `/tasks/${t.key}/revert`)).body;
+    expect(preview.version).toBe(cancelled.body.version);
+    expect(preview.kept).toEqual([]);
+    expect(preview.changes).toEqual(
+      expect.arrayContaining([
+        { field: 'status', from: 'cancelled', to: 'backlog' },
+        { field: 'duplicate_of', from: original.id, to: null },
+      ]),
+    );
+    expect((await call('POST', `/tasks/${t.key}/revert`)).status).toBe(200);
+    expect(await load(t)).toMatchObject({ status: 'backlog', duplicate_of: null });
+
+    await call('POST', `/tasks/${t.key}/cancel`, { duplicate_of: original.key, note: 'same thing' }, ctl);
+    expect((await load(t)).duplicate_of).toBe(original.id);
+    await call('POST', `/tasks/${t.key}/reopen`, {});
+    expect(await load(t)).toMatchObject({ status: 'ready', duplicate_of: null });
+
+    await call('POST', `/tasks/${t.key}/cancel`, { duplicate_of: original.key });
+    expect((await call('DELETE', `/tasks/${original.key}`)).status).toBe(200);
+    expect(await load(t)).toMatchObject({ status: 'cancelled', duplicate_of: null });
+  });
+
+  it('refuses itself, an unknown task and a cancelled one as the original', async () => {
+    const t = await create('double');
+    const gone = await create('gone');
+    await call('POST', `/tasks/${gone.key}/cancel`, {});
+    for (const duplicate_of of [t.key, 'SM-999', gone.key]) {
+      const r = await call<Refused>('POST', `/tasks/${t.key}/cancel`, { duplicate_of });
+      expect(r.status).toBe(400);
+      expect(r.body.error.details).toMatchObject({ field: 'duplicate_of' });
+    }
+    expect((await load(t)).status).toBe('ready');
+  });
+
+  it('previews an edit, undoes only the previewed version, and names who wrote since', async () => {
+    const t = await create('v1', { type: 'research' });
+    await call('PATCH', `/tasks/${t.key}`, { title: 'v2', allow_tasks: true, size: 'L', paths: ['docs/**'] });
+    const preview = (await call<Preview>('GET', `/tasks/${t.key}/revert`)).body;
+    expect(preview.changes.map((c) => c.field).sort()).toEqual(['allow_tasks', 'paths', 'size', 'title']);
+
+    const undo = (version: number) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/tasks/${t.key}/revert`,
+        headers: { authorization: `Bearer ${owner}`, 'if-match': `"${version}"` },
+      });
+    expect((await undo(preview.version - 1)).statusCode).toBe(409);
+    expect((await load(t)).title).toBe('v2');
+    expect((await undo(preview.version)).statusCode).toBe(200);
+    expect(await load(t)).toMatchObject({ title: 'v1', allow_tasks: false, size: 'M', paths: [] });
+
+    await call('PATCH', `/tasks/${t.key}`, { title: 'by the controller' }, ctl);
+    const since = await call<Refused>('GET', `/tasks/${t.key}/revert`);
+    expect(since.status).toBe(409);
+    expect(since.body.error.details).toMatchObject({ reason: 'changed_since', actor: ctlActor });
+  });
+
+  it('an owner who verifies without a browser check gives a reason, kept in the history', async () => {
+    const t = mdb.repos.tasks.create({ project_id: project.id, title: 'ui', status: 'review', created_by: 'owner' });
+    expect((await call('POST', `/tasks/${t.key}/verify`, { no_browser: true })).status).toBe(400);
+    const ok = await call<Task>('POST', `/tasks/${t.key}/verify`, { no_browser: true, note: 'text only' });
+    expect(ok.body.status).toBe('done');
+    const event = mdb.repos.events.list({ limit: 50 }).find((e) => e.type === 'task.updated' && e.task_id === t.id);
+    expect(event?.summary).toContain('no browser check: text only');
+  });
+});
