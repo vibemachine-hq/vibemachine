@@ -595,9 +595,11 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
-  // A pull request VibeMachine opened was merged (its tasks are done) or closed without a merge (VM-21).
+  // A pull request VibeMachine opened was merged (its tasks are done) or closed without a merge (VM-21);
+  // a closed one that was opened again is followed again (VM-2317).
   .define(v1('git.pr_merged', GitLinkChange))
   .define(v1('git.pr_closed', GitLinkChange))
+  .define(v1('git.pr_reopened', GitLinkChange))
   // A CI check failed on a pull request's branch (note on its tasks) or a merge branch (a bug task; VM-14 webhooks,
   // VM-1356 polling).
   .define(
