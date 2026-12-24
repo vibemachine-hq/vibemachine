@@ -2606,10 +2606,16 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
           /The project pauses after SHO-\d+ reach review · focus/,
         );
         const strip = page.getByTestId('pause-points');
+        // The project's pause points sit behind its status line (VM-2756), which the drawer covers.
+        const openStatus = async () => {
+          const line = page.getByTestId('project-headline');
+          if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
+        };
+        await page.keyboard.press('Escape');
+        await openStatus();
         await expect(strip).toContainText(/after SHO-\d+ reach review/);
         await expect(strip).toContainText('focus');
         await check(page, w, info, 'pause-point-task-set');
-        await page.keyboard.press('Escape');
 
         await page.goto(`${base()}/projects/shop/milestones?m=M9`);
         await settle(page);
@@ -2617,6 +2623,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         await expect(page.getByRole('dialog').last()).toContainText('every task of M9 is done');
         await page.getByRole('dialog').last().getByLabel('Every time it happens, not just once').check();
         await page.getByRole('dialog').last().getByRole('button', { name: 'Add pause point' }).click();
+        await openStatus();
         await expect(strip).toContainText('after milestone M9');
         await expect(strip).toContainText('every time');
         await check(page, w, info, 'pause-point-milestone-set');

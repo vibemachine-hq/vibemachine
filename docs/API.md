@@ -1081,7 +1081,9 @@ integration's own credential. CLI: `vibem integration mcp <name> --enable (--ser
   tokenizer and sanitising as memory search; CJK words and emoji match as substrings, VM-2061 — their snippets are cut
   around the first hit by the master). Hits `{type, id, project_id, key, title, status (task/inbox status or
   memory kind), snippet (each hit between U+E000 and U+E001 — private-use characters, so Markdown `**bold**` in the
-  content is never taken for a hit, task VM-359), rank}` are merged across types by bm25 rank (titles weigh most). A query
+  content is never taken for a hit, task VM-359; from the body text, else the title, else an inbox item's option texts,
+  never stored JSON; empty when only labels, tags or the key match), labels? (the matching task labels or memory tags,
+  VM-2765), rank}` are merged across types by bm25 rank (titles weigh most). A query
   that is a task key (`sm-12`) returns that task first. Project controllers search only their project (another
   `project` → 403); runs use `vibem task|inbox|memory` instead (403).
 

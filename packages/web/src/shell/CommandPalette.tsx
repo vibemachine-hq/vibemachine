@@ -26,7 +26,16 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { useModal } from '../ui/useModal.js';
 import { useLocation, useNavigate } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { Highlighted, fetchSearch, hitHref, searchHref, searchTypeTone, useDebounced } from '../pages/SearchPage.js';
+import {
+  HitLabels,
+  Highlighted,
+  fetchSearch,
+  hitHref,
+  searchHref,
+  searchTypeTone,
+  snippetAdds,
+  useDebounced,
+} from '../pages/SearchPage.js';
 import { ErrorLine, Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { useChangePins, usePins } from '../ui/pins.js';
@@ -636,7 +645,8 @@ function HitRow({ hit }: { hit: SearchHit }) {
         {hit.key ? <span className="shrink-0 font-mono text-[11px] text-tx3">{hit.key}</span> : null}
         <span className="min-w-0 truncate text-tx">{hit.title}</span>
       </span>
-      {hit.snippet ? <Highlighted snippet={hit.snippet} className="truncate text-[12px] text-tx3" /> : null}
+      {snippetAdds(hit) ? <Highlighted snippet={hit.snippet} className="truncate text-[12px] text-tx3" /> : null}
+      <HitLabels labels={hit.labels} />
     </span>
   );
 }

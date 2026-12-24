@@ -86,8 +86,13 @@ export const SearchHit = named(
     status: z.string(),
     /** Run hits (task VM-9): the transcript entry that matched best (the run's title is its mode). */
     seq: z.int().optional(),
-    /** Matching excerpt with each hit between `SEARCH_MARK_START` (U+E000) and `SEARCH_MARK_END` (U+E001). */
+    /**
+     * Matching excerpt with each hit between `SEARCH_MARK_START` (U+E000) and `SEARCH_MARK_END` (U+E001); empty when
+     * only labels, tags or the key match.
+     */
     snippet: z.string(),
+    /** The task labels or memory tags that match (VM-2765), as plain text; left out when none does. */
+    labels: z.array(z.string()).optional(),
     /** bm25 rank (lower = better), comparable across types. */
     rank: z.number(),
     /** With `match=any` (task VM-891): how many of the distinct query words the hit contains, and of how many. */

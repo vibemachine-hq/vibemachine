@@ -149,7 +149,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `TerminalTabs` / `Terminal` | tabs with status dot and `root` pill for root shells; terminal surface is always dark (`#0B0D10`, text `#D7DBE0`) in both themes; reconnect banner (orange tint, spinner, Retry now); status bar (worktree, cols×rows, shortcuts) |
 | `ExtraKeyRow` | phone terminal: two rows of 44 px keys (Esc, Tab, Ctrl (toggle, orange when held), Alt, \|, ~, /, arrows, PgUp/PgDn, Paste) above the system keyboard |
 | `ActivityRow` | one row from a 560 px container: time, colour square, type as a word (from 768 px; the raw type is the tooltip), project, text, actor (mono; the owner and the system only in the time's tooltip), link (open/diff/undo); narrower the parts stack — grouped by day (VM-2748) |
-| `SearchResult` | type pill + title + meta, snippet with `<mark>` (orange 28 % tint) |
+| `SearchResult` | type pill + title (phone: two lines) + meta, snippet with `<mark>` (orange 28 % tint) unless the title contains it, matching labels as tags (VM-2765) |
 | `ProposalCard` | controller proposal: orange border, key/value grid (goal, template, milestones, placement, cost), questions with defaults, Approve & create / Adjust / Discard |
 | `TrustedNetworkRow` | CIDR (mono), label, state pill, remove; add row with CIDR + label |
 | `OrderedList` | drag handle ⋮⋮, position number, item, state pill (account pool on Accounts) |
@@ -159,7 +159,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `PromptBlock` | preview block: mono text with 3 px left border in provenance colour, header "## name · layer · tokens"; dynamic context blocks use a dashed teal border |
 | `VersionRow` | version (mono, bold), description, actor · time, Diff/Revert |
 | `SkillItem` / `SplitEditor` | skill rows with kind pill (built-in gray, custom blue, override orange); editor = raw SKILL.md (frontmatter keys orange) left, rendered preview right, file chips, "Enabled for" checkboxes |
-| `JobRow` | kind tag, title, scope, status pill (queued gray, running blue, succeeded green, failed red, cancelled gray), progress bar + message, attempts, start, Logs/Cancel/Retry |
+| `JobRow` | kind tag, title, scope, status pill (queued gray, running blue, succeeded green, failed red, cancelled gray), progress bar + message, start, Logs/Cancel/Retry. The name keeps the free space (≥ 200 px); attempts (`2/3`) stand beside the pill only when a job was tried more than once; the short id is in the name's hover title; a list under 900 px wide shows the phone cards (VM-2774) |
 | `LogViewer` | dark mono log panel (same surface as Terminal), latest line marked with an orange cursor |
 | `RuleCard` | automation: name, last-result pill, enable switch, WHEN / IF / THEN clauses as bordered chips (keyword in orange micro caps) |
 | `UndoPreview` | actor + range selects, checklist of changes (kind tag, text, time), conflict notice (yellow tint), "Undo n changes" |

@@ -371,7 +371,7 @@ test('nodes: list, join tokens, problems, node update and packages', async ({ pa
         .locator('section')
         .filter({ has: page.locator('div', { hasText: /^Runs$/ }) })
         .first();
-      await expect(kpi).toContainText(pair);
+      await expect(kpi).toContainText(pair.replace('/', ' of ')); // the tile's wording (VM-2748)
       await expect(kpi).toContainText(note);
       await check(page, w, info, 'dashboard-run-kpi');
     },

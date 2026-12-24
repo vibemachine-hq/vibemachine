@@ -122,6 +122,51 @@ describe('GET /search', () => {
     expect(await search(`q=${encodeURIComponent('"* OR NEAR(')}`)).toEqual([]);
   });
 
+  it('never shows stored JSON: matching labels and tags as a list, option texts as the snippet (VM-2765)', async () => {
+    const add = (path: string, body: object) => call('POST', path, { allow_duplicate: true, ...body });
+    await add('/projects/sync-music/tasks', {
+      title: 'Prices',
+      labels: ['checkout', 'vat', 'checkout-b2b', '结账流程'],
+    });
+    await add('/projects/sync-music/tasks', {
+      title: 'Checkout rounding',
+      description: 'The checkout total is off.',
+      labels: ['checkout'],
+    });
+    await call('POST', '/projects/sync-music/memory', {
+      kind: 'fact',
+      title: 'Rates',
+      body: 'By country',
+      tags: ['vat'],
+    });
+    await call('POST', '/inbox', {
+      type: 'question',
+      title: 'Which one?',
+      project_id: music.id,
+      options: [
+        { key: 'a', label: 'Keep "gross" prices', description: 'Rounds the voucher first' },
+        { key: 'b', label: 'Ask' },
+      ],
+    });
+    const tasks = await search('q=checkout&types=task');
+    expect(tasks.find((i) => i.title === 'Prices')).toMatchObject({
+      snippet: '',
+      labels: ['checkout', 'checkout-b2b'],
+    });
+    // The body says more than the title the hit already shows.
+    expect(tasks.find((i) => i.title === 'Checkout rounding')).toMatchObject({
+      snippet: 'The \uE000checkout\uE001 total is off.',
+      labels: ['checkout'],
+    });
+    expect((await search('q=rounding'))[0]).not.toHaveProperty('labels');
+    expect((await search('q=vat&types=memory'))[0]).toMatchObject({ snippet: '', labels: ['vat'] });
+    expect((await search('q=gross'))[0]!.snippet).toBe('Keep "\uE000gross\uE001" prices');
+    expect((await search('q=voucher'))[0]!.snippet).toBe('Rounds the \uE000voucher\uE001 first');
+    // Substring queries (CJK) and any-words mode go the same way.
+    expect((await search(`q=${encodeURIComponent('结账')}`))[0]).toMatchObject({ snippet: '', labels: ['结账流程'] });
+    expect((await search('q=vat%20nothing&match=any&types=task'))[0]).toMatchObject({ snippet: '', labels: ['vat'] });
+  });
+
   it('finds a CJK word inside a title and emoji: substrings the tokenizer never keeps as tokens (VM-2061)', async () => {
     for (let n = 1; n <= 3; n++) {
       await call('POST', '/projects/sync-music/tasks', {
