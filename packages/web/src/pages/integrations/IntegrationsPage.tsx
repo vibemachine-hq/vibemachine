@@ -47,6 +47,7 @@ import { PermissionsList } from './PermissionsList.js';
 import { EFFECTIVE_CONFIG_KEY, RouteAfterAdd } from './RouteAfterAdd.js';
 import { ROLE_USE, UsedFor } from './UsedFor.js';
 import { INTEGRATIONS_KEY, useIntegrations, useIntegrationTest } from './query.js';
+import { PipelineUsers, pipelineLabels } from './PipelineUsers.js';
 import {
   addedNotify,
   allowedText,
@@ -341,6 +342,7 @@ function IntegrationCard({
   // An added notify integration gets what Settings › Notifications routes to its name (VM-1353).
   const added = addedNotify(i);
   const routedEvents = added ? notifyEventsOf(i.name, notifications) : [];
+  const pipelines = pipelineLabels(i);
   const caps = i.capabilities.items;
   const missing = [...new Set(caps.flatMap((c) => c.missing_scopes))];
   const cred = i.auth.secret ? credentialText(i.auth.secret) : null;
@@ -405,7 +407,7 @@ function IntegrationCard({
           ) : null}
           <dt className="text-tx3">Used by</dt>
           <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
-            {global.length === 0 && users.length === 0 && routedEvents.length === 0
+            {global.length === 0 && users.length === 0 && routedEvents.length === 0 && pipelines.length === 0
               ? added
                 ? 'not routed'
                 : '—'
@@ -415,6 +417,7 @@ function IntegrationCard({
                     : []),
                   ...(global.length ? [`default ${global.join(', ')}`] : []),
                   ...users.map((u) => `${u.slug}: ${u.roles.join(', ')}`),
+                  ...pipelines,
                 ].join(' · ')}
           </dd>
           {i.events ? <EventsRows events={i.events} /> : null}
@@ -541,7 +544,9 @@ export function RemoveDialog({
 }) {
   const qc = useQueryClient();
   const [deleteSecret, setDeleteSecret] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const inUse = blockers.global.length > 0 || blockers.projects.length > 0;
+  const pipelines = pipelineLabels(i);
   const labels = (roles: readonly IntegrationRole[]) => roles.map((r) => ROLE_USE[r].label).join(', ');
   const del = useMutation({
     mutationFn: () =>
@@ -560,7 +565,11 @@ export function RemoveDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="danger" disabled={inUse || del.isPending} onClick={() => del.mutate()}>
+          <Button
+            kind="danger"
+            disabled={inUse || del.isPending || (pipelines.length > 0 && !confirmed)}
+            onClick={() => del.mutate()}
+          >
             Remove
           </Button>
         </>
@@ -587,7 +596,10 @@ export function RemoveDialog({
           </ul>
         </div>
       ) : (
-        <p>{`No project uses it. Nothing on the ${providerLabel(i.provider)} side is touched.`}</p>
+        <div className="flex flex-col gap-3">
+          <PipelineUsers users={pipelines} confirmed={confirmed} onConfirm={setConfirmed} />
+          <p>{`${pipelines.length ? '' : 'No project uses it. '}Nothing on the ${providerLabel(i.provider)} side is touched.`}</p>
+        </div>
       )}
       {!inUse && i.auth.secret && !credentialText(i.auth.secret).external ? (
         <label className="mt-3 flex items-start gap-2 text-[13px]">

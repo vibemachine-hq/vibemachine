@@ -234,6 +234,13 @@ export function AddAccountDialog({
   if (device) return <DeviceLoginDialog {...device} onClose={onClose} />;
 
   const chooseMethod = (next: Method) => {
+    if (next !== method) {
+      // The key, secret and refusal belong to the method left: kept, the hidden key went unchecked to another provider
+      // with "Add anyway" (VM-2572).
+      setCredential('');
+      setExistingSecret('');
+      create.reset();
+    }
     setMethod(next);
     setName(
       suggestName(

@@ -302,6 +302,7 @@ export const integrationCommands: Command[] = [
             'projects',
             i.allowed_projects.length ? i.allowed_projects.map((id) => slugs.get(id) ?? id).join(', ') : 'all',
           ],
+          ['used by', i.used_by?.length ? i.used_by.map((u) => oneLine(u.label)).join(', ') : undefined],
           ['enabled', i.enabled ? 'yes' : 'no'],
           [
             'run modes',

@@ -40,7 +40,7 @@ export const SECRET_VALUE_MAX = 65_536;
 export const SecretUse = named(
   'SecretUse',
   z.object({ kind: z.string(), id: z.string(), label: z.string() }),
-  'Something that references a vault secret',
+  'Something that references a vault secret or an integration',
 );
 export type SecretUse = z.infer<typeof SecretUse>;
 

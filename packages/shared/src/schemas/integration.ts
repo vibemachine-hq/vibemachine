@@ -14,7 +14,7 @@ import {
   Version,
   type SessionMode,
 } from './common.js';
-import { SecretName, SecretRefInput, SecretRefName } from './misc.js';
+import { SecretName, SecretRefInput, SecretRefName, SecretUse } from './misc.js';
 import { named } from './registry.js';
 
 /** Roles an integration can serve (§17.44.2). */
@@ -892,6 +892,8 @@ export const Integration = named(
      * `problem` = why this integration cannot yet (missing setup, e.g. a GitHub App), null = it can.
      */
     run_tokens: z.object({ problem: z.string().nullable() }).nullable().optional(),
+    /** The pipelines whose steps or secrets name it (VM-2562; roles are not listed); set by the list and by GET. */
+    used_by: z.array(SecretUse).optional(),
     created_at: z.string(),
     updated_at: z.string(),
   }),

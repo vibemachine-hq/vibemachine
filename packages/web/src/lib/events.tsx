@@ -89,6 +89,8 @@ const ROOT: Record<string, string> = {
  */
 const FEED_ONLY: ReadonlySet<string> = new Set(['job.updated', 'integration.called', 'integration.token_minted']);
 
+const PIPELINE_EDITS: ReadonlySet<string> = new Set(['pipeline.created', 'pipeline.updated', 'pipeline.deleted']);
+
 /** Run events that change which runs are live (not the high-volume `run.event` / `run.log`). */
 const RUN_LIFECYCLE: ReadonlySet<string> = new Set(['run.queued', 'run.started', 'run.ended', 'run.released']);
 
@@ -147,7 +149,9 @@ export function domainsOf(type: string): string[] {
   const lifecycle = RUN_LIFECYCLE.has(type) ? ['scheduler', 'next-mode', 'cycle', 'lanes'] : [];
   // A node that joined used up its join token (VM-2550).
   const joined = type === 'node.status' ? ['tokens'] : [];
-  const more = [...(extra[domain] ?? []), ...needs, ...ended, ...lifecycle, ...joined];
+  // An edited pipeline may name other integrations: their 'Used by' (VM-2562); its runs change nothing there.
+  const named = PIPELINE_EDITS.has(type) ? ['integrations'] : [];
+  const more = [...(extra[domain] ?? []), ...named, ...needs, ...ended, ...lifecycle, ...joined];
   return [...new Set([ROOT[domain] ?? domain, ...more, 'activity'])];
 }
 
