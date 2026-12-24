@@ -719,7 +719,7 @@ sending for a missing file or one over the hard ceilings (files over 2 MB are st
   task —; `change`, or a `text` without an option, creates the "Revisit assumption" task.
 - Answer: option must be one of the item's options (400); only `open` items (else 409); `If-Match` on answer and
   resolve. Events `inbox.created|answered|resolved|message|discuss`.
-| GET | /activity `?project&type&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C R (run tokens: their project, VM-883) | `vibem activity` |
+| GET | /activity `?project&type&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C R (run tokens: their project, VM-883; inbox entries and messages into sessions only where the direct read answers, VM-2404 — a page may then be short and still have a `next_cursor`) | `vibem activity` |
 
 - `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `since` = ISO
   timestamp (`ts >= since`); `limit` 1–500 (default 100, 25 for controllers); `next_cursor` pages backwards. Job progress
@@ -1309,6 +1309,9 @@ any `--json` answer is `--field <name>`; several are `--fields a,b`.
   controller and run tokens only receive events of their own project; N/join → 403. Run tokens follow the `runs.read`
   rule of the transcript and log reads (VM-883, VM-1284): `run.event` / `run.log` of other runs arrive only for runs
   they may read (every run of their project, VM-1773; an explicit deny: their own run only), so nothing streams that `GET /runs/:id/transcript` answers 403.
+  Log entries follow the direct reads too, as in `GET /activity` (VM-2404): `inbox.*` / `notice.*` of the items
+  `GET /inbox` lists for the run (every item with `inbox.read_project`), `run.input` / `run.steer` of runs it may
+  read. `activity.read` set to `deny` (or `ask`) refuses the stream with 403 for runs and controllers, and closes an open one.
 - Durable events are rows of the activity log (`seq` = cursor); activity types outside the list arrive as
   `activity` with the whole log entry as `data`. `run.event` and `node.heartbeat` are live only and repeat the last
   durable `seq` (dedupe by seq only for durable types). Post-run merges (task 52) are activity types
@@ -1332,6 +1335,7 @@ any `--json` answer is `--field <name>`; several are `--fields a,b`.
   (VM-2011), and right after a session sign-out (revoke, sign out others, password change, logout: those sockets
   close with `4401` at once, VM-2089). Passive listening does not extend the session.
 - Close codes: `4401` invalid credential (including revocation, expiry or run end) → authenticate again,
+  `4403` the caller's `activity.read` was denied meanwhile,
   `4410` too far behind (> 10 000 events to replay, or `since_seq` behind the oldest event the activity
   log retention kept, VM-1505) → reload state, reconnect without `since_seq`;
   `1013` slow consumer → reconnect with the last seq. The server pings every 30 s.

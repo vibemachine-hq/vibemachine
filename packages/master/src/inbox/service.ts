@@ -72,6 +72,7 @@ const GLOBAL_ACTOR = 'controller:global';
 import { staleReason, twinTitle } from './stale.js';
 import { hookOf } from '../gates/service.js';
 import { PermissionService } from '../auth/permissions.js';
+import { runSeesItem, seesProjectInbox } from '../events/read-rights.js';
 
 export interface InboxServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
@@ -195,11 +196,7 @@ export class InboxService {
    * runs their own items and task-linked ones.
    */
   seesProject(grant: Grant | null, projectId: string | null): boolean {
-    const subject = this.permissions.subjectOf(grant);
-    const hit = this.permissions.override(subject, 'inbox.read_project', projectId);
-    if (hit) return hit.allowed;
-    if (grant?.kind !== 'run') return true;
-    return subject ? this.permissions.resolve(subject, 'inbox.read_project', projectId).value === 'allow' : false;
+    return seesProjectInbox(this.permissions, grant, projectId);
   }
 
   /** Starts the periodic auto-resolve sweep (SPEC §17.24). */
@@ -521,7 +518,7 @@ export class InboxService {
     // backlog (`vibem task show`); answering stays limited to their own items (`load`).
     // A config layer may widen this to the whole project (`inbox.read_project`, VM-898).
     if (grant?.kind === 'run' && !this.seesProject(grant, own)) {
-      items = items.filter((i) => i.run_id === grant.run || i.task_ids.length > 0);
+      items = items.filter((i) => runSeesItem(grant.run, i));
     }
     if (query.mine) items = items.filter((i) => i.created_by === actor);
     return items;

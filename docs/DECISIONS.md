@@ -7074,3 +7074,11 @@ What VM-2168 set for nightlies holds for vX.Y.Z releases too: the darwin bundles
 `github-release.sh` reads the jobs of an Images run that did not succeed and releases with a warning when only *Native
 bundle darwin (…)* jobs failed. Any other failed job still stops the release, and the message names it. A later green
 re-run of the job and another Release run add the bundles.
+
+### 2026-12-24 — The activity feed and the event stream follow the read permissions (VM-2404)
+
+What VM-883 set for the search holds for `GET /activity` and the events WebSocket: a run gets the entries its direct
+reads answer. Inbox and notice entries follow `GET /inbox` (its own and task-linked items, all with
+`inbox.read_project`), messages into other sessions follow `runs.read`. Such entries are left out, not reduced; a page
+is filled with older ones. The WebSocket needs `activity.read` like the feed; denied while a stream is open, it closes
+with `4403`.
