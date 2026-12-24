@@ -22,6 +22,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { isDeployKeySecret, publicKeyOf } from '../git/ssh.js';
+import { isWebhookSecret } from '../webhooks/git.js';
 import { ANSWER_KEY_SECRET } from '../push/answer-links.js';
 import { VAPID_SECRET } from '../push/service.js';
 import type { SecretVault } from '../secrets/vault.js';
@@ -33,7 +34,7 @@ export interface ChatSecretsDeps {
   vault: Pick<SecretVault, 'get' | 'put'>;
   repos: Pick<Repositories, 'projects'>;
   events?: Pick<EventBus, 'publish'>;
-  /** Names of system secrets refused as targets (default: deploy keys and the master's push keys). */
+  /** Names of system secrets refused as targets (default: deploy keys, webhook secrets and the master's push keys). */
   isSystem?: (name: string) => boolean;
 }
 
@@ -142,7 +143,8 @@ export class ChatSecrets {
   }
 
   private refuseSystem(name: string): void {
-    const system = this.deps.isSystem ?? ((n: string) => SYSTEM_SECRETS.has(n) || isDeployKeySecret(n));
+    const system =
+      this.deps.isSystem ?? ((n: string) => SYSTEM_SECRETS.has(n) || isDeployKeySecret(n) || isWebhookSecret(n));
     if (system(name)) {
       throw HttpError.conflict(`${name} is a secret the master manages itself`, { reason: 'system_secret' });
     }

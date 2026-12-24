@@ -251,6 +251,19 @@ describe('/secrets API', () => {
     expect(mdb.repos.secrets.get('vibem_deploy_key_x')).toBeUndefined();
   });
 
+  it("refuses to write or rename a project's webhook secret; deleting it is how it is rotated (VM-2564)", async () => {
+    const project = mdb.repos.projects.create({ slug: 'hooked', name: 'Hooked' });
+    const name = `VIBEM_WEBHOOK_${project.id}`;
+    vault.put({ name, value: VALUE, project_ids: [] });
+    const put = await call('POST', '/secrets', { name, value: `${VALUE}-x` });
+    expect(put.statusCode).toBe(409);
+    expect(put.body).toContain('vibem git webhooks install');
+    expect((await call('PATCH', `/secrets/${name}`, { name: 'OTHER' })).statusCode).toBe(409);
+    expect((await call('POST', '/secrets', { name: 'vibem_webhook_x', value: VALUE })).statusCode).toBe(409);
+    expect(vault.reveal(name)).toBe(VALUE);
+    expect((await call('DELETE', `/secrets/${name}`)).statusCode).toBe(200);
+  });
+
   it('validates input without echoing the value', async () => {
     const bad = await call('POST', '/secrets', { name: 'bad name', value: VALUE });
     expect(bad.statusCode).toBe(400);
