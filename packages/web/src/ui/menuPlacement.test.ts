@@ -1,6 +1,6 @@
 // A menu opened from a button stays on screen above the tab bar (VM-2097).
 import { describe, expect, it } from 'vitest';
-import { menuPlacement } from './menuPlacement.js';
+import { listPlacement, menuPlacement } from './menuPlacement.js';
 
 const phone = { width: 390, height: 844 };
 
@@ -29,5 +29,32 @@ describe('menuPlacement', () => {
       bottom: 64,
       maxHeight: 228,
     });
+  });
+});
+
+describe('listPlacement (VM-2811)', () => {
+  const desktop = { width: 1280, height: 860 };
+  const field = (top: number, left = 400, width = 200) => ({ top, bottom: top + 32, left, right: left + width, width });
+
+  it('opens below a field with room, at most as high as asked, never narrower than its ids', () => {
+    expect(listPlacement(field(100), 900, desktop, 0, 300)).toEqual({
+      position: 'fixed',
+      left: 400,
+      width: 260,
+      top: 136,
+      maxHeight: 300,
+      overflowY: 'auto',
+    });
+  });
+
+  it('opens above a field near the lower edge (the audit: field at 776 px of 860)', () => {
+    const p = listPlacement(field(776), 900, desktop, 0, 300);
+    expect(p).toMatchObject({ bottom: 860 - 776 + 4, maxHeight: 300 });
+    expect(p.top).toBeUndefined();
+  });
+
+  it('takes the room there is in a low window and stays inside the right edge', () => {
+    const p = listPlacement(field(120, 250, 130), 900, { width: 390, height: 300 }, 0, 300);
+    expect(p).toMatchObject({ top: 156, maxHeight: 136, width: 260, left: 390 - 8 - 260 });
   });
 });
