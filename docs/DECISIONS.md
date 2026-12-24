@@ -7235,3 +7235,9 @@ Same rule as VM-2571: `last_run_at`, `last_status`, `last_error` and `next_run_a
 `last_run_at` of a runbook record what happened and are no edits. A schedule firing every few minutes could hardly be
 edited. A runbook's `updated_at` also stays: it is the time of the last edit. Two edits at once still conflict; the
 dialogs then say so, and Save again replaces the other version knowingly.
+
+### 2026-12-24 — A failed milestone check is kept beside the passed one (VM-2602)
+
+`failed_check {at, by, note}` is a field of its own: `checked` keeps meaning "passed" for every reader (status, CLI,
+API clients). One is set at most. Other acceptance criteria clear both, as a failure of the old ones says nothing about
+the new. Checks that failed before the upgrade are not filled in from the activity log; the next check shows.

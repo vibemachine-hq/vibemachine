@@ -43,6 +43,7 @@ function ms(n: number, over: Partial<MilestoneView> = {}): MilestoneView {
     order: n,
     status: 'open',
     checked: null,
+    failed_check: null,
     progress: { total: 0, done: 0, cancelled: 0, open: 0 },
     ...over,
   };
