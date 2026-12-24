@@ -2170,6 +2170,20 @@ describe('work the node keeps after a failed push (VM-2283)', () => {
     expect(at(chat)).toBeUndefined();
   });
 
+  it('for a session its node restart cut off mid-turn, not for one that was only waking up (VM-2961)', () => {
+    const [chat, waking] = (['running', 'starting'] as const).map(
+      (status) => mdb.repos.runs.update(mkRun({ mode: 'chat' }).id, { status, session_ref: 'S1' } as never) as Run,
+    ) as [Run, Run];
+    dispatcher.onNodeSessions(nodeId, []);
+    expect([chat, waking].map((r) => mdb.repos.runs.get(r.id)?.status)).toEqual(['idle', 'idle']);
+    expect(at(chat)).toBeDefined();
+    expect(at(waking)).toBeUndefined();
+    // Its next turn pushes the work.
+    mdb.repos.runs.update(chat.id, { status: 'running' });
+    exit(chat, { outcome: 'idle', git_errors: undefined, work_kept: undefined });
+    expect(at(chat)).toBeUndefined();
+  });
+
   it('a node that comes back hears that such a session ended meanwhile (VM-2869)', () => {
     const ended = (daysAgo: number, stamps: Partial<NonNullable<Run['stamps']>>) => {
       const { id } = mkRun({ status: 'stopped', mode: 'chat' } as never);

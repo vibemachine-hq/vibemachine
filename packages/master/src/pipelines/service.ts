@@ -250,7 +250,7 @@ export class PipelineService {
 
   /** The engine of a docker step's integration (VM-1157): its ssh:// host and port take pins like an inline url. */
   private readonly integrationUrl = (ref: string): string | null =>
-    dockerHostOf((this.deps.repos.integrations.byName(ref) ?? this.deps.repos.integrations.get(ref))?.settings);
+    dockerHostOf((integrationByName(this.deps.repos, ref) ?? this.deps.repos.integrations.get(ref))?.settings);
 
   /**
    * The host key the pipeline's current definition pins for host:port (its ssh and ssh:// docker steps), or null:
@@ -407,7 +407,7 @@ export class PipelineService {
       }
     };
     const checkIntegration = (name: string, where: string, kind?: 'deploy') => {
-      const row = repos.integrations.byName(name);
+      const row = integrationByName(repos, name);
       if (!row) out.push(`${where}: integration ${name} not found`);
       else if (!row.enabled) out.push(`${where}: integration ${name} is disabled`);
       else if (kind && !row.kinds.includes(kind)) out.push(`${where}: integration ${name} has no ${kind} role`);
@@ -744,7 +744,7 @@ export class PipelineService {
     const out: PipelineCheck[] = [];
     const t = s.target;
     const integration = (name: string) => {
-      const r = this.deps.repos.integrations.byName(name);
+      const r = integrationByName(this.deps.repos, name);
       if (!r) return;
       const state = r.health.state;
       out.push({

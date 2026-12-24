@@ -5,10 +5,10 @@
 // outside a container, which lives on while only Docker restarts.
 // Real git and workspaces; the commit helper's script really runs.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Runtime, RuntimeExit, RuntimeHandle } from '@vibem/shared';
+import type { NodeRunSalvagedMessage, Runtime, RuntimeExit, RuntimeHandle } from '@vibem/shared';
 import { WorkspaceManager } from './workspace.js';
 import { gitSeeds } from '../test/git-seeds.js';
 import { startHttpGit, type HttpGitServer } from '../test/http-git.js';
@@ -155,6 +155,78 @@ describe('the uncommitted work of a session when its machine reboots', () => {
   });
   it('is saved after a restart of Docker under a node agent that lives on', async () => {
     expect(await reboot(143, false, 'lives on')).toEqual(saved);
+  });
+});
+
+describe('a chat cut off mid-turn by a restart of its node, ended before its next message (VM-2961)', () => {
+  const sessionDir = () => join(w.tmp, 'nodes', 'alpha', 'sessions', RUN);
+
+  /** The chat works (`work` = with a commit and uncommitted changes), its node process dies; the next one asks the master. */
+  async function cutOff(work: boolean, status: 'idle' | 'stopped') {
+    const boxes = new Machine();
+    const master = { status };
+    const node = (requestSecrets: () => Promise<Record<string, string>>) => {
+      const rec = recorder({ requestSecrets });
+      const ex = w.executor(boxes, {
+        workspace: new WorkspaceManager(join(w.tmp, 'nodes'), undefined, { protocols: ['http'] }) as never,
+      });
+      ex.attach(rec.channel);
+      return { ex, rec };
+    };
+    const one = node(() => Promise.resolve({ ...freshCreds, VIBEM_GIT_ORIGIN: server.url }));
+    await one.ex.start(run({ mode: 'chat', repos: [{ ...repo, remote: `${server.url}/ws.git` }] }));
+    await until(() => boxes.boxes.size === 1 || one.rec.exits.length > 0, 8000, 'session started');
+    expect(one.rec.exits).toEqual([]);
+    const ws = join(sessionDir(), 'ws');
+    if (work) {
+      writeFileSync(join(ws, 'first.txt'), 'committed');
+      execFileSync('git', ['add', '-A'], { cwd: ws, env });
+      const as = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+      execFileSync('git', [...as, 'commit', '-qm', 'feat: first'], { cwd: ws, env });
+      writeFileSync(join(ws, 'second.txt'), 'not committed yet');
+    }
+    boxes.print('c1', init(), text('working'));
+    await until(() => w.adoptState()?.lines === 2, 5000, 'adoption state');
+    die(one.ex, boxes);
+    boxes.boxes.delete('c1');
+    const two = node(() =>
+      master.status === 'idle'
+        ? Promise.reject(
+            Object.assign(new Error(`run ${RUN} is idle; secrets are only delivered to active runs`), {
+              code: 'forbidden',
+            }),
+          )
+        : Promise.resolve({ ...salvageCreds, VIBEM_GIT_ORIGIN: server.url }),
+    );
+    await two.ex.adoptRuns();
+    await two.ex.reapOrphans();
+    return { ...two, master };
+  }
+  const salvaged = async (rec: ReturnType<typeof recorder>) => {
+    await until(() => rec.salvaged.length > 0, 8000, 'salvage reported');
+    expect(existsSync(sessionDir())).toBe(false);
+    return rec.salvaged[0] as NodeRunSalvagedMessage;
+  };
+
+  it.each([true, false])(
+    'sleeps on with its dir; its end saves the turn (work: %s), then the dir goes',
+    async (work) => {
+      const { ex, rec, master } = await cutOff(work, 'idle');
+      await until(() => ex.hasKeptSession(RUN), 8000, 'session kept');
+      expect(existsSync(sessionDir())).toBe(true);
+      expect(rec.salvaged).toEqual([]);
+      master.status = 'stopped';
+      await ex.stop(RUN, 'stopped by owner');
+      expect((await salvaged(rec)).pushed).toHaveLength(work ? 1 : 0);
+      expect([pushed('first.txt'), pushed('second.txt')]).toEqual(
+        work ? ['committed', 'not committed yet'] : ['lost', 'lost'],
+      );
+    },
+  );
+
+  it('ended before the restarted node asked: the master hears also that nothing was left to push', async () => {
+    const { rec } = await cutOff(false, 'stopped');
+    expect(await salvaged(rec)).toMatchObject({ pushed: [], errors: [] });
   });
 });
 

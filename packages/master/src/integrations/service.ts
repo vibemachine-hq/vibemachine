@@ -62,6 +62,7 @@ import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
 import { integrationByName } from './by-name.js';
 import { swapRoleNames } from './role-names.js';
+import { renameStepIntegration } from '../pipelines/integration-names.js';
 import { renameInConfig } from '../config/rename-refs.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -86,7 +87,8 @@ const TEXT_MAX = 2000;
 const MASK = '***';
 
 export interface IntegrationServiceDeps {
-  repos: Pick<Repositories, 'integrations' | 'projects' | 'inbox'> & Partial<Pick<Repositories, 'events' | 'config'>>;
+  repos: Pick<Repositories, 'integrations' | 'projects' | 'inbox'> &
+    Partial<Pick<Repositories, 'events' | 'config' | 'pipelines'>>;
   /** Adapters by provider (extension kind `adapter`). */
   registry: ExtensionRegistry;
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
@@ -1067,8 +1069,10 @@ export class IntegrationService {
           from: row.name,
         });
         // The roles that name it follow in every config layer (VM-2454).
-        const { config, projects } = this.deps.repos;
+        const { config, projects, pipelines } = this.deps.repos;
         if (config) renameInConfig({ config, projects }, swapRoleNames(row.name, rename));
+        // So do the pipeline steps that name it (VM-2953).
+        if (pipelines) renameStepIntegration({ pipelines }, row.name, rename);
         // The external refs that name it follow, like the references of a renamed vault secret (VM-2322).
         if (next.kinds.includes('secrets')) this.deps.inline?.renameIntegration(row.name, rename);
       }

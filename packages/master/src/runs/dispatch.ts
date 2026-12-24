@@ -1082,6 +1082,8 @@ export class NodeRunDispatcher implements RunDispatcher {
         if (isInteractive(run) && run.session_ref && this.opts.runs.idle) {
           // One that was still waking up never got the messages it was woken with (VM-2477).
           const wake = run.status === 'starting' ? { wake: 'interrupted' as const } : {};
+          // No post-run git ran for the turn that was cut off: its work is only in the node's session dir (VM-2961).
+          if (run.status === 'running') this.keepWork(run);
           this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system', wake);
           continue;
         }
