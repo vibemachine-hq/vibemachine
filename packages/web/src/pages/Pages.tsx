@@ -60,13 +60,15 @@ export function ControllerPage() {
     // The page column of every page (DESIGN §3, VM-386): the same 1240 px as the project controller.
     <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-3">
       <GlobalChats chatId={chatId}>
-        {(chat, bar) =>
+        {(chat, title, actions) =>
           !main && chat === undefined ? (
             <ChatGone />
           ) : (
             <ControllerChat
               key={chatId}
-              title={bar ?? undefined}
+              title={title ?? undefined}
+              titleOnPhone={false}
+              chatActions={actions}
               draftKey={globalChatDraft(chatId)}
               queryKey={['controller', 'global', 'chat', chatId]}
               load={async () => {

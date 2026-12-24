@@ -135,7 +135,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `TemplatePicker` | 3-column grid of template buttons (name + at most five words), on phones a select; selected = orange border, its full description once below (VM-2747) |
 | `MilestoneTable` / `MilestoneRow` | VM-1443 (replaces `MilestoneCard`): grouped dense table (Current → Open, work left → Nothing left, check acceptance → Done) of 44 px rows — key, name + status line, `StackedProgress` (6 px, done green, verified teal, review yellow, in progress blue, blocked orange) with done/total, done by, status or **Check…**, chevron — expanding in place to acceptance + Tasks / Details / Check acceptance…; see **Board › Milestones** |
 | `SegmentedProgress` | 10 px bar split by status colours (milestones, test reports) |
-| `ChatList` / `ChatItem` | list of manual chats (title, draft dot, state, provider · model · age); "New chat" dialog with provider segmented, model, effort, node. **VM-1444:** in a product's Controller tab a 248 px list — the Controller item pinned first, then "Chats N" with New, the open one on s2 (`?chat=<id>`; none = the controller); phones: `ChatSwitcher`, a select of the same list ("Controller · N chats") with a square New button above the conversation. A workshop's Chat tab keeps its 300 px right column |
+| `ChatList` / `ChatItem` | list of manual chats (title over up to two lines and a draft dot, under it state and age; the model is in the open chat only, VM-2766); "New chat" dialog with provider segmented, model, effort, node. **VM-1444:** in a product's Controller tab a 248 px list — the Controller item pinned first, then "Chats N" with New, the open one on s2 (`?chat=<id>`; none = the controller); phones: `ChatSwitcher`, a select of the same list ("Controller · N chats") with a square New button above the conversation. A workshop's Chat tab keeps its 300 px right column |
 | `MemoryItem` / `MarkdownViewer` | list rows (key, title, superseded pill) + rendered markdown (h1/h2, code, pre, lists) with tags/tasks and export line |
 | `RepoCard` | (VM-1446: a row that opens in place, see Settings › Repos & Git) name, role pill (workspace orange, code blue, reference gray), read-only pill, key/value grid (remote, path, branches, agent branch, push allow green / deny red, integration segmented direct/PR, mirrors per node) |
 | `FileList` / `DiffFile` | changed files with status letter (A green, M teal, D red) and +n; diff card with inline review comment |
@@ -229,8 +229,11 @@ No emoji in UI.
   scope, state badge (what the next message does is its tooltip), chat branch, context meter (bar + `118k / 150k`,
   yellow from 80 %), the stats as live dot + cost opening a "Session stats" popover, the filters as a segmented
   control (a select when the chat card is narrower than 56 rem — container queries, so the chats page with its list
-  beside it gets the select too), Expand all tool calls, Fresh context and End chat as icon buttons; the model stays in
-  the composer (VM-70). Phones: badge, context, filter select and the icon buttons; a node offline is a red line of its
+  beside it gets the select too), the requests button and one ⋯ menu in words at every width and in both modes
+  (VM-2766: Sleep, Compact, Fresh context, Expand all tool calls, the Controller chat's Rename / Make main / Close, End
+  chat; under them model, context and stats); the model stays in the composer (VM-70). Phones: badge, filter select,
+  requests and ⋯, the context only from 80 % or past the threshold; the Controller page has no title row there (its
+  chat select names the chat), and a star alone marks the main chat; a node offline is a red line of its
   own below the bar on cards narrower than 36 rem (a pill in the bar on wider ones), and state chips of the composer
   ("2 queued") never shrink — the model chip gives way (VM-286); tool calls collapsed; controller results summarised as task lists with status pills;
   composer with @task mentions; right panel: milestone progress, live run, counters, latest ADRs.
@@ -350,10 +353,13 @@ palette still jumps to Activity, Jobs and History by name.
   `Composer` with the session's model · effort chip in its toolbar (the model is chosen in New chat; no per-message
   model select yet).
 - **Memory** (`Memory`): left full-text search + kind chips (State, Decisions, Facts, Run summaries, Notes) and
-  `MemoryItem` list (superseded entries greyed with pill); right `MarkdownViewer` for the ADR with History /
+  `MemoryItem` list (superseded entries struck through with a pill, not greyed); right `MarkdownViewer` for the ADR with History /
   Supersede / Edit, tags + linked tasks, export path and "Export now". VM-1018: the kind chips (All, State,
   Decisions, Facts, Summaries, Notes) toggle each kind, kept in the URL (`?kinds=`); without a choice the page opens
-  with State, Decisions and Facts and a line names the hidden kinds; a search without a choice covers every kind.
+  with State, Decisions and Facts; a search without a choice covers every kind. VM-2764: two rows above the list —
+  search and **+ New** (primary), then the chips with **More** at the end (Superseded, Stale, Due for review, Sort,
+  Export now; an accent border and a count say what is on in it). Until an entry is opened the right half shows the
+  project state (1024 px and wider). Phones keep search, kind select and ⋮ in one row.
 - **Settings › Repos & Git** (`Repos`, VM-1446, design VM-1426 artboard 08; was the Repos tab and Settings › Git;
   `?section=git` opens it): "Repositories n" with + Add repo, the git-provider line (URL, machine account, token
   state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
@@ -383,7 +389,8 @@ palette still jumps to Activity, Jobs and History by name.
   branch, short sha (green), changed files · when.
 - **Project · Runs** (`RunsPage.tsx`, VM-2757): filter row (All · Live · Succeeded · Failed · Stopped, mode, count), the
   runs, then the statistics cards. A row starts with the task's title in normal text; mode, lane and run id stand in
-  grey under it. Below 1024 px cards; a table narrower than 950 px leaves out Model, Tasks and Tokens.
+  grey under it. Below 1024 px cards; a table that would get wider than its card (measured)
+  leaves out Model, Tasks and Tokens, so it never scrolls sideways.
 - **Project · Runs · Work cycle** (`CycleMetrics.tsx`, VM-1649, proposal VM-1592 §7/§8; no Insights page exists, so
   it sits below the list on the Runs tab, not for workshops): one card "Work cycle · last 7 days", collapsed to a summary
   line (per-task merge conflict rate — run-end before per-task merges —, review → verified median, cycle time) with a

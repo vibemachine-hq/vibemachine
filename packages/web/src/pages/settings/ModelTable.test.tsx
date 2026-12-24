@@ -80,6 +80,14 @@ describe('ModelTable (VM-1676)', () => {
     expect(html).not.toContain('overridden here');
   });
 
+  it('the description of a model is a hover title, a warning stays visible (VM-2775)', () => {
+    const html = render(rows({ 'models.chat.claude.model': 'my-own-model' }, 'global'), 'global');
+    expect(html).toContain('title="Claude Opus 5.6 · strongest for hard work');
+    expect(html).not.toContain('>Claude Opus 5.6 · strongest');
+    expect(html.match(/role="status"/g)).toHaveLength(1);
+    expect(html).toContain('Not in the model catalog');
+  });
+
   it('project: the cells this project sets say so with Reset; staged edits count, staged resets not', () => {
     const r = rows({ 'models.dev.codex.model': 'gpt-5.5', 'models.test.claude.effort': 'high' });
     const html = render(r, 'project');
@@ -121,7 +129,9 @@ describe('ModelTable (VM-1676)', () => {
       research.indexOf('data-cell="research.claude"'),
       research.indexOf('data-cell="research.codex"'),
     );
-    expect(claude).toContain('from built-in');
+    expect(claude).toContain('data-source="default"');
+    // A built-in value says nothing, only one from another layer does (VM-2775).
+    expect(html).not.toContain('from built-in');
     expect(claude).toMatch(/value="claude-opus-5-6"/);
     expect(claude).toMatch(/<option value="high" selected="">/);
     expect(html.slice(at('design'), at('test'))).toContain('Design tasks');
@@ -136,6 +146,7 @@ describe('ModelTable (VM-1676)', () => {
       project.indexOf('data-cell="research.codex"'),
     );
     expect(cell).toContain('data-source="global"');
+    expect(cell).toContain('from global');
     expect(cell).toMatch(/value="claude-sonnet-5-5"/);
     expect(cellSource(r, editing(), 'project', 'research', 'claude')).toBe('global');
     expect(cellSource(r, editing(), 'project', 'design', 'claude')).toBe('default');
@@ -178,7 +189,7 @@ describe('ModelTable in simple mode (VM-2206)', () => {
     const { simple, expert } = both(rows({}, 'global', [{ when: { types: ['research'] } }]));
     expect(simple).toContain('Models and thinking depth');
     expect(simple).not.toContain('>models<');
-    expect(simple).not.toContain('from built-in');
+    expect(simple).not.toContain('data-source=');
     expect(simple).not.toContain('Model rules');
     expect(simple).not.toContain('model rule');
     expect(simple).toMatch(/<details data-on-demand="true" class="[^"]*">/);
@@ -193,7 +204,7 @@ describe('ModelTable in simple mode (VM-2206)', () => {
     // Expert: as before.
     expect(expert).toContain('Models and effort');
     expect(expert).toContain('>models<');
-    expect(expert).toContain('from built-in');
+    expect(expert).toContain('data-source="default"');
     expect(expert).toContain('Model rules');
     expect(expert).not.toContain('<details');
   });

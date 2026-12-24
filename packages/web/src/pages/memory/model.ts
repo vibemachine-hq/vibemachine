@@ -102,11 +102,6 @@ export function listedKinds(f: MemoryFilter): MemoryKindKey[] {
   return f.kinds.filter((k) => k !== 'state');
 }
 
-/** Kinds that are not listed now, for the "hidden" hint (the state row counts as listed). */
-export function hiddenKinds(f: MemoryFilter): MemoryKindKey[] {
-  return ALL_KINDS.filter((k) => !f.kinds.includes(k));
-}
-
 export const MEMORY_PAGE = 50;
 
 export function memoryListQuery(f: MemoryFilter, cursor?: string): Record<string, unknown> {

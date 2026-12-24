@@ -75,6 +75,7 @@ export function ModelPicker({
   disabled,
   className = '',
   inputClassName = '',
+  compact = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -85,6 +86,8 @@ export function ModelPicker({
   disabled?: boolean | undefined;
   className?: string;
   inputClassName?: string;
+  /** For tables (VM-2775): the hint of a known model is the field's hover title, only a warning takes a line. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   // Opening lists every model; only what the owner types filters (the current value would match only itself).
@@ -136,6 +139,7 @@ export function ModelPicker({
           spellCheck={false}
           maxLength={200}
           value={value}
+          title={compact && note && !note.warn ? note.text : undefined}
           placeholder={placeholder}
           disabled={disabled}
           onChange={(e) => {
@@ -226,7 +230,7 @@ export function ModelPicker({
           </ul>
         ) : null}
       </span>
-      {note ? (
+      {note && (note.warn || !compact) ? (
         <span
           className={`text-[11px] ${note.warn ? 'text-yellow' : 'text-tx3'}`}
           role={note.warn ? 'status' : undefined}

@@ -2295,7 +2295,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await box.fill('sonnet');
       await box.press('Enter');
       await expect(box).toHaveValue('claude-sonnet-5-6');
-      await expect(row).toContainText('Claude Sonnet 5.6');
+      await expect(box).toHaveAttribute('title', /^Claude Sonnet 5\.6/);
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await saved('claude-sonnet-5-6');
 

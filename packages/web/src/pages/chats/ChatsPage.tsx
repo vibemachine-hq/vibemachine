@@ -1,6 +1,6 @@
 /**
  * Project › Chats (SPEC §10, task 80): manual chats — free interactive sessions with Claude or Codex in the project.
- * Left the chat list (title = the first message, provider · model · age, state), right the chosen chat in the
+ * Left the chat list (title = the first message, state, age), right the chosen chat in the
  * controller chat component (messages, End chat, the `vibem/chat-<id>` branch). "New chat" opens with provider,
  * model, effort, node and the first message (a workshop: the message box of its start page); what a chat commits merges like a run when it ends.
  */
@@ -18,7 +18,6 @@ import { usePhoneFrame } from '../../ui/media.js';
 import { useKitMode } from '../../ui/simple.js';
 import { ago } from '../../ui/format.js';
 import { Card, EmptyState, ErrorLine, Note, RunStatusPill } from '../../ui/kit.js';
-import { ExpertOnly } from '../../ui/simple.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
@@ -160,28 +159,27 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
   );
 }
 
-/** The chat list's items: title, draft dot and state, then provider · model and age; the open one is marked. */
+/** The chat list's items: title over two lines and draft dot, then state and age (the model: in the open chat, VM-2766). */
 function ChatItems({ project, rows, chatId }: { project: Project; rows: readonly ChatRow[]; chatId?: string }) {
   return rows.map(({ run, title }) => (
     <li key={run.id}>
       <Link
         to={chatHref(project, run.id)}
         aria-current={run.id === chatId ? 'page' : undefined}
-        className={`flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:py-3 ${run.id === chatId ? 'bg-s2' : ''}`}
+        className={`flex min-w-0 flex-col gap-1 px-4 py-2 hover:bg-s2 max-md:py-3 ${run.id === chatId ? 'bg-s2' : ''}`}
       >
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-[13px] font-[550] text-tx" title={title}>
+        <span className="flex min-w-0 items-start gap-2">
+          <span
+            className="line-clamp-2 min-w-0 flex-1 text-[13px] font-[550] [overflow-wrap:anywhere] text-tx"
+            title={title}
+          >
             {title}
           </span>
           <ChatDraftDot target={`chat:${project.id}:${run.id}`} />
-          {/* An idle chat sleeps (task VM-957): its context is kept, the next message wakes it. */}
-          <RunStatusPill status={run.status} />
         </span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
-          {/* Provider and model are expert detail (VM-2203); simple mode keeps the age. */}
-          <ExpertOnly>
-            <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
-          </ExpertOnly>
+          {/* An idle chat sleeps (task VM-957): its context is kept, the next message wakes it. */}
+          <RunStatusPill status={run.status} />
           <span className="ml-auto shrink-0">{ago(run.created_at)}</span>
         </span>
       </Link>
