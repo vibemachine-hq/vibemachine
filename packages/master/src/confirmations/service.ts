@@ -264,7 +264,7 @@ export class ConfirmationService {
         { inbox_item_id: id, operation: row.operation_id },
       );
     }
-    const replay = !!grant && this.replayGrants.has(grant);
+    const replay = this.isReplay(grant);
     // A failed execution leaves the approval usable: the caller may repeat the call (e.g. after the runs ended).
     const retry = !!row.request && !replay && row.state === 'failed';
     if (row.request && !replay && !retry && item.answer?.option === 'approve' && item.answer.by === 'owner') {
@@ -726,6 +726,11 @@ export class ConfirmationService {
     const nonce = randomBytes(32).toString('base64url');
     this.replays.set(nonce, { principal, until: now + REPLAY_TTL_MS });
     return nonce;
+  }
+
+  /** Whether the master makes this call itself, because the owner approved it (VM-1035). */
+  isReplay(grant: Grant | null | undefined): boolean {
+    return !!grant && this.replayGrants.has(grant);
   }
 
   /** The principal of a master replay (one use); undefined for anything else. */

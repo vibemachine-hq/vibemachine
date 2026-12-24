@@ -1595,12 +1595,16 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   merged on review: that stays test work, VM-2022; not one it left blocked or waiting, VM-2308), handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
   goes to: the same node when its per-run max is above the old limit and its free allocatable memory (allocatable −
   requests of its queued/starting/running runs) covers the new limit, else the first other ready node that fits (by
-  name). The retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`; the project setting is not changed.
+  name). A node fits only when the start itself would take the run there with the new limit (allowed modes, labels,
+  taints, connection, account, …; VM-2480). The retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`; the project setting is not changed.
   A retried run's tasks keep their `attempts` (the limit failed, not the work). No retry when the setting is off, the
-  run was itself such a retry (one per chain), or no node can give more (e.g. `resources.limits.memory_mb: null` =
-  already at the node max and no bigger node); the OOM health item then says why, and otherwise mentions the retry
+  run was itself such a retry (one per chain), it was a pipeline `agent` step's run (the step handles its own failure),
+  the project starts nothing now (paused, held for its budget), or no node can give more (e.g.
+  `resources.limits.memory_mb: null` = already at the node max and no bigger node); the OOM health item then says why, and otherwise mentions the retry
   and its limits. Event `run.oom_retry {run_id, retry_run_id, old_limit_mb, new_limit_mb, node}`; `run.ended` of the
-  killed run carries `oom_retry {retry, node?, old_limit_mb, new_limit_mb? | reason}`. The runs list and run page show
+  killed run carries `oom_retry {retry, node?, old_limit_mb, new_limit_mb? | reason}`. A planned retry whose start is refused after all
+  counts the attempt of the released tasks and publishes `run.oom_retry_failed {run, oom_retry {retry: false, reason,
+  old_limit_mb}}`, which corrects the health item and opens the failure diagnosis (VM-2480). The runs list and run page show
   "OOM retry" on the retry and "retried after OOM" on the killed run, linked to each other. Still open: the node's
   summed requests and live usage per run in the API/heartbeat (task 277).
 - **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,
@@ -6097,7 +6101,10 @@ health item. `guards.stop_after_refusals` (default null = never) stops a run who
 times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`; calls refused while the run is
 paused at that guard (guard holds, below) count too, and the refusal that completes the loop stops the run instead of
 pausing it (VM-1951; the hold is then settled as `end` by `system`). The run harness says: on
-`guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
+`guard_exceeded` stop filing and go on with the report. Controllers have higher limits
+(`guards.controller`, for controller and chat sessions, the global controller's too): sessions live for days, so their
+counts start anew every 24 h (`SESSION_WINDOW_MS`, VM-2481), not while the session is paused at a guard. A standing
+controller token without a session is only rate-limited. A call the owner approved counts once, when the session asks; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
 `tasks_created` counts tasks, bulk creates, cross-project requests and follow-ups; `inbox_items` counts questions and
@@ -7855,7 +7862,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   channel stays down for `after_minutes` — the master process, the network, or the database (the handshake needs it,
   and a failing database closes the channel) — the node alerts once per outage on every channel it has, urgent, with
   no LLM and no provider, and always appends it to `<data>/watchdog/alerts.log` and its own log (the local fallback);
-  quiet hours do not apply. Before the alert the node asks the master with its token: a master that answers 401 in its
+  quiet hours do not apply. A channel that did not take the alert is tried again while the outage lasts, 1, 5 and 15
+  minutes after the try before and then every hour, until it took it once (VM-2472). Before each try the node asks the master with its token: a master that answers 401 in its
   own error format is not down, it removed the node (VM-2457) — no alert, the reason in the node log, and the stored
   push settings are deleted. The outage is queued on disk (survives a node restart, at most 100). When the master is
   back the node sends "master reachable again" on the same channels and reports the queue (`watchdog.events`); the

@@ -247,6 +247,7 @@ export function registerRoute<R extends RouteDef>(
     try {
       request.server.guards?.check(request.principal, route.operationId, route.method, route.path, request.body, {
         replay: idemError !== undefined || idem?.replay !== undefined,
+        approved: request.server.confirmations?.isReplay(grant) ?? false,
       });
       if (idemError !== undefined) throw idemError;
       if (idem?.replay) {

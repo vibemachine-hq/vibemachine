@@ -169,6 +169,31 @@ describe('confirmations execute on approval (task VM-1035)', () => {
     expect(asked).toHaveLength(1);
   });
 
+  it("an approved call is not refused or counted by the session's guards (VM-2481)", async () => {
+    let ran = 0;
+    await connectNode('pi', () => {
+      ran++;
+      return Promise.resolve(done());
+    });
+    mdb.repos.config.put({ guards: { controller: { api_calls: 1 } } } as never);
+    const internal = mdb.repos.projects.create({ slug: 'internal', name: 'Internal', internal: true } as never);
+    const run = mdb.repos.runs.create({
+      project_id: internal.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const tokens = new TokenService({ repos: mdb.repos });
+    ctl = tokens.create({ scope: 'controller:global', name: `run ${run.id}` }).secret;
+    const id = await ask('uptime'); // the session's only call
+    expect((await api('POST', `/inbox/${id}/answer`, { option: 'approve' })).status).toBe(200);
+    await until(async () => (await view(id, owner)).state === 'done');
+    expect(ran).toBe(1);
+    expect(app.guards!.counts(run.id)?.api_calls).toBe(1);
+  });
+
   it('a waiting call gets the result; otherwise the controller sees it once with the next owner message', async () => {
     await connectNode('pi', () => Promise.resolve(done()));
     // A controller call still blocked in the wait returns the result as its answer (the CLI's --approval-wait).
