@@ -294,6 +294,8 @@ import {
   PROJECT_STATUSES,
   Project,
   ProjectSecretNeeds,
+  FolderImportQuery,
+  FolderImportResult,
   ProjectCreate,
   ProjectDelete,
   ProjectPatch,
@@ -847,6 +849,19 @@ const coreRoutes = defineRoutes({
     response: ProjectImportResult,
     status: 201,
     bodyLimit: PROJECT_ARCHIVE_MAX_BYTES,
+  },
+  importProjectFolder: {
+    method: 'POST',
+    path: '/projects/import-folder',
+    summary:
+      'Import a folder as a new workshop (SPEC §17.34, VM-2833): the raw body is a .zip or .tar.gz of it (at most ' +
+      '256 MB, 1 GB unpacked); `.gitignore` applies, secret-looking and too large files are left out with the reason; ' +
+      '`dry_run=true` only reports',
+    tags: ['projects'],
+    scopes: [O],
+    query: FolderImportQuery,
+    response: FolderImportResult,
+    status: 201,
   },
   exportSettings: {
     method: 'GET',

@@ -240,8 +240,13 @@ import { renameInConfig, swapSecretSettings } from './config/rename-refs.js';
 import { renameInLayers, type ConfigRef } from './config/refs.js';
 import { clearDeletedRefs } from './config/cleanup.js';
 import { gcRunner, JobService } from './jobs/index.js';
+import { FolderImporter } from './projects/folder-import.js';
 import { registerProjectRoutes } from './api/projects.js';
-import { registerProjectArchiveRoutes, registerSettingsArchiveRoutes } from './api/project-archive.js';
+import {
+  registerFolderImportRoute,
+  registerProjectArchiveRoutes,
+  registerSettingsArchiveRoutes,
+} from './api/project-archive.js';
 import { SettingsArchiver } from './config/settings-archive.js';
 import { ProjectExporter } from './projects/export.js';
 import { ConfigSync } from './projects/config-sync.js';
@@ -4448,6 +4453,17 @@ export async function buildApp({
       }
       if (db && projectService) {
         // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
+        await registerFolderImportRoute(
+          api,
+          { repos: db.repos },
+          new FolderImporter({
+            projects: projectService,
+            memory: new MemoryService({ db, now, ...(bus ? { events: bus } : {}) }),
+            identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+            dir: join(env.dataDir, 'folder-imports'),
+            log: (msg) => app.log.warn(msg),
+          }),
+        );
         const repoHistory =
           repoHistoryOption ?? new RepoHistory({ gitFor: projectGit, ...(secretVault ? { vault: secretVault } : {}) });
         registerProjectArchiveRoutes(
