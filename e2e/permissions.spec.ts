@@ -160,7 +160,7 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await preset.getByRole('button', { name: 'Apply No git push' }).click();
   await expect(preset).toHaveCount(0);
   await page.getByLabel('Role', { exact: true }).selectOption('merge');
-  await expect(page.getByLabel('Merge runs: git.push_own')).toHaveValue('deny');
+  await expect(page.getByRole('combobox', { name: 'Merge runs: git.push_own', exact: true })).toHaveValue('deny');
 
   // The project layer: the global allow shows as set globally; overridden here, then back to inherit.
   await page.goto(`${base()}/projects/shop/settings?section=permissions`);
