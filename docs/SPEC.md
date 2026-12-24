@@ -2990,7 +2990,10 @@ dev|test|merge] [--global]`.
   `stamps.wake_failed_at` and its 36 h go on; while the project is held for its daily budget the session waits (a resume is refused 409,
   VM-2029). A kept run counts as the project's active run for its own rules (one dev run or one per lane in direct
   mode, `max_dev_runs`, the pause-after-cycle drain) but holds no cluster or node slot while it waits; it resumes only
-  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035).
+  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035), and
+  its node has room as for a new run (VM-2491): `max_runs_per_mode.<mode>` and the allocatable resources (§4.7.1). One
+  that requests more than the whole node may give (a forced start, a node that shrank) resumes once no other work run is
+  on the node.
   Once nothing but a slot is missing it takes its turn in the scheduler's pass (§7), so new runs do not keep it waiting
   (VM-2357); while its account is limited it claims none. It
   also waits while its project is archived, done or in the trash, and while its node is draining or cordoned for anything
