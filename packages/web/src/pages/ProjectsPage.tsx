@@ -275,7 +275,7 @@ export function ProjectsPage() {
       ) : (
         <Card>
           <div
-            role="row"
+            data-testid="projects-head"
             className={`grid ${grid} gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
           >
             <span>Project</span>

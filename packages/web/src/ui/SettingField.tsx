@@ -54,7 +54,7 @@ import {
 } from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
 import { ErrorLine, Pill } from './kit.js';
-import { GlossaryText } from './Glossary.js';
+import { GlossaryText, hasGlossaryTerm } from './Glossary.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
@@ -1951,7 +1951,8 @@ export function SettingField({
   const cut = meta.label.lastIndexOf(' ');
   const labelHead = cut > 0 ? meta.label.slice(0, cut) : '';
   const labelTail = cut > 0 ? meta.label.slice(cut + 1) : meta.label;
-  // One button whose name is the whole label; the last word repeats the click without a second role. A span, not a
+  // One button whose name is the whole label; the last word repeats the click without a second role, hidden from
+  // screen readers unless it is a glossary term: that is a button of its own and takes the focus (VM-2693). A span, not a
   // button: a button is always inline-block, so a long label would push the help icon to its own line.
   const labelText = (text: string, main: boolean) =>
     !onSelect ? (
@@ -1973,7 +1974,7 @@ export function SettingField({
       </span>
     ) : (
       <span
-        aria-hidden="true"
+        aria-hidden={hasGlossaryTerm(text) ? undefined : true}
         onClick={onSelect}
         className="cursor-pointer text-[13px] text-tx hover:underline"
         title={`${row.path} — where the value comes from`}

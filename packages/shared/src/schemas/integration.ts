@@ -385,18 +385,24 @@ export const INTEGRATION_CAPABILITIES: Readonly<Record<IntegrationKind, readonly
 
 /**
  * Capabilities each kind's role needs to do its job (VM-2186/VM-2187): a git integration pushes run branches and
- * merges, a notify one sends, a registry one pulls and pushes images. The setup dialogs' Test connection fails without
+ * merges, a notify one sends, a registry one pulls and pushes images, a tracker reads issues (VM-2700). The setup dialogs' Test connection fails without
  * them, and health is degraded while a credential lacks a scope one of them needs.
  */
 export const ROLE_CAPABILITIES: Readonly<Partial<Record<IntegrationKind, readonly string[]>>> = {
   git: ['push', 'merge'],
   notify: ['send'],
   registry: ['registry.pull', 'registry.push'],
+  tracker: ['issues.read'],
 };
 
-/** The kind among `kinds` whose role needs capability `name`, or null. */
+/**
+ * The kind among `kinds` whose role needs capability `name`, or null. A git host is a tracker on the side: its issues are
+ * optional, so only an integration that is no git host needs what the tracker role does (VM-2700).
+ */
 export function roleNeeding(name: string, kinds: readonly string[]): IntegrationKind | null {
-  return (kinds.find((k) => ROLE_CAPABILITIES[k as IntegrationKind]?.includes(name)) as IntegrationKind) ?? null;
+  const needs = (k: string) =>
+    !(k === 'tracker' && kinds.includes('git')) && ROLE_CAPABILITIES[k as IntegrationKind]?.includes(name);
+  return (kinds.find(needs) as IntegrationKind) ?? null;
 }
 
 /** A capability a role needs that the credential lacks scopes for (VM-2187). */

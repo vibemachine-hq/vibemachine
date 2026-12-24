@@ -303,6 +303,10 @@ describe('integration health (VM-817)', () => {
     expect(
       roleScopeGaps(['tracker'], [{ name: 'issues.write', ok: false, missing_scopes: ['write:issue'], detail: null }]),
     ).toEqual([]);
+    // A tracker needs to read issues; a git host's issues are optional (VM-2700).
+    const read = { name: 'issues.read', ok: false, missing_scopes: ['BROWSE_PROJECTS'], detail: null };
+    expect(roleScopeGaps(['tracker'], [read])).toMatchObject([{ capability: 'issues.read', kind: 'tracker' }]);
+    expect(roleScopeGaps(['git', 'tracker'], [read])).toEqual([]);
     expect(
       scopeGapText([
         { capability: 'push', kind: 'git', missing_scopes: ['write:repository'], detail: null },

@@ -271,7 +271,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page, browse
 test('glossary term hints open on hover and tap, then link to their entry', async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   await page.goto(`${base()}/settings?section=general`);
-  const term = page.getByRole('button', { name: 'cycle', exact: true });
+  const term = page.getByRole('button', { name: 'cycle', exact: true }).first();
   await term.hover();
   const hint = page.getByRole('tooltip');
   await expect(hint).toContainText('A cycle is one pass through development, merge and test work.');
@@ -279,7 +279,7 @@ test('glossary term hints open on hover and tap, then link to their entry', asyn
 
   await page.setViewportSize(PHONE);
   await page.goto(`${base()}/settings?section=general`);
-  const phoneTerm = page.getByRole('button', { name: 'cycle', exact: true });
+  const phoneTerm = page.getByRole('button', { name: 'cycle', exact: true }).first();
   await phoneTerm.click();
   await expect(page.getByRole('tooltip')).toBeVisible();
   await page.getByRole('tooltip').getByRole('link', { name: 'Read in glossary' }).click();
@@ -1398,7 +1398,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
             const chips = main.locator('button[aria-pressed]');
             const sortSelect = main.getByRole('combobox');
             const headers = wide
-              ? (await main.locator('div[role="row"] > span').allInnerTexts()).map((t) => t.trim())
+              ? (await main.locator('[data-testid="projects-head"] > span').allInnerTexts()).map((t) => t.trim())
               : [];
             if (simple) {
               expect(list, 'simple Projects: key · prio').not.toMatch(/\b[A-Z0-9]{1,8} · P\d\b/);
@@ -1444,7 +1444,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
                   .locator(sel)
                   .first()
                   .evaluate((e) => ({ tracks: getComputedStyle(e).gridTemplateColumns, cells: e.children.length }));
-              const head = await grid('div[role="row"]');
+              const head = await grid('[data-testid="projects-head"]');
               const row = await grid('li[data-row]');
               expect(row).toEqual(head);
               expect(head.tracks.split(' ').length).toBe(head.cells);
