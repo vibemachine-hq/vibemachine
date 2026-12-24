@@ -19,7 +19,7 @@ import { Activity, Plus, Zap } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { ago, fullTime } from '../../ui/format.js';
+import { ago, fullTime, sameDay } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, faultProps, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
@@ -43,6 +43,9 @@ const execKey = (id: string) => ['automations', id, 'executions'] as const;
 
 type Draft = Pick<Automation, 'name' | 'when' | 'then'> & Partial<Pick<Automation, 'enabled' | 'max_per_hour'>>;
 
+/** Executions counted per rule; one more is read, which tells whether there are more (VM-2621). */
+const EXECUTIONS_READ = 20;
+
 /** The rules of a project (or the global ones) and the newest executions of each. */
 export function useRules(project: Project | null) {
   const all = useQuery({
@@ -54,20 +57,31 @@ export function useRules(project: Project | null) {
     queries: rules.map((r) => ({
       queryKey: execKey(r.id),
       queryFn: async () =>
-        (await api.ops.listAutomationExecutions({ params: { id: r.id }, query: { limit: 20 } as never }))
-          .items as AutomationExecution[],
+        (
+          await api.ops.listAutomationExecutions({
+            params: { id: r.id },
+            query: { limit: EXECUTIONS_READ + 1 } as never,
+          })
+        ).items as AutomationExecution[],
     })),
   });
   return { all, rules, executions };
 }
 
+/** Executions of the viewer's today over the rules, each newest first: "7", or "20+" when a rule has more than were read. */
+export function executionsToday(perRule: readonly (readonly { started_at: string }[])[], now: string): string {
+  const today = perRule.map((list) => list.filter((e) => sameDay(e.started_at, now)).length);
+  const count = today.reduce((sum, n) => sum + Math.min(n, EXECUTIONS_READ), 0);
+  return `${count}${today.some((n) => n > EXECUTIONS_READ) ? '+' : ''}`;
+}
+
 /** The Automation tab's last line (VM-1445): how many rule executions today, all of them in Activity. */
 export function ExecutionLogLine({ project }: { project: Project | null }) {
   const { rules, executions } = useRules(project);
-  const today = new Date().toISOString().slice(0, 10);
-  const count = rules
-    .flatMap((_, i) => executions[i]?.data ?? [])
-    .filter((e) => e.started_at.slice(0, 10) === today).length;
+  const count = executionsToday(
+    rules.map((_, i) => executions[i]?.data ?? []),
+    new Date().toISOString(),
+  );
   return (
     <p className="flex flex-wrap items-center gap-2 text-[12px] text-tx2" aria-label="Execution log">
       <Activity size={13} className="text-tx3" aria-hidden="true" />
