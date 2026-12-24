@@ -5,6 +5,7 @@ import {
   integrationBlock,
   issueSyncBlock,
   linkComments,
+  jobWaits,
   mirrorForm,
   mirrorFormError,
   mirrorsBody,
@@ -279,6 +280,18 @@ describe('mirrorStatus (VM-869)', () => {
       job_id: '6',
       error: 'push of main to mirror gh failed: 403',
     });
+  });
+});
+
+describe('jobWaits (VM-2644)', () => {
+  it('holds until the queued push has ended, whatever its result; other jobs do not count', () => {
+    const of = (status: string) => [
+      { id: 'old', status: 'failed' },
+      { id: 'new', status },
+    ];
+    expect(jobWaits([{ id: 'old', status: 'failed' }], 'new')).toBe(true); // the list is from before the push
+    expect(['queued', 'running'].map((s) => jobWaits(of(s), 'new'))).toEqual([true, true]);
+    expect(['succeeded', 'failed', 'cancelled'].map((s) => jobWaits(of(s), 'new'))).toEqual([false, false, false]);
   });
 });
 
