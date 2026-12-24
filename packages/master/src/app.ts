@@ -4165,6 +4165,7 @@ export async function buildApp({
         ...(artifactService ? { artifacts: artifactService } : {}),
         ...(transcripts ? { transcripts } : {}),
         ...(nodeService ? { nodePurge: (project) => nodeService.purgeProject(project) } : {}),
+        tasksPurged: (project) => new TaskService({ db, ...(bus ? { events: bus } : {}) }).projectPurged(project),
         now,
       })
     : undefined;

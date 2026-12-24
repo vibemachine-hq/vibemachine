@@ -15,6 +15,7 @@ import {
   type GpuRequest,
   type InboxItem,
   type JsonObject,
+  type Project,
   type Run,
   type RunMode,
   type RunProfile,
@@ -314,6 +315,12 @@ const OWNER_WAIT_FROM: readonly TaskStatus[] = ['in_progress', 'review'];
 
 /** Statuses a calling task may leave to wait on a cross-project request. */
 const REQUEST_WAIT_FROM: readonly TaskStatus[] = ['backlog', 'ready', 'in_progress'];
+
+/** A project in the trash is frozen; the route guard sees only the project of the path (VM-2360). */
+function refuseTrashed(project: Pick<Project, 'slug' | 'status'> | undefined): void {
+  if (project?.status !== 'deleted') return;
+  throw HttpError.conflict(`project ${project.slug} is in the trash; restore it first`, { reason: 'project_deleted' });
+}
 
 /** Owners and controllers may also close a task from any open status. */
 const OWNER_DONE_FROM: readonly TaskStatus[] = [
@@ -1726,6 +1733,7 @@ export class TaskService {
         field: 'to_project',
       });
     }
+    refuseTrashed(target);
     if (target.status === 'archived' || target.status === 'done') {
       throw new HttpError(409, 'invalid_transition', `project ${target.slug} is ${target.status}`, {
         status: target.status,
@@ -1744,6 +1752,7 @@ export class TaskService {
           from: caller.status,
         });
       }
+      this.checkClaim(caller, who, 'wait');
     }
     const intro = `Requested by project ${from.name} (${from.slug})${caller ? `, task ${caller.key}: ${caller.title}` : ''}.`;
     return this.atomic(() => {
@@ -1764,6 +1773,7 @@ export class TaskService {
       let waiting: Task | null = null;
       if (caller) {
         const current = this.repos.tasks.get(caller.id) ?? caller;
+        const held = who.kind === 'run' ? [] : this.activeHolders(current).map((r) => r.id);
         waiting = this.repos.tasks.update(current.id, { status: 'waiting', waiting_on: request.id }) ?? current;
         this.publish('task.updated', waiting, who, `${current.key}: ${current.status} → waiting (on ${request.key})`, {
           action: 'wait',
@@ -1771,8 +1781,36 @@ export class TaskService {
           to: 'waiting',
           waiting_on: request.id,
         });
+        // The owner or a controller may park a task a run works on: the run is told, as at a block (VM-2023).
+        if (held.length) {
+          const why = `it waits for the request ${request.key} to project ${target.name}`;
+          const by = who.kind === 'owner' ? 'owner' : 'controller';
+          this.steerHolders(waiting, current.status, 'waiting', why, by, held);
+        }
       }
       return { request, waiting };
+    });
+  }
+
+  /**
+   * Before the purge of a project removes its tasks from the database (VM-2360): what tasks of other projects lose with
+   * them is settled as at a delete. Tasks waiting on one of its requests go back to `ready` with a note, dependencies on
+   * its tasks are dropped.
+   */
+  projectPurged(project: Pick<Project, 'id' | 'name'>): void {
+    const who: TaskActor = { kind: 'controller', actor: 'system' };
+    this.atomic(() => {
+      for (const gone of this.repos.tasks.list(project.id)) {
+        this.releaseWaiters(gone, 'deleted', `project ${project.name} was deleted`, who);
+        for (const t of this.repos.tasks.dependents(gone.id)) {
+          if (t.project_id === project.id) continue;
+          const depends_on = t.depends_on.filter((d) => d !== gone.id);
+          const updated = this.repos.tasks.update(t.id, { depends_on }) ?? t;
+          this.publish('task.updated', updated, who, `${t.key}: no longer depends on ${gone.key} (project deleted)`, {
+            fields: ['depends_on'],
+          });
+        }
+      }
     });
   }
 
@@ -2317,7 +2355,7 @@ export class TaskService {
    * but once another live run holds it the filer gets the same 409 as any other run. A run that lost a race (the task already moved on in another run's hands) hears who took it
    * instead of a bare transition error. 409 `taken_by_run` with the holder.
    */
-  checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff' | 'wait_owner'): void {
+  checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff' | 'wait_owner' | 'wait'): void {
     if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
     const run = this.repos.runs.get(who.runId);
     if (!run) return;
@@ -2326,8 +2364,9 @@ export class TaskService {
     if (testAction && run.mode === 'test') this.checkTestScope(task, run);
     if (holds(this.repos, run, task)) return;
     const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
-    // Parking a task (block, an owner check) takes it out of its holder's hands: only the holder does it (VM-2009).
-    const parkAction = action === 'block' || action === 'wait_owner';
+    // Parking a task (block, an owner check, a wait for another project's request, VM-2360) takes it out of its holder's
+    // hands: only the holder does it (VM-2009).
+    const parkAction = action === 'block' || action === 'wait_owner' || action === 'wait';
     if (!testAction && !workAction && !parkAction) return;
     const others = this.activeHolders(task).filter((r) => r.id !== run.id && r.mode !== 'chat');
     let holder: Run | undefined;
@@ -2350,8 +2389,12 @@ export class TaskService {
         throw HttpError.conflict(`${task.key} was handed back by this run; take another task with \`vibem next\``);
       return;
     }
-    const verb =
-      action === 'handoff' ? 'write the handoff of' : action === 'wait_owner' ? 'send to an owner check' : action;
+    const verbs: Partial<Record<typeof action, string>> = {
+      handoff: 'write the handoff of',
+      wait_owner: 'send to an owner check',
+      wait: 'let wait for a request',
+    };
+    const verb = verbs[action] ?? action;
     throw new HttpError(
       409,
       'taken_by_run',
@@ -3179,6 +3222,7 @@ export class TaskService {
         const target = (ref: string, expected?: number) => {
           const task = this.repos.tasks.resolve(aliases.get(ref) ?? ref);
           if (!task || (own !== null && task.project_id !== own)) throw HttpError.notFound(`task not found: ${ref}`);
+          refuseTrashed(this.repos.projects.get(task.project_id));
           return checkVersion(task, expected === undefined ? undefined : [expected]);
         };
         // The single route's capability per op (VM-2010): an explicit deny of tasks.create, tasks.edit or tasks.delete
@@ -3204,6 +3248,7 @@ export class TaskService {
             const project = this.repos.projects.get(op.project_id);
             if (!project || (own !== null && project.id !== own)) throw HttpError.notFound('project not found');
             confine(project.id);
+            refuseTrashed(project);
             allowed('tasks.create', project.id);
             // A ref names one task per request; rebinding it would retarget later ops silently (task 128).
             if (op.ref && seenRefs.has(op.ref)) {
