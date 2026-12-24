@@ -113,6 +113,10 @@ describe('GET /provider-models (VM-2218)', () => {
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    // The master's other periodic work stays parked: an hour of its ticks took longer than the test may (VM-2905).
+    const every = globalThis.setInterval;
+    vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms = 0) =>
+      every(fn, ms < MODEL_LIST_TICK_MS ? 2 ** 31 - 1 : ms)) as typeof setInterval);
     mdb = memoryDb();
     const tokens = new TokenService({ repos: mdb.repos });
     headers = { authorization: `Bearer ${tokens.create({ scope: 'owner' }).secret}` };
@@ -130,6 +134,7 @@ describe('GET /provider-models (VM-2218)', () => {
   afterEach(async () => {
     await app.close();
     mdb.close();
+    vi.mocked(globalThis.setInterval).mockRestore();
     vi.useRealTimers();
   });
 
