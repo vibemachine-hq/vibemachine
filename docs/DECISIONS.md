@@ -7133,3 +7133,10 @@ nothing wrong; the counts of controller and chat sessions therefore start anew e
 hold stays as decided in VM-1763: the owner has 15 minutes, then the session ends cleanly, and the next message or event
 starts a fresh one. Calls the owner approved are not counted when the master makes them, so a paused session cannot
 make an approval fail.
+
+### 2026-12-24 — Automation and gate webhooks do not follow redirects (VM-2488)
+
+A 301 or 302 turned the POST into a GET without the event, and the 200 of the page behind it was logged as delivered.
+Any redirect now fails the execution or the gate job, with the new address in the error, as in the notification webhook
+and the pipelines' http step. This includes 307 and 308, which keep the POST and used to work: the signed message would
+go to an address the owner never entered. Such a webhook needs its final address as the URL.

@@ -3416,7 +3416,7 @@ dev|test|merge] [--global]`.
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
   approval, the owner approves, then a privileged master job performs it. Task 53: `vibem approve-request <gate>` (gate from
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
-  after approval, and gates with `gate_hooks.<gate>` are performed by the `gate_action` master job (signed webhook,
+  after approval, and gates with `gate_hooks.<gate>` are performed by the `gate_action` master job (signed webhook, redirects not followed,
   result in the item thread). Rejections end the wait with exit 1 and run nothing.
 - **Flaky-test registry (task VM-1669, part of VM-1663, proposal VM-1597 §3.9):** the master keeps one record per
   test of a project (`flaky_tests`: file + name, occurrences, first/last seen, the last 20 run ids, the last

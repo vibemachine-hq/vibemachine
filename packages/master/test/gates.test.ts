@@ -24,6 +24,7 @@ let project: Project;
 let hook: Server;
 let hookUrl: string;
 let hookStatus = 200;
+let hookLocation: string | undefined;
 /**
  * The hook's own path (VM-1098): test ports (3101–3119) are shared by every vitest worker, so a late request of another
  * worker's test to a port this hook reuses must not count as a call of this one.
@@ -34,6 +35,7 @@ const received: { headers: Record<string, string | string[] | undefined>; body: 
 beforeEach(async () => {
   received.length = 0;
   hookStatus = 200;
+  hookLocation = undefined;
   hookPath = `/hooks/deploy-${randomBytes(6).toString('hex')}`;
   hook = createServer((req, res) => {
     let body = '';
@@ -44,7 +46,12 @@ beforeEach(async () => {
         return;
       }
       received.push({ headers: req.headers, body });
-      res.writeHead(hookStatus, { 'content-type': 'text/plain' }).end(hookStatus === 200 ? 'deployed v1.2' : 'boom');
+      res
+        .writeHead(hookStatus, {
+          'content-type': 'text/plain',
+          ...(hookLocation ? { location: hookLocation } : {}),
+        })
+        .end(hookStatus === 200 ? 'deployed v1.2' : 'boom');
     });
   });
   const port = await listenServerOnTestPort(hook);
@@ -159,6 +166,24 @@ describe('gated actions (task 53)', () => {
       text: 'Gate action publish done: HTTP 200: deployed v1.2',
     });
   });
+
+  it.each([301, 302, 307])(
+    'a hook that redirects (%i) did not get the approval: the job fails (VM-2488)',
+    async (code) => {
+      await call('PATCH', '/projects/shop/config', { gate_hooks: { publish: { webhook: hookUrl } } });
+      hookStatus = code;
+      hookLocation = `${hookPath}/login?next=secret`;
+      const item = (await ask('publish')).body;
+      await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' });
+      const [job] = await jobsSettled();
+      expect(job).toMatchObject({ status: 'failed' });
+      const after = (await call<InboxItem>('GET', `/inbox/${item.id}`)).body;
+      expect(after.thread.at(-1)?.text).toBe(
+        `Gate action publish failed: gate hook publish answered HTTP ${code}: it redirects to ${hookUrl}/login; ` +
+          'set the final address as the URL',
+      );
+    },
+  );
 
   it('an approval still open when the requesting run ends says nobody waits any more (task 314)', async () => {
     const item = (await ask('publish')).body;
