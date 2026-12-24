@@ -396,10 +396,6 @@ export class PipelineRunService {
     this.mayRun(p, caller);
     if (!p.enabled) throw HttpError.conflict(`pipeline ${p.name} is disabled`);
     this.projectOpen(p.project_id);
-    // Runs start only pipelines meant to be started by hand (§17.45.3); the owner and controllers start any.
-    if (caller.kind === 'run' && !p.triggers.some((t) => t.type === 'manual')) {
-      throw new HttpError(403, 'forbidden', `pipeline ${p.name} has no manual trigger: runs cannot start it`);
-    }
     for (const k of Object.keys(body.vars ?? {})) {
       if (p.secrets.some((s) => s.env === k)) {
         throw HttpError.badRequest(`--var ${k} would replace a secret of the pipeline`, { field: 'vars' });
@@ -419,7 +415,7 @@ export class PipelineRunService {
 
   /** Who may start a run of `p` (§17.45.6); cancelling one follows the same rules (VM-1800). */
   private mayRun(
-    p: Pick<PipelineDefinition, 'name' | 'project_id'> & { runs_may_run?: boolean },
+    p: Pick<PipelineDefinition, 'name' | 'project_id'> & Partial<Pick<Pipeline, 'runs_may_run' | 'triggers'>>,
     caller: PipelineCaller,
     verb: 'start' | 'cancel' = 'start',
   ) {
@@ -430,6 +426,10 @@ export class PipelineRunService {
         `runs may not ${verb} ${verb === 'start' ? 'pipeline' : 'runs of pipeline'} ${p.name}: the owner has not ` +
           'turned on runs_may_run',
       );
+    }
+    // Runs start only pipelines meant to be started by hand (§17.45.3); the owner and controllers start any.
+    if (verb === 'start' && caller.kind === 'run' && !p.triggers?.some((t) => t.type === 'manual')) {
+      throw new HttpError(403, 'forbidden', `pipeline ${p.name} has no manual trigger: runs cannot start it`);
     }
     if (caller.kind === 'other')
       throw new HttpError(403, 'forbidden', `only the owner, controllers and runs ${verb} pipeline runs`);
