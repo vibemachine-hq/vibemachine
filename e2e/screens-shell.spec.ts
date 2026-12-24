@@ -1827,7 +1827,8 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     for (const name of [short, long]) {
       const row = page.locator('tbody tr[data-status]').filter({ hasText: name });
       await expect(row).toHaveCount(1);
-      await expect(row).toContainText(shortId(runs[name]!.job_id!));
+      // The short id is in the name's hover title only (VM-2774).
+      await expect(row.getByTitle(`${name} · ${shortId(runs[name]!.job_id!)}`)).toBeVisible();
       await expect(row.getByRole('link', { name: `Open pipeline run of ${name}` })).toHaveAttribute(
         'href',
         runPath(name),
@@ -1867,7 +1868,8 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
           const card = page.locator('li[data-status]').filter({ hasText: name });
           await expect(card).toHaveCount(1);
           await expect(card).toContainText('pipeline_run');
-          await expect(card).toContainText(shortId(runs[name]!.job_id!));
+          // The short id is in the name's hover title only (VM-2774).
+          await expect(card.getByTitle(`${name} · ${shortId(runs[name]!.job_id!)}`)).toBeVisible();
           await expect(card.getByRole('link', { name: 'Pipeline run' })).toHaveAttribute('href', runPath(name));
         }
         // One small Sort row: all fields on a single 44 px line.
