@@ -187,6 +187,7 @@ describe('AutomationService', () => {
       req.on('end', () => {
         got.push({ body, headers: req.headers });
         res.statusCode = status;
+        if (status >= 300 && status < 400) res.setHeader('location', '/login?next=secret');
         res.end(status === 204 ? '' : 'nope');
       });
     });
@@ -221,6 +222,19 @@ describe('AutomationService', () => {
         status: 'failed',
         error: 'webhook answered HTTP 500: nope',
       });
+      // A redirect is no delivery: followed, the event would arrive as a GET without it, if at all (VM-2488).
+      for (const code of [301, 302, 307]) {
+        status = code;
+        got.length = 0;
+        await service.onEvent(row({ seq: code, type: 'run.ended' }));
+        expect(got).toHaveLength(1);
+        expect(db.repos.automations.executions(a.id)[0]).toMatchObject({
+          status: 'failed',
+          error:
+            `webhook answered HTTP ${code}: it redirects to http://127.0.0.1:${port}/login; ` +
+            'set the final address as the URL',
+        });
+      }
     } finally {
       await new Promise((r) => server.close(r));
     }

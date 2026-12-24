@@ -166,6 +166,7 @@ describe('workspace terminals on the master (task 481)', () => {
       `revoke shop vibem-term-${ID.toLowerCase()}`,
     ]);
     expect(t.events.map((e) => e.summary)).toEqual([
+      'workspace terminal requested on pi',
       `workspace terminal on vibem/term-${ID.toLowerCase()} on pi`,
       `terminal ${ID} ended; pushed vibem/term-${ID.toLowerCase()} of workspace (2 commits)`,
     ]);

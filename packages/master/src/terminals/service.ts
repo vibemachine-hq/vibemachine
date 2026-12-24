@@ -96,6 +96,8 @@ interface WorkspaceSession {
   tokenName: string;
   /** Git env for the node's `secrets.request`; dropped once the terminal is open. */
   env: Record<string, string> | null;
+  /** Who asked to open it and as which user, while nothing said that it did open (VM-2482). */
+  opening?: { actor: string; user: string | null };
   /** Who asked to close it: named in the audit when only a later report brings the result. */
   closer?: string;
   /** Since when the node's lists miss it, without a report of its end. */
@@ -112,6 +114,11 @@ interface TerminalReport {
 }
 
 const terminalToken = (id: string) => `vibem-term-${id.toLowerCase()}`;
+
+/** The node was asked to open a terminal and did not say how it went: it may open all the same. */
+const unanswered = (err: unknown) =>
+  err instanceof HttpError &&
+  ['node_disconnected', 'node_timeout'].includes(String((err.details as { reason?: unknown } | undefined)?.reason));
 
 export const attachPath = (id: string) => `${API_PREFIX}/terminals/${id}/attach`;
 
@@ -164,8 +171,9 @@ export class TerminalService {
   }
 
   /**
-   * A workspace terminal this master process does not know (it restarted) but whose audit trail shows it opened on
-   * `nodeId` and not closed (task 498): its session is rebuilt from the `terminal.opened` event. Null otherwise.
+   * A workspace terminal this master process does not know (it restarted) but whose audit trail shows that `nodeId`
+   * was asked to open it and that it is not closed (task 498): its session is rebuilt from the `terminal.opening` event
+   * (VM-2482; `terminal.opened` for terminals of older masters). Null otherwise.
    */
   private recover(id: string, nodeId: string): WorkspaceSession | null {
     const known = this.workspaces.get(id);
@@ -177,9 +185,11 @@ export class TerminalService {
         .list({ type, limit: RECOVER_EVENTS })
         .find((e) => (e.data as { terminal_id?: unknown } | null)?.terminal_id === id);
     const opened = ofTerminal('terminal.opened');
-    if (!opened || opened.node_id !== nodeId || !opened.project_id) return null;
-    if ((opened.data as { kind?: unknown }).kind !== 'workspace' || ofTerminal('terminal.closed')) return null;
-    const project = this.deps.repos.projects.get(opened.project_id);
+    const event = opened ?? ofTerminal('terminal.opening');
+    if (!event || event.node_id !== nodeId || !event.project_id) return null;
+    const data = event.data as { kind?: unknown; user?: string | null };
+    if (data.kind !== 'workspace' || ofTerminal('terminal.closed')) return null;
+    const project = this.deps.repos.projects.get(event.project_id);
     if (!project) return null;
     const session: WorkspaceSession = {
       id,
@@ -188,6 +198,7 @@ export class TerminalService {
       slug: project.slug,
       tokenName: terminalToken(id),
       env: null,
+      ...(opened ? {} : { opening: { actor: event.actor, user: data.user ?? null } }),
     };
     this.workspaces.set(id, session);
     return session;
@@ -303,6 +314,11 @@ export class TerminalService {
 
   private opened(node: Node, res: NodeTerminal, actor: string, user: string | null): Terminal {
     this.where.set(res.id, node.id);
+    this.auditOpened(node, res, actor, user);
+    return this.view(node, res);
+  }
+
+  private auditOpened(node: Node, res: NodeTerminal, actor: string, user: string | null): void {
     this.deps.events?.publish({
       type: 'terminal.opened',
       actor,
@@ -323,7 +339,6 @@ export class TerminalService {
         ...(res.branch ? { branch: res.branch } : {}),
       },
     });
-    return this.view(node, res);
   }
 
   /**
@@ -411,8 +426,10 @@ export class TerminalService {
       slug: project.slug,
       tokenName,
       env,
+      opening: { actor, user: req.user ?? null },
     };
     this.workspaces.set(id, session);
+    const branch = `vibem/term-${id.toLowerCase()}`;
     const terminal = {
       id,
       kind: 'workspace' as const,
@@ -425,7 +442,7 @@ export class TerminalService {
       workspace: {
         project_id: project.id,
         project_slug: project.slug,
-        branch: `vibem/term-${id.toLowerCase()}`,
+        branch,
         repos,
         memory_mb: req.memory_mb ?? WORKSPACE_TERMINAL_MEMORY_MB,
         ...(account ? { account } : {}),
@@ -434,14 +451,27 @@ export class TerminalService {
       },
       network: this.network(project.id, true),
     };
+    // Before the node hears of it (VM-2482): should its answer get lost, or this master restart, the terminal is known
+    // when the node lists it, asks for its credentials or reports its end.
+    this.deps.events?.publish({
+      type: 'terminal.opening',
+      actor,
+      project_id: project.id,
+      node_id: node.id,
+      summary: `workspace terminal requested on ${node.name}`,
+      data: { terminal_id: id, kind: 'workspace', user: req.user ?? null, branch },
+    });
     let res: NodeTerminal;
     try {
       res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.open', terminal })) as NodeTerminal;
     } catch (err) {
-      this.endWorkspace(id);
+      // Without an answer it may still open: it keeps its tokens until the node's lists miss it for long.
+      if (unanswered(err)) session.env = null;
+      else this.endWorkspace(id);
       throw err;
     }
     session.env = null;
+    delete session.opening;
     return this.opened(node, res, actor, req.user ?? null);
   }
 
@@ -557,6 +587,14 @@ export class TerminalService {
       this.where.set(t.id, nodeId);
       if (t.kind !== 'workspace' || this.workspaces.has(t.id) || this.unknown.has(t.id)) continue;
       if (!this.recover(t.id, nodeId)) this.unknown.add(t.id);
+    }
+    const node = this.deps.repos.nodes.get(nodeId);
+    for (const t of terminals) {
+      // Open after all, though the answer to its opening got lost (VM-2482).
+      const s = this.workspaces.get(t.id);
+      if (!node || !s?.opening || s.env !== null) continue;
+      this.auditOpened(node, t, s.opening.actor, s.opening.user);
+      delete s.opening;
     }
     const now = this.deps.now?.() ?? Date.now();
     for (const s of [...this.workspaces.values()]) {
