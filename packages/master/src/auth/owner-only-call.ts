@@ -6,6 +6,7 @@
  * carry it: reads, calls on {@link OWNER_ACTION_REFUSED} (sign-in, tokens, secret values, account logins, danger
  * switches, shells, chat requests) and calls whose body had a secret redacted (the owner would replay `[REDACTED]`).
  */
+import { Readable } from 'node:stream';
 import { API_PREFIX, REDACTED, type JsonObject } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import { Redactor } from '../redact.js';
@@ -76,18 +77,22 @@ export function ownerOnlyDetails(
   redactor: Pick<Redactor, 'redact'> = new Redactor(),
 ): JsonObject {
   const path = url.startsWith(`${API_PREFIX}/`) ? url.slice(API_PREFIX.length) : url;
-  const safe = body === undefined || body === null ? undefined : redactor.redact(body);
+  // An uploaded file (a raw body, VM-2833) is a stream: nothing to show, and no card could repeat the call with it.
+  const upload = body instanceof Readable;
+  const safe = body === undefined || body === null || upload ? undefined : redactor.redact(body);
   const secret = safe !== undefined && containsRedacted(safe) && !containsRedacted(body);
   const why =
     method === 'GET' || method === 'HEAD'
       ? 'it only reads; ask the owner for what you need'
       : OWNER_ACTION_REFUSED.has(operation)
         ? 'sign-in, tokens, secret values, account logins, danger switches, shells and chat requests keep their own flows'
-        : secret
-          ? 'its body carries a secret value; the owner enters it themselves'
-          : CONFIG_PATCHES.has(operation) && touchesDangerSwitches(body)
-            ? DANGER_WHY
-            : null;
+        : upload
+          ? 'its body is an uploaded file; the owner uploads it themselves'
+          : secret
+            ? 'its body carries a secret value; the owner enters it themselves'
+            : CONFIG_PATCHES.has(operation) && touchesDangerSwitches(body)
+              ? DANGER_WHY
+              : null;
   return {
     reason: 'owner_only',
     operation,

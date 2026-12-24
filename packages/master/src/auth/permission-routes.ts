@@ -371,6 +371,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   restoreProject: 'projects.trash',
   purgeProject: 'projects.trash',
   importProject: 'projects.admin',
+  importProjectFolder: 'projects.admin',
   createTemplate: 'projects.admin',
   deleteTemplate: 'projects.admin',
   // System

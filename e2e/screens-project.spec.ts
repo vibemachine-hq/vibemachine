@@ -181,6 +181,39 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     },
   );
 
+  await step(page, 'repos: the push rules of a repo are edited and kept (VM-2831)', async () => {
+    const w = watch(page);
+    const repo = `ruled-${info.project.name}`;
+    const created = await page.request.post(`${base()}/api/v1/projects/shop/repos`, {
+      data: { name: repo, remote: `https://git.example.test/team/${repo}.git` },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    try {
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      const dialog = page.getByRole('dialog');
+      await page.getByRole('button', { name: `Edit ${repo}` }).click();
+      await dialog.getByLabel('Example branch').fill('main');
+      await expect(dialog.getByRole('status')).toContainText('No. Runs push only their own branch');
+      // A branch is no remote: refused at the field, nothing to save.
+      await dialog.getByLabel('Denied remotes').fill('release/*');
+      await expect(dialog.getByRole('alert')).toContainText('not branches');
+      await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await dialog.getByLabel('Denied remotes').fill('');
+      await dialog.getByLabel('Allowed remotes').fill('origin');
+      await expect(dialog.getByRole('status')).toContainText('The git server decides');
+      await check(page, w, info, 'vm2831-push-rules');
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toHaveCount(0);
+      await page.reload();
+      await settle(page);
+      await page.getByRole('button', { name: `Edit ${repo}` }).click();
+      await expect(dialog.getByLabel('Allowed remotes')).toHaveValue('origin');
+    } finally {
+      await page.request.delete(`${base()}/api/v1/projects/shop/repos/${repo}`);
+    }
+  });
+
   await step(page, 'repos: adding an empty remote shows its warning', async () => {
     const w = watch(page);
     await page.route('**/api/v1/projects/*/repos', async (r) => {

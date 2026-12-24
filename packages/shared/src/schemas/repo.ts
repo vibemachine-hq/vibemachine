@@ -3,6 +3,7 @@ import { LINE_CONTROL_CHARS, NonEmptyString, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 import { IntegrationPermissionCheck } from './integration.js';
 import { SecretInput, SecretName } from './misc.js';
+import { agentBranchPatternProblem } from '../format/run-branch.js';
 
 /** SPEC §4.2 */
 export const REPO_ROLES = ['workspace', 'code', 'reference'] as const;
@@ -94,8 +95,9 @@ const RepoPath = NonEmptyString.max(255);
 const SecretRef = SecretName;
 const RemoteNames = z.array(NonEmptyString.max(100)).max(20);
 /** Branch pattern for run branches; must contain `{run}` so every run gets its own branch. */
-const AgentBranchPattern = NonEmptyString.max(200).refine((s) => s.includes('{run}'), {
-  message: 'must contain {run}',
+const AgentBranchPattern = NonEmptyString.max(200).superRefine((s, ctx) => {
+  const problem = agentBranchPatternProblem(s);
+  if (problem) ctx.addIssue({ code: 'custom', message: problem });
 });
 
 /**
