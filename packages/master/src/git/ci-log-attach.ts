@@ -10,7 +10,8 @@
  * every failing test this job reports (annotations, Playwright's failed list, vitest `FAIL` lines), the new task is
  * folded into the older one: the older one gets the section as a note and the new one is cancelled as its duplicate.
  * A run folds only when the older task names the failing tests of every job the run's task carries (VM-1963); a job of
- * a folded run with tests the older task does not name reopens the run's task, whatever order the jobs arrive in.
+ * a folded run with tests the older task does not name reopens the run's task, whatever order the jobs arrive in. The
+ * older task also gets what the run's task carried so far (VM-2405): a build error that came first stays on open work.
  */
 import type { EventEnvelope, Repo, Task } from '@vibem/shared';
 import type { ArtifactService } from '../artifacts/service.js';
@@ -182,11 +183,11 @@ export class CiLogAttacher {
   private place(fresh: Task, job: string, run: string, tests: string[], section: string): CiLogAttachResult {
     const system = { kind: 'controller', actor: 'system' } as const;
     const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
-    const foldNote = (older: Task, key: string) =>
+    const foldNote = (older: Task, key: string, carried = '') =>
       noteTask(
         this.deps,
         older,
-        `${foldHeading(run, key)}\nFailing: ${tests.map((t) => `\`${t}\``).join(', ')}\n\n${section}`,
+        `${foldHeading(run, key)}\nFailing: ${tests.map((t) => `\`${t}\``).join(', ')}\n\n${carried}${section}`,
       );
     // A run that was folded into an older task: the run's cancelled task and that older task.
     const own = isRunTask(fresh, run) ? fresh : this.foldedRunTask(fresh, run);
@@ -198,7 +199,9 @@ export class CiLogAttacher {
       const carried = carriedTests(fresh.handoff ?? '');
       const into = tests.length ? this.sameTestsTask(fresh, run, [...new Set([...tests, ...carried])]) : undefined;
       if (into) {
-        foldNote(into, fresh.key);
+        // The first job's failure is the description's first line; its section and the other jobs are in the handoff.
+        const first = `- ${fresh.description.split('\n')[0]}`;
+        foldNote(into, fresh.key, `${[first, fresh.handoff?.trim()].filter(Boolean).join('\n\n')}\n\n`);
         try {
           this.deps.tasks.act(
             fresh,

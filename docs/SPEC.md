@@ -5821,7 +5821,8 @@ failure as a note and nothing is filed; the same job reported again (webhook ret
 attacher): the failing tests are the failure annotations on test files, Playwright's `N failed` list and vitest's
 `FAIL` lines (`file[:line]`, matched by file name), and when every one appears in an older open task, an untouched
 (backlog/ready) CI task filed for this run is cancelled and its log section noted on the older task (`## The same
-tests failed again in run <id> (…)`). Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+tests failed again in run <id> (…)`), with everything the run's task carried so far (VM-2405: a build error of another
+job stays on open work, whichever job ends first). Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
 **CI polling** (task VM-1356; a master in a LAN that the git server's webhooks cannot reach): the provider sync
 (`ProviderSync`, every `git.poll_minutes` and `POST /projects/:id/git/sync`) also reads the CI checks of the head of
 `merge_to` and the default branch of every provider repo whose provider implements `branchChecks` (GitHub: the
