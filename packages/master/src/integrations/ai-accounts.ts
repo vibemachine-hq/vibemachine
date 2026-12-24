@@ -117,7 +117,7 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
         reachable = models.reachable;
         caps.push(cap('models', models.ok, models.detail));
         if (!models.ok) errors.push(models.detail ?? 'model list refused');
-        if (models.refused && account?.secret)
+        if (models.refused && !models.unclear && account?.secret)
           this.opts.refused?.(account.id, models.detail ?? 'API key refused', cfg.auth.secret);
         if (models.ok && account?.secret) this.opts.accepted?.(account.id, cfg.auth.secret);
       }
@@ -156,8 +156,13 @@ export interface ApiKeyCheck {
   /** The provider answered (false: network error or timeout). */
   reachable: boolean;
   detail: string | null;
-  /** 401/403: the provider refused the key. */
+  /** 401/403: the provider refused the key, or its request for the model list ({@link ApiKeyCheck.unclear}). */
   refused?: boolean;
+  /**
+   * Refused, but maybe only for the model list (VM-2289): a 403, or a 401 that names a missing scope. A restricted key
+   * like that still runs models, so a save or Test warns and an account that uses it stays as it is.
+   */
+  unclear?: boolean;
 }
 
 /**
@@ -180,10 +185,14 @@ export async function checkApiKey(
     });
     if (res.ok) return { ok: true, reachable: true, detail: null };
     if (res.status === 401 || res.status === 403) {
+      // OpenAI: "Missing scopes: api.model.read", reported with a 403 and with a 401.
+      const body = res.status === 401 ? await res.json?.().catch(() => null) : null;
+      const unclear = res.status === 403 || /missing scopes?\b/i.test(JSON.stringify(body ?? ''));
       return {
         ok: false,
         reachable: true,
         refused: true,
+        ...(unclear ? { unclear } : {}),
         detail: `the provider refused the API key (HTTP ${res.status})`,
       };
     }

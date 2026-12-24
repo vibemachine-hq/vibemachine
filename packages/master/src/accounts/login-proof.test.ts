@@ -1,24 +1,18 @@
-// VM-2222: a session that failed without reaching the provider (no network on the node) counts as proof of the login:
-// `nodeLoginOk` runs on every `result` event, also on `ok: false`. The account loses its "not checked" state and the
-// periodic login check skips it for 3 h, although nothing ever authenticated. A login kept on a node never shows "not
-// checked" (its device login proved it once), but its check is skipped the same way.
-// Expected: `checked_at` / `last_ok_at` only from "a session that authenticated" (accountUnchecked, SPEC §4.9 VM-2189,
-// SPEC §17.30.1). Both failed results are real: OFFLINE is what Claude Code 2.1.354 printed (exit 1) with a local
-// address nobody listens on as its API and a made-up token, shortened to the fields that matter; `resume-not-found` is
-// the repo's recorded fixture of a resume that ends before any model call.
+// Only a session that worked proves a login (VM-2289): one that failed, maybe without reaching the provider, leaves the
+// login unproven and the next login check asks. OFFLINE is what Claude Code 2.1.354 printed with an API address nobody
+// listens on, shortened; `resume-not-found` is the recorded fixture of a resume that ends before any model call.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Account, Run } from '@vibem/shared';
+import { accountUnchecked, type Account, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ClaudeCodeAdapter } from '../../../../packages/agent-adapters/src/index.js';
-import { AccountLoginChecks } from '../../../../packages/master/src/accounts/login-check.js';
-import { AccountService } from '../../../../packages/master/src/accounts/service.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { accountUnchecked } from '../../../../packages/shared/src/index.js';
+import { ClaudeCodeAdapter } from '@vibem/agent-adapters';
+import { AccountLoginChecks } from './login-check.js';
+import { AccountService } from './service.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { SecretVault } from '../secrets/vault.js';
+import { memoryDb } from '../../test/db.js';
 
 const NOW = Date.parse('2026-12-22T10:00:00Z');
 const WORKED = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'done' });
@@ -36,7 +30,7 @@ const OFFLINE = JSON.stringify({
   model_usage_since_last_result: {},
 });
 const NO_CONVERSATION = readFileSync(
-  join(import.meta.dirname, '../../../../packages/agent-adapters/test/fixtures/claude/resume-not-found.jsonl'),
+  join(import.meta.dirname, '../../../agent-adapters/test/fixtures/claude/resume-not-found.jsonl'),
   'utf8',
 );
 
