@@ -627,31 +627,27 @@ describe('global settings (task 326)', () => {
     for (const a of ['Rename', 'Replace', 'Delete']) expect(html).not.toContain(`aria-label="${a} VIBEM_VAPID_KEYS"`);
   });
 
-  it('git: provider with capability badges, remote test, pinned hosts with a pending key (task 324; Integrations › Git, VM-1038)', () => {
+  it('git: one list of providers, folded settings, pinned hosts with a pending key (task 324, VM-1038, VM-2789)', () => {
     const html = render('/integrations/git');
-    expect(html).toContain('Built-in git (hosted by the master)');
     // Providers (task 413): the default and env badges, actions only where they apply.
     expect(html).toContain('Git providers');
     expect(html).toContain('gitea-home');
     expect(html).toContain('http://gitea.lan:3000');
-    expect(html).toMatch(/builtin<\/span><span[^>]*>default</);
-    expect(html).toContain('aria-label="Test gitea-home"');
-    expect(html).toContain('aria-label="Make gitea-home the default"');
-    expect(html).not.toContain('aria-label="Make builtin the default"');
+    expect(html).toMatch(/builtin<\/span><\/button><span[^>]*>default</);
+    // A row opens its details; the default is changed in the ⋮ menu of the others.
+    expect(html).toMatch(/aria-expanded="false" aria-label="Details of gitea-home"/);
+    expect(html).not.toContain('data-testid="provider-details"');
+    expect(html).toContain('aria-label="More actions for gitea-home"');
+    expect(html).not.toContain('aria-label="More actions for builtin"');
+    expect(html).not.toContain('Default provider');
     expect(html).toContain('aria-label="Edit gitea-home"');
     expect(html).not.toContain('aria-label="Edit builtin"');
-    expect(html).not.toContain('aria-label="Test none"');
-    expect(html).toContain('aria-label="Capabilities"');
-    expect(html).toContain('Pull requests<span class="sr-only">(no)</span>');
-    expect(html).toContain('Scoped tokens<span class="sr-only">(yes)</span>');
-    expect(html).toContain('aria-label="Remote URL"');
-    expect(html).toContain('Test connection');
+    expect(html).toContain('Test a remote');
     expect(html).toContain('gitea.example.com:2222');
     expect(html).toContain('key changed');
     expect(html).toContain('Accept new key');
     expect(html).toContain('new: SHA256:new');
-    expect(html).toContain('Global overrides apply to every project'); // the config rows stay below
-    expect(html).not.toContain('Regular mode');
+    expect(html).not.toContain('>Explain<');
   });
 
   it('git providers: a provider limited to projects says which; all projects says nothing (VM-1358)', () => {
@@ -679,31 +675,6 @@ describe('global settings (task 326)', () => {
     expect(mirrorOf([mirror([P])], 'gitea-home')?.allowed_projects).toEqual([P]);
     expect(mirrorOf([mirror([P])], 'other')).toBeNull();
     expect(mirrorOf(undefined, 'gitea-home')).toBeNull();
-  });
-
-  it('Git: a Gitea regular (non-admin) token shows its mode and what is degraded (VM-64)', () => {
-    const html = render('/integrations/git', {
-      kind: 'gitea',
-      url: 'http://gitea.example.com',
-      owner: 'dev',
-      capabilities: {
-        repos: true,
-        scoped_tokens: false,
-        pull_requests: false,
-        branch_protection: true,
-        merge: true,
-        push_events: true,
-      },
-      mode: 'regular',
-      degraded: ['No per-run Gitea tokens: runs cannot clone or push repos of this provider.'],
-    });
-    expect(html).toContain('regular token');
-    expect(html).toContain('Regular mode: the token&#x27;s user is not a Gitea site admin');
-    expect(html).toContain('No per-run Gitea tokens: runs cannot clone or push repos of this provider.');
-    expect(html).toContain('Scoped tokens<span class="sr-only">(no)</span>');
-    const admin = render('/integrations/git', { kind: 'gitea', mode: 'admin', degraded: [] });
-    expect(admin).toContain('admin token');
-    expect(admin).not.toContain('Regular mode');
   });
 
   it('MCP: server rows with kind, checks, tools, cost and the enable switch (task 138; Integrations › MCP, VM-1038)', () => {

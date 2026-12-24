@@ -14,9 +14,10 @@ import { AccountsPage } from '../AccountsPage.js';
 import { IssueIntakeCard } from './IssueIntake.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { GitSettings } from '../settings/GitSettings.js';
-import { ConfigGroup, useGlobalSettingsEditing } from '../settings/GlobalSettings.js';
+import { useGlobalSettingsEditing } from '../settings/GlobalSettings.js';
 import { NotificationChannels } from '../settings/NotificationsSettings.js';
 import { RegistrySettings } from '../settings/RegistrySettings.js';
+import { GitConfigFolds } from './GitConfigFolds.js';
 import { RegistryUsageCard } from '../settings/RegistryUsageCard.js';
 
 /** A panel built from the global config: waits for it, then shares one edit state and Save bar. */
@@ -43,7 +44,7 @@ export function LegacyPanel({ tab, onAdd }: { tab: string; onAdd?: () => void })
           {(rows, editing) => (
             <>
               <GitSettings />
-              <ConfigGroup rows={rows} editing={editing} keyName="git" />
+              <GitConfigFolds rows={rows} editing={editing} />
             </>
           )}
         </ConfigPanel>

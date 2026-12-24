@@ -1,9 +1,8 @@
 /**
- * Settings › Git (tasks 324, 413; SPEC §17.33, decision 59): the configured git providers (several at once, one default
- * for new projects; Gitea, GitHub and GitLab instances can be added, tested, made default and removed — VM-16), the
- * default's capability badges,
- * a connection test for generic http(s) remotes with a vault credential picker, and the pinned SSH host keys. Per-project
- * SSH deploy keys live on each project's Repos tab.
+ * Integrations › Git (tasks 324, 413; SPEC §17.33, decision 59; layout VM-2789): the configured git providers (several
+ * at once, one default for new projects), a row opening to its abilities, webhooks and polling and test; a connection
+ * test for any http(s) remote in a dialog; the pinned SSH host keys once there are any. Per-project SSH deploy keys live
+ * on each project's Repos tab.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { roleScopeGaps, type RoleScopeGap } from '@vibem/shared';
@@ -16,12 +15,15 @@ import type {
   Secret,
   SecretInput,
 } from '@vibem/shared';
-import { Check, Pencil, PlugZap, ShieldAlert, Star, Trash2, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { Check, Pencil, PlugZap, ShieldAlert, Trash2, X } from 'lucide-react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
+import { RowMenu } from '../automations/AutomationRow.js';
 import { Button, Dialog } from '../controls.js';
+import { EventsRows } from '../integrations/EventsRows.js';
 import { SECRETS_KEY } from './GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
@@ -114,8 +116,6 @@ export function GitSettings() {
   return (
     <div className="flex flex-col gap-3">
       <ProvidersCard />
-      <ProviderCard />
-      <TestRemote />
       <KnownHosts />
     </div>
   );
@@ -146,6 +146,10 @@ function ProvidersCard() {
       setTested((t) => ({ ...t, [name]: r ?? errorMessage(err) }));
     },
   });
+  const [open, setOpen] = useState<string | null>(null);
+  const [remote, setRemote] = useState(false);
+  // The default's own check (its mode and limits come only with this answer).
+  const main = useGitProvider();
   const secrets = useSecrets();
   const [deleteSecret, setDeleteSecret] = useState(true);
   const del = useMutation({
@@ -172,7 +176,17 @@ function ProvidersCard() {
   };
   return (
     <Card>
-      <CardHeader title="Git providers" right={<Pill tone="tx3">owner-only</Pill>} />
+      <CardHeader
+        title="Git providers"
+        right={
+          <span className="flex items-center gap-1.5">
+            <Pill tone="tx3">owner-only</Pill>
+            <Button onClick={() => setRemote(true)}>
+              <PlugZap size={14} aria-hidden="true" /> Test a remote
+            </Button>
+          </span>
+        }
+      />
       {q.error ? (
         <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : !list ? (
@@ -183,7 +197,7 @@ function ProvidersCard() {
               phone each provider is a small stacked card. */}
           <div
             aria-hidden="true"
-            className={`${PROVIDER_GRID} border-b border-bd px-4 py-2 text-[12px] text-tx3 max-md:hidden`}
+            className={`${PROVIDER_GRID} max-md:grid-cols-1 border-b border-bd px-4 py-2 text-[12px] text-tx3 max-md:hidden`}
           >
             <span>Name</span>
             <span>Kind</span>
@@ -194,13 +208,34 @@ function ProvidersCard() {
           <ul className="divide-y divide-bd" aria-label="Git providers">
             {list.map((g) => {
               const t = tested[g.name];
-              const gaps = providerGaps(mirrorOf(integrations, g.name));
+              const mirror = mirrorOf(integrations, g.name);
+              const gaps = providerGaps(mirror);
+              const events = mirror?.enabled ? mirror.events : null;
+              const info = t && typeof t !== 'string' ? t : g.is_default ? main.data : undefined;
+              const opened = open === g.name;
               return (
-                <li key={g.name} className={`${PROVIDER_GRID} px-4 py-2 text-[13px]`}>
+                <li
+                  key={g.name}
+                  {...rowProps()}
+                  className={`${ROW} ${PROVIDER_GRID} ${g.env ? 'max-md:grid-cols-[minmax(0,1fr)_44px]' : 'max-md:grid-cols-1'} px-4 py-2 text-[13px]`}
+                >
                   <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    <span className="min-w-0 truncate font-mono font-semibold" title={g.name}>
-                      {g.name}
-                    </span>
+                    <RowButton
+                      onClick={() => setOpen(opened ? null : g.name)}
+                      className="flex min-w-0 items-center gap-1.5 font-mono font-semibold"
+                      aria-expanded={opened}
+                      aria-label={`Details of ${g.name}`}
+                    >
+                      <span
+                        className={`shrink-0 text-tx3 transition-transform ${opened ? 'rotate-90' : ''}`}
+                        aria-hidden="true"
+                      >
+                        ▸
+                      </span>
+                      <span className="min-w-0 truncate" title={g.name}>
+                        {g.name}
+                      </span>
+                    </RowButton>
                     {g.is_default ? <Pill tone="ac">default</Pill> : null}
                     {g.env ? (
                       <span title="Configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)">
@@ -221,6 +256,11 @@ function ProvidersCard() {
                         <CheckPill ok error={null} gaps={gaps} />
                       </span>
                     ) : null}
+                    {events?.last_error ? (
+                      <span title={events.last_error}>
+                        <Pill tone="yellow">polling failed</Pill>
+                      </span>
+                    ) : null}
                   </span>
                   <span className="whitespace-nowrap text-tx2 max-md:hidden">{PROVIDER_KIND[g.kind] ?? g.kind}</span>
                   <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={g.url ?? undefined}>
@@ -233,28 +273,10 @@ function ProvidersCard() {
                     )}
                   </span>
                   <span className="text-right font-mono text-[12px] text-tx2 max-md:hidden">{g.projects}</span>
-                  <span className="flex justify-end gap-1 max-md:pt-1">
-                    {g.kind !== 'none' ? (
-                      <Button
-                        label={`Test ${g.name}`}
-                        disabled={test.isPending && test.variables === g.name}
-                        onClick={() => test.mutate(g.name)}
-                      >
-                        <PlugZap size={14} aria-hidden="true" />
-                        Test
-                      </Button>
-                    ) : null}
-                    {g.is_default ? null : (
-                      <Button
-                        square
-                        label={`Make ${g.name} the default`}
-                        title="Make it the default for new projects"
-                        disabled={makeDefault.isPending}
-                        onClick={() => makeDefault.mutate(g.name)}
-                      >
-                        <Star size={14} aria-hidden="true" />
-                      </Button>
-                    )}
+                  <span
+                    // Phone: a built-in row has only the ⋮, which stands beside its two lines.
+                    className={`flex items-center justify-end gap-1 ${g.env ? 'max-md:col-start-2 max-md:row-span-2 max-md:row-start-1' : 'max-md:pt-1'}`}
+                  >
                     {g.env ? null : (
                       <>
                         <Button square label={`Edit ${g.name}`} onClick={() => setEditing(g)}>
@@ -281,6 +303,21 @@ function ProvidersCard() {
                         </Button>
                       </>
                     )}
+                    {g.is_default ? (
+                      // Keeps Edit and Remove in one column with the rows that have a menu.
+                      <span className="w-7 shrink-0 max-md:hidden" aria-hidden="true" />
+                    ) : (
+                      <RowMenu
+                        label={`More actions for ${g.name}`}
+                        items={[
+                          {
+                            label: 'Make default for new projects',
+                            disabled: makeDefault.isPending,
+                            onSelect: () => makeDefault.mutate(g.name),
+                          },
+                        ]}
+                      />
+                    )}
                   </span>
                   {limited(g.name) ? (
                     <span className="col-span-full text-[12px] [overflow-wrap:anywhere] text-tx2">
@@ -290,22 +327,45 @@ function ProvidersCard() {
                   {g.error ? (
                     <span className="col-span-full text-[12px] [overflow-wrap:break-word] text-red">{g.error}</span>
                   ) : null}
-                  {t ? (
-                    <span
-                      role="status"
-                      className={`col-span-full text-[12px] [overflow-wrap:break-word] ${testTone(t, gaps)}`}
-                    >
-                      {typeof t === 'string'
-                        ? t
-                        : t.ok
-                          ? `${gaps.length ? gapLine(gaps) : 'reachable'}${t.version ? ` · v${t.version}` : ''}${t.mode ? ` · ${t.mode} token` : ''}`
-                          : scopeLine(t.error)}
-                    </span>
-                  ) : null}
-                  {t && typeof t !== 'string' ? (
-                    <div className="col-span-full min-w-0">
-                      <PermissionsList check={t} />
-                    </div>
+                  {opened ? (
+                    <ProviderDetails
+                      info={
+                        info ?? {
+                          ...g,
+                          ok: g.last_check?.ok ?? false,
+                          version: g.last_check?.version ?? null,
+                          error: g.last_check?.error ?? null,
+                        }
+                      }
+                      checked={info !== undefined || g.last_check !== null}
+                      gaps={gaps}
+                      events={events}
+                      failed={typeof t === 'string' ? t : null}
+                      test={
+                        g.kind === 'none' ? null : (
+                          <div className="flex min-w-0 flex-col items-start gap-2">
+                            <Button
+                              label={`Test ${g.name}`}
+                              disabled={test.isPending && test.variables === g.name}
+                              onClick={() => test.mutate(g.name)}
+                            >
+                              <PlugZap size={14} aria-hidden="true" />
+                              {test.isPending && test.variables === g.name ? 'Testing…' : 'Test'}
+                            </Button>
+                            {t && typeof t !== 'string' ? (
+                              <>
+                                {t.ok ? (
+                                  <span role="status" className={`text-[12px] ${testTone(t, gaps)}`}>
+                                    {gaps.length ? gapLine(gaps) : 'reachable'}
+                                  </span>
+                                ) : null}
+                                <PermissionsList check={t} />
+                              </>
+                            ) : null}
+                          </div>
+                        )
+                      }
+                    />
                   ) : null}
                 </li>
               );
@@ -322,6 +382,7 @@ function ProvidersCard() {
           provider when the default changes.
         </span>
       </p>
+      {remote ? <TestRemote pollMinutes={main.data?.poll_minutes} onClose={() => setRemote(false)} /> : null}
       {editing ? <ProviderDialog entry={editing} existing={list ?? []} onClose={() => setEditing(null)} /> : null}
       {removing ? (
         <Dialog
@@ -375,7 +436,7 @@ export function ownedSecret(entry: GitProviderEntry, secrets: readonly Secret[] 
 const PROVIDER_GRID =
   // Kind wide enough for its longest label on one line, the name before the URL (VM-732: 'None (remotes only)' wrapped
   // to three lines while the URL had room).
-  'grid items-center gap-x-3 gap-y-1 grid-cols-[minmax(0,1.6fr)_136px_minmax(0,1.6fr)_56px_184px] max-md:grid-cols-1';
+  'grid items-center gap-x-3 gap-y-1 grid-cols-[minmax(0,1.6fr)_136px_minmax(0,1.6fr)_56px_120px]';
 
 /** Why a provider URL is refused (the API's rules, task 415), null when it is fine; '' is "not yet". */
 export function providerUrlProblem(url: string): string | null {
@@ -601,104 +662,99 @@ const testTone = (t: string | { ok: boolean; error?: string | null }, gaps: read
         ? 'text-yellow'
         : 'text-red';
 
-function ProviderCard() {
-  const q = useGitProvider();
-  const p = q.data;
-  const name = useGitProviders().data?.find((g) => g.is_default)?.name;
-  const integrations = useIntegrations().data;
-  const gaps = name ? providerGaps(mirrorOf(integrations, name)) : [];
+/** What a row of the list opens (VM-2789): abilities, how changes arrive and the test. */
+export function ProviderDetails({
+  info: p,
+  checked,
+  gaps,
+  events,
+  failed,
+  test,
+}: {
+  info: Pick<GitProviderInfo, 'kind' | 'ok' | 'owner' | 'version' | 'error' | 'capabilities' | 'mode' | 'degraded'>;
+  /** A check ran since the master started; without one `ok: false` only means "not known". */
+  checked: boolean;
+  gaps: readonly RoleScopeGap[];
+  events: Integration['events'];
+  /** The test call itself failed (its message). */
+  failed: string | null;
+  test: ReactNode;
+}) {
   return (
-    <Card>
-      <CardHeader
-        title="Default provider"
-        right={
-          <span className="flex items-center gap-1.5">
-            <Pill tone="tx3">owner-only</Pill>
-            {p ? <CheckPill ok={p.ok} error={p.error} gaps={gaps} short /> : null}
-          </span>
-        }
-      />
-      {q.error ? (
-        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
-      ) : !p ? (
-        <Note>Loading…</Note>
-      ) : (
-        <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="font-[650]">{PROVIDER_LABEL[p.kind] ?? p.kind}</span>
-            {p.url ? <span className="font-mono text-[12px] [overflow-wrap:anywhere] text-tx2">{p.url}</span> : null}
-            {p.owner ? <span className="text-[12px] text-tx3">{`owner ${p.owner}`}</span> : null}
-            {p.version ? <span className="text-[12px] text-tx3">{`v${p.version}`}</span> : null}
-            {p.mode ? (
-              <Pill tone={p.mode === 'admin' ? 'tx3' : 'yellow'} title={MODE_HINT[p.mode]}>
-                {p.mode === 'admin' ? 'admin token' : 'regular token'}
-              </Pill>
-            ) : null}
-          </div>
-          {p.error ? (
-            <p className={`${missingScopesOf(p.error).length ? 'text-yellow' : 'text-red'} [overflow-wrap:anywhere]`}>
-              {missingScopesOf(p.error).length ? scopeLine(p.error) : p.error}
-            </p>
-          ) : p.ok && gaps.length ? (
-            <p className="text-yellow [overflow-wrap:anywhere]">{`${gapLine(gaps)}.`}</p>
-          ) : null}
-          {(p.mode === 'regular' || (!p.mode && p.kind !== 'gitea')) && p.degraded && p.degraded.length > 0 ? (
-            <div className="rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2" role="note">
-              <p className="font-[650] text-tx">
-                {p.mode === 'regular'
-                  ? "Regular mode: the token's user is not a Gitea site admin"
-                  : `Limits with ${PROVIDER_KIND[p.kind] ?? p.kind}`}
-              </p>
-              <ul className="mt-1 list-disc pl-4 [overflow-wrap:anywhere]">
-                {p.degraded.map((d) => (
-                  <li key={d}>{d}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-          <ul className="flex flex-wrap gap-1.5" aria-label="Capabilities">
-            {CAPABILITIES.map((c) => {
-              const on = p.capabilities[c.key];
-              // Unreachable: what the provider supports, not what works right now — no green checks (task 416).
-              const lacking = p.ok && gaps.some((g) => g.capability === c.key);
-              const live = on && p.ok && !lacking;
-              return (
-                <li key={c.key}>
-                  <span
-                    title={`${c.hint}${on ? (lacking ? ' (supported, but the token lacks the scope)' : p.ok ? '' : ' (supported, but the provider is unreachable)') : ' (not with this provider)'}`}
-                    className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] ${
-                      live ? 'border-bd text-tx' : on ? 'border-bd text-tx3' : 'border-dashed border-bd text-tx3'
-                    }`}
-                  >
-                    {on ? (
-                      <Check size={12} aria-hidden="true" className={live ? 'text-green' : 'text-tx3'} />
-                    ) : (
-                      <X size={12} aria-hidden="true" />
-                    )}
-                    {c.label}
-                    <span className="sr-only">{lacking ? '(missing scope)' : on ? '(yes)' : '(no)'}</span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="max-w-[72ch] text-[12px] text-tx3">
-            Any other git remote works too (Forgejo, Bitbucket, a plain server, or GitHub/GitLab without adding them as
-            providers): give the repo a remote URL with a vault credential or use the project&apos;s SSH deploy key.
-            Such remotes are{' '}
-            {p.poll_minutes > 0
-              ? `polled for external pushes every ${p.poll_minutes} min`
-              : 'not polled (git.poll_minutes is 0)'}{' '}
-            and merged by the node. New projects are hosted by the default provider; each project keeps the provider it
-            was created with.
+    <div className="col-span-full flex min-w-0 flex-col gap-3 pt-1 pb-2 text-[13px]" data-testid="provider-details">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-[650]">{PROVIDER_LABEL[p.kind] ?? p.kind}</span>
+        {p.owner ? <span className="text-[12px] text-tx3">{`owner ${p.owner}`}</span> : null}
+        {p.version ? <span className="text-[12px] text-tx3">{`v${p.version}`}</span> : null}
+        {p.mode ? (
+          <Pill tone={p.mode === 'admin' ? 'tx3' : 'yellow'} title={MODE_HINT[p.mode]}>
+            {p.mode === 'admin' ? 'admin token' : 'regular token'}
+          </Pill>
+        ) : null}
+      </div>
+      {failed ? <ErrorLine>{failed}</ErrorLine> : null}
+      {p.error ? (
+        <p className={`${missingScopesOf(p.error).length ? 'text-yellow' : 'text-red'} [overflow-wrap:anywhere]`}>
+          {missingScopesOf(p.error).length ? scopeLine(p.error) : p.error}
+        </p>
+      ) : p.ok && gaps.length ? (
+        <p className="text-yellow [overflow-wrap:anywhere]">{`${gapLine(gaps)}.`}</p>
+      ) : null}
+      {(p.mode === 'regular' || (!p.mode && p.kind !== 'gitea')) && p.degraded && p.degraded.length > 0 ? (
+        <div className="rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2" role="note">
+          <p className="font-[650] text-tx">
+            {p.mode === 'regular'
+              ? "Regular mode: the token's user is not a Gitea site admin"
+              : `Limits with ${PROVIDER_KIND[p.kind] ?? p.kind}`}
           </p>
+          <ul className="mt-1 list-disc pl-4 [overflow-wrap:anywhere]">
+            {p.degraded.map((d) => (
+              <li key={d}>{d}</li>
+            ))}
+          </ul>
         </div>
-      )}
-    </Card>
+      ) : null}
+      <ul className="flex flex-wrap gap-1.5" aria-label="Capabilities">
+        {CAPABILITIES.map((c) => {
+          const on = p.capabilities[c.key];
+          // Unreachable: what the provider supports, not what works right now — no green checks (task 416).
+          const lacking = p.ok && gaps.some((g) => g.capability === c.key);
+          const live = on && p.ok && !lacking;
+          return (
+            <li key={c.key}>
+              <span
+                title={`${c.hint}${on ? (lacking ? ' (supported, but the token lacks the scope)' : p.ok ? '' : checked ? ' (supported, but the provider is unreachable)' : ' (supported; not checked yet)') : ' (not with this provider)'}`}
+                className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] ${
+                  live ? 'border-bd text-tx' : on ? 'border-bd text-tx3' : 'border-dashed border-bd text-tx3'
+                }`}
+              >
+                {on ? (
+                  <Check size={12} aria-hidden="true" className={live ? 'text-green' : 'text-tx3'} />
+                ) : (
+                  <X size={12} aria-hidden="true" />
+                )}
+                {c.label}
+                <span className="sr-only">{lacking ? '(missing scope)' : on ? '(yes)' : '(no)'}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {events ? (
+        <dl
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]"
+          aria-label="Webhooks and polling"
+        >
+          <EventsRows events={events} />
+        </dl>
+      ) : null}
+      {test}
+    </div>
   );
 }
 
-export function TestRemote() {
+/** Checks any http(s) remote with a vault credential, without adding a provider (a button of the providers card). */
+export function TestRemote({ pollMinutes, onClose }: { pollMinutes?: number | undefined; onClose: () => void }) {
   const [remote, setRemote] = useState('');
   const [credential, setCredential] = useState('');
   const secrets = useQuery({
@@ -718,12 +774,19 @@ export function TestRemote() {
   };
   const r = test.data;
   return (
-    <Card>
-      <CardHeader title="Test a remote" />
-      <form
-        className="grid grid-cols-[minmax(0,1fr)_220px_auto] items-end gap-2 px-4 py-3 max-md:grid-cols-1"
-        onSubmit={submit}
-      >
+    <Dialog
+      title="Test a remote"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Close</Button>
+          <Button kind="primary" disabled={!remote.trim() || ssh || test.isPending} onClick={() => test.mutate()}>
+            {test.isPending ? 'Testing…' : 'Test connection'}
+          </Button>
+        </>
+      }
+    >
+      <form className="flex min-w-0 flex-col gap-3" onSubmit={submit}>
         <label className="flex min-w-0 flex-col gap-1">
           <span className="text-[12px] text-tx3">Remote URL (http or https)</span>
           <input
@@ -756,13 +819,9 @@ export function TestRemote() {
             ))}
           </select>
         </label>
-        {/* Secondary: the tab's add button is the page's one primary action (VM-732, VM-2784). */}
-        <Button type="submit" disabled={!remote.trim() || ssh || test.isPending}>
-          <PlugZap size={14} aria-hidden="true" />
-          {test.isPending ? 'Testing…' : 'Test connection'}
-        </Button>
+        <button type="submit" hidden />
       </form>
-      <div className="px-4 pb-3 text-[13px]" aria-live="polite">
+      <div className="mt-3 text-[13px]" aria-live="polite">
         {ssh ? (
           <p className="text-tx3">
             SSH remotes connect with a project&apos;s deploy key: add the key from the project&apos;s Repos tab on the
@@ -794,7 +853,16 @@ export function TestRemote() {
           <p className="text-tx3">Lists the remote&apos;s branches from the master with the chosen credential.</p>
         )}
       </div>
-    </Card>
+      <p className="mt-3 text-[12px] text-tx3">
+        Any git server works without adding it here: give the repo its remote URL with a vault credential, or use the
+        project&apos;s SSH deploy key.
+        {pollMinutes === undefined
+          ? null
+          : pollMinutes > 0
+            ? ` Such remotes are polled for pushes every ${pollMinutes} min.`
+            : ' Such remotes are not polled for pushes (git.poll_minutes is 0).'}
+      </p>
+    </Dialog>
   );
 }
 
@@ -817,18 +885,16 @@ function KnownHosts() {
       done();
     },
   });
+  // Hosts are pinned on the first run that uses an ssh remote: nothing to show before that (VM-2789).
+  if (!q.error && !q.data?.length) return null;
   return (
     <Card>
       <CardHeader title="SSH host keys" right={<span className="font-mono">{q.data?.length ?? ''}</span>} />
       {q.error ? (
         <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
-      ) : !q.data ? (
-        <Note>Loading…</Note>
-      ) : q.data.length === 0 ? (
-        <Note>No SSH host pinned yet — hosts are pinned on the first run that uses an ssh remote.</Note>
       ) : (
         <ul className="divide-y divide-bd">
-          {q.data.map((h) => (
+          {q.data?.map((h) => (
             <li key={h.host} className="flex min-w-0 flex-col gap-1.5 px-4 py-2.5">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1 font-mono text-[13px] [overflow-wrap:anywhere]">{h.host}</span>

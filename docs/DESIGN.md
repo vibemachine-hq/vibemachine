@@ -456,6 +456,10 @@ palette still jumps to Activity, Jobs and History by name.
   `Add deploy target`, `Add secret store`, `Add MCP server`); other actions go into the ⋮ menu beside it. AI and MCP ask
   for the kind in the dialog's first step. The git form shows the fields of the chosen sign-in and folds the rest under
   "More options" (open when it holds a stored value or a problem).
+- **Integrations · Git** (VM-2789): one card with the providers and the button "Test a remote" (a dialog). A click on a
+  row opens its details: abilities, webhooks and polling, Test; "Make default for new projects" is in its ⋮ menu. Below
+  it two folds, "Commit author and polling" and "Limits" (not in simple mode; a `?setting=` link opens the fold of its
+  key). SSH host keys show only when there are any, Explain only under a clicked key.
 - **Settings · MCP** (`MCP`): Add MCP server, ⋮ with Import JSON / Check all; table of `McpRow`s (built-in `vibem-mcp`,
   preinstalled servers, a custom http server); inline **Import JSON** panel (pasted snippet, secret-detected notice,
   "Move secret & import"); **edit drawer**: name, scope, providers, transport segmented stdio/http/sse (stdio shows
