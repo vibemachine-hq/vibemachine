@@ -4,7 +4,6 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PREFERENCES_KEY } from '../../ui/pins.js';
-import { JOIN_TOKENS_KEY } from '../JoinTokensCard.js';
 import {
   AddNodeDialog,
   defaultMethod,
@@ -198,6 +197,12 @@ describe('Add node dialog (task 422)', () => {
     ).replaceAll('<!-- -->', '');
     expect(html).toContain('This join command expired on 24 Dec 2026');
     expect(html).toContain('Create a new one');
+    // A revoked token (VM-2569).
+    const revoked = renderToString(
+      <ExpiredLine what="join command" expiresAt={null} pending={false} onRenew={() => undefined} />,
+    ).replaceAll('<!-- -->', '');
+    expect(revoked).toContain('The token of this join command was revoked. It no longer works.');
+    expect(revoked).toContain('Create a new one');
   });
 
   it('the manual join says joined once the token is used, else "not joined yet" with hints after 5 min (VM-2196)', () => {
@@ -210,21 +215,15 @@ describe('Add node dialog (task 422)', () => {
       created_at: new Date(Date.now() - minAgo * 60_000).toISOString(),
       last_used_at: null,
     });
-    const render = (minAgo: number, list: unknown[]) => {
-      const qc = new QueryClient();
-      qc.setQueryData(JOIN_TOKENS_KEY, list);
-      const created = { secret: 'vbm_x', ca_fingerprint: null, token: token(minAgo) } as never;
-      return renderToString(
-        <QueryClientProvider client={qc}>
-          <JoinProgress created={created} masterUrl="http://192.0.2.10:3100" />
-        </QueryClientProvider>,
+    const render = (minAgo: number, joined = false) =>
+      renderToString(
+        <JoinProgress created={{ token: token(minAgo) }} joined={joined} masterUrl="http://192.0.2.10:3100" />,
       );
-    };
-    expect(render(1, [token(1)])).toContain('within seconds of its first start');
-    const waiting = render(6, [token(6)]);
+    expect(render(1)).toContain('within seconds of its first start');
+    const waiting = render(6);
     expect(waiting).toContain('not joined yet');
     expect(waiting).toMatch(/curl -sS<\/span>(<!-- -->)? http:\/\/192\.0\.2\.10:3100\/api\/v1\/health/);
     expect(waiting).toContain('VIBEM_PUBLIC_HOSTS');
-    expect(render(6, [])).toContain('Joined: the token is used up');
+    expect(render(6, true)).toContain('Joined: the token is used up');
   });
 });
