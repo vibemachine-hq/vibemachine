@@ -17,6 +17,7 @@ import {
   type Secret,
   type SecretInput,
 } from '@vibem/shared';
+import { isSshRemoteUrl } from '@vibem/shared/light';
 import { ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -49,6 +50,7 @@ import {
   webhookPingText,
   type PushRuleField,
   type RepoForm,
+  withRemote,
 } from './model.js';
 import { CiSection } from './Ci.js';
 import { ReviewsCard } from './Reviews.js';
@@ -396,7 +398,7 @@ export function ReposPage({ project }: { project: Project }) {
         </Card>
       )}
       <ExpertOnly>{q.data ? <CiSection project={project} repos={repos} /> : null}</ExpertOnly>
-      <DeployKeyCard project={project} usesSsh={repos.some((r) => isSsh(r.remote))} />
+      <DeployKeyCard project={project} usesSsh={repos.some((r) => isSshRemoteUrl(r.remote))} />
       {editing ? (
         <RepoDialog
           project={project}
@@ -460,10 +462,6 @@ export function ownedRepoSecrets(repo: Repo, slug: string, secrets: readonly Sec
       (u) => (u.kind === 'repo' && u.id === id) || (u.kind === 'repo_mirror' && u.id.startsWith(`${id}/`)),
     );
   });
-}
-
-function isSsh(remote: string): boolean {
-  return /^ssh:\/\//i.test(remote) || /^[^/@\s]+@[^:\s]+:/.test(remote);
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -741,7 +739,7 @@ export function RepoDialog({
       onClose(saved as Repo);
     },
   });
-  const ssh = isSsh(form.remote);
+  const ssh = isSshRemoteUrl(form.remote);
   const credentialChange = (v: SecretInput | null) => set('credentialInput', v);
   const removeCredential = () => setForm((f) => ({ ...f, credential: '', credentialInput: null }));
   const error =
@@ -808,7 +806,7 @@ export function RepoDialog({
             aria-label="Remote"
             autoComplete="off"
             value={form.remote}
-            onChange={(e) => set('remote', e.target.value)}
+            onChange={(e) => setForm((f) => withRemote(f, e.target.value))}
             placeholder="e.g. https://github.com/me/app.git"
             aria-invalid={shownAt === 'remote' || (repo && noRemote) ? true : undefined}
             className={`${input} font-mono`}
@@ -918,7 +916,9 @@ export function RepoDialog({
 
 function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolean }) {
   const qc = useQueryClient();
-  const [show, setShow] = useState(usesSsh);
+  // Not the initial state: the repos may still be loading then (VM-2625).
+  const [opened, setOpened] = useState(false);
+  const show = usesSsh || opened;
   const [rotating, setRotating] = useState(false);
   const [copied, copy, resetCopied] = useCopied();
   const key = useQuery({
@@ -950,7 +950,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
             <p className="min-w-0 flex-1 text-[13px] text-tx2">
               For ssh remotes: add this project&apos;s public key to the remote (write access for pushes).
             </p>
-            <Button onClick={() => setShow(true)}>Show key</Button>
+            <Button onClick={() => setOpened(true)}>Show key</Button>
           </div>
         ) : key.error ? (
           <ErrorLine className="text-[13px]">{errorMessage(key.error)}</ErrorLine>

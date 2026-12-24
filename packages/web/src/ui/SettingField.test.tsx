@@ -27,6 +27,7 @@ import {
   labelKey,
   resolveSetting,
   secretBeforePaste,
+  settingProblem,
   SettingField,
   contextLimitText,
   parseContextLimit,
@@ -602,5 +603,18 @@ describe('a pasted secret taken back (VM-2611)', () => {
     expect(secretBeforePaste({ value: 'x' }, undefined, null)).toBeNull();
     // None chosen in the list stays none.
     expect(secretBeforePaste(null, 'GIT_TOKEN', 'GIT_TOKEN')).toBeNull();
+  });
+});
+
+describe('a pasted secret is no invalid name (VM-2989)', () => {
+  const path = 'controllers.danger_companion_credential';
+  it('can be saved; blank and too long values and wrong names cannot', () => {
+    expect(settingProblem(path, 'secret', { value: 'user:pass' })).toBeNull(); // secret-scan: allow (fake)
+    expect(settingProblem(path, 'secret', { value: '  ' })).toBe('paste a value');
+    expect(settingProblem(path, 'secret', { value: 'x'.repeat(65_537) })).toBe('the value is too long');
+    expect(settingProblem(path, 'secret', 'GIT_TOKEN')).toBeNull();
+    expect(settingProblem(path, 'secret', 'not a name')).not.toBeNull();
+    // Only a secret row takes a value object.
+    expect(settingProblem('controllers.danger_companion_branch', 'text', { value: 'x' })).not.toBeNull();
   });
 });

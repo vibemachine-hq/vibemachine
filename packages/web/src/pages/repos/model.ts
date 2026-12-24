@@ -95,6 +95,15 @@ export function credentialOf(
   return typeof v === 'object' && 'secret' in v ? v.secret : v;
 }
 
+/**
+ * The form with another remote. From http(s) to ssh or back the new credential goes with its field (VM-2624): a token is
+ * no SSH key, and the other field would not show it. The stored one stays; the field names it.
+ */
+export function withRemote(f: RepoForm, remote: string): RepoForm {
+  const switched = isSshRemoteUrl(remote) !== isSshRemoteUrl(f.remote);
+  return { ...f, remote, ...(switched ? { credentialInput: null } : {}) };
+}
+
 /** The form references a vault secret, stored or picked now: "Remove" is offered. */
 export function hasCredential(f: Pick<RepoForm | MirrorForm, 'credential' | 'credentialInput'>): boolean {
   return f.credential !== '' || typeof credentialOf(f) === 'string';
