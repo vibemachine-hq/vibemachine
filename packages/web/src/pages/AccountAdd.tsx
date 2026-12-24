@@ -263,7 +263,8 @@ export function AddAccountDialog({
     if (valid && !create.isPending) create.mutate(keyProblem !== null);
   };
 
-  if (step === 'test' && created) return <TestStep account={created} onClose={onClose} />;
+  if (step === 'test' && created)
+    return <TestStep account={created} title={`${created.name} added`} onClose={onClose} />;
 
   if (step === 'method') {
     return (
@@ -462,7 +463,7 @@ export function AddAccountDialog({
  * (its AI integration's test: the account state, node logins, an API key against the provider's model list, no model
  * call), and the optional test call of task 541 (one tiny call) fills the limit bars.
  */
-function TestStep({ account, onClose }: { account: Account; onClose: () => void }) {
+function TestStep({ account, title, onClose }: { account: Account; title: string; onClose: () => void }) {
   const qc = useQueryClient();
   const conn = useConnectionTest(async () => {
     const r = (await api.ops.testIntegration({ params: { ref: account.id } })) as IntegrationTestResult;
@@ -498,7 +499,7 @@ function TestStep({ account, onClose }: { account: Account; onClose: () => void 
     );
   return (
     <Dialog
-      title={`${account.name} added`}
+      title={title}
       onClose={onClose}
       actions={
         <>
@@ -532,6 +533,15 @@ export type ReloginMode = 'login' | 'paste';
 /** The re-login methods of an account: Claude subscriptions get "Log in here" first (task 545). */
 export function reloginModes(account: Pick<Account, 'provider' | 'kind'>): ReloginMode[] {
   return account.provider === 'claude' && account.kind === 'subscription' ? ['login', 'paste'] : ['paste'];
+}
+
+/** The titles of {@link CredentialDialog} (VM-2573): `start` says what its button said, `done` what was saved. */
+export function credentialTitles(a: Pick<Account, 'name' | 'kind' | 'state'>): { start: string; done: string } {
+  const what = a.kind === 'api_key' ? 'API key' : 'token';
+  return {
+    start: a.state === 'invalid' ? `Re-login ${a.name}` : `Replace the ${what} of ${a.name}`,
+    done: `${a.kind === 'api_key' ? what : 'Token'} of ${a.name} replaced`,
+  };
 }
 
 /** Why a change of an account was refused; after a conflict the dialogs hold its new version (VM-2571). */
@@ -570,7 +580,7 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
       setDone(a);
     },
   });
-  if (done) return <TestStep account={done} onClose={onClose} />;
+  if (done) return <TestStep account={done} title={credentialTitles(done).done} onClose={onClose} />;
   const claude = account.provider === 'claude' && account.kind === 'subscription';
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
@@ -578,7 +588,7 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
   };
   return (
     <Dialog
-      title={`Re-login ${account.name}`}
+      title={credentialTitles(account).start}
       onClose={onClose}
       actions={
         <>

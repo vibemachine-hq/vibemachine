@@ -8,6 +8,7 @@ import { ApiError, conflictVersion } from '../lib/api.js';
 import {
   AddAccountDialog,
   CredentialDialog,
+  credentialTitles,
   accountError,
   DEFAULT_METHOD,
   METHODS,
@@ -96,6 +97,18 @@ describe('re-login dialog: "Log in here" (task 545)', () => {
     const key = wrap(<CredentialDialog account={account({ kind: 'api_key' })} onClose={() => {}} />);
     expect(key).not.toContain('Log in here');
     expect(key).toContain('New API key');
+  });
+
+  it('the titles say what is done to the account, never that one was added (VM-2573)', () => {
+    expect(credentialTitles(account({ name: 'claude-max', state: 'ok' }))).toEqual({
+      start: 'Replace the token of claude-max',
+      done: 'Token of claude-max replaced',
+    });
+    expect(credentialTitles(account({ name: 'claude-max', state: 'invalid' })).start).toBe('Re-login claude-max');
+    expect(credentialTitles(account({ name: 'work', state: 'ok', kind: 'api_key' }))).toEqual({
+      start: 'Replace the API key of work',
+      done: 'API key of work replaced',
+    });
   });
 
   it('the re-login finishes with `account`, never `create`', () => {
