@@ -6,9 +6,9 @@ import { useEffect, useRef } from 'react';
  */
 export const ACTIVE_ITEM = '[aria-current="page"], [data-current-tab]';
 
-/** Scrolls `row` sideways so its active item (`ACTIVE_ITEM`) is fully in view; never vertically. */
-export function bringActiveIntoView(row: HTMLElement): void {
-  const el = row.querySelector<HTMLElement>(ACTIVE_ITEM);
+/** Scrolls `row` sideways so its active item is fully in view; never vertically. */
+export function bringActiveIntoView(row: HTMLElement, active: string = ACTIVE_ITEM): void {
+  const el = row.querySelector<HTMLElement>(active);
   if (!el) return;
   const r = row.getBoundingClientRect();
   const e = el.getBoundingClientRect();

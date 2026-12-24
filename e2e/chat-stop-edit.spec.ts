@@ -192,6 +192,17 @@ test(
     // Cancel puts the draft back; Edit again and send.
     await page.getByTestId('composer-editing').getByRole('button', { name: 'Cancel' }).click();
     await expect(box).toHaveValue('');
+    // An unsent message outlives an edit and a reload: the edit goes on, Cancel shows the message (VM-2618).
+    await box.fill('And tell me the version');
+    await transcript.getByRole('button', { name: 'Edit message' }).click();
+    await box.fill('Deploy shop to test');
+    await page.reload();
+    await quiet(page);
+    await expect(page.getByTestId('composer-editing')).toBeVisible();
+    await expect(box).toHaveValue('Deploy shop to test');
+    await page.getByTestId('composer-editing').getByRole('button', { name: 'Cancel' }).click();
+    await expect(box).toHaveValue('And tell me the version');
+    await box.fill('');
     await transcript.getByRole('button', { name: 'Edit message' }).click();
     await box.fill('Deploy shop to staging');
     await page.getByRole('button', { name: 'Send' }).click();

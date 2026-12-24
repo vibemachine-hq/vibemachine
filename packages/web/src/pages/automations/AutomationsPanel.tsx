@@ -473,7 +473,8 @@ function RuleDialog({
   const qc = useQueryClient();
   const [name, setName] = useState(draft.name);
   const [events, setEvents] = useState(draft.when.events.join(', '));
-  const [conditions, setConditions] = useState(formatConditions(draft.when.if));
+  const stored = formatConditions(draft.when.if);
+  const [conditions, setConditions] = useState(stored);
   const [kind, setKind] = useState<ActionKind>(draft.then.kind);
   const [fields, setFields] = useState<ActionFields>(fieldsOf(draft.then));
   const [perHour, setPerHour] = useState(String(draft.max_per_hour ?? 20));
@@ -485,7 +486,8 @@ function RuleDialog({
     .split(/[\s,]+/)
     .map((e) => e.trim())
     .filter(Boolean);
-  const cond = parseConditions(conditions);
+  // Conditions nobody edited go back as they are stored (VM-2616).
+  const cond = conditions === stored ? { value: draft.when.if, error: null } : parseConditions(conditions);
   const act = actionOf(kind, fields);
   const perHourN = Number(perHour);
   const perHourProblem =
