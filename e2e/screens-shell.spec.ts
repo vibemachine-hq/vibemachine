@@ -1413,16 +1413,16 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
             // New menu.
             await main.getByRole('button', { name: /^new/i }).first().click();
             const menu = page.getByRole('menu');
-            await expect(menu.getByRole('menuitem', { name: /Workshop/ })).toBeVisible();
+            await expect(menu.getByRole('menuitem', { name: /^Workshop/ })).toBeVisible();
+            await expect(menu.getByRole('menuitem', { name: /^Import a folder/ })).toBeVisible();
+            await expect(menu).not.toContainText('vibem project import-folder');
             if (simple) {
-              await expect(menu).not.toContainText('vibem project import-folder');
               await expect(menu.getByRole('menuitem', { name: /Import an archive|Restore an exported/ })).toHaveCount(
                 0,
               );
               await menu.getByRole('menuitem', { name: /More options/ }).click();
               await expect(menu.getByRole('menuitem', { name: /Restore an exported project/ })).toBeVisible();
             } else {
-              await expect(menu).toContainText('vibem project import-folder <folder>');
               await expect(menu.getByRole('menuitem', { name: /Import an archive/ })).toBeVisible();
               await expect(menu.getByRole('menuitem', { name: /More options/ })).toHaveCount(0);
             }
