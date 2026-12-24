@@ -240,6 +240,10 @@ describe('session secrets over the node channel (task 214)', () => {
     }
     const locks = new AccountLocks(t.dataDir.path('locks'));
     expect(await locks.tryAcquire('claude-max', 'session-1')).toBe(true);
+    const nodeId = t.db.repos.nodes.getByName('pi')!.id;
+    const account = (name: string) =>
+      t.db.repos.accounts.create({ provider: 'codex', name, kind: 'subscription', nodes: [nodeId] } as never).id;
+    const [gone, held] = [account('codex-pi'), account('claude-max')];
     const owner = new TokenService({ repos: t.db.repos }).create({ scope: 'owner' }).secret;
     const res = await fetch(`${t.url}/api/v1/nodes/pi/wipe-accounts`, {
       method: 'POST',
@@ -247,6 +251,9 @@ describe('session secrets over the node channel (task 214)', () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ node_name: 'pi', removed: ['codex-pi'], busy: ['claude-max'] });
+    // The Accounts page shows the deleted login as missing at once (VM-2830).
+    expect(t.db.repos.accounts.get(gone)!.nodes).toEqual([]);
+    expect(t.db.repos.accounts.get(held)!.nodes).toEqual([nodeId]);
     await expect(stat(join(t.dataDir.root, 'accounts', 'codex-pi'))).rejects.toThrow();
     expect((await stat(join(t.dataDir.root, 'accounts', 'claude-max'))).isDirectory()).toBe(true);
     // Controllers may not wipe.
