@@ -3392,7 +3392,8 @@ dev|test|merge] [--global]`.
   The first occurrence is only recorded; the second files one bug task (label `flaky`, source `test`, title
   `Flaky test: <name> (<file name>)`), later ones note it. Before filing, an open flaky-labelled task whose title or
   description names the file and the test is linked instead; a linked task that was closed gets a fresh task when the
-  test flakes again (`task_reopened`). At start, open flaky-labelled tasks whose title names a test file are linked as
+  test flakes again (`task_reopened`). A quarantined test without an open task is only recorded: nothing is filed for it
+  until the quarantine is lifted (VM-2307). At start, open flaky-labelled tasks whose title names a test file are linked as
   file-level records (name `*`, never reported directly); the first report of a test of that file joins that task.
   Group failures (VM-2152): a test whose runs and error signature (first error line, numbers and ids blanked) match a
   test already linked to an open registry task joins that task instead of filing its own (retitled `Flaky tests: <n>

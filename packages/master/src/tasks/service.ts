@@ -380,6 +380,9 @@ const RUN_LOCKED_FIELDS = [
 /** Fields of an older version to write back; the status moves through the actions instead. */
 export type TaskRestore = Omit<Parameters<Repositories['tasks']['update']>[1], 'status'>;
 
+/** Statuses in which a task waits for nothing any more. */
+const CLOSED: ReadonlySet<TaskStatus> = new Set(['done', 'cancelled']);
+
 /** Links tasks are about to get, by task id. */
 export type PlannedLinks = ReadonlyMap<string, Pick<Task, 'depends_on' | 'parent_id'>>;
 
@@ -1338,6 +1341,7 @@ export class TaskService {
         input.milestone_id !== undefined
           ? this.checkMilestone(projectId, input.milestone_id)
           : this.inheritedMilestone(projectId, [parent_id, for_task_id], who);
+      this.checkWaits({ depends_on, parent_id, for_task_id, type: input.type ?? 'feature' });
       return this.repos.tasks.create({
         project_id: projectId,
         title: input.title,
@@ -1937,6 +1941,15 @@ export class TaskService {
       if (patch.for_task_id !== undefined) {
         values.for_task_id = this.resolveFor(task.project_id, patch.for_task_id, task.id, aliases);
       }
+      this.checkWaits(
+        {
+          depends_on: values.depends_on ?? task.depends_on,
+          parent_id: values.parent_id === undefined ? task.parent_id : values.parent_id,
+          for_task_id: values.for_task_id === undefined ? task.for_task_id : values.for_task_id,
+          type: patch.type ?? task.type,
+        },
+        task,
+      );
       if (patch.allow_tasks !== undefined) values.allow_tasks = patch.allow_tasks;
       // A changed mark starts over: a newly untrusted task waits for an approval again (VM-844).
       if (patch.untrusted !== undefined && patch.untrusted !== task.untrusted) {
@@ -1994,22 +2007,30 @@ export class TaskService {
       const { depends_on, parent_id, milestone_id, ...fields } = values;
       const links: Partial<Pick<Task, 'depends_on' | 'parent_id' | 'milestone_id'>> = {};
       const left: string[] = [];
-      if (depends_on !== undefined) {
-        links.depends_on = depends_on.filter((id) => {
-          const dep = this.repos.tasks.get(id);
-          if (dep && !this.reaches([id], task.id, planned)) return true;
-          if (dep) left.push(`dependency ${dep.key}`);
-          return false;
-        });
-      }
+      // The parent first: it waits for this task, so the dependencies are judged with it (VM-2305).
+      const kept = depends_on === undefined ? task.depends_on : [];
+      const linked = (parent: string | null, deps: string[]): PlannedLinks =>
+        new Map([...(planned ?? []), [task.id, { depends_on: deps, parent_id: parent }]]);
       if (parent_id !== undefined) {
         const parent = parent_id ? this.repos.tasks.get(parent_id) : undefined;
-        const fits = (id: string | null) => !id || !this.isBelow(id, task.id, planned);
+        const fits = (id: string | null) =>
+          !id ||
+          (!this.isBelow(id, task.id, planned) &&
+            (id === task.parent_id || !this.reaches([task.id], id, linked(id, kept))));
         links.parent_id = parent?.id ?? null;
         if (parent && !fits(parent.id)) {
           left.push(`parent ${parent.key}`);
           links.parent_id = fits(task.parent_id) ? task.parent_id : null;
         }
+      }
+      if (depends_on !== undefined) {
+        const parent = links.parent_id === undefined ? task.parent_id : links.parent_id;
+        links.depends_on = depends_on.filter((id) => {
+          const dep = this.repos.tasks.get(id);
+          if (dep && !this.reaches([id], task.id, linked(parent, []))) return true;
+          if (dep) left.push(`dependency ${dep.key}`);
+          return false;
+        });
       }
       if (milestone_id !== undefined) {
         links.milestone_id = milestone_id && this.repos.milestones.get(milestone_id) ? milestone_id : null;
@@ -3433,7 +3454,7 @@ export class TaskService {
     return this.repos.tasks.resolve(aliases?.get(ref) ?? ref);
   }
 
-  /** Dependency refs → ids (any project); rejects unknown refs, self-dependencies and cycles. */
+  /** Dependency refs → ids (any project); rejects unknown refs and self-dependencies. */
   private resolveDeps(projectId: string, refs: string[], selfId?: string, aliases?: Map<string, string>): string[] {
     void projectId;
     const ids: string[] = [];
@@ -3443,13 +3464,48 @@ export class TaskService {
       if (dep.id === selfId) throw new HttpError(400, 'validation_failed', 'a task cannot depend on itself');
       if (!ids.includes(dep.id)) ids.push(dep.id);
     }
-    if (selfId && ids.length > 0 && this.reaches(ids, selfId)) {
-      throw new HttpError(400, 'validation_failed', 'dependencies would form a cycle');
-    }
     return ids;
   }
 
-  /** Whether `target` is reachable from `start` along depends_on edges (`planned` ones instead of a task's own). */
+  /**
+   * Refuses links that would make tasks wait for each other for ever (VM-2305). Besides its dependencies a parent waits
+   * for its open subtasks and an asking task for its design. Only links that are new count, so a loop stored before
+   * does not make other edits fail. `task`: absent = a task being created.
+   */
+  private checkWaits(next: Pick<Task, 'depends_on' | 'parent_id' | 'type' | 'for_task_id'>, task?: Task): void {
+    const cycle = (why = '') => new HttpError(400, 'validation_failed', `dependencies would form a cycle${why}`);
+    const planned: PlannedLinks | undefined = task && new Map([[task.id, next]]);
+    const added = next.depends_on.filter((id) => !task?.depends_on.includes(id));
+    if (task && added.length && this.reaches(added, task.id, planned)) throw cycle();
+    if (task && CLOSED.has(task.status)) return;
+    const from = task ? [task.id] : next.depends_on;
+    const waits = (id: string | null, what: string) => {
+      const waiting = id ? this.repos.tasks.get(id) : undefined;
+      if (!waiting || CLOSED.has(waiting.status) || !this.reaches(from, waiting.id, planned)) return;
+      throw cycle(`: ${waiting.key} waits for its ${what}`);
+    };
+    if (next.parent_id !== task?.parent_id) waits(next.parent_id, 'open subtasks');
+    if (next.type === 'design' && (task?.type !== 'design' || next.for_task_id !== task.for_task_id)) {
+      waits(next.for_task_id, 'design');
+    }
+  }
+
+  /** What a task waits for: its dependencies and, while it is open, its open subtasks. */
+  private waitsFor(task: Task, planned?: PlannedLinks): string[] {
+    const deps = planned?.get(task.id)?.depends_on ?? task.depends_on;
+    if (CLOSED.has(task.status)) return deps;
+    const children = this.openSubtasks(task)
+      .map((c) => c.id)
+      .filter((id) => !planned?.has(id));
+    const moved = [...(planned ?? [])]
+      .filter(([, links]) => links.parent_id === task.id)
+      .map(([id]) => this.repos.tasks.get(id))
+      .filter((c) => c && !CLOSED.has(c.status))
+      .map((c) => c!.id);
+    return [...deps, ...children, ...moved];
+  }
+
+  /** Whether `target` is among what `start` waits for, directly or not (`planned` links instead of a task's own). */
   private reaches(start: string[], target: string, planned?: PlannedLinks): boolean {
     const seen = new Set<string>();
     let frontier = start;
@@ -3458,7 +3514,7 @@ export class TaskService {
       frontier.forEach((id) => seen.add(id));
       frontier = this.repos.tasks
         .getMany(frontier)
-        .flatMap((t) => planned?.get(t.id)?.depends_on ?? t.depends_on)
+        .flatMap((t) => this.waitsFor(t, planned))
         .filter((id) => !seen.has(id));
     }
     return false;
