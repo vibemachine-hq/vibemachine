@@ -55,6 +55,13 @@ export interface MasterAuth {
   ca?: string;
 }
 
+export interface ExecOptions {
+  /** Return stdout instead of printing it. */
+  capture?: boolean;
+  /** Added to this process's environment. */
+  env?: Record<string, string>;
+}
+
 export interface ExecResult {
   code: number;
   stdout: string;
@@ -88,7 +95,7 @@ export interface SelfUpdateSystem {
   /** Copies a file. */
   copy(from: string, to: string): Promise<void>;
   /** Runs a program; its stderr (and stdout unless `capture`) goes to our stderr. */
-  exec(cmd: string, args: readonly string[], opts?: { capture?: boolean }): Promise<ExecResult>;
+  exec(cmd: string, args: readonly string[], opts?: ExecOptions): Promise<ExecResult>;
   /** Directory entries (names). */
   list(dir: string): Promise<string[]>;
   isRoot(): boolean;
@@ -204,7 +211,7 @@ export const launchdLabel = (unit: string) =>
 const launchdDomain = (c: InstallConf, sys: SelfUpdateSystem) => (isAgent(c) ? `gui/${sys.uid()}` : 'system');
 
 /** Runs a command of the install as its services' user: directly when that is us, else runuser (Linux) or sudo (macOS). */
-function execAs(conf: InstallConf, sys: SelfUpdateSystem, cmd: string, args: string[], opts?: { capture?: boolean }) {
+function execAs(conf: InstallConf, sys: SelfUpdateSystem, cmd: string, args: string[], opts?: ExecOptions) {
   if (conf.user === 'root' || isAgent(conf)) return sys.exec(cmd, args, opts);
   if (conf.os === 'darwin') return sys.exec('sudo', ['-H', '-u', conf.user, '--', cmd, ...args], opts);
   return sys.exec('runuser', ['-u', conf.user, '--', cmd, ...args], opts);
@@ -462,7 +469,9 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
       ...['--systemd-dir', conf.unitdir],
       ...(restart ? [] : ['--no-start']),
     ];
-    const inst = await sys.exec(`${dir}/install.sh`, args);
+    // The wait for health is ours (--health-timeout): install.sh only restarts the units (VM-2378). An environment
+    // variable, not an option: an older bundle's install.sh refuses unknown options and ignores this.
+    const inst = await sys.exec(`${dir}/install.sh`, args, { env: { VIBEM_INSTALL_HEALTH_TIMEOUT: '0' } });
     const nowTarget = await sys.readlink(currentLink);
     const switched = nowTarget !== oldTarget;
     if (inst.code !== 0 && !switched) {
@@ -658,7 +667,10 @@ export async function processSystem(): Promise<SelfUpdateSystem> {
     },
     exec: (cmd, args, opts) =>
       new Promise((resolve) => {
-        const child = spawn(cmd, args, { stdio: ['ignore', opts?.capture ? 'pipe' : 2, 2] });
+        const child = spawn(cmd, args, {
+          stdio: ['ignore', opts?.capture ? 'pipe' : 2, 2],
+          ...(opts?.env ? { env: { ...process.env, ...opts.env } } : {}),
+        });
         let stdout = '';
         child.stdout?.setEncoding('utf8').on('data', (d: string) => (stdout += d));
         child.on('error', (err) => {
