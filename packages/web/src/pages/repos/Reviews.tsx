@@ -119,7 +119,7 @@ export function ReviewsCard({
   });
   // A run's pull request is a `run.*` event (refreshes runs and tasks, not `git`).
   useEventListener((e) => {
-    if (e.type === 'run.pr_opened' || (e.data as { type?: string } | undefined)?.type === 'run.pr_opened') {
+    if (e.type === 'run.pr_opened') {
       void qc.invalidateQueries({ queryKey: ['git', 'links', project.id] });
     }
   });
