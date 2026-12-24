@@ -11,6 +11,7 @@ import {
   execDropUser,
   hostExecMode,
   hostHelperBody,
+  LineSink,
   NodeExecError,
   NodeExecutor,
   type NodeExecDocker,
@@ -113,7 +114,7 @@ describe('NodeExecutor as node (task VM-347)', () => {
     expect(c).toMatchObject({ cancelled: true, timed_out: false, error: 'cancelled', exit_code: null });
   });
 
-  it('cuts the output per stream, redacts lines and splits very long ones', async () => {
+  it('cuts the output per stream, redacts lines and hands long ones on whole', async () => {
     const c = collect();
     const r = await new NodeExecutor({ ...notRoot, maxOutput: 10, redact: (s) => s.replace(/hunter2/g, '***') }).run(
       input('echo hunter2; echo 0123456789abcdef'),
@@ -123,7 +124,21 @@ describe('NodeExecutor as node (task VM-347)', () => {
     expect(c.lines.map(([, l]) => l)).toEqual(['***', '01', '… output cut at 10 bytes']);
     const long = collect();
     await new NodeExecutor(notRoot).run(input('head -c 9000 /dev/zero | tr "\\0" x; echo'), long.out);
-    expect(long.lines.map(([, l]) => l.length)).toEqual([4000, 4000, 1000]);
+    expect(long.lines.map(([, l]) => l.length)).toEqual([9000]);
+  });
+
+  it('a word the output limit cuts is left out; a redrawn long line comes one redraw at a time', async () => {
+    const cut = collect();
+    await new NodeExecutor({ ...notRoot, maxOutput: 12 }).run(input('echo one two-three-four'), cut.out);
+    expect(cut.lines.map(([, l]) => l)).toEqual(['one ', '… output cut at 12 bytes']);
+    const got: string[] = [];
+    const sink = new LineSink('stdout', (_s, lines) => got.push(...lines), 1 << 20, String);
+    sink.write(Buffer.from(`${'a'.repeat(3000)}\r${'b'.repeat(3000)}\r${'c'.repeat(3000)}\r`));
+    sink.flush();
+    expect(got.join('|')).toBe(`${'a'.repeat(3000)}\r${'b'.repeat(3000)}`);
+    sink.write(Buffer.from('\n'));
+    sink.end();
+    expect(got.slice(1)).toEqual(['c'.repeat(3000)]);
   });
 
   it('a missing working directory is an error result, not a throw', async () => {

@@ -8032,8 +8032,10 @@ of VM-136 (root on joined nodes).
   /jobs/:id/cancel` (the node ends the command).
 - **Output**: lines stream into the job log as they come — `out| …` (stdout), `err| …` (stderr), plus the command line
   (`$ …`) and the outcome (`exit N after X s`) — redacted twice: the node removes its own token and known secret
-  patterns, the master's job log redacts vault values and patterns. Per stream the node keeps 1 MiB (then `… output
-  cut`); the job log keeps 2000 lines. The job result is `NodeExecJobResult {exit_code, signal, timed_out, cancelled,
+  patterns, the master's job log redacts vault values and patterns. Lines are redacted whole on both sides: the node
+  sends a line over 64 Ki characters in pieces (`command.progress.continues`), the master joins them, redacts, and only
+  then splits a line over 4000 characters for the job log and shortens the tails. Per stream the node keeps 1 MiB (then
+  `… output cut`, without the word the limit cut); the job log keeps 2000 lines. The job result is `NodeExecJobResult {exit_code, signal, timed_out, cancelled,
   duration_ms, stdout_bytes, stderr_bytes, truncated, user, error, node_id, node_name, as, stdout_tail, stderr_tail}`
   (tails: last 8 KiB, redacted). Exit 0 → `succeeded`; otherwise `failed` with the outcome as `error` and the result
   kept.

@@ -21,8 +21,6 @@ import {
   NodeExecResult,
   NodeTestMachine,
   NodeTestMachineRemoved,
-  NODE_EXEC_LOG_PREFIX,
-  NODE_EXEC_TAIL_MAX,
   nodeSetting,
   resolveConfig,
   TEST_MACHINE_EXEC_DEFAULT_S,
@@ -51,7 +49,8 @@ import { PassThrough, type Readable } from 'node:stream';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import { prefixedLogLines, type JobContext, type JobService } from '../jobs/service.js';
+import type { JobContext, JobService } from '../jobs/service.js';
+import { ExecOutput } from '../nodes/exec-output.js';
 import type { NodeService } from '../nodes/service.js';
 import { runDeadline } from '../tasks/deadline.js';
 
@@ -123,19 +122,6 @@ export interface TestMachinesDeps {
    * ended runs are swept even when no node reports the machine removed (its node was offline as it went away).
    */
   bound?: () => { run_id: string; id: string }[];
-}
-
-/** Keeps the last `max` characters of a stream. */
-class Tail {
-  private text = '';
-  constructor(private readonly max: number) {}
-  add(line: string): void {
-    this.text += `${line}\n`;
-    if (this.text.length > this.max * 2) this.text = this.text.slice(-this.max);
-  }
-  value(): string {
-    return this.text.length > this.max ? this.text.slice(-this.max) : this.text;
-  }
 }
 
 const notAllowed = (why: string) => new HttpError(403, 'forbidden', why, { reason: 'test_machines_not_allowed' });
@@ -420,7 +406,10 @@ export class TestMachines {
     input: { script: string; timeout_s: number },
     actor: string,
   ): Promise<JsonObject> {
-    const tails = { stdout: new Tail(NODE_EXEC_TAIL_MAX), stderr: new Tail(NODE_EXEC_TAIL_MAX) };
+    const output = new ExecOutput(
+      (line) => ctx.log(line),
+      (text) => this.redact(text),
+    );
     ctx.log(`$ ${this.shown(input.script)}`);
     ctx.log(`(in test machine ${tm.id} on ${node.name} as root; ${input.timeout_s} s)`);
     let requestId: string | undefined;
@@ -445,12 +434,7 @@ export class TestMachines {
             timeout_s: input.timeout_s,
           };
         },
-        (stream, lines) => {
-          for (const line of lines) {
-            for (const l of prefixedLogLines(NODE_EXEC_LOG_PREFIX[stream], line)) ctx.log(l);
-            tails[stream].add(line);
-          }
-        },
+        output.add,
       );
       if (!res.ok) failure = res.error?.message ?? 'the node could not run the script';
       else {
@@ -463,6 +447,7 @@ export class TestMachines {
     } finally {
       ctx.signal.removeEventListener('abort', onAbort);
     }
+    output.end();
     const outcome = result
       ? (result.error ?? (result.exit_code !== null ? `exit ${result.exit_code}` : `killed (${result.signal ?? '?'})`))
       : `not run: ${failure}`;
@@ -492,8 +477,8 @@ export class TestMachines {
       ...result,
       test_machine: tm.id,
       node_id: node.id,
-      stdout_tail: this.redact(tails.stdout.value()),
-      stderr_tail: this.redact(tails.stderr.value()),
+      stdout_tail: output.tail('stdout'),
+      stderr_tail: output.tail('stderr'),
     };
     if (result.exit_code !== 0 || result.error) {
       throw Object.assign(new Error(outcome), { result: full });

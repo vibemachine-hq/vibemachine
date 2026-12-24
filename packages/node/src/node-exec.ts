@@ -84,7 +84,8 @@ export class NodeExecError extends Error {
   }
 }
 
-const LINE_MAX = 4000;
+/** An unfinished line longer than this is handed on up to its last redraw (`\r`). */
+const REDRAW_MIN = 4000;
 const FLUSH_MS = 200;
 const FLUSH_LINES = 100;
 const MB = 1024 * 1024;
@@ -147,13 +148,17 @@ export function hostHelperBody(image: string, input: NodeExecInput, nodeId?: str
   };
 }
 
-/** The first `LINE_MAX` characters of `s`, one less where that would cut an emoji (a surrogate pair) in two. */
-function firstPiece(s: string): string {
-  const last = s.length > LINE_MAX ? s.charCodeAt(LINE_MAX - 1) : 0;
-  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? LINE_MAX - 1 : LINE_MAX);
+/** `text` without the word its end was cut in (at most 4 KiB; up to three characters stay). */
+function wholeWords(text: string): string {
+  const word = /\S*$/.exec(text.slice(-4096))![0].length;
+  return word > 3 ? text.slice(0, -word) : text;
 }
 
-/** Splits a byte stream into lines (UTF-8 characters split across chunks are decoded whole, VM-2326), caps it, redacts and hands complete lines on (flushed every 200 ms). */
+/**
+ * Splits a byte stream into lines (UTF-8 characters split across chunks are decoded whole, VM-2326), caps it, redacts
+ * and hands complete lines on (flushed every 200 ms). A line is handed on whole, however long: who stores it redacts it
+ * before it is cut (VM-2342). A long line that is redrawn (a progress bar, `\r`) counts as a line per redraw.
+ */
 export class LineSink {
   private readonly decoder = new StringDecoder('utf8');
   private partial = '';
@@ -184,22 +189,20 @@ export class LineSink {
     const lines = this.partial.split('\n');
     this.partial = lines.pop() ?? '';
     for (const line of lines) this.push(line);
-    while (this.partial.length > LINE_MAX) {
-      const piece = firstPiece(this.partial);
-      this.push(piece);
-      this.partial = this.partial.slice(piece.length);
+    if (this.partial.length > REDRAW_MIN) {
+      // Not the last character: a `\n` may follow.
+      const cr = this.partial.lastIndexOf('\r', this.partial.length - 2);
+      if (cr >= 0) {
+        this.push(this.partial.slice(0, cr));
+        this.partial = this.partial.slice(cr + 1);
+      }
     }
     if (this.pending.length >= FLUSH_LINES) this.flush();
     else this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
   }
 
   private push(line: string): void {
-    let rest = this.redact(line.replace(/\r$/, ''));
-    do {
-      const piece = firstPiece(rest);
-      this.pending.push(piece);
-      rest = rest.slice(piece.length);
-    } while (rest);
+    this.pending.push(this.redact(line.replace(/\r$/, '')));
   }
 
   flush(): void {
@@ -211,6 +214,7 @@ export class LineSink {
   end(): void {
     // What is left of a character is the command's own, unless the output was cut in it.
     if (!this.truncated) this.partial += this.decoder.end();
+    else this.partial = wholeWords(this.partial);
     if (this.partial) this.push(this.partial);
     this.partial = '';
     if (this.truncated) this.pending.push(`… output cut at ${this.max} bytes`);
