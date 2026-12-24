@@ -34,7 +34,11 @@ export function world() {
   const sent: Sent[] = [];
   /** Set to hold what goes to the node until the test lets it through. */
   const gate: { wait: Promise<void> | null } = { wait: null };
+  /** Runs whose stop reached the node: it refuses their input (node `runs.ts` input()). */
+  const stopping = new Set<string>();
   const push = (kind: Sent['kind']) => async (r: Run, arg?: unknown) => {
+    if (kind === 'input' && stopping.has(r.id)) throw new Error('the run is stopping');
+    if (kind === 'stop') stopping.add(r.id);
     const text = kind === 'start' ? ((arg as { message?: string } | undefined)?.message ?? '') : String(arg ?? '');
     sent.push({ kind, run: r.id, text });
     if (gate.wait) await gate.wait;

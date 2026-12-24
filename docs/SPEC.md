@@ -3952,7 +3952,7 @@ event's `data.placement`.
   the chat's composer when the owner answers a widget (text, questions, form, owner action, plan, diff — never a secret
   or login) goes with the answer as the **owner's note** (`note`; the window says so while text is typed): stored in
   the answer, shown under it in the window and as the last line of the answer row, delivered on the summary line
-  (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session; an ended (refreshed,
+  (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session, from the moment the refresh is asked for (VM-2363: a session whose node has not confirmed the stop yet is over, so answers, fired follow-ups and messages start the chat's next session, the main chat's when the chat was closed); an ended (refreshed,
   stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
   project's other controller sessions, and the controller page shows them in a box above the current session ("N
   requests from earlier sessions wait"; each chat of the global controller only its own sessions' ones, the main chat
