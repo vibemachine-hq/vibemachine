@@ -40,7 +40,7 @@ afterEach(() => {
 /** The scan wired as in app.ts: the answer of the item merges the repo again, which scans again. */
 function harness(remote: string, gitleaks: GitleaksRunner, exec?: GitExec) {
   const repo = mdb.repos.repos.create({ project_id: run.project_id, name: 'code', remote } as never) as Repo;
-  const cards: { project_id: string; title: string; context: string }[] = [];
+  const cards: { id: string; project_id: string; title: string; context: string }[] = [];
   const again: Promise<MergeScanVerdict>[] = [];
   const scan: MergeSecretScan = new MergeSecretScan({
     repos: mdb.repos,
@@ -48,7 +48,12 @@ function harness(remote: string, gitleaks: GitleaksRunner, exec?: GitExec) {
     cacheDir: join(tmp, 'cache'),
     gitleaks,
     ...(exec ? { exec } : {}),
-    block: (i) => cards.push(i),
+    events: new EventBus({ repos: mdb.repos, transaction: mdb.transaction }),
+    block: (i, raised) => {
+      const id = `card-${cards.length + 1}`;
+      cards.push({ id, ...i });
+      raised(id);
+    },
     warn: () => undefined,
     mergeAgain: (_run, _repo, allow) => again.push(scan.check(run, repo, BRANCH, allow)),
   });
@@ -104,7 +109,7 @@ function service(mode: 'block' | 'warn') {
     commits: [{ repo: 'code', sha: SHA, message: 'work' }],
   } as never) as Run;
   const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
-  const cards: { project_id: string; title: string; context: string }[] = [];
+  const cards: { id: string; project_id: string; title: string; context: string }[] = [];
   const merged: string[] = [];
   const again: Promise<RepoMerge[]>[] = [];
   const scan: MergeSecretScan = new MergeSecretScan({
@@ -112,7 +117,11 @@ function service(mode: 'block' | 'warn') {
     git: {},
     cacheDir: join(tmp, 'cache'),
     gitleaks: { version: () => Promise.resolve('gitleaks fake'), scan: () => Promise.resolve('[]') },
-    block: (i) => cards.push(i),
+    block: (i, raised) => {
+      const id = `card-${cards.length + 1}`;
+      cards.push({ id, ...i });
+      raised(id);
+    },
     warn: () => undefined,
     events,
     mergeAgain: (id, repo, allow) => again.push(merges.mergeAgain(id, repo, allow)),

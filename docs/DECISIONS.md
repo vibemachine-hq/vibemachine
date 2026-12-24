@@ -7041,3 +7041,9 @@ still never fires (VM-95).
 the owner their credentials are pasted values, and the name of a stored secret or an external ref is refused (403),
 whatever permissions or presets allow. Changing a git provider keeps the rule of VM-917 (an explicit allow of
 `integrations.edit` opens `url` and `token_secret`).
+
+### 2026-12-24 — The answer on a blocked merge uses the stored scan result (VM-2351)
+
+What "Allow this once" and "Mark false positive" accept is stored with the item as the event `run.merge_scan_blocked`, like
+the mirror scan takes it from its job. The item's text is for reading. An item that is still open from an earlier version
+has no stored result: its answer accepts nothing, the branch is scanned again and a new item asks.

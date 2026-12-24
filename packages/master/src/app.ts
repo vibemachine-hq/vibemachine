@@ -3218,18 +3218,21 @@ export async function buildApp({
             }
           : {}),
         // An owner-only item with the actions; created after the merge's own events.
-        block: ({ project_id, title, context }) =>
+        block: ({ project_id, title, context }, raised) =>
           queueMicrotask(() => {
             try {
-              inboxService?.raiseInternalApproval({
-                projectId: project_id,
-                title,
-                context,
-                actor: 'system',
-                gate: MERGE_SCAN_GATE,
-                options: MERGE_SCAN_OPTIONS,
-                urgency: 'urgent',
-              });
+              inboxService?.raiseInternalApproval(
+                {
+                  projectId: project_id,
+                  title,
+                  context,
+                  actor: 'system',
+                  gate: MERGE_SCAN_GATE,
+                  options: MERGE_SCAN_OPTIONS,
+                  urgency: 'urgent',
+                },
+                (item) => raised(item.id),
+              );
             } catch (err) {
               app.log.warn({ err }, 'merge scan item could not be created');
             }

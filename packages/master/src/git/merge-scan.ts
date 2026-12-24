@@ -10,7 +10,8 @@
  * - `block`: the branch is not merged (merge status `blocked`, `run.merge_failed`) and an owner-only approval (gate
  *   {@link MERGE_SCAN_GATE}) lists the findings: **Allow this once** merges with exactly these findings accepted,
  *   **Mark false positive** adds them to the project's `security.secret_scan_allow` and merges, **Leave unmerged**
- *   keeps the branch as it is.
+ *   keeps the branch as it is. What an answer accepts is the `run.merge_scan_blocked` event stored with the item, never
+ *   its text (VM-2351).
  * - The scan cannot run (no gitleaks on the master, no key for an SSH remote, a failed fetch): `warn` merges with a
  *   note in the run log, `block` fails closed like a finding. The item then lists one fingerprint for "not scanned"
  *   ({@link notScannedFingerprint}); allowing it merges this run's repo without a scan as long as none can run
@@ -72,7 +73,10 @@ const NO_SIZE_LIMIT = 2 ** 50;
 export const blockedTitle = (repo: string, branch: string) => `Merge blocked by the secret scan: ${repo} ${branch}`;
 const BLOCKED_TITLE = /^Merge blocked by the secret scan: (\S+) (\S+)$/;
 const RUN_MARKER = /\(run ([0-9A-HJKMNP-TV-Z]{26})\)/;
-const FINGERPRINT = /\(fingerprint `([^`]+)`\)/g;
+/** Findings an item lists, and so the most one answer accepts. */
+const LISTED_MAX = 50;
+/** What a "merge blocked" item is about, stored with it: the answer takes the run, repo and findings from here. */
+const BLOCKED_EVENT = 'run.merge_scan_blocked';
 /** Rule of the "the scan could not run" entry of a blocked item (VM-2314). */
 export const RULE_NOT_SCANNED = 'not-scanned';
 /** What the owner allows when the scan could not run: this run's repo, whatever its commits (they are unknown). */
@@ -100,7 +104,11 @@ export interface MergeSecretScanOptions {
   exec?: GitExec;
   gitleaks?: GitleaksRunner;
   /** Opens the owner-only approval (gate {@link MERGE_SCAN_GATE}, {@link MERGE_SCAN_OPTIONS}). */
-  block: (input: { project_id: string; title: string; context: string }) => void;
+  block: (
+    input: { project_id: string; title: string; context: string },
+    /** Call with the new item's id, in its transaction: stores what the item is about. */
+    raised: (itemId: string) => void,
+  ) => void;
   /** Opens (or updates) the warn item: an owner `health` item with this dedup key. */
   warn: (input: { project_id: string; key: string; title: string; context: string }) => void;
   /** "Mark false positive": adds fingerprints to the project's `security.secret_scan_allow` (as the owner). */
@@ -127,11 +135,14 @@ export function securityConfig(
   }
 }
 
-/** One finding as a list line with its fingerprint (parsed back by the answer). */
+/** Text of the scanned branch as inline code: a file name cannot end the code span or the line. */
+const code = (text: string) => `\`${text.replaceAll('`', "'").replace(/\p{Cc}/gu, '?')}\``;
+
+/** One finding as a list line with its fingerprint, for reading only. */
 function findingRow(f: ScanFinding): string {
   return (
-    `- **${f.rule}** in ${f.file ? `\`${f.file}\`${f.line ? ` line ${f.line}` : ''}` : 'the repo'}, commit ` +
-    `\`${f.commit.slice(0, 12)}\`: ${f.match} (fingerprint \`${f.fingerprint}\`)`
+    `- **${f.rule}** in ${f.file ? `${code(f.file)}${f.line ? ` line ${f.line}` : ''}` : 'the repo'}, commit ` +
+    `\`${f.commit.slice(0, 12)}\`: ${f.match} (fingerprint ${code(f.fingerprint)})`
   );
 }
 
@@ -374,7 +385,7 @@ export class MergeSecretScan {
   }
 
   private warned(run: Run, repo: Repo, branch: string, scan: MirrorScan): void {
-    const rows = scan.findings.slice(0, 50).map(findingRow);
+    const rows = scan.findings.slice(0, LISTED_MAX).map(findingRow);
     this.opts.warn({
       project_id: repo.project_id,
       key: warnKey(run.id, repo.name),
@@ -392,8 +403,9 @@ export class MergeSecretScan {
   }
 
   private blocked(run: Run, repo: Repo, branch: string, scan: MirrorScan, summary: string): MergeScanVerdict {
-    const rows = scan.findings.slice(0, 50).map(findingRow);
-    this.opts.block({
+    const rows = scan.findings.slice(0, LISTED_MAX).map(findingRow);
+    const listed = scan.findings.slice(0, LISTED_MAX).map((f) => f.fingerprint);
+    this.raise(run, repo, branch, listed, {
       project_id: repo.project_id,
       title: blockedTitle(repo.name, branch),
       context:
@@ -413,12 +425,11 @@ export class MergeSecretScan {
 
   /** `block` and the scan could not run: fails closed; the item says so and how to go on (VM-2314). */
   private notScanned(run: Run, repo: Repo, branch: string, why: string): MergeScanVerdict {
-    this.opts.block({
+    this.raise(run, repo, branch, [notScannedFingerprint(run.id, repo.name)], {
       project_id: repo.project_id,
       title: blockedTitle(repo.name, branch),
       context:
         `The merge of \`${repo.name}\` \`${branch}\` into \`${repo.merge_to}\` (run ${run.id}) was stopped: ` +
-        // The reason may quote the remote: without backticks it cannot pass for a fingerprint.
         `**${why.replaceAll('`', "'")}**. \`security.secret_scan\` is \`block\`, so nothing is merged unscanned.\n\n` +
         `- **${RULE_NOT_SCANNED}**: the commits of this branch were not checked for secrets ` +
         `(fingerprint \`${notScannedFingerprint(run.id, repo.name)}\`)\n\n` +
@@ -429,6 +440,39 @@ export class MergeSecretScan {
         'settings. You can also merge the branch by hand on the remote.',
     });
     return { merge: false, message: `blocked by the secret scan: ${why}`, findings: 0 };
+  }
+
+  /** Opens the item and stores with it what its answer accepts (VM-2351). */
+  private raise(
+    run: Run,
+    repo: Repo,
+    branch: string,
+    fingerprints: string[],
+    input: { project_id: string; title: string; context: string },
+  ): void {
+    this.opts.block(input, (itemId) => {
+      this.opts.events?.publish({
+        type: BLOCKED_EVENT,
+        actor: 'system',
+        project_id: repo.project_id,
+        run_id: run.id,
+        summary: `the secret scan stopped the merge of ${repo.name} ${branch}`,
+        data: { inbox_id: itemId, repo: repo.name, branch, fingerprints },
+      });
+    });
+  }
+
+  /** What the item `itemId` of the run is about, as stored when it was raised. */
+  private raised(runId: string, itemId: string | undefined) {
+    const events = this.opts.repos.events?.list({ type: BLOCKED_EVENT, run_id: runId, limit: 1000 }) ?? [];
+    for (const e of events) {
+      const data = (e.data ?? {}) as { inbox_id?: unknown; repo?: unknown; branch?: unknown; fingerprints?: unknown };
+      if (!itemId || data.inbox_id !== itemId) continue;
+      if (typeof data.repo !== 'string' || typeof data.branch !== 'string' || !Array.isArray(data.fingerprints)) break;
+      const fingerprints = data.fingerprints.filter((f): f is string => typeof f === 'string');
+      return { repo: data.repo, branch: data.branch, fingerprints };
+    }
+    return null;
   }
 
   /** Answers of a "merge blocked" item (owner only: the inbox refuses anyone else on this gate). */
@@ -442,8 +486,14 @@ export class MergeSecretScan {
       this.opts.log?.(`merge scan item ${item.title ?? ''}: no repo or run in it`);
       return;
     }
-    const repo = m[1]!;
-    const fingerprints = [...(item.context ?? '').matchAll(FINGERPRINT)].map((x) => x[1]!);
+    const stored = this.raised(runId, item.id);
+    if (!stored) {
+      // Raised before its findings were stored with it: the text is no source for them, so scan again and ask anew.
+      this.opts.log?.(`merge scan item ${item.title ?? ''}: no stored findings, the branch is scanned again`);
+      this.opts.mergeAgain?.(runId, m[1]!, []);
+      return;
+    }
+    const { repo, branch, fingerprints } = stored;
     const notScanned = fingerprints.includes(notScannedFingerprint(runId, repo));
     if (option === MERGE_SCAN_FALSE_POSITIVE && fingerprints.length && !notScanned) {
       this.opts.allowFindings?.(item.project_id, fingerprints);
@@ -455,10 +505,10 @@ export class MergeSecretScan {
         project_id: item.project_id,
         run_id: runId,
         summary: notScanned
-          ? `owner allowed merging ${repo} ${m[2]!} without a secret scan`
+          ? `owner allowed merging ${repo} ${branch} without a secret scan`
           : `owner ${option === MERGE_SCAN_ALLOW_ONCE ? 'allowed once' : 'marked as false positives'} ` +
-            `${fingerprints.length} secret scan finding(s) of ${repo} ${m[2]!}`,
-        data: { repo, branch: m[2]!, fingerprints, option },
+            `${fingerprints.length} secret scan finding(s) of ${repo} ${branch}`,
+        data: { repo, branch, fingerprints, option },
       });
       this.opts.mergeAgain?.(runId, repo, fingerprints);
     }

@@ -3150,7 +3150,10 @@ dev|test|merge] [--global]`.
   `blocked`, event `run.merge_failed`, run log `failed`) and an owner-only approval "Merge blocked by the secret scan:
   <repo> <branch>" (gate `merge_scan`, raised by the master only) lists the findings with their fingerprints. **Allow
   this once** merges that repo of the run again with exactly these findings accepted. **Mark false positive** also adds
-  them to the project's `security.secret_scan_allow`. Both are audited as `run.merge_scan_allowed`. An allowance
+  them to the project's `security.secret_scan_allow`. The answer takes the findings from the event
+  `run.merge_scan_blocked` stored with the item (`inbox_id`, `repo`, `branch`, `fingerprints`: the ones listed, at most
+  50), never from its text; an item without one (raised before VM-2351) is scanned again and asked anew. Both are
+  audited as `run.merge_scan_allowed`. An allowance
   answered while the run is still active (a per-task merge's block, VM-1603) merges nothing at once: the scan accepts
   the fingerprints allowed for that run and repo in every later merge of it — the task's next review and the run-end
   merge — so no second card opens (VM-1635; run log note). **Leave unmerged**
