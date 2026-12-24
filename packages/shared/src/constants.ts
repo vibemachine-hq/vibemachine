@@ -9,6 +9,8 @@ export const VERSION = '0.5.4';
 export const PROTOCOL_VERSION = 49;
 /** Default HTTP port of the master during development (CLAUDE.md rule 2). */
 export const DEFAULT_PORT = 3100;
+/** How far the owner may raise a held run's limit: this many times the limit (VM-1763). */
+export const GUARD_OWNER_RAISE_FACTOR = 10;
 /** Prefix of every REST endpoint (API.md). */
 export const API_PREFIX = '/api/v1';
 

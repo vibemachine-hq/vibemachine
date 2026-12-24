@@ -8100,7 +8100,10 @@ only privileged containers a run can obtain.
   and the self-test raise no items about it. The Nodes list hides test nodes by default ("Show test machines (n)",
   `?test=1`), and Start run does not offer them; their removal resolves their items (VM-326).
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
-  later); a UI beyond the Activity events and the test node's pill.
+  later).
+- **UI (VM-2829, expert mode)**: the run page's Details tab lists the run's machines (name, node, memory, expiry) and
+  the node page's System tab those of every run on the node (`GET /nodes/:id/test-machines`, owner), both with Remove
+  after a confirmation.
 
 ### 17.44 Integrations (task VM-816, owner 2026-12-06; planned, milestones M13–M20)
 

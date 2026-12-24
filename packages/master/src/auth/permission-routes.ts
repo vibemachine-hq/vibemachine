@@ -195,6 +195,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   removeVolume: 'nodes.volumes_rm',
   execNode: 'nodes.exec',
   getTestMachines: 'nodes.test_machines',
+  getNodeTestMachines: 'nodes.test_machines',
   getTestMachineExec: 'nodes.test_machines',
   createTestMachine: 'nodes.test_machines',
   bootstrapTestMachine: 'nodes.test_machines',

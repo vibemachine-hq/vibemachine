@@ -411,6 +411,34 @@ describe('test machines (task VM-534)', () => {
     expect(ex.data).toMatchObject({ id, command: 'systemctl is-active docker; docker info | grep Server' });
   });
 
+  it('a node lists the machines of every run on it, for the owner only (VM-2829)', async () => {
+    const deck = await connectNode('deck', new FakeMachines());
+    const plain = await connectNode('plain', undefined);
+    await enable();
+    const runs = [newRun(), newRun()];
+    for (const run of runs) {
+      const made = await api('POST', `/runs/${run.id}/test-machines`, { node: 'deck' }, run.token);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+    }
+    const list = await api<TestMachineList>('GET', `/nodes/${deck.id}/test-machines`);
+    expect(list.status).toBe(200);
+    expect(list.body.errors).toEqual([]);
+    expect(list.body.items.map((t) => t.run_id).sort()).toEqual(runs.map((r) => r.id).sort());
+    expect(list.body.items[0]).toMatchObject({ node: 'deck', node_id: deck.id });
+    // A node without the handler has none.
+    expect((await api('GET', `/nodes/${plain.id}/test-machines`)).body).toEqual({ items: [], errors: [] });
+    for (const token of [runs[0]!.token, projectCtl, ctl]) {
+      expect((await api('GET', `/nodes/${deck.id}/test-machines`, undefined, token)).status).toBe(403);
+    }
+    expect((await api('GET', '/nodes/nowhere/test-machines')).status).toBe(404);
+    // A node that is away is named instead of answering "none".
+    for (const agent of agents.splice(0)) await agent.stop();
+    await until(async () => {
+      const away = await api<TestMachineList>('GET', `/nodes/${deck.id}/test-machines`);
+      return away.body.errors[0]?.message === 'the node is not connected' && away.body.items.length === 0;
+    });
+  });
+
   it('following a script long-polls: one request waits for output or the end, not a poll every half second (VM-1562)', async () => {
     const fake = new FakeMachines();
     await connectNode('deck', fake);

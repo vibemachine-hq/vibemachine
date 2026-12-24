@@ -16,6 +16,8 @@ export interface RowMenuItem {
   aria?: string;
   danger?: boolean;
   disabled?: boolean;
+  /** Why it is disabled, in sight under the label. */
+  reason?: string | null | undefined;
 }
 
 /** A section: header (h2 title, count, actions on the right), then its rows in a card or one empty line. */
@@ -172,9 +174,14 @@ export function AutomationRow({
   );
 }
 
+/** The menu's width (`w-56`) and a little air, px. */
+const MENU_WIDTH = 232;
+
 /** The ⋮ menu of a row. */
 export function RowMenu({ items, label }: { items: readonly RowMenuItem[]; label: string }) {
   const [open, setOpen] = useState(false);
+  // A ⋮ near the left edge (a wrapped phone header) opens to the right, else the menu leaves the screen (VM-2829).
+  const [fromLeft, setFromLeft] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useBackCloses(open, () => setOpen(false));
   useEffect(() => {
@@ -196,13 +203,19 @@ export function RowMenu({ items, label }: { items: readonly RowMenuItem[]; label
         title={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setFromLeft((box.current?.getBoundingClientRect().right ?? MENU_WIDTH) < MENU_WIDTH);
+          setOpen((o) => !o);
+        }}
         className="inline-flex size-7 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
       >
         <MoreVertical size={15} aria-hidden="true" />
       </button>
       {open ? (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+        <div
+          role="menu"
+          className={`absolute z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl ${fromLeft ? 'left-0' : 'right-0'}`}
+        >
           {items.map((it) => (
             <button
               key={it.label}
@@ -214,11 +227,12 @@ export function RowMenu({ items, label }: { items: readonly RowMenuItem[]; label
                 setOpen(false);
                 it.onSelect();
               }}
-              className={`flex min-h-9 w-full items-center px-3 text-start text-[13px] hover:bg-s2 disabled:opacity-50 max-md:min-h-11 ${
+              className={`flex min-h-9 w-full flex-col items-start justify-center px-3 text-start text-[13px] hover:bg-s2 disabled:opacity-50 max-md:min-h-11 ${
                 it.danger ? 'text-red' : ''
               }`}
             >
               {it.label}
+              {it.disabled && it.reason ? <span className="text-[12px] text-tx2">{it.reason}</span> : null}
             </button>
           ))}
         </div>
