@@ -1,18 +1,15 @@
-// VM-2222: the owner's Run now on a device-triggered runbook's question is refused in a paused project: the answer starts
-// the runbook as its own trigger (`runbook:<id>`, runbooks/service.ts `onInboxAnswered`), which VM-2019 made an
-// automatic start. The same answer on a scheduled runbook's question starts it (schedules/service.ts, fixed there only).
-// Expected: SPEC §4.1 Project, paused (VM-2019): "the owner's or a controller's Run now on a runbook question starts it
-// by hand". Real RunbookService and RunService; the device is a row, its event is passed on as app.ts does.
+// The owner's Run now on a device-triggered runbook's question starts it by hand, also in a paused project (task
+// VM-2298, SPEC §4.1). Real RunbookService and RunService; the device is a row, its event is passed on as app.ts does.
 import { randomBytes } from 'node:crypto';
 import type { InboxItem, Project, Run, Runbook } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { RunbookService } from '../../../../packages/master/src/runbooks/service.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountService } from '../src/accounts/index.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { EventBus } from '../src/events/bus.js';
+import { RunbookService } from '../src/runbooks/service.js';
+import { RunService } from '../src/runs/service.js';
+import { SecretVault } from '../src/secrets/vault.js';
+import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
 let project: Project;
@@ -83,5 +80,15 @@ describe.each(['active', 'paused'] as const)('Run now on the question in a proje
     await service.onInboxAnswered({ ...item, answer } as InboxItem);
     const chats = mdb.repos.runs.list({ project_id: project.id }) as Run[];
     expect({ chats: chats.map((r) => r.mode), notes }).toEqual({ chats: ['chat'], notes: [] });
+  });
+
+  it('a default answer is the start of the trigger itself, which a paused project refuses', async () => {
+    mdb.repos.projects.update(project.id, { status } as never);
+    await service.onDeviceConnected(deviceId);
+    const item = mdb.repos.inbox.list({ project_id: project.id, status: 'open' })[0]!;
+    const answer = { option: 'run', text: null, by: 'default', at: new Date().toISOString() };
+    await service.onInboxAnswered({ ...item, answer } as InboxItem);
+    expect(mdb.repos.runs.list({ project_id: project.id })).toHaveLength(status === 'active' ? 1 : 0);
+    expect(notes).toHaveLength(status === 'active' ? 0 : 1);
   });
 });

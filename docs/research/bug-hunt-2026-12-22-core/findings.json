@@ -1518,8 +1518,8 @@
   "verification": "\n1. Rewrote the repro to use the real runbook service and the real run service instead of a stub. The question opens, the answer is refused with the paused-project message, and the same steps in an active project start the session. Read the sibling for scheduled runbooks, which VM-2019 fixed; the device path was left out. Stays at 3: it needs a paused project and a device trigger, and there is a workaround.\n2. Rewrote the repro to go through the API of a real master: run the schedule, answer the question, then save an unrelated setting, save a setting of another project, or restart. All three lose the 24 hours; the earlier version called the recalculation directly. This service keeps no other state in memory. Stays at 3: it needs a postponed question and a change within a day, and the regular time still comes.",
   "dup_check": "\n1. `vibem task similar` over all tasks and the December bug list: VM-2019 (done) made the rule and fixed scheduled runbooks only. No open task.\n2. `vibem task similar` over all tasks and the December bug list: nothing on the postponed question; VM-2039 and VM-2019 (done) touch the same service. No open task.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-device-runbook-run-now-paused.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-snooze-lost.test.ts"
+   "packages/master/test/runbook-run-now-paused.test.ts",
+   "packages/master/test/schedule-snooze.test.ts"
   ],
   "paths": [
    "packages/master/src/runbooks/service.ts",

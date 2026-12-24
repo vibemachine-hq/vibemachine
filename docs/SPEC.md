@@ -7233,7 +7233,7 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   policy `auto` runs at once; `ask` (default) opens a non-blocking inbox question "Run runbook X now?" (created by
   `schedule:<id>`, never auto-resolved) with **Run now** (starts it), **Skip this time** (recorded on the schedule as
   skipped) and **Ask again in 24 h** (the schedule's next fire moves to 24 h from now unless its regular time is sooner;
-  the cron cadence resumes after it). A fire while the question is still open adds a note to its thread instead of a
+  the cron cadence resumes after it; saved settings and a master restart keep it, VM-2298). A fire while the question is still open adds a note to its thread instead of a
   second question. The schedule's inputs are checked like a run when it is saved (400 unknown/missing input) and again
   at every fire (a runbook changed since fails the fire visibly instead of asking); a Run answer that still cannot
   start notes `Runbook start failed: <reason>` in the question's thread (task 460). **Trigger "device came online"**
