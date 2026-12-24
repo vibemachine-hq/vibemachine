@@ -46,6 +46,8 @@ class FakeSystem implements SelfUpdateSystem {
   kickstartCode = 0;
   /** How many `launchctl print` calls still find a booted-out job (it shuts down, VM-2173). */
   launchdDraining = 0;
+  /** The user's launchd domain with a login session. */
+  launchdSession = 'gui/501';
   installCode = 0;
   /** install.sh switches `current` (a failing install.sh may fail before or after). */
   installSwitches = true;
@@ -184,6 +186,9 @@ class FakeSystem implements SelfUpdateSystem {
       this.onRestart();
     }
     if (cmd === 'launchctl' && args[0] === 'bootstrap') this.onRestart();
+    if (cmd === 'launchctl' && args[0] === 'print' && args[1] === this.launchdSession) {
+      return Promise.resolve({ code: 0, stdout: '' });
+    }
     if (cmd === 'launchctl' && args[0] === 'print') {
       if (this.launchdDraining <= 0) return Promise.resolve({ code: 113, stdout: '' });
       this.launchdDraining--;
@@ -492,9 +497,9 @@ describe('vibem self-update on macOS (launchd, task VM-2168)', () => {
     sys.healthy = () => sys.links.get(`${P}/current`) === 'releases/1.0.0';
     expect((await run()).status).toBe('rolled_back');
     expect(sys.execs[1]).toBe('vibem-master backup');
-    expect(sys.execs.slice(-4)).toEqual([
+    // Without the prints that look for the job's domain.
+    expect(sys.execs.filter((e) => !e.startsWith('launchctl print')).slice(-3)).toEqual([
       'launchctl bootout gui/501/com.vibemachine.master',
-      'launchctl print gui/501/com.vibemachine.master',
       'vibem-master restore /var/lib/x/backups/b1 --force',
       'launchctl kickstart -k gui/501/com.vibemachine.master',
     ]);

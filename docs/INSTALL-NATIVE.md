@@ -171,7 +171,8 @@ start of a release migrates a large database) for the services: the master's
 connected to the master. When that fails, `current` goes back to the old release, the failed release is removed,
 `previous` points at the release before the old one again (it is set aside during the update, so a second step back
 still works),
-`install.conf` is restored (its `VIBEM_INSTALL_VERSION` names the old release again) and the units restart on the old one (exit 1, status `rolled_back`; `rollback_failed` with the backup's path when the old
+`install.conf` is restored (its `VIBEM_INSTALL_VERSION` names the old release again), so are the unit files (they name
+the release's run image), and the units restart on the old one (exit 1, status `rolled_back`; `rollback_failed` with the backup's path when the old
 release is not healthy either — restore it with `vibem-master restore`). Paths come from
 `/etc/vibemachine/install.conf` (written by `install.sh`). `--no-restart` only installs (no restart, health check or
 rollback), `--force` reinstalls the running version, `--no-backup` skips the backup, `--json` prints the result.
