@@ -11,6 +11,7 @@ import { applyDataMigrations, DATA_MIGRATIONS } from '../src/db/data-migrations.
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
@@ -24,7 +25,7 @@ beforeEach(async () => {
   owner = tokens.create({ scope: 'owner' }).secret;
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
-    logger: createLogger({ level: 'silent' }),
+    logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,
   });

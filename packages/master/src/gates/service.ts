@@ -16,6 +16,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
+import { redirectRefusal } from '../redirect.js';
 import type { SecretVault } from '../secrets/vault.js';
 
 export const GATE_ACTION_JOB = 'gate_action';
@@ -94,7 +95,7 @@ export interface GateActionOptions {
   now?: () => number;
 }
 
-/** The `gate_action` job: POST the approval to the gate's webhook; non-2xx or no answer fails the job. */
+/** The `gate_action` job: POST the approval to the gate's webhook; non-2xx (a redirect too) or no answer fails the job. */
 export function gateActionRunner(opts: GateActionOptions): JobRunner {
   const doFetch = opts.fetch ?? fetch;
   const note = (item: InboxItem, text: string) => {
@@ -141,9 +142,16 @@ export function gateActionRunner(opts: GateActionOptions): JobRunner {
     const timeout = AbortSignal.timeout((hook.timeout_seconds ?? DEFAULT_TIMEOUT_S) * 1000);
     let outcome: string;
     try {
-      const res = await doFetch(url, { method: 'POST', headers, body, signal: AbortSignal.any([signal, timeout]) });
-      const text = (await res.text().catch(() => '')).slice(0, 500);
-      outcome = `HTTP ${res.status}${text.trim() ? `: ${text.trim().replace(/\s+/g, ' ').slice(0, 200)}` : ''}`;
+      const res = await doFetch(url, {
+        method: 'POST',
+        headers,
+        body,
+        redirect: 'manual',
+        signal: AbortSignal.any([signal, timeout]),
+      });
+      const refusal = await redirectRefusal(hook.webhook, res);
+      const text = refusal ?? (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+      outcome = `HTTP ${res.status}${text ? `: ${text}` : ''}`;
       log(outcome);
       if (!res.ok) throw new Error(`gate hook ${item.gate} answered ${outcome}`);
     } catch (err) {

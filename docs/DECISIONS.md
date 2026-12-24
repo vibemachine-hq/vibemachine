@@ -7141,3 +7141,10 @@ lost, the terminal was usable, but the master refused its push and the node then
 records `terminal.opening` first. The node no longer takes a refused request for credentials as final: it cannot tell a
 terminal that is over from one the master lost track of, so the checkout stays for the 7 days of VM-2274. The time a
 node cannot reach its master is no failed try and does not use up these 7 days.
+
+### 2026-12-24 — Automation and gate webhooks do not follow redirects (VM-2488)
+
+A 301 or 302 turned the POST into a GET without the event, and the 200 of the page behind it was logged as delivered.
+Any redirect now fails the execution or the gate job, with the new address in the error, as in the notification webhook
+and the pipelines' http step. This includes 307 and 308, which keep the POST and used to work: the signed message would
+go to an address the owner never entered. Such a webhook needs its final address as the URL.

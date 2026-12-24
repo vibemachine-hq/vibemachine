@@ -1229,7 +1229,8 @@ task_id, node_id, data.…` (all must hold; a missing path equals null). Action 
 placeholders. Actions: `create_task {title, description?, priority?}` and `start_run {mode?}` (the rule's project, or
 the event's for global rules), `inbox {title, context?, urgency?}` (a `blocked` item), `webhook {url (no `user:password@`, 400; task 362), secret?,
 timeout_seconds?}` (POST `{automation, delivery, event {seq, ts, type, project_id, actor, summary, run_id, task_id,
-data}, sent_at}`, `X-VibeMachine-Signature: sha256=<hmac>` with the vault secret; non-2xx fails). The `script` and `deploy` actions and the
+data}, sent_at}`, `X-VibeMachine-Signature: sha256=<hmac>` with the vault secret; non-2xx fails, redirects are not followed: the
+error names the new address, VM-2488). The `script` and `deploy` actions and the
 `deploy-dev` template were removed by VM-991 (pipelines replace them; 400 on any other `kind`). Each execution is
 logged (`automation.executed` / `automation.failed` events); failures keep one open, non-blocking inbox item per rule
 (`Automation <name> failed (N times)`, the newest error in its context and thread), resolved by the rule's next
