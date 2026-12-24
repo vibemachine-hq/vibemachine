@@ -32,6 +32,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { PHONE_BAR_ROW, PhoneBar } from '../shell/phoneBar.js';
 import { sidebarProjects, useOpenInboxByProject } from '../shell/SidebarProjects.js';
+import { useCopied } from '../ui/clipboard.js';
 import { recentProjects, usePinnedIds, usePins } from '../ui/pins.js';
 import { resetMainScroll, riseIn } from '../ui/motion.js';
 import { useProjects } from '../ui/projects.js';
@@ -363,7 +364,7 @@ export function ProjectMenuBody({
   extra?: ReactNode;
 }) {
   const [view, setView] = useState<'main' | 'run' | 'pause'>('main');
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopied();
   const pauseWords = pauseChoices(useKitMode() === 'simple', pause?.draining ?? false, 'bar');
   const pins = usePins();
   const base = `/projects/${encodeURIComponent(project.slug)}`;
@@ -476,16 +477,7 @@ export function ProjectMenuBody({
           {pinned ? 'Unpin from the sidebar' : 'Pin to the sidebar'}
         </button>
       ) : null}
-      <button
-        type="button"
-        onClick={() => {
-          void navigator.clipboard?.writeText(`${location.origin}${base}`).then(
-            () => setCopied(true),
-            () => setCopied(false),
-          );
-        }}
-        className={SHEET_ROW}
-      >
+      <button type="button" onClick={() => copy(`${location.origin}${base}`)} className={SHEET_ROW}>
         <Link2 size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" />
         <span className="flex-1">{copied ? 'Copied' : 'Copy link'}</span>
       </button>
