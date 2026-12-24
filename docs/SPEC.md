@@ -2341,6 +2341,7 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    (the io dir bound at `/vibem/io`, `StandardInput=null`), and the node polls the unit's state for its end (a unit
    that exited 0 is unloaded, which reads as exit 0; a failed one keeps its exit status or signal). Output is read
    from the files as the reader asks for it, so a stalled reader holds nothing and the command never waits for it.
+   A unit that ended before anyone read keeps its output for a late reader (VM-2459, up to 10 min).
    Since VM-2285 the unit also writes its exit code to its io dir (`exit`), which counts once systemd has no unit of
    that name: a unit gone without one was cut off (a reboot), never exit 0. A `systemctl` call that failed says nothing
    about the unit (VM-2418): the node asks again, takes the unit for running meanwhile, and repeats a signal of a stop

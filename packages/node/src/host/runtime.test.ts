@@ -1,7 +1,7 @@
 // Host runtime (task 466) with a fake systemd: the wrapped command runs locally under /bin/sh with the unit's -E env;
 // `systemctl` answers come from a table. The real systemd behaviour is covered by scripts/host-it.sh on the Pi.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { closeSync, existsSync, openSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -488,6 +488,31 @@ describe('HostRuntime', () => {
     expect((await it.next()).value).toBe('end');
     expect((await it.next()).done).toBe(true);
     expect(await readdir(join(dir, 'runs'))).toEqual([]);
+  });
+
+  it('output() read only after the end of the unit still gives every line (VM-2459)', async () => {
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fakeSystemd().commands });
+    const h = await rt.start({ ...base, argv: ['sh', '-c', 'echo "login expired"; exit 1'] });
+    expect((await h.wait()).exitCode).toBe(1);
+    expect(await readdir(join(dir, 'runs'))).toEqual([]);
+    expect(await collect(h)).toEqual(['login expired']);
+    // The first reader has finished: the files are closed.
+    expect(await collect(h)).toEqual([]);
+  });
+
+  it('output nobody reads is closed a while after the end of the unit (VM-2459)', async () => {
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fakeSystemd().commands, unreadOutputMs: 1 });
+    const h = await rt.start({ ...base, argv: ['sh', '-c', 'echo unread'] });
+    await h.wait();
+    const open = () =>
+      readdirSync('/proc/self/fd').filter((fd) => {
+        try {
+          return readlinkSync(`/proc/self/fd/${fd}`).startsWith(join(dir, 'runs'));
+        } catch {
+          return false;
+        }
+      });
+    if (existsSync('/proc/self/fd')) await until(() => open().length === 0);
   });
 
   it('a reader that leaves early: the unit ends and is cleaned up (VM-1972)', async () => {

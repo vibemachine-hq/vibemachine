@@ -2053,9 +2053,9 @@ export class RunExecutor {
   private async versionStamps(
     provider: string,
     /** The data-dir version on the session's PATH (current or a project pin). */
-    sessionTool?: string,
-    /** The run's image when the node's settings override it (task VM-134). */
-    image: string = this.opts.image,
+    sessionTool: string | undefined,
+    /** The run's image; null = a host run: it has none, and Docker is not asked (VM-2459). */
+    image: string | null,
   ): Promise<{
     image_digest: string | null;
     cli_version: string | null;
@@ -2065,7 +2065,7 @@ export class RunExecutor {
       sessionTool !== undefined
         ? Promise.resolve(sessionTool)
         : this.opts.dataDir.currentTool?.(provider).catch(() => undefined),
-      this.opts.imageInfo?.(image).catch(() => undefined),
+      image === null ? undefined : this.opts.imageInfo?.(image).catch(() => undefined),
     ]);
     const fromImage = info ? imageCliVersion(info.labels, provider) : null;
     return {
@@ -4127,7 +4127,7 @@ export class RunExecutor {
         if (entry.host && gpus.length) {
           throw new Error('the host runtime has no GPU passthrough: run GPU work with runtime docker');
         }
-        const stamps = this.versionStamps(cli, session.tools[cli], image);
+        const stamps = this.versionStamps(cli, session.tools[cli], entry.host ? null : image);
         const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
         // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
         const dockerMounts: PreparedWorkspace['mounts'] = [];
