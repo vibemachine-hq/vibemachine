@@ -1017,7 +1017,13 @@ export const runCommands: Command[] = [
       const c = await ctx.call('createControllerChat', {
         body: { ...(title ? { title } : {}), ...(text?.trim() ? { text } : {}) },
       });
-      ctx.print(c, () => [`${c.id} chat "${c.title}" open — vibem controller say --chat ${c.id} "…"`]);
+      const held = !!text?.trim() && !c.run_id && !c.last_run_id;
+      ctx.print(c, () => [
+        `${c.id} chat "${c.title}" open — vibem controller say --chat ${c.id} "…"`,
+        ...(held
+          ? ['the controller is at its usage limit: the message waits in the chat and goes in after the reset']
+          : []),
+      ]);
     },
   },
   {

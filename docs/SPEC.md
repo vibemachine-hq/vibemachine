@@ -3687,8 +3687,9 @@ event's `data.placement`.
   the workspace repo are shared, and every chat's branch is merged when its session ends, as before. Events nobody
   addressed (inbox cards, health items, notices, Telegram) go to the main chat; a session's chat requests, follow-ups
   and their answers return to its chat (to the main chat once it is closed). An idle chat sleeps like any controller
-  session and resumes on its next message; messages held for a usage limit wait per chat. A chat is closed with
-  `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed.
+  session and resumes on its next message; messages held for a usage limit wait per chat, a new
+  chat's first message too; one refused for another reason (no node, budget) leaves no chat behind (VM-2397). A chat
+  is closed with `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed.
   `PATCH /controller/chats/:chat` (VM-2117) renames a chat (the main one too: its title lives in its own `main` row)
   or makes it the main chat: its sessions and held messages swap with the main chat's in one transaction, so the
   history follows the title, the id `main` stays the main chat's and the former main chat can be closed; a refresh
