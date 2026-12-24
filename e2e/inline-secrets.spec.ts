@@ -233,7 +233,7 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
     await dialog.getByLabel('Add a project').selectOption({ label: 'shop' });
     await dialog.getByRole('button', { name: 'Save secret' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
+    await expect(page.getByRole('table').getByText(name, { exact: true })).toBeVisible();
     await check(page, w, info, 'settings-secrets-filled');
     await page.getByRole('button', { name: `Delete ${name}` }).click();
     // A secret a project uses needs a tick first (VM-2190).
@@ -242,7 +242,7 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
       .getByRole('checkbox', { name: /Delete it anyway/ })
       .check();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
-    await expect(page.getByRole('cell', { name, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('table').getByText(name, { exact: true })).toHaveCount(0);
   });
 
   await step(

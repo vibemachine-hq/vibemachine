@@ -753,8 +753,9 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   with Copy buttons (version, commit, build time UTC + owner timezone, image digest, node protocol range, uptime, data
   dir size); nodes table (version, protocol, runtimes, uptime, update-available pill + Update); licence card with
   LICENSE / THIRD_PARTY.md links and licence counts.
-- **Settings → Secrets** (`Secrets`): vault info strip (AES-256-GCM, write-only, redaction, master key reminder); table
-  (name mono, scope pill global gray / project blue, used by, masked value with length, updated, Replace / ✕); **Add
+- **Settings → Secrets** (`Secrets`): vault info strip (one sentence: encrypted, never shown again, back up `master.key`)
+  with Export / Import; table (whole name in mono with a scope pill under it only for project (blue) and system (gray)
+  secrets, used by, updated, Rename / Replace / Delete), stacked rows while the card is under 768 px wide (VM-2782); **Add
   secret** drawer (env-var name rule, write-only value, scope: global stays on the master vs selected projects).
 - **Settings → API tokens + Updates & backups** (`ApiTokens`): tokens table (name, scope pill owner accent /
   controller blue, created, last used, expires, Revoke) with a one-time `RevealOnce` box after creation; Updates card

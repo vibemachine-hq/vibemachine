@@ -606,13 +606,15 @@ describe('global settings (task 326)', () => {
 
   it('secrets: names and scopes only, a write-only value field (table + dialog, task 386)', () => {
     const html = render('/settings?section=secrets');
-    expect(html).toContain('CLAUDE_SETUP_TOKEN');
-    expect(html).toContain('by name only'); // an unscoped secret is not run env (task 341)
+    // The whole name, with break points after its underscores; no scope and no masked value beside it (VM-2782).
+    expect(html.replaceAll('<wbr/>', '')).toContain('>CLAUDE_SETUP_TOKEN<');
+    expect(html).not.toContain('by name only');
+    expect(html).not.toContain('••••');
     expect(html).not.toContain('all projects');
     expect(html).toContain('>shop</span>');
-    // The value is entered in the Add secret dialog of the page header (task 386); the table only masks it.
+    // The value is entered in the Add secret dialog of the page header (task 386); the table never shows it.
     expect(html).toContain('Add secret');
-    expect(html).toContain('Vault: AES-256-GCM');
+    expect(html).toContain('Values are encrypted and never shown again.');
     expect(html).not.toContain('type="password"');
     // a project deploy key is a read-only system secret (task 345)
     expect(html).toContain('system · deploy key of shop');
