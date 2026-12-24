@@ -124,8 +124,9 @@ export function needsIntegrationCard(
   i: Pick<Integration, 'provider' | 'migrated_from'> & { kinds?: readonly string[] },
 ): boolean {
   if (i.migrated_from?.table !== 'git_providers') return false;
-  // A Gitea's further secrets are its registry's (VM-1695): only a Gitea that is a registry needs its card for them.
-  if (i.provider === 'gitea' && !i.kinds?.includes('registry')) return false;
+  // A Gitea's (VM-1695) and a GitLab's (VM-2965) further secrets are their registry's: only one that is a registry
+  // needs its card for them.
+  if ((i.provider === 'gitea' || i.provider === 'gitlab') && !i.kinds?.includes('registry')) return false;
   return (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider]?.length ?? 0) > 0;
 }
 
