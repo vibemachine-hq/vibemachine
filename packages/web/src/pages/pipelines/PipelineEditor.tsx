@@ -1,9 +1,9 @@
 /**
  * Pipeline editor (task VM-990, SPEC §17.45.7): general settings with the owner-only approval and runs_may_run
- * switches, triggers, rules (conditions, concurrency, windows, loop guard), variables and secrets (picked by name from
- * the vault, never a value), the steps (drag or ↑/↓ to reorder; a target picker from nodes and integrations, a command
- * editor, env, timeout, retries, on failure) and rollback steps; or the whole definition as YAML. The draft is held
- * by the caller; this component only edits it.
+ * switches, triggers, the steps (drag or ↑/↓ to reorder; a target picker from nodes and integrations, a command
+ * editor, env, timeout, retries, on failure) and rollback steps, variables and secrets (picked by name from the vault,
+ * never a value) and rules (conditions, concurrency, windows, loop guard), the last two folded to one line (VM-2783);
+ * or the whole definition as YAML. The draft is held by the caller; this component only edits it.
  */
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -28,6 +28,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { describeCron } from '../../ui/SettingField.js';
@@ -60,10 +61,12 @@ import {
   parseHeaders,
   parseKv,
   parseList,
+  rulesText,
   stepSummary,
   targetEntity,
   targetKind,
   targetSettings,
+  varsText,
   withTargetKind,
   yamlDoc,
   type Draft,
@@ -142,6 +145,7 @@ export function PipelineEditor({
   onInvalid,
   initialYaml = null,
   invalid,
+  switchSlot,
 }: {
   draft: Draft;
   onChange: (d: Draft) => void;
@@ -152,6 +156,8 @@ export function PipelineEditor({
   initialYaml?: string | null;
   /** The fields the last failed save named (VM-1820): marked, and their steps opened. */
   invalid?: ReadonlySet<string>;
+  /** Where the Form | YAML switch goes: the page's row of views (VM-2783; null until it is there). Else above the form. */
+  switchSlot?: HTMLElement | null;
 }) {
   const [view, setView] = useState<'form' | 'yaml'>(initialYaml === null ? 'form' : 'yaml');
   const [yamlText, setYamlText] = useState<string | null>(initialYaml);
@@ -209,6 +215,15 @@ export function PipelineEditor({
   useEffect(() => checkKept(), []);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => onChange({ ...draft, [k]: v });
   const paths = invalid ?? NO_PATHS;
+  const viewSwitch = (
+    <Segmented
+      label="Editor view"
+      value={view}
+      options={['form', 'yaml'] as const}
+      labels={{ form: 'Form', yaml: 'YAML' }}
+      onChange={(v) => void switchTo(v)}
+    />
+  );
   return (
     <InvalidPaths.Provider value={paths}>
       <div className="flex min-w-0 flex-col gap-4">
@@ -217,13 +232,7 @@ export function PipelineEditor({
             <option key={n} value={n} />
           ))}
         </datalist>
-        <Segmented
-          label="Editor view"
-          value={view}
-          options={['form', 'yaml'] as const}
-          labels={{ form: 'Form', yaml: 'YAML' }}
-          onChange={(v) => void switchTo(v)}
-        />
+        {switchSlot === undefined ? viewSwitch : switchSlot ? createPortal(viewSwitch, switchSlot) : null}
         {view === 'yaml' ? (
           <section aria-label="YAML" className="flex min-w-0 flex-col gap-2">
             <p className="text-[12px] text-tx3">
@@ -294,31 +303,6 @@ export function PipelineEditor({
               secretsList={listId}
               global={global}
             />
-            <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
-            <Section title="Variables and secrets">
-              <Row
-                label="Variables"
-                help={
-                  'KEY=value per line; steps get them as environment variables. Several lines: KEY="first\\nsecond".'
-                }
-              >
-                <TextLines
-                  label="Variables"
-                  value={linesText(draft.vars, kvText)}
-                  problem={linesProblem(draft.vars)}
-                  onChange={(t) => set('vars', parseKv(t))}
-                  placeholder={'APP_URL=https://app.example.com'}
-                />
-              </Row>
-              <Row label="Secrets" help="A vault secret by name, as an environment variable. Values never show here.">
-                <SecretRefs
-                  refs={draft.secrets}
-                  onChange={(s) => set('secrets', s)}
-                  listId={listId}
-                  empty={secretList.length === 0}
-                />
-              </Row>
-            </Section>
             <StepsSection
               title="Steps"
               zone="main"
@@ -345,6 +329,36 @@ export function PipelineEditor({
               vars={draft.vars}
               before={draft.steps}
             />
+            <FoldSection
+              title="Variables and secrets"
+              summary={varsText(draft)}
+              startOpen={varsText(draft) !== 'none'}
+              force={linesProblem(draft.vars) !== null || named(paths, ['vars', 'secrets'])}
+            >
+              <Row
+                label="Variables"
+                help={
+                  'KEY=value per line; steps get them as environment variables. Several lines: KEY="first\\nsecond".'
+                }
+              >
+                <TextLines
+                  label="Variables"
+                  value={linesText(draft.vars, kvText)}
+                  problem={linesProblem(draft.vars)}
+                  onChange={(t) => set('vars', parseKv(t))}
+                  placeholder={'APP_URL=https://app.example.com'}
+                />
+              </Row>
+              <Row label="Secrets" help="A vault secret by name, as an environment variable. Values never show here.">
+                <SecretRefs
+                  refs={draft.secrets}
+                  onChange={(s) => set('secrets', s)}
+                  listId={listId}
+                  empty={secretList.length === 0}
+                />
+              </Row>
+            </FoldSection>
+            <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
           </>
         )}
       </div>
@@ -365,6 +379,53 @@ function Section({ title, help, children }: { title: string; help?: string; chil
         {help ? <p className="text-[12px] text-tx3">{help}</p> : null}
       </header>
       {children}
+    </section>
+  );
+}
+
+/** Whether a failed save named one of these fields of the definition, or something in them. */
+function named(paths: ReadonlySet<string>, fields: readonly string[]): boolean {
+  return [...paths].some((p) => fields.includes(p.split('.')[0]!));
+}
+
+/** A section that is one line (`Rules: queue, at most 10 per hour`) until it is opened (VM-2783). */
+function FoldSection({
+  title,
+  summary,
+  startOpen = false,
+  force,
+  children,
+}: {
+  title: string;
+  summary: string;
+  startOpen?: boolean;
+  /** Something in it needs a fix: it opens, and stays open once that is fixed. */
+  force: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(startOpen || force);
+  if (force && !open) setOpen(true);
+  const Icon = open ? ChevronDown : ChevronRight;
+  return (
+    <section
+      aria-label={title}
+      className="flex min-w-0 flex-col gap-3 rounded-lg border border-bd bg-s1 px-4 py-3 max-md:px-3 max-md:py-1.5"
+    >
+      <h3 className="min-w-0 text-[14px]">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex w-full min-w-0 items-center gap-1.5 text-start max-md:min-h-11"
+        >
+          <Icon size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+          <span className="min-w-0">
+            <span className="font-[650]">{open ? title : `${title}:`}</span>
+            {open ? null : <span className="text-[13px] text-tx2">{` ${summary}`}</span>}
+          </span>
+        </button>
+      </h3>
+      {open ? children : null}
     </section>
   );
 }
@@ -699,11 +760,16 @@ function TriggerFields({
 }
 
 function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r: Draft['rules']) => void }) {
+  const paths = useContext(InvalidPaths);
   const r = rules ?? {};
   const windows = r.windows ?? [];
   const setWin = (w: typeof windows) => onChange({ ...r, windows: w });
   return (
-    <Section title="Rules">
+    <FoldSection
+      title="Rules"
+      summary={rulesText(rules)}
+      force={linesProblem(r.if) !== null || named(paths, ['rules'])}
+    >
       <Row label="Conditions" help="path = value per line on the trigger's event data; a, b = one of several values.">
         <TextLines
           label="Conditions"
@@ -713,7 +779,10 @@ function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r
           placeholder="data.labels = deploy"
         />
       </Row>
-      <Row label="Concurrency" help="queue: one at a time · replace: a new trigger cancels the current run · skip">
+      <Row
+        label="Concurrency"
+        help="queue: one at a time · replace: a new trigger cancels the current run · skip: a new trigger is ignored while one runs"
+      >
         <Segmented
           label="Concurrency"
           value={r.concurrency ?? 'queue'}
@@ -778,7 +847,7 @@ function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r
           placeholder="10"
         />
       </Row>
-    </Section>
+    </FoldSection>
   );
 }
 

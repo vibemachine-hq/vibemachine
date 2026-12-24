@@ -267,6 +267,38 @@ export function sameDraft(a: Draft, b: Draft): boolean {
   return JSON.stringify(saveBody(a)) === JSON.stringify(saveBody(b));
 }
 
+/** How many fields of the definition (name, triggers, steps, …) differ from the saved one; 0 when they save the same. */
+export function changedCount(draft: Draft, saved: Draft): number {
+  if (sameDraft(draft, saved)) return 0;
+  const [a, b] = [saveBody(draft), saveBody(saved)];
+  const fields = (Object.keys(a) as (keyof typeof a)[]).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+  // A line that cannot be read saves like the old value but is an edit.
+  return Math.max(1, fields.length);
+}
+
+/** The rules in one line, as the folded section shows them: `queue, at most 10 per hour, 1 window`. */
+export function rulesText(rules: Draft['rules'] | undefined): string {
+  const conditions = Object.keys(rules?.if ?? {}).length;
+  const windows = rules?.windows?.length ?? 0;
+  return [
+    rules?.concurrency ?? 'queue',
+    `at most ${rules?.max_per_hour ?? 10} per hour`,
+    ...(conditions ? [`${conditions} condition${conditions === 1 ? '' : 's'}`] : []),
+    ...(windows ? [`${windows} window${windows === 1 ? '' : 's'}`] : []),
+  ].join(', ');
+}
+
+/** The variables and secrets in one line: `2 variables, 1 secret`, or `none`. */
+export function varsText(d: Pick<Draft, 'vars' | 'secrets'>): string {
+  const vars = Object.keys(d.vars).length;
+  const secrets = d.secrets.length;
+  const parts = [
+    ...(vars ? [`${vars} variable${vars === 1 ? '' : 's'}`] : []),
+    ...(secrets ? [`${secrets} secret${secrets === 1 ? '' : 's'}`] : []),
+  ];
+  return parts.join(', ') || 'none';
+}
+
 /** Moves `steps[from]` to index `to` (clamped); the same list when nothing moves. */
 export function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
   const dest = Math.max(0, Math.min(items.length - 1, to));

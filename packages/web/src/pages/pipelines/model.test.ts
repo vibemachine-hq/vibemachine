@@ -45,6 +45,9 @@ import {
   yamlDoc,
   yamlErrorParts,
   type Draft,
+  changedCount,
+  rulesText,
+  varsText,
 } from './model.js';
 
 const pipeline: Pipeline = {
@@ -501,4 +504,22 @@ it('a kept draft comes back with its lines as typed, unreadable ones too (VM-268
   expect(saveBody(back)).toEqual(saveBody(draft));
   const clean = draftOf(pipeline);
   expect(sameDraft(parseDraftJson(draftJson(clean)) as Draft, clean)).toBe(true);
+});
+
+describe('what changed, and the folded sections in one line (VM-2783)', () => {
+  it('counts the changed fields; an unreadable line is a change too', () => {
+    const saved = blankDraft(false);
+    expect(changedCount({ ...saved }, saved)).toBe(0);
+    expect(changedCount({ ...saved, name: 'x', approval: true }, saved)).toBe(2);
+    expect(changedCount({ ...saved, vars: parseKv('REGION eu-west-1') }, saved)).toBe(1);
+  });
+
+  it('rules and variables read as one line', () => {
+    expect(rulesText({})).toBe('queue, at most 10 per hour');
+    expect(rulesText({ concurrency: 'replace', max_per_hour: 3, if: { 'data.branch': 'main' } })).toBe(
+      'replace, at most 3 per hour, 1 condition',
+    );
+    expect(varsText({ vars: {}, secrets: [] })).toBe('none');
+    expect(varsText({ vars: { A: '1', B: '2' }, secrets: [{ env: 'K', secret: 'k' }] })).toBe('2 variables, 1 secret');
+  });
 });
