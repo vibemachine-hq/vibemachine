@@ -234,6 +234,17 @@ describe('resolveConfig layering and provenance', () => {
     expect(config.modes.test).toEqual(DEFAULT_CONFIG.modes.test);
   });
 
+  it('explains an empty gate_hooks as one entry with its default, a filled one by its leaves (VM-2824)', () => {
+    const own = (r: ReturnType<typeof resolveConfig>) => r.explain.filter((e) => e.path.startsWith('gate_hooks'));
+    const empty = { path: 'gate_hooks', value: {}, source: 'default', overridden: [] };
+    expect(own(resolveConfig())).toEqual([empty]);
+    expect(own(resolveConfig({ global: { gate_hooks: {} } }))).toEqual([empty]);
+    const webhook = 'https://ci.example.com/hook';
+    expect(own(resolveConfig({ project: { gate_hooks: { publish: { webhook } } } }))).toEqual([
+      { path: 'gate_hooks.publish.webhook', value: webhook, source: 'project', overridden: [] },
+    ]);
+  });
+
   it('explains every leaf with its source and overridden values', () => {
     const { explain } = resolveConfig(layers);
     const byPath = new Map(explain.map((e) => [e.path, e]));

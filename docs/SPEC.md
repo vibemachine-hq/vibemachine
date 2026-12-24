@@ -2075,6 +2075,14 @@ of all settings plus the settings sections, and jump to the platform or project 
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
 search on the platform page (VM-1020).
 
+**Gate webhooks and guard limits (task VM-2824).** In the Advanced view of Safety and isolation, `gate_hooks` has a
+block of its own after the gated actions, also while it is empty: Add webhook (gate, URL, signing secret pasted or from
+the vault, time limit), Edit and Remove per entry. A project stores a changed entry with its address (a layer's entry
+must name its webhook) and cannot remove an inherited one. Under the guard level, one block per runaway limit shows the
+default of each kind of session (dev, test and merge runs, research and design tasks, controllers and chats; the
+defaults follow the level) and the exceptions a layer sets, each with Remove, plus "+ exception". Both stage their
+changes for the page's Save bar and are the only editors of these keys.
+
 **Run access ladder (task VM-1755, owner plan 2026-12-13).** Settings › General › Safety and isolation (global and
 project) leads with one "Run access" control: **container** (default) → **+ Docker in runs** → **+ test machines** →
 **host access** → **full access**, one line per step saying what runs can then do. The ladder is a view over today's
