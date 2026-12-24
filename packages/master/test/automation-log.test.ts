@@ -1,19 +1,16 @@
 /**
- * VM-2222 (apix-automation-log-cut): `GET /automations/:id/executions` reads the newest 500 executions and filters and
- * pages only these: older ones do not exist for the caller, `next_cursor` is null, and `filter[status]=failed` finds no
- * failure once 500 events were skipped or succeeded after it.
- * Expected: the whole log (API.md: "each execution is logged", list conventions: `next_cursor` is null on the last
- * page only; nothing deletes executions: dbmaint/stats.ts "retention: none").
+ * `GET /automations/:id/executions` filters and pages the whole log, not the newest 500 rows (VM-2475, found by bug hunt
+ * VM-2222).
  */
 import type { AutomationExecution } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { pino } from 'pino';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;
