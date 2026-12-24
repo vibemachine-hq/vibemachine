@@ -84,9 +84,17 @@ export function stageRecord(
 }
 
 /** Stages `value` for `path`, or drops the staged edit when it equals the stored value again. */
-export function stageValue(rows: readonly ConfigRow[], editing: ConfigEditing, path: string, value: unknown) {
+export function stageValue(
+  rows: readonly ConfigRow[],
+  editing: ConfigEditing,
+  path: string,
+  value: unknown,
+  /** Why the value cannot be saved: it is staged as typed and Save waits (VM-2592), never an earlier valid part of it. */
+  invalid?: string,
+) {
   const row = rows.find((r) => r.path === path);
-  if (row && JSON.stringify(row.value) === JSON.stringify(value)) editing.undo(path);
+  if (invalid !== undefined) editing.edit(path, { kind: 'set', value, invalid });
+  else if (row && JSON.stringify(row.value) === JSON.stringify(value)) editing.undo(path);
   else editing.edit(path, { kind: 'set', value });
 }
 
@@ -101,8 +109,8 @@ export function stageList(rows: readonly ConfigRow[], editing: ConfigEditing, pa
 }
 
 /**
- * A text field for a nullable string key: empty = null ("off" / host default). Shows a format error inline and
- * stages only valid values.
+ * A text field for a nullable string key: empty = null ("off" / host default). Shows a format error inline; a
+ * value with one blocks Save.
  */
 export function TextKey({
   rows,
@@ -139,7 +147,7 @@ export function TextKey({
         onChange={(e) => {
           const v = e.target.value.trim();
           setText(e.target.value);
-          if (valid(v)) stageValue(rows, editing, path, v === '' ? null : v);
+          stageValue(rows, editing, path, v === '' ? null : v, valid(v) ? undefined : error.replace(/\.$/, ''));
         }}
         onBlur={() => setText(null)}
         className={`${field} max-w-[260px] font-mono ${valid(shown.trim()) ? '' : 'border-red'}`}
