@@ -40,6 +40,13 @@ describe('settings control helpers', () => {
   it('knows which keys take null', () => {
     expect(settingNullable('budget.daily_usd')).toBe(true);
     expect(settingNullable('models.dev.claude.model')).toBe(false);
+    // A group's default row is checked like its modes (VM-2520).
+    for (const u of ['low', 'normal', 'urgent']) {
+      expect(settingNullable(`inbox.auto_resolve_minutes.default.${u}`), u).toBe(true);
+    }
+    expect(settingNullable('network.default.policy')).toBe(false);
+    expect(validateSetting('inbox.auto_resolve_minutes.default.low', -5)).toMatch(/./);
+    expect(validateSetting('network.default.policy', 'loud')).toMatch(/./);
   });
 
   it('provider efforts are config efforts; suggestions include the defaults', () => {
