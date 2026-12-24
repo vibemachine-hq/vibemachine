@@ -58,9 +58,14 @@ export function StopButton({ run, label = 'Stop' }: { run: Run; label?: string }
   const stop = useRunAction<StopBody>(run, (body) => api.ops.stopRun({ params: { id: run.id }, body }));
   const queued = run.status === 'queued';
   const finish = canFinish(run);
+  // Opens clean: the error of an earlier try is not one of this dialog (VM-2679).
+  const show = () => {
+    if (!stop.isPending) stop.reset();
+    setOpen(true);
+  };
   return (
     <>
-      <Button kind="danger" onClick={() => setOpen(true)}>
+      <Button kind="danger" onClick={show}>
         <Square size={12} aria-hidden="true" />
         {label}
       </Button>
