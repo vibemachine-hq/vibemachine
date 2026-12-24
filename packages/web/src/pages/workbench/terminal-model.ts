@@ -89,3 +89,19 @@ const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(ma
 export function finalClose(code: number): boolean {
   return code === 1000 || code === 4404;
 }
+
+/**
+ * The chosen entry of the target list (VM-2668). A run that ended, or a container or node that is gone, has none any
+ * more: the first entry takes its place and `gone` is what the form says about it.
+ */
+export function chosenTarget<T extends { value: string; label: string }>(
+  options: readonly T[],
+  choice: { value: string; label: string } | null,
+): { selected: T | null; gone: string | null } {
+  const first = options[0] ?? null;
+  if (!choice) return { selected: first, gone: null };
+  const found = options.find((o) => o.value === choice.value);
+  if (found) return { selected: found, gone: null };
+  const instead = first ? ` “${first.label}” is chosen instead.` : '';
+  return { selected: first, gone: `“${choice.label}” is not available any more.${instead}` };
+}

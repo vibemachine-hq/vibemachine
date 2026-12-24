@@ -43,6 +43,12 @@ export const browsersKey = (projectId: string) => ['browsers', 'project', projec
 
 const AGENT_MODES = new Set(['dev', 'test', 'merge', 'chat', 'controller']);
 
+const sessionName = (s: BrowserSession) => `${s.node_name} · ${s.id.slice(-6).toLowerCase()}`;
+const nameOf = (list: readonly BrowserSession[], id: string | undefined) => {
+  const s = list.find((x) => x.id === id);
+  return s ? sessionName(s) : 'the browser';
+};
+
 export function BrowserPane({ project }: { project: Project }) {
   const qc = useQueryClient();
   const sessions = useQuery({
@@ -64,10 +70,10 @@ export function BrowserPane({ project }: { project: Project }) {
   });
   const close = useMutation({
     mutationFn: (id: string) => api.ops.closeBrowser({ params: { id } }),
-    onSettled: () => {
-      setChosen(null);
-      void qc.invalidateQueries({ queryKey: ['browsers'] });
-    },
+    // Only a closed session is left; after a failure the next press must try the same one again (VM-2666).
+    onSuccess: (_, id) => setChosen((cur) => (cur === id ? null : cur)),
+    onError: (_, id) => setChosen((cur) => cur ?? id),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['browsers'] }),
   });
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -81,7 +87,9 @@ export function BrowserPane({ project }: { project: Project }) {
       )}
       {hasNode === false ? <NoReadyNode>No node is ready: browser sessions run on a node.</NoReadyNode> : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
-      {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
+      {close.error ? (
+        <Note tone="red">{`Could not close ${nameOf(list, close.variables)}: ${errorMessage(close.error)}`}</Note>
+      ) : null}
       {sessions.error ? (
         <Note tone="red">{errorMessage(sessions.error)}</Note>
       ) : !sessions.data ? (
@@ -100,7 +108,9 @@ export function BrowserPane({ project }: { project: Project }) {
                 className="h-8 max-w-[200px] min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] max-md:h-11"
               >
                 {list.map((s) => (
-                  <option key={s.id} value={s.id}>{`${s.node_name} · ${s.id.slice(-6).toLowerCase()}`}</option>
+                  <option key={s.id} value={s.id}>
+                    {sessionName(s)}
+                  </option>
                 ))}
               </select>
             ) : (
@@ -166,6 +176,8 @@ function BrowserFrame({
   const [error, setError] = useState<string | null>(null);
   const [frame, setFrame] = useState<string | null>(null);
   const [url, setUrl] = useState('');
+  // What the owner types into the address field, until it is sent or the field is left; the page may move on (VM-2665).
+  const [typedUrl, setTypedUrl] = useState<string | null>(null);
   const [editingUrl, setEditingUrl] = useState(false);
   const [control, setControl] = useState(false);
   const [full, setFull] = useState(false);
@@ -267,6 +279,8 @@ function BrowserFrame({
     }
     setError(null);
     setEditingUrl(false);
+    setUrl(to);
+    setTypedUrl(null);
     cdp.current?.send('Page.navigate', { url: to }).catch((err: unknown) => setError(errorMessage(err)));
   };
   const history = async (step: -1 | 1) => {
@@ -549,18 +563,22 @@ function BrowserFrame({
             className="min-w-[160px] flex-1"
             onSubmit={(e) => {
               e.preventDefault();
-              navigate(url);
+              navigate(typedUrl ?? url);
             }}
           >
             <input
               aria-label="URL"
-              value={url}
+              value={typedUrl ?? url}
               spellCheck={false}
               autoCorrect="off"
               autoCapitalize="off"
               onFocus={() => setEditingUrl(true)}
-              onBlur={() => setEditingUrl(false)}
-              onChange={(e) => setUrl(e.target.value)}
+              onBlur={(e) => {
+                setEditingUrl(false);
+                // Another window has the focus: the field was not left.
+                if (document.activeElement !== e.currentTarget) setTypedUrl(null);
+              }}
+              onChange={(e) => setTypedUrl(e.target.value)}
               className={`h-8 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11 ${editingUrl ? '' : 'text-tx2'}`}
             />
           </form>
