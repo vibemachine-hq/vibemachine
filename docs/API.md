@@ -888,7 +888,7 @@ modes[], tool_allowlist[], write_tools} ("MCP for agents", below), health {state
 checked_at, since, failures}, source builtin|env|owner|migrated, migrated_from {table, key}|null, adapter (this master
 has an adapter for the provider), created_at, updated_at}`. `:ref` = id or name (case-insensitive); a former name
 resolves through the newest `integration.renamed`, also in an external secret ref; renaming a `secrets` integration rewrites
-the stored refs that name it (VM-2322). Credentials are **secret refs only**: a pasted `{"value"}` becomes the
+the stored refs that name it (VM-2322), and any rename the pipeline steps that name it (VM-2953). Credentials are **secret refs only**: a pasted `{"value"}` becomes the
 vault secret `INTEGRATION_<NAME>_TOKEN` (`_<FIELD>` for `extra`), rotated by a new value; no answer, event or log carries
 a value, and adapter text (errors, versions, details) is scrubbed of the credential. `settings` are checked by the
 adapter's schema and refused when a value looks like a secret. Unknown providers → 400; kinds the provider cannot serve

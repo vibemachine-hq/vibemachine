@@ -28,6 +28,7 @@ import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
 import { integrationLegacyState, integrations, projects } from '../db/schema.js';
 import { swapRoleNames } from './role-names.js';
+import { renameStepIntegration } from '../pipelines/integration-names.js';
 
 /** Id of the data migration (`vibem-master migrate status`). */
 export const INTEGRATIONS_MIGRATION_ID = 'VM-819-integrations';
@@ -464,6 +465,7 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     if (name !== row.name) {
       renamed(next, row.name, 'renamed through the old API');
       roleRenames.push(swapRoleNames(row.name, name));
+      renameStepIntegration(repos, row.name, name);
     }
     setState(key, hash);
   }
