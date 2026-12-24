@@ -48,6 +48,7 @@ import {
 } from './receive-pack.js';
 import type { PushAncestry } from './push-ancestry.js';
 import { repoCredential } from './remote-creds.js';
+import { readBody, type ReadBody, type ReadBodyOptions } from './request-body.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
 import { portsOf, size as sizeText, TransferView, type Ports } from './proxy-view.js';
@@ -458,7 +459,7 @@ async function serveLfs(
   let ref: { name: string } | undefined;
   if (!oid) {
     try {
-      const { body, over } = await readBody(request, 1 << 20);
+      const { body, over } = await readRequest(request, 1 << 20);
       const asked = JSON.parse(over ? '' : body.toString('utf8')) as {
         operation?: unknown;
         transfers?: unknown;
@@ -764,10 +765,11 @@ function busyReply(reply: FastifyReply, message: string, service?: string): void
 
 /**
  * The busy answer to a push that waited too long (VM-949): git push reads a side-band report, so a bare `ERR` packet
- * shows as "protocol error: bad band #69". The request's ref commands are read (the push held in memory as for a
- * checked push, at most `git.push_max_mb`) and every ref is refused with the message in report-status, like a refused
- * push (VM-806): git prints `remote: vibem: VibeMachine git proxy is busy …` and `! [remote rejected] … (…busy…)`.
- * A request it cannot read gets the `ERR` packet.
+ * shows as "protocol error: bad band #69". The request's ref commands are read (its pack is dropped as it arrives, at
+ * most `git.push_max_mb` of it: a refused push has no slot, so nothing bounds how many there are) and every ref is
+ * refused with the message in report-status, like a refused push (VM-806): git prints
+ * `remote: vibem: VibeMachine git proxy is busy …` and `! [remote rejected] … (…busy…)`. A request it cannot read gets
+ * the `ERR` packet.
  */
 async function busyPushReply(
   request: FastifyRequest,
@@ -777,11 +779,8 @@ async function busyPushReply(
 ): Promise<void> {
   let req: ReceivePackRequest | undefined;
   try {
-    const raw = await readBody(request, maxBytes);
-    const gzip = String(request.headers['content-encoding'] ?? '') === 'gzip';
-    if (!(raw.over && gzip)) {
-      req = parseReceivePack(gzip ? gunzipSync(raw.body, { maxOutputLength: maxBytes + 1 }) : raw.body);
-    }
+    const { body } = await readRequest(request, maxBytes, { gzip: isGzip(request), keep: PUSH_COMMANDS_MAX_BYTES });
+    req = parseReceivePack(body);
   } catch {
     req = undefined;
   }
@@ -1152,7 +1151,7 @@ export async function forwardUploadPack(
     retryDelayMs: 1000,
   },
 ): Promise<void> {
-  const raw = await readBody(request, 64 << 20);
+  const raw = await readRequest(request, 64 << 20);
   reply.hijack();
   const res = reply.raw;
   if (raw.over) {
@@ -1333,20 +1332,14 @@ export async function forwardUploadPack(
   }
 }
 
+/** What a refused push's ref commands may take: far more than any run's push has. */
+const PUSH_COMMANDS_MAX_BYTES = 1 << 20;
+
+const isGzip = (request: FastifyRequest) => String(request.headers['content-encoding'] ?? '') === 'gzip';
+
 /** Reads a request body up to `max` bytes; `over` = it was longer (the rest is not read). */
-async function readBody(request: FastifyRequest, max: number): Promise<{ body: Buffer; over: boolean }> {
-  const stream = request.body as AsyncIterable<Buffer> | undefined;
-  const chunks: Buffer[] = [];
-  let size = 0;
-  if (stream && Symbol.asyncIterator in Object(stream)) {
-    for await (const chunk of stream) {
-      chunks.push(chunk);
-      size += chunk.length;
-      if (size > max) return { body: Buffer.concat(chunks), over: true };
-    }
-  }
-  return { body: Buffer.concat(chunks), over: false };
-}
+const readRequest = (request: FastifyRequest, max: number, options: Omit<ReadBodyOptions, 'length'> = {}) =>
+  readBody(request.body, max, { ...options, length: request.headers['content-length'] });
 
 /**
  * Sends a checked push (the inflated receive-pack request) upstream and streams the upstream's report back; `done`
@@ -1374,8 +1367,8 @@ export function pushOutcome(
 }
 
 /**
- * An agent's push (task VM-806): the request is held in memory (at most `git.push_max_mb`), its ref commands and pack
- * checked ({@link checkPush}: own branch only, no deletion or force, blob size, secret shapes) and only then sent
+ * An agent's push (task VM-806): the request is held in memory once (at most `git.push_max_mb`, VM-2867), its ref
+ * commands and pack checked ({@link checkPush}: own branch only, no deletion or force, blob size, secret shapes) and only then sent
  * upstream with the master's credential (`send`: https, or the SSH bridge's receive-pack for SSH remotes, VM-962). A
  * refusal answers in git's report-status format; every push is audited.
  */
@@ -1394,33 +1387,22 @@ async function servePush(
   const limits = push.limits(runId);
   const audit = (a: Omit<ProxyPushAudit, 'run_id' | 'project' | 'repo'>) =>
     push.onPush?.({ run_id: runId, project: found.project, repo, ...a, ...(node ? { node } : {}) });
-  let raw: { body: Buffer; over: boolean };
+  let raw: ReadBody;
   try {
-    raw = await readBody(request, limits.maxBytes);
+    raw = await readRequest(request, limits.maxBytes, { gzip: isGzip(request) });
   } catch {
     return fail(reply, 400, 'invalid', 'the push could not be read');
   }
-  let body = raw.body;
-  const encoding = String(request.headers['content-encoding'] ?? '');
-  try {
-    if (!raw.over && encoding === 'gzip') body = gunzipSync(body, { maxOutputLength: limits.maxBytes + 1 });
-  } catch {
-    return fail(
-      reply,
-      413,
-      'too_large',
-      `the push is over the limit of ${limits.maxBytes >> 20} MiB (git.push_max_mb)`,
-    );
-  }
+  const { body } = raw;
   let req: ReceivePackRequest;
   try {
-    req = parseReceivePack(raw.over && encoding === 'gzip' ? Buffer.alloc(0) : body);
+    req = parseReceivePack(body);
   } catch (err) {
     return fail(reply, 400, 'invalid', `malformed push: ${err instanceof Error ? err.message : String(err)}`);
   }
   const updates = req.commands.map((c) => ({ ref: c.ref, old: c.old, new: c.new }));
   let refused: Map<string, string>;
-  if (raw.over || body.length > limits.maxBytes) {
+  if (raw.over) {
     const reason = `the push is over the limit of ${limits.maxBytes >> 20} MiB (git.push_max_mb); push smaller steps`;
     refused = new Map(req.commands.map((c) => [c.ref, reason]));
     if (refused.size === 0) return fail(reply, 413, 'too_large', reason);
@@ -1447,7 +1429,7 @@ async function servePush(
     }
   }
   if (refused.size) {
-    audit({ updates, bytes: body.length, result: 'refused', reason: [...new Set(refused.values())].join('; ') });
+    audit({ updates, bytes: raw.size, result: 'refused', reason: [...new Set(refused.values())].join('; ') });
     return void reply
       .code(200)
       .header('content-type', 'application/x-git-receive-pack-result')

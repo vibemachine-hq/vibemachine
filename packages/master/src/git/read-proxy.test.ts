@@ -3,9 +3,11 @@
 // (also ones pushed after the token was issued), every project's for the global controller; other projects' repos,
 // pushes and revoked tokens fail.
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -373,6 +375,35 @@ describe('git read proxy (task VM-236)', () => {
       expect(secret.code).not.toBe(0);
       expect(secret.out).toMatch(/conf\/app\.env: looks like a secret \(rule github-token\)/);
       expect((await upstreamLog(BRANCH)).code).not.toBe(0); // nothing reached the upstream
+    });
+
+    it('takes a push git sends chunked (over http.postBuffer) and a gzip one; over the limit names it (VM-2867)', async () => {
+      const { dir, commit } = await session();
+      for (let i = 0; i < 3; i++) await commit(`noise-${i}.bin`, randomBytes(900_000), `noise ${i}`);
+      const large = await git(dir, 'push', '-q', 'origin', 'HEAD');
+      expect(large, large.out).toMatchObject({ code: 0 });
+      expect((await upstreamLog(BRANCH)).out).toBe('noise 2');
+      expect(pushes.at(-1)).toMatchObject({ result: 'ok' });
+      expect(pushes.at(-1)!.bytes).toBeGreaterThan(2_700_000);
+      // A gzip request: checked as the inflated one, by its inflated size.
+      const { token } = proxy.issue(OWN_RUN, 'project', { branch: BRANCH });
+      const line = `${'0'.repeat(40)} ${'1'.repeat(40)} refs/heads/main\0report-status\n`;
+      const send = (rest: Buffer) =>
+        front!.inject({
+          method: 'POST',
+          url: '/git-proxy/shop-code.git/git-receive-pack',
+          headers: {
+            authorization: `Basic ${Buffer.from(`x:${token}`).toString('base64')}`,
+            'content-type': 'application/x-git-receive-pack-request',
+            'content-encoding': 'gzip',
+          },
+          payload: gzipSync(
+            Buffer.concat([Buffer.from(`${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`), rest]),
+          ),
+        });
+      expect((await send(Buffer.alloc(0))).body).toMatch(/main changes only through the platform merge/);
+      const over = await send(Buffer.concat([Buffer.from('PACK'), Buffer.alloc(pushLimits.total)]));
+      expect(over.body).toMatch(/ng refs\/heads\/main .*over the limit of 8 MiB \(git\.push_max_mb\)/);
     });
 
     it('a key filled into a template the upstream has is refused: git sends full objects, no thin deltas (VM-1271)', async () => {
