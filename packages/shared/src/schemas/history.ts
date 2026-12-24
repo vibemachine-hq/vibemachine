@@ -81,6 +81,27 @@ export const HistoryRevert = named(
 );
 export type HistoryRevert = z.infer<typeof HistoryRevert>;
 
+/** `GET /history/actors` (VM-2645): the range an undo would cover. */
+export const HistoryActorsQuery = z.object({ since: Timestamp, until: Timestamp.optional() });
+
+export const HistoryActors = named(
+  'HistoryActors',
+  z.object({
+    /** Everyone with a recorded version in the range, the latest change first. */
+    items: z.array(
+      z.object({
+        /** As `HistoryUndo.actor` takes it. */
+        actor: z.string(),
+        /** Versions recorded in the range. */
+        changes: z.int().min(1),
+        last_at: Timestamp,
+      }),
+    ),
+  }),
+  'Who changed versioned entities in a time range (VM-2645)',
+);
+export type HistoryActors = z.infer<typeof HistoryActors>;
+
 export const HistoryUndo = named(
   'HistoryUndo',
   z.object({
