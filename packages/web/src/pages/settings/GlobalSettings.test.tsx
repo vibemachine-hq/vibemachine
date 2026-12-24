@@ -59,6 +59,13 @@ const doc = {
     // Records are explained per entry (VM-1866).
     { path: 'tools.policy.claude', value: 'auto', source: 'default', overridden: [] },
     { path: 'tools.pins.claude', value: '2.1.325', source: 'global', overridden: [] },
+    // Settings below one parent key (VM-2518).
+    ...['task', 'project', 'milestone', 'config'].map((entity) => ({
+      path: `history.retention_days.${entity}`,
+      value: entity === 'task' ? 90 : null,
+      source: 'default' as const,
+      overridden: [],
+    })),
     // A per-mode group, shown folded as `network.default.*` (VM-1682/VM-1923).
     ...['dev', 'test', 'merge'].flatMap((m) => [
       { path: `network.${m}.policy`, value: 'allowlist', source: 'default', overridden: [] },
@@ -509,6 +516,15 @@ describe('global settings (task 326)', () => {
     }
     expect(render('/settings?setting=network.default.nope')).toContain('There is no setting');
     expect(render('/settings?setting=no_such.key')).toContain('There is no setting');
+    // Half a key is not a parent key.
+    expect(render('/settings?setting=history.retention')).toContain('There is no setting');
+  });
+
+  it('a parent key opens the settings below it (VM-2518: the link of the About page)', () => {
+    const html = render('/settings?setting=history.retention_days');
+    expect(html).not.toContain('There is no setting');
+    for (const entity of ['task', 'project', 'milestone', 'config'])
+      expect(html).toContain(`data-setting="history.retention_days.${entity}"`);
   });
 
   it('a path deep link opens its section (/settings/secrets, task 416)', () => {
