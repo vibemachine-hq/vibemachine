@@ -5,26 +5,17 @@
  * logs come from outside: they are shown as text, without terminal codes (`plainText`).
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type {
-  CiDispatchResult,
-  CiJobInfo,
-  CiJobLog,
-  CiRunInfo,
-  IntegrationOp,
-  IntegrationOpResult,
-  Project,
-  Repo,
-} from '@vibem/shared';
-import { ApiError, plainText } from '@vibem/shared/light';
-import { ArrowUpRight, ChevronDown, ChevronRight, Download, Play } from 'lucide-react';
+import type { CiDispatchResult, CiJobInfo, CiJobLog, CiRunInfo, Project, Repo } from '@vibem/shared';
+import { plainText } from '@vibem/shared/light';
+import { ChevronDown, ChevronRight, Download, Play } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
-import { safeHref } from '../../transcript/markdown.js';
+import { errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, LoadError, Note, Pill, type Tone } from '../../ui/kit.js';
 import { useKitMode } from '../../ui/simple.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
+import { hostOp, notHosted, offerOf, ProviderLink, useHostOps, WRAP, type HostOps, type Offer } from './repoHost.js';
 
 /** Runs per page. */
 export const CI_PAGE = 20;
@@ -33,7 +24,6 @@ const LOG_LINES = 2000;
 /** While a run is under way, or a workflow was just started. */
 const POLL_MS = 30_000;
 
-export const ciOpsKey = (projectId: string) => ['ci', 'ops', projectId] as const;
 export const ciRunsKey = (projectId: string, repo: string, branch: string) =>
   ['ci', 'runs', projectId, repo, branch] as const;
 export const ciJobsKey = (projectId: string, repo: string, run: string) =>
@@ -41,43 +31,15 @@ export const ciJobsKey = (projectId: string, repo: string, run: string) =>
 export const ciLogKey = (projectId: string, repo: string, run: string, job: string) =>
   ['ci', 'log', projectId, repo, run, job] as const;
 
-async function ciOp<T>(project: string, op: string, args: Record<string, string | number | boolean>): Promise<T> {
-  const r = (await api.ops.callIntegrationOp({
-    params: { ref: 'repo_host', op },
-    body: { args, project },
-  })) as IntegrationOpResult;
-  return r.result as T;
-}
-
-type CiOps = Pick<IntegrationOp, 'name' | 'allowed'>[];
-
-/** The operations of the project's repo host; [] when the project has none. */
-function useCiOps(projectId: string, enabled = true) {
-  return useQuery({
-    queryKey: ciOpsKey(projectId),
-    enabled,
-    staleTime: 5 * 60_000,
-    queryFn: async (): Promise<CiOps> => {
-      try {
-        return (await api.ops.getIntegrationOps({ params: { ref: 'repo_host' }, query: { project: projectId } }))
-          .items as CiOps;
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) return [];
-        throw err;
-      }
-    },
-  });
-}
-
 /** Expert mode, and the repo host lists CI runs to the reader: pages that only link to the CI card show the link. */
 export function useCiOffered(projectId: string): boolean {
   const expert = useKitMode() !== 'simple';
-  const ops = useCiOps(projectId, expert).data;
+  const ops = useHostOps(projectId, expert).data;
   return expert && !!ops?.some((o) => o.name === 'ci.runs' && o.allowed);
 }
 
 /** Why the project's repos show no CI card; null when they do. */
-export function ciUnavailable(ops: CiOps): string | null {
+export function ciUnavailable(ops: HostOps): string | null {
   const runs = ops.find((o) => o.name === 'ci.runs');
   if (!ops.length) return 'This project has no git provider that VibeMachine can ask for CI runs.';
   if (!runs) return "This project's git provider offers no CI runs to VibeMachine; GitHub does.";
@@ -149,28 +111,8 @@ export function parseInputs(text: string): { inputs: Record<string, string>; pro
   return { inputs, problem: null };
 }
 
-/** A link to the provider; an address that is no http(s) link is left out. */
-function ProviderLink({ url, what }: { url: string; what: string }) {
-  const href = /^https?:/i.test(url.trim()) ? safeHref(url) : null;
-  if (!href) return null;
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={`Open ${what} on the git provider`}
-      className="inline-flex shrink-0 items-center gap-0.5 text-[12px] text-blue hover:underline max-md:min-h-11"
-    >
-      Provider
-      <ArrowUpRight size={12} aria-hidden="true" />
-    </a>
-  );
-}
-
-const WRAP = 'min-w-0 [overflow-wrap:anywhere]';
-
 export function CiSection({ project, repos }: { project: Project; repos: readonly Repo[] }) {
-  const ops = useCiOps(project.id);
+  const ops = useHostOps(project.id);
   const own = repos.filter((r) => r.role !== 'reference');
   if (!own.length || ops.isPending) return null;
   if (!ops.data) {
@@ -188,16 +130,11 @@ export function CiSection({ project, repos }: { project: Project; repos: readonl
   }
   const why = ciUnavailable(ops.data);
   if (why) return <p className="text-[12px] text-tx3" data-testid="ci-unavailable">{`CI: ${why}`}</p>;
-  const dispatch = ops.data.find((o) => o.name === 'ci.dispatch');
-  return own.map((r) => (
-    <CiCard key={r.id} project={project} repo={r} start={dispatch ? (dispatch.allowed ? 'yes' : 'refused') : 'no'} />
-  ));
+  const start = offerOf(ops.data, 'ci.dispatch');
+  return own.map((r) => <CiCard key={r.id} project={project} repo={r} start={start} />);
 }
 
-/** Whether "Run workflow…" is there: offered, refused for the reader, or not known to the provider. */
-export type CiStart = 'yes' | 'refused' | 'no';
-
-function CiCard({ project, repo, start }: { project: Project; repo: Repo; start: CiStart }) {
+function CiCard({ project, repo, start }: { project: Project; repo: Repo; start: Offer }) {
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const linked = params.get('ci_repo') === repo.name;
@@ -208,7 +145,7 @@ function CiCard({ project, repo, start }: { project: Project; repo: Repo; start:
   const runs = useInfiniteQuery({
     queryKey: ciRunsKey(project.id, repo.name, branch),
     queryFn: ({ pageParam }) =>
-      ciOp<CiRunInfo[]>(project.id, 'ci.runs', {
+      hostOp<CiRunInfo[]>(project.id, 'ci.runs', {
         repo: repo.name,
         limit: CI_PAGE,
         page: pageParam,
@@ -262,12 +199,6 @@ function CiCard({ project, repo, start }: { project: Project; repo: Repo; start:
   );
 }
 
-/** The repo is not on this provider, or its address was not confirmed: a fact to state, not a failure to retry. */
-export function notHosted(error: unknown): string | null {
-  const reason = error instanceof ApiError ? (error.details as { reason?: string } | undefined)?.reason : undefined;
-  return reason === 'not_project_resource' ? errorMessage(error) : null;
-}
-
 export function CiCardView({
   repo,
   branch,
@@ -296,7 +227,7 @@ export function CiCardView({
   /** Whether there are older runs; `loading` = they are on their way. */
   more: 'no' | 'yes' | 'loading';
   onMore: () => void;
-  start: CiStart;
+  start: Offer;
   onStart: () => void;
   started: Pick<CiDispatchResult, 'workflow' | 'ref' | 'run' | 'runs_url'> | null;
   renderJobs: (run: CiRunInfo) => ReactNode;
@@ -441,7 +372,7 @@ function RunJobs({ project, repo, run }: { project: Project; repo: string; run: 
     // A run that ended has other job states than the running one had.
     queryKey: [...ciJobsKey(project.id, repo, run.id), run.attempt, run.conclusion],
     queryFn: () =>
-      ciOp<{ run: CiRunInfo | null; jobs: CiJobInfo[] }>(project.id, 'ci.jobs', { repo, id: run.id }).then(
+      hostOp<{ run: CiRunInfo | null; jobs: CiJobInfo[] }>(project.id, 'ci.jobs', { repo, id: run.id }).then(
         (r) => r.jobs,
       ),
     refetchInterval: run.conclusion === null ? POLL_MS : false,
@@ -519,7 +450,7 @@ function JobLog({ project, repo, run, job }: { project: Project; repo: string; r
     // The log of a finished job does not change.
     staleTime: Infinity,
     queryFn: async () => {
-      const r = await ciOp<{ jobs: CiJobLog[] }>(project.id, 'ci.logs', {
+      const r = await hostOp<{ jobs: CiJobLog[] }>(project.id, 'ci.logs', {
         repo,
         id: run.id,
         job: job.id,
@@ -643,7 +574,7 @@ function RunWorkflowDialog({
   const run = useMutation({
     mutationFn: () => {
       const { inputs } = parseInputs(form.inputs);
-      return ciOp<CiDispatchResult>(project.id, 'ci.dispatch', {
+      return hostOp<CiDispatchResult>(project.id, 'ci.dispatch', {
         repo: repo.name,
         workflow: form.workflow.trim(),
         ref: form.ref.trim(),

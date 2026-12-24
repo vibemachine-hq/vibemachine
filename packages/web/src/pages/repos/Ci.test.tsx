@@ -15,7 +15,6 @@ import {
   ciDuration,
   CiJobsView,
   CiLogView,
-  ciOpsKey,
   ciRunsKey,
   CiSection,
   ciUnavailable,
@@ -24,6 +23,7 @@ import {
   RunWorkflowForm,
   workflowFiles,
 } from './Ci.js';
+import { hostOpsKey } from './repoHost.js';
 
 const adapter = new FakeIntegrationAdapter().withCi(fakeCi());
 const call = async <T,>(op: string, args: Record<string, string | number | boolean>) =>
@@ -75,7 +75,7 @@ describe('the CI card (VM-2838)', () => {
   it('one card per own repo when the provider lists CI runs, else one line that says why', () => {
     const section = (ops: { name: string; allowed: boolean }[]) =>
       page(<CiSection project={project} repos={repos} />, (qc) => {
-        qc.setQueryData(ciOpsKey('p'), ops);
+        qc.setQueryData(hostOpsKey('p'), ops);
         qc.setQueryData(ciRunsKey('p', 'shop', ''), { pages: [runs], pageParams: [1] });
       });
     const html = section(adapter.ops.map((o) => ({ name: o.name, allowed: true })));
@@ -188,7 +188,7 @@ describe('the CI card (VM-2838)', () => {
         <UiModeProvider mode={mode}>
           <CiBranchLink project={project} repo="shop" branch="vibem/run-1" />
         </UiModeProvider>,
-        (qc) => qc.setQueryData(ciOpsKey('p'), [{ name: 'ci.runs', allowed }]),
+        (qc) => qc.setQueryData(hostOpsKey('p'), [{ name: 'ci.runs', allowed }]),
       );
     expect(link(true, 'expert')).toContain(
       'href="/projects/shop/settings?section=repos&amp;ci_repo=shop&amp;ci=vibem%2Frun-1"',

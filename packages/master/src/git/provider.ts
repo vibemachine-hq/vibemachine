@@ -24,6 +24,7 @@ export {
   type GitProviderErrorCode,
   type GitProviderKind,
   type GitProviderStatus,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   type MachineAccount,
   type MergeBranchInput,

@@ -528,6 +528,44 @@ describe('GitHubProvider (VM-16)', () => {
     expect(await gh.getIssue('app', 5)).toBeNull();
   });
 
+  it('issue pages: pull requests among them do not count towards max; a pull request has text and head (VM-2839)', async () => {
+    const items = Array.from({ length: 250 }, (_, i) => ({
+      number: 250 - i,
+      title: 'T',
+      state: 'open',
+      html_url: 'u',
+      ...(i < 90 ? { pull_request: {} } : {}),
+    }));
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/issues': (c) => {
+        const page = Number(/[?&]page=(\d+)/.exec(c.path)![1]);
+        return [200, items.slice((page - 1) * 100, page * 100)];
+      },
+      'GET /repos/octo/app/pulls/9': () => [
+        200,
+        {
+          number: 9,
+          html_url: 'p',
+          title: 'N',
+          state: 'open',
+          body: 'Why',
+          user: { login: 'dev' },
+          head: { ref: 'a', sha: 'abc' },
+        },
+      ],
+      'POST /repos/octo/app/issues/9/comments': () => [201, {}],
+    });
+    const gh = provider(s.fetchFn);
+    const found = await gh.listIssues('app', { state: 'open', max: 20 });
+    expect(found[0]!.number).toBe(160);
+    expect(found.length).toBeGreaterThanOrEqual(20);
+    expect(s.calls.filter((c) => c.path.includes('/issues?state=open'))).toHaveLength(2);
+    expect(await gh.getPullRequest('app', 9)).toMatchObject({ body: 'Why', author: 'dev', headSha: 'abc' });
+    await gh.commentPullRequest('app', 9, 'Hi');
+    expect(s.calls.at(-1)).toMatchObject({ method: 'POST', body: { body: 'Hi' } });
+  });
+
   it('gives the token user as git credential and mints no per-run tokens', async () => {
     const s = scripted(me);
     const gh = provider(s.fetchFn);

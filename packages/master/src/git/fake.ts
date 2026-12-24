@@ -27,6 +27,7 @@ import {
   type ProviderIssue,
   type IssueAuthorInfo,
   type PullRequestInfo,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   pullListLimit,
   type ProtectBranchesInput,
@@ -302,7 +303,7 @@ export class FakeGitProvider implements GitProvider {
   async getPullRequest(repo: string, number: number): Promise<PullRequestInfo | null> {
     this.guard(`getPullRequest:${repo}#${number}`);
     const pr = this.pulls.get(repo)?.find((p) => p.number === number);
-    return pr ? pullInfo(pr) : null;
+    return pr ? { ...pullInfo(pr), ...(pr.body !== undefined ? { body: pr.body } : {}) } : null;
   }
 
   async listComments(repo: string, number: number): Promise<ProviderComment[]> {
@@ -316,13 +317,14 @@ export class FakeGitProvider implements GitProvider {
     return (this.pulls.get(repo) ?? [])
       .filter((p) => state === 'all' || (state === 'open' ? p.state === 'open' : p.state !== 'open'))
       .sort((a, b) => b.number - a.number)
-      .slice(0, pullListLimit(opts.limit))
+      .slice(((opts.page ?? 1) - 1) * pullListLimit(opts.limit), (opts.page ?? 1) * pullListLimit(opts.limit))
       .map(pullInfo);
   }
 
-  async listIssues(repo: string): Promise<ProviderIssue[]> {
+  async listIssues(repo: string, opts: ListIssuesOptions = {}): Promise<ProviderIssue[]> {
     this.guard(`listIssues:${repo}`);
-    return [...(this.issues.get(repo) ?? [])];
+    const state = opts.state ?? 'all';
+    return (this.issues.get(repo) ?? []).filter((i) => state === 'all' || i.state === state).slice(0, opts.max);
   }
 
   async getIssue(repo: string, number: number): Promise<ProviderIssue | null> {
@@ -359,6 +361,11 @@ export class FakeGitProvider implements GitProvider {
     if (pr && pr.state === 'open') pr.state = 'closed';
     const issue = this.issues.get(repo)?.find((i) => i.number === number);
     if (issue) issue.state = 'closed';
+  }
+
+  async commentPullRequest(repo: string, number: number, body: string): Promise<void> {
+    this.guard(`commentPullRequest:${repo}#${number}`);
+    this.posted.push({ repo, number, body, close: false });
   }
 
   /** CI workflow runs per repo, newest first (VM-1470: `ci.*` ops). */
