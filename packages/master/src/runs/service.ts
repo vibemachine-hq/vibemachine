@@ -4905,7 +4905,7 @@ export class RunService {
         ...(windowsTimeZone ? { workWindows: { now: this.now(), timeZone: windowsTimeZone } } : {}),
         // A node whose heartbeat stopped (a starved agent) gets no new run (VM-1042).
         now: this.now(),
-        ...(runMode ? { mode: runMode } : {}),
+        ...(runMode ? { mode: configModeOf(runMode) } : {}),
         projectSlug: project.slug,
         ...(fullAccess ? { fullAccess } : {}),
         ...(devices.length || gpu ? { deviceRefusal: (node: Node) => deviceRefusal(node) ?? gpuRefusal(node) } : {}),
@@ -4913,7 +4913,7 @@ export class RunService {
           requiredMountRefusal(node, {
             projectId: project.id,
             projectSlug: project.slug,
-            mode: (runMode ?? 'dev') as NodeScopeTarget['mode'],
+            mode: configModeOf(runMode ?? 'dev') as NodeScopeTarget['mode'],
           }),
       });
     const result = attempt(force);

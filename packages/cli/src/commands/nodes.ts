@@ -1046,8 +1046,10 @@ export const nodeCommands: Command[] = [
       taint: {
         type: 'string',
         multiple: true,
-        value: '<taint>',
-        description: 'replace taints (repeatable; "none" clears)',
+        value: '<key[=value]:effect>',
+        description:
+          'replace taints (repeatable; "none" clears); effect: NoSchedule, PreferNoSchedule or NoExecute, e.g. ' +
+          'dedicated=ci:NoSchedule',
       },
     },
     async run(ctx) {

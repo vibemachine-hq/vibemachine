@@ -31,6 +31,7 @@ import {
   type SettingsImportResult,
 } from '@vibem/shared';
 import { dangerDroppedNote, withoutDangerKeys } from '../auth/presets.js';
+import { currentNodeModeFields } from '../nodes/run-modes-migration.js';
 import { migrationState, type MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
 import type { EventBus } from '../events/bus.js';
@@ -280,6 +281,10 @@ export class SettingsArchiver {
         continue;
       }
       const patch = Object.fromEntries(NODE_FIELDS.filter((f) => f in row).map((f) => [f, row[f]]));
+      // An archive from before VM-2471 may still name the research and design modes.
+      const current = currentNodeModeFields(patch);
+      Object.assign(patch, current.patch);
+      for (const c of current.changes) notes.push(`node ${name}: ${c} (research and design tasks run as dev runs)`);
       const same = NODE_FIELDS.every((f) => JSON.stringify((node as Row)[f]) === JSON.stringify(patch[f]));
       items.push({ entity: 'nodes', name, action: same ? 'unchanged' : 'updated' });
       if (!dryRun && !same) repos.nodes.update(node.id, patch);

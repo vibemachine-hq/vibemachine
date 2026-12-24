@@ -1422,7 +1422,8 @@ keep it (`reserve.*`, `allocatable.*`, `per_run_max.*` → `resources`; `max_run
 lives in the node's flat `settings` map (absent = default). `Node.effective_settings` holds the effective value of
 every key. Values are checked against the catalog, the detected totals and the node's own ceilings (per-run default
 ≤ per-run max, Docker-in-run cap ≤ allocatable memory, image/cache budgets ≤ the disk budget, GC target < threshold;
-400 otherwise). Every change is audited as `node.updated {node_id, fields[], changes {key: {from, to}}}`.
+400 otherwise), also when sent in their own field (`taints`, `capacity`); only what a patch adds or changes is checked, so an
+old value blocks nothing (VM-2471). Every change is audited as `node.updated {node_id, fields[], changes {key: {from, to}}}`.
 
 **Node settings are a ceiling**: project/config values above them are capped for the node's runs with a note —
 never a silent wait. Resources at placement (`Run.resources.notes`); everything else when the master builds
@@ -1433,7 +1434,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `per_run_default.cpus/memory_mb` | limit of a run whose project sets none (null = per-run max), never above the per-run max |
 | `runs.swap_mb` (0) | swap on top of the memory limit (Docker `MemorySwap`, systemd `MemorySwapMax`) |
 | `runs.cpu_shares` (256), `runs.memory_high_pct` (95, 100 = off), `runs.oom_score_adj` (800) | run pressure settings of §4.7.1 |
-| `max_runs_per_mode.<dev\|test\|merge\|controller\|chat\|terminal>` | active runs (open workspace terminals) of a mode; null = none of its own |
+| `max_runs_per_mode.<dev\|test\|merge\|controller\|chat\|terminal>` | active runs (open workspace terminals) of a mode; null = none of its own. Research and design tasks count as dev runs: no node setting, mount or env scope names these two modes (VM-2471; data migration `VM-2471-node-run-modes` with one owner notice) |
 | `max_load_per_core` (1.5) | no new runs while the 1-minute load average is above this many per core (VM-1042); held for 2 min, the node halves its newest run's CPU limit until the load drops (VM-1048); 0 = off |
 | `thermal_policy` (throttle) | `throttle` = no new runs + half CPU (task VM-3); `refuse` = no new runs; `off` = ignore temperature and throttling |
 | `disk.gc_threshold_pct` (90), `disk.gc_target_pct` (80), `disk.host_floor_pct` (10), `disk.images_budget_gb`, `disk.caches_budget_gb` | disk pressure (`pressure_reasons`), GC target, host floor |
@@ -1548,7 +1549,8 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   the first heartbeat), 20 GB disk; pids default 8192; per-run max default = allocatable). The Docker runtime reports OOM kills (`exit.oom`).
   Validation (task 224): with known totals, `PATCH /nodes/:id` refuses an allocatable amount above the node total
   and a reserve not below it (400, e.g. `allocatable.cpus (16) exceeds the node total (4)`); the per-run max must fit
-  the allocatable. A default allocatable never drops below the floor 0.5 CPU / 256 MB / 1 GB. Without a heartbeat
+  the allocatable. A per-run max that fits no longer because the machine shrank refuses nothing (VM-2471): it is a
+  warning, and runs get at most the allocatable and the total. A default allocatable never drops below the floor 0.5 CPU / 256 MB / 1 GB. Without a heartbeat
   the values are accepted; `effective_resources.warnings` lists every setting that does not fit the totals (also
   after the node's hardware shrank) and every floor that applies, and `vibem node show/set` prints them.
 - Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),

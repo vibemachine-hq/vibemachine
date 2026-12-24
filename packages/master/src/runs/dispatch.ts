@@ -457,7 +457,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     const node = run.node_id ? this.opts.repos.nodes?.get(run.node_id) : undefined;
     if (!node) return {};
     const project = this.opts.repos.projects.get(run.project_id);
-    const m = runNodeMounts(node, { projectId: run.project_id, projectSlug: project?.slug, mode: run.mode });
+    const m = runNodeMounts(node, {
+      projectId: run.project_id,
+      projectSlug: project?.slug,
+      mode: configModeOf(run.mode),
+    });
     if (m.node_mounts) payload.node_mounts = m.node_mounts;
     if (m.node_env) payload.node_env = m.node_env;
     return m.stamp;

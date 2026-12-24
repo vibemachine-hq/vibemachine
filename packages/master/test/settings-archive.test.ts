@@ -165,6 +165,18 @@ describe('master settings export / import (VM-1543)', () => {
     expect(again.body.config).toEqual([]);
   });
 
+  it('an archive that still names the research mode of a node is read as its current form (VM-2471)', async () => {
+    const archive = (await src.call<SettingsArchive>('GET', '/settings/export')).body;
+    archive.entities.nodes = [
+      { name: 'steamdeck', settings: { 'max_runs_per_mode.research': 1, 'runtime.allowed_modes': ['test', 'design'] } },
+    ];
+    dst.db.repos.nodes.create({ name: 'steamdeck', arch: 'amd64' });
+    const done = await dst.call<SettingsImportResult>('POST', '/settings/import', { archive });
+    expect(done.body.items).toContainEqual({ entity: 'nodes', name: 'steamdeck', action: 'updated' });
+    expect(done.body.notes).toContainEqual(expect.stringMatching(/^node steamdeck: .*max_runs_per_mode\.research/));
+    expect(dst.db.repos.nodes.getByName('steamdeck')!.settings).toEqual({ 'runtime.allowed_modes': ['test'] });
+  });
+
   it('a refused config is a note and not listed as imported; the rest is imported (VM-2823)', async () => {
     const archive = (await src.call<SettingsArchive>('GET', '/settings/export')).body;
     archive.config = { workflow: { max_dev_runs: 'many' } };

@@ -7107,3 +7107,12 @@ saw its pushes while another repo of the project delivered. `auto` now polls eac
 A branch list longer than 10 pages is cut. Deletions and creations are not reported from it, because a branch may only
 have moved past the last page and a false "created" of the merge branch starts a deploy. `merge_to` and the default
 branch are asked for by name, so their pushes are always seen; for the others the limit stays, and the card says so.
+
+### 2026-12-24 — Node settings and scopes no longer name research and design (VM-2471)
+
+These two modes stayed in the node settings and in the mount and env scopes when research and design tasks became dev
+runs (VM-1839 to VM-1841), without any effect. They are gone; a data migration drops stored ones with one notice. They
+are not turned into `dev` beside other modes, as VM-1904 did for AI integrations: a node the owner closed for dev runs
+would open. Only a list that named nothing else becomes `dev`, since an empty scope would mean every mode.
+A per-run maximum above what a shrunken machine has is a warning and is capped for runs; a patch is refused only for a
+maximum it sets itself or pushes out of range.
