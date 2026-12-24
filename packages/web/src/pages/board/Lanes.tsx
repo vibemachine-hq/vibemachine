@@ -1071,9 +1071,10 @@ function Swimlane({
     >
       {/* Below 1280 px (VM-2744; the open sidebar leaves an 800 px card at 1100) the name takes the free room (120 px at
           least), Settings is an icon and the order note and run profile stand on a second row; wider they share one row,
-          where the notes shrink before the name does. */}
+          where the notes shrink before the name does. On phones a lane's menu button gives the row its height and right
+          edge; the main stream has none and keeps the padding (VM-2918). */}
       <header
-        className="flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-xl:flex-wrap max-md:gap-y-0 max-md:py-0 max-md:pr-0"
+        className={`flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-xl:flex-wrap max-md:gap-y-0 ${lane ? 'max-md:py-0 max-md:pr-0' : 'max-md:pr-3'}`}
         style={{ borderLeft: `3px solid ${color}` }}
       >
         <LaneBadge lane={lane} />
