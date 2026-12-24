@@ -278,7 +278,7 @@ import { registerPipelineHooks, registerPipelineRoutes } from './api/pipelines.j
 import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
-import { pipelineSecretUses, renamePipelineSecret } from './pipelines/secret-uses.js';
+import { pipelineExternalRefs, pipelineSecretUses, renamePipelineSecret } from './pipelines/secret-uses.js';
 import type { PipelineTargets } from './pipelines/targets.js';
 import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
@@ -1145,6 +1145,7 @@ export async function buildApp({
     inlineSecrets.addSource(
       () => integrationService.secretRefs(),
       (from, to) => integrationService.renameSecret(from, to),
+      () => integrationService.storedExternalRefs(),
     );
   }
   // Legacy mirror (SPEC §17.44.8, task VM-819): once the integrations migration is applied, the integration rows
@@ -2459,6 +2460,18 @@ export async function buildApp({
           if (next) db.repos.pipelines.update(p.id, next);
         }
       },
+      () => db.repos.pipelines.list().flatMap(pipelineExternalRefs),
+    );
+    // Node env vars (VM-1221): only their external refs, which follow a rename of their integration (VM-2322).
+    inlineSecrets.addSource(
+      () => [],
+      (from, to) => {
+        for (const n of db.repos.nodes.list()) {
+          if (!n.env?.some((e) => e.secret === from)) continue;
+          db.repos.nodes.update(n.id, { env: n.env.map((e) => (e.secret === from ? { ...e, secret: to } : e)) });
+        }
+      },
+      () => db.repos.nodes.list().flatMap((n) => (n.env ?? []).flatMap((e) => (e.secret ? [e.secret] : []))),
     );
   }
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
