@@ -2141,6 +2141,30 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Shop', 'Sync Music']);
         await expect(zone.getByRole('link', { name: /Shop/ })).toBeFocused();
 
+        // The item's menu from the keyboard (VM-2734): Escape, Tab and a choice give the focus back to the project.
+        const shopLink = page.locator('nav[aria-label="Main"] [data-sidebar-project="shop"] > a');
+        const menu = page.getByRole('menu', { name: 'Shop actions' });
+        await page.keyboard.press('Shift+F10');
+        await expect(menu.getByRole('menuitem').first()).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(menu).toHaveCount(0);
+        await expect(shopLink).toBeFocused();
+        await page.keyboard.press('Shift+F10');
+        await page.keyboard.press('Tab');
+        await expect(menu).toHaveCount(0);
+        await expect(shopLink).toBeFocused();
+        for (const names of [
+          [LONG, 'Sync Music'],
+          [LONG, 'Sync Music', 'Shop'],
+        ]) {
+          await page.keyboard.press('Shift+F10');
+          await page.keyboard.press('Enter');
+          await expect.poll(() => pinnedNames(page)).toEqual(names);
+          await expect(shopLink).toBeFocused();
+        }
+        await page.keyboard.press('Alt+ArrowUp');
+        await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Shop', 'Sync Music']);
+
         // Context menu of a sidebar item: Unpin.
         await zone.getByRole('link', { name: /Sync Music/ }).click({ button: 'right' });
         await page.getByRole('menuitem', { name: 'Unpin project' }).click();

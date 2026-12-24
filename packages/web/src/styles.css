@@ -239,6 +239,28 @@ body {
   animation-timeline: scroll(self inline);
 }
 
+/* The same cue at the lower edge of a list that scrolls down (VM-2816): there while more is below, gone at the end. A
+   list that fits has no scroll timeline and so no fade, nor has a browser without scroll timelines. */
+@property --vm-fade-b {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes vm-scroll-fade-y {
+  0%,
+  92% {
+    --vm-fade-b: 32px;
+  }
+  100% {
+    --vm-fade-b: 0px;
+  }
+}
+.vm-scroll-fade-y {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--vm-fade-b)), transparent 100%);
+  animation: vm-scroll-fade-y linear both;
+  animation-timeline: scroll(self block);
+}
+
 /* An off switch's knob is the dark surface colour on a dark track in dark mode: lift it (task 401). */
 .vm-dark .vm-switch-knob[data-off] {
   background: var(--tx3);

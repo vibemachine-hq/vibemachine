@@ -6,7 +6,7 @@
  * open-inbox badge, the live run's mode, and a pin/unpin button (on hover/focus; always shown on touch screens). Right-click,
  * a long press on touch (unpinned rows; pinned rows drag) or Shift+F10 / the context-menu key opens Pin/Unpin, Move
  * up/down, Board and Settings. The collapsed rail shows the pinned projects as initials with tooltips and reorders them
- * by dragging too (task VM-40). The recent order
+ * by dragging too (task VM-40). Closing the menu gives the focus back to its project (VM-2734). The recent order
  * is read once per page load (task VM-47): opening projects from the sidebar never moves its rows.
  * "All projects (N)" expands in place (VM-2155): the 10 most recently active projects (last run activity, newest
  * first), then "More (N)" to the Projects page when there are more. The expanded list replaces the Recent group; with
@@ -236,6 +236,27 @@ interface MenuState {
   project: SidebarProject;
   x: number;
   y: number;
+  /** The project's link the menu was opened from: it gets the focus back. */
+  from: HTMLElement;
+}
+
+/** A project just pinned or unpinned from its menu: its row moves to the other group once `pinned` shows. */
+interface MovedRow {
+  id: string;
+  pinned: boolean;
+  /** The sidebar the row is in, and the place of its link among the project links there. */
+  nav: Element | null;
+  index: number;
+}
+
+const projectLinks = (nav: Element | null) => [...(nav?.querySelectorAll<HTMLElement>('[data-project-link]') ?? [])];
+
+/** Where the focus goes after a row moved: the project's link, else (no longer listed) the one now in its place. */
+export function linkAfterMove<T extends { id: string | undefined }>(
+  links: readonly T[],
+  moved: { id: string; index: number },
+): T | undefined {
+  return links.find((l) => l.id === moved.id) ?? links[Math.min(Math.max(moved.index, 0), links.length - 1)];
 }
 
 const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}`;
@@ -279,8 +300,9 @@ export function SidebarProjects({
     enabled: allOpen && !rail && projects.data !== undefined,
   });
   const closeMenu = useCallback(() => setMenu(null), []);
-  const longPress = useLongPress<SidebarProject>((project, x, y) => setMenu({ project, x, y }));
+  const longPress = useLongPress<SidebarProject>((project, x, y, from) => setMenu({ project, x, y, from }));
   const refocus = useRef<string | null>(null);
+  const movedRow = useRef<MovedRow | null>(null);
   const zone = useRef<HTMLUListElement>(null);
   const dnd = usePointerDrag<SidebarProject>((p, hit) => {
     if (hit.zone === 'pinned') {
@@ -294,6 +316,18 @@ export function SidebarProjects({
     if (!id) return;
     refocus.current = null;
     zone.current?.querySelector<HTMLElement>(`[data-drag-item="${id}"]`)?.focus();
+  });
+  // Pin/Unpin mounts the row anew in the other group, a moment after the menu closed: its link takes the focus that the
+  // old one lost. A focus that is somewhere else by then stays there.
+  useEffect(() => {
+    const moved = movedRow.current;
+    if (!moved || pins.isPinned(moved.id) !== moved.pinned) return;
+    movedRow.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const links = projectLinks(moved.nav).map((el) => ({ id: el.dataset.projectLink, el }));
+    const el =
+      linkAfterMove(links, moved)?.el ?? [...(moved.nav?.querySelectorAll<HTMLElement>('a[href]') ?? [])].at(-1);
+    el?.focus();
   });
 
   // Every answer first: rows arriving one by one would move things (task 369's zero shift). A master without
@@ -325,16 +359,15 @@ export function SidebarProjects({
     return pathname === to || pathname.startsWith(`${to}/`);
   };
 
-  const openMenu = (project: SidebarProject, x: number, y: number) => setMenu({ project, x, y });
   const onContext = (project: SidebarProject) => (e: ReactMouseEvent<HTMLElement>) => {
     e.preventDefault();
-    openMenu(project, e.clientX, e.clientY);
+    setMenu({ project, x: e.clientX, y: e.clientY, from: e.currentTarget });
   };
   const keyMenu = (project: SidebarProject, e: KeyboardEvent<HTMLElement>): boolean => {
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault();
       const r = e.currentTarget.getBoundingClientRect();
-      openMenu(project, r.left + 16, r.bottom);
+      setMenu({ project, x: r.left + 16, y: r.bottom, from: e.currentTarget });
       return true;
     }
     return false;
@@ -346,7 +379,12 @@ export function SidebarProjects({
       index={pinned.findIndex((p) => p.id === menu.project.id)}
       count={pinned.length}
       onClose={closeMenu}
-      onToggle={() => pins.toggle(menu.project.id)}
+      onToggle={() => {
+        const { id } = menu.project;
+        const nav = menu.from.closest('nav');
+        movedRow.current = { id, pinned: !pins.isPinned(id), nav, index: projectLinks(nav).indexOf(menu.from) };
+        pins.toggle(id);
+      }}
       onMove={(to) => {
         refocus.current = menu.project.id;
         pins.move(menu.project.id, to);
@@ -402,6 +440,7 @@ export function SidebarProjects({
                     draggable={false}
                     data-pinned-rail={p.slug}
                     data-drag-item={p.id}
+                    data-project-link={p.id}
                     onContextMenu={onContext(p)}
                     {...longPress.bind(p)}
                     onPointerDown={(e) => {
@@ -478,6 +517,7 @@ export function SidebarProjects({
           aria-current={active ? 'page' : undefined}
           title={p.name}
           draggable={false}
+          data-project-link={p.id}
           onContextMenu={onContext(p)}
           {...(opts.pinned
             ? {
@@ -670,20 +710,26 @@ function ProjectMenu({
 }) {
   const navigate = useNavigate();
   const box = useRef<HTMLUListElement>(null);
-  useBackCloses(true, onClose);
+  // Closed from the keyboard, by Back or by a choice: the project has the focus again. A press elsewhere takes it there.
+  const { from } = state;
+  const dismiss = useCallback(() => {
+    from.focus();
+    onClose();
+  }, [from, onClose]);
+  useBackCloses(true, dismiss);
   useEffect(() => box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(), []);
   useEffect(() => {
     const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && onClose();
-    const esc = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && onClose();
+    const esc = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && dismiss();
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', esc);
-    window.addEventListener('resize', onClose);
+    window.addEventListener('resize', dismiss);
     return () => {
       window.removeEventListener('pointerdown', close);
       window.removeEventListener('keydown', esc);
-      window.removeEventListener('resize', onClose);
+      window.removeEventListener('resize', dismiss);
     };
-  }, [onClose]);
+  }, [onClose, dismiss]);
   const href = projectHref(state.project.slug);
   const items: { label: string; run: () => void }[] = [
     { label: pinned ? 'Unpin project' : 'Pin project', run: onToggle },
@@ -693,6 +739,12 @@ function ProjectMenu({
     { label: 'Project settings', run: () => void navigate(`${href}/settings`) },
   ];
   const onKey = (e: KeyboardEvent<HTMLUListElement>) => {
+    // Tab leaves the menu, not the project: the focus must not walk on behind the open menu (VM-2734).
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      dismiss();
+      return;
+    }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
     const els = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
@@ -718,7 +770,7 @@ function ProjectMenu({
               role="menuitem"
               className="flex h-8 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
               onClick={() => {
-                onClose();
+                dismiss();
                 it.run();
               }}
             >

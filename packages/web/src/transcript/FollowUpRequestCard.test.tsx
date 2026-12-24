@@ -104,22 +104,33 @@ describe('follow-up card (VM-1002)', () => {
 
 describe('follow-up times in the page format and cron in words (VM-1261)', () => {
   const next = '2026-12-14T07:00:00.000Z';
-  it('a time reads like "stops waiting"; a cron like Automations › Schedules with its next time', () => {
+  // A zone whose clock is not the test machine's, whatever that is.
+  const far = new Date(next).getTimezoneOffset() === -330 ? 'Asia/Tokyo' : 'Asia/Kolkata';
+  const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  it('a time reads like "stops waiting"; a cron and its next day are in one zone, named when it is not mine', () => {
     expect(followUpWhenLabel({ on: 'time', at: next })).toBe(`at ${fullTime(next)}`);
-    expect(followUpWhenLabel({ on: 'cron', cron: '0 9 * * 1', tz: 'Europe/Kyiv', at: next })).toBe(
-      `every Monday at 09:00 (Europe/Kyiv), next ${fullTime(next)}`,
+    expect(followUpWhenLabel({ on: 'cron', cron: '0 9 * * 1', tz: far, at: next })).toBe(
+      `every Monday at 09:00 (${far}), next Mon 14 Dec`,
+    );
+    expect(followUpWhenLabel({ on: 'cron', cron: '0 9 * * 1', tz: own, at: next })).toBe(
+      'every Monday at 09:00, next Mon 14 Dec',
+    );
+    // Words without a clock: the next time has it.
+    expect(followUpWhenLabel({ on: 'cron', cron: '*/5 * * * *', tz: own, at: next })).toMatch(
+      /^every 5 minutes, next Mon 14 Dec,? \d\d:\d\d$/,
     );
     // An expression without words keeps the expression.
-    expect(followUpWhenLabel({ on: 'cron', cron: '0 0 1,15 * *' })).toBe('cron 0 0 1,15 * *');
+    expect(followUpWhenLabel({ on: 'cron', cron: '0 0 1,15 * *', tz: own })).toBe('cron 0 0 1,15 * *');
     expect(followUpWhenLabel({ on: 'task_merged', task: 'VM-806', task_id: 'x' })).toBe('VM-806 merged');
   });
 
   it('the card shows the label, never the raw cron or UTC', () => {
     const cron = req({
-      spec: { when: { on: 'cron', cron: '0 9 * * 1', tz: 'Europe/Kyiv', at: next }, instruction: 'Weekly.' },
+      spec: { when: { on: 'cron', cron: '0 9 * * 1', tz: far, at: next }, instruction: 'Weekly.' },
     });
     const t = text(render(<ChatRequestCard request={cron} />));
-    expect(t).toContain('every Monday at 09:00 (Europe/Kyiv)');
+    expect(t).toContain(`every Monday at 09:00 (${far})`);
     expect(t).not.toContain('0 9 * * 1');
     expect(t).not.toContain('UTC');
   });
