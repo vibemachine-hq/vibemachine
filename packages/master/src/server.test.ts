@@ -1,4 +1,5 @@
 import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -71,6 +72,46 @@ describe('startMaster', () => {
     expect(exit).toHaveBeenCalledWith(0);
     // Its server is closed. (Not "the port refuses": another vitest worker may bind the freed port at once, VM-725.)
     expect(master.app.server.listening).toBe(false);
+  });
+});
+
+describe('installShutdown (VM-2415)', () => {
+  it('cuts off a request that never ends before the limit, so the close still ends in order', async () => {
+    let arrived = () => {};
+    const inFlight = new Promise<void>((r) => (arrived = r));
+    const server = createServer(() => arrived()); // never answers
+    const port = await listenOnTestPort(
+      (p) =>
+        new Promise<void>((resolve, reject) => {
+          server.once('error', reject);
+          server.listen(p, '127.0.0.1', () => (server.off('error', reject), resolve()));
+        }),
+    );
+    const request = fetch(`http://127.0.0.1:${port}/`).then(
+      () => 'answered',
+      () => 'cut off',
+    );
+    await inFlight;
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const close = () => new Promise<void>((r) => server.close(() => r()));
+    const exit = vi.fn();
+    const before = { term: process.listeners('SIGTERM'), int: process.listeners('SIGINT') };
+    installShutdown(
+      { app: { log, server }, close } as unknown as RunningMaster,
+      3000,
+      exit as unknown as typeof process.exit,
+    );
+    const added = process.listeners('SIGTERM').find((l) => !before.term.includes(l))!;
+    try {
+      added('SIGTERM');
+      expect(await request).toBe('cut off');
+      await vi.waitFor(() => expect(exit).toHaveBeenCalled(), { timeout: 4000 });
+      expect(exit.mock.calls[0]).toEqual([0]);
+    } finally {
+      process.off('SIGTERM', added);
+      for (const l of process.listeners('SIGINT')) if (!before.int.includes(l)) process.off('SIGINT', l);
+      server.closeAllConnections();
+    }
   });
 });
 
