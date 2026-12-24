@@ -94,7 +94,7 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
     const f = forecasts.get(m.id);
     return {
       breakdown: breakdown ? (breakdown.get(m.id) ?? emptyBreakdown()) : undefined,
-      eta: m.status === 'done' ? '—' : f ? etaText(f) : undefined,
+      eta: m.status === 'done' ? '—' : f ? etaText(f, now) : undefined,
       pace: f && f.source === 'milestone' && f.pace.done > 0 && f.remaining > 0 ? paceText(f.pace) : undefined,
     };
   };

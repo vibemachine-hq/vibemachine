@@ -14,6 +14,7 @@ import {
   ActivityRow,
   SIMPLE_HIDDEN_DOMAINS,
   activityDomain,
+  activityFilters,
   activityKey,
   activityLink,
   activityTone,
@@ -46,11 +47,11 @@ const pages = (...lists: ActivityEvent[][]): ActivityPages => ({
   pageParams: lists.map((_, i) => (i === 0 ? undefined : `c${i}`)),
 });
 
-function render(node: ReactNode, client: QueryClient) {
+function render(node: ReactNode, client: QueryClient, location = '/activity') {
   client.setQueryData(PROJECTS_KEY, [{ id: P, slug: 'shop', name: 'Shop' }]);
   return renderToString(
     <QueryClientProvider client={client}>
-      <StaticRouter location="/activity">{node}</StaticRouter>
+      <StaticRouter location={location}>{node}</StaticRouter>
     </QueryClientProvider>,
   );
 }
@@ -287,6 +288,38 @@ describe('activity filters (task 385)', () => {
     expect(rangeSince('', now)).toBeUndefined();
     expect(rangeSince('1h', now)).toBe('2026-11-27T09:30:00.000Z');
     expect(rangeSince('7d', now)).toBe('2026-11-20T10:30:00.000Z');
+  });
+});
+
+describe('activity filters in the address (VM-2545)', () => {
+  it('reads them; a value the page has not is any', () => {
+    const of = (q: string) => activityFilters(new URLSearchParams(q));
+    expect(of('')).toEqual({ type: 'all', project: '', actor: '', range: '' });
+    expect(of('type=task&project=shop&actor=owner&range=7d')).toEqual({
+      type: 'task',
+      project: 'shop',
+      actor: 'owner',
+      range: '7d',
+    });
+    expect(of('type=nope&actor=nope&range=nope')).toEqual({ type: 'all', project: '', actor: '', range: '' });
+  });
+
+  it('a page opened with filters shows them set and asks for those rows', () => {
+    const client = new QueryClient();
+    const types = ACTIVITY_GROUPS.find((g) => g.id === 'task')!.types;
+    client.setQueryData(
+      activityKey({ projectId: 'shop', types, actor: 'owner', limit: 100 }),
+      pages([ev({ type: 'task.updated', summary: 'task filtered in' })]),
+    );
+    const html = render(<ActivityPage />, client, '/activity?type=task&project=shop&actor=owner');
+    expect(html).toContain('task filtered in');
+    expect(html).toContain('Clear filters');
+    expect(html).toMatch(/<option value="shop" selected="">Shop</);
+    expect(html).toMatch(/<option value="owner" selected="">Owner</);
+    // A project the list has not is named, not shown as "All projects".
+    expect(render(<ActivityPage />, new QueryClient(), '/activity?project=gone')).toMatch(
+      /<option value="gone" selected="">gone</,
+    );
   });
 });
 
