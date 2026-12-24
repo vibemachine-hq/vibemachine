@@ -32,10 +32,11 @@ export const diskFullKey = (nodeId: string) => `disk-full:${nodeId}`;
 
 /** Minimum time between two automatic GCs of a node. */
 export const DISK_GC_COOLDOWN_MS = 10 * 60_000;
-/** Projects without a run for this long count as inactive (their caches are GC candidates). */
+/** Projects without a live run and none created or ended for this long are inactive (their caches are GC candidates). */
 export const PROJECT_INACTIVE_AFTER_MS = 7 * 24 * 3600_000;
 
-const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
+const ACTIVE_RUN_STATUSES = ['queued', 'starting', 'running'] as const;
+const ACTIVE_RUN: ReadonlySet<string> = new Set(ACTIVE_RUN_STATUSES);
 
 export interface DiskMonitorOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'inbox'>;
@@ -63,21 +64,22 @@ export class NodeDiskMonitor {
   gcInput(nodeId: string, targetMb: number, dryRun: boolean): Omit<NodeDiskGcMessage, 'type' | 'request_id'> {
     const now = this.opts.now();
     const since = new Date(now - PROJECT_INACTIVE_AFTER_MS).toISOString();
-    const recent = new Set(this.opts.repos.runs.list({ since }).map((r) => r.project_id));
+    const { runs } = this.opts.repos;
+    const recent = new Set([...runs.list({ since }), ...runs.list({ ended_since: since })].map((r) => r.project_id));
+    // A live run works with its project's cache, whatever the project's status and the run's age (VM-2421).
+    const live = ACTIVE_RUN_STATUSES.flatMap((status) => runs.list({ status }));
+    const inUse = new Set(live.map((r) => r.project_id));
     const projects = this.opts.repos.projects.list().map((p) => ({
       id: p.id,
       slug: p.slug,
       state:
-        p.status === 'archived'
-          ? ('archived' as const)
-          : p.status === 'active' && recent.has(p.id)
-            ? ('active' as const)
+        inUse.has(p.id) || (p.status === 'active' && recent.has(p.id))
+          ? ('active' as const)
+          : p.status === 'archived'
+            ? ('archived' as const)
             : ('inactive' as const),
     }));
-    const active_runs = this.opts.repos.runs
-      .list({ node_id: nodeId })
-      .filter((r) => ACTIVE_RUN.has(r.status))
-      .map((r) => r.id);
+    const active_runs = live.filter((r) => r.node_id === nodeId).map((r) => r.id);
     return { target_mb: Math.max(0, Math.floor(targetMb)), dry_run: dryRun, projects, active_runs };
   }
 

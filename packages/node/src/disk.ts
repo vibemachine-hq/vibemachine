@@ -289,22 +289,25 @@ async function candidates(layout: DiskLayout, fs: DiskFs, docker: DiskDocker, in
       out.push({ step, target: path, label: label(n), bytes, remove: () => fs.remove(path) });
     }
   };
-  const caches = (await fs.list(layout.cache)).filter((id) => id !== 'shared' && byId.get(id)?.state !== 'active');
+  // What a live session uses stays: its project's workspace and, whatever the project's state, its cache (VM-2421).
+  const active = new Set(input.active_runs);
+  const slugs = await fs.list(layout.workspaces);
+  const inUse = new Set<string>();
+  for (const slug of active.size ? slugs : []) {
+    const sessions = await fs.list(join(layout.workspaces, slug, 'sessions'));
+    if (sessions.some((s) => active.has(s))) inUse.add(slug);
+  }
+  const caches = (await fs.list(layout.cache)).filter((id) => {
+    const project = byId.get(id);
+    return id !== 'shared' && project?.state !== 'active' && !(project && inUse.has(project.slug));
+  });
   await dirs('inactive_cache', layout.cache, caches, (id) => byId.get(id)?.slug ?? id);
   // After the caches, but before workspaces: an image can be pulled again, unpushed work in a workspace is lost.
   for (const i of releases.previous) {
     const c = image('old_run_image', i);
     out.push({ ...c, label: `${c.label} (previous release)` });
   }
-  const active = new Set(input.active_runs);
-  const workspaces: string[] = [];
-  for (const slug of await fs.list(layout.workspaces)) {
-    const state = bySlug.get(slug)?.state ?? 'archived';
-    if (state !== 'archived') continue;
-    const sessions = await fs.list(join(layout.workspaces, slug, 'sessions'));
-    if (sessions.some((s) => active.has(s))) continue;
-    workspaces.push(slug);
-  }
+  const workspaces = slugs.filter((s) => (bySlug.get(s)?.state ?? 'archived') === 'archived' && !inUse.has(s));
   await dirs('archived_workspace', layout.workspaces, workspaces, (slug) => slug);
   return out;
 }
