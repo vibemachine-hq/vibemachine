@@ -67,9 +67,11 @@ import {
   FILE_SECRET,
   healthText,
   INTEGRATION_TABS,
+  lackingReasons,
   managedElsewhere,
   nameProblem,
   needsIntegrationCard,
+  notUsed,
   PANEL_TABS,
   projectRolesKey,
   providerChoices,
@@ -352,6 +354,7 @@ function IntegrationCard({
   const pipelines = pipelineLabels(i);
   const caps = i.capabilities.items;
   const missing = [...new Set(caps.flatMap((c) => c.missing_scopes))];
+  const lacking = lackingReasons(i.kinds, caps);
   const cred = i.auth.secret ? credentialText(i.auth.secret) : null;
   return (
     <Card className="flex h-full min-w-0 flex-col">
@@ -389,9 +392,9 @@ function IntegrationCard({
             {caps.map((c) => (
               <span
                 key={c.name}
-                title={c.missing_scopes.length ? `missing: ${c.missing_scopes.join(', ')}` : undefined}
+                title={c.missing_scopes.length ? `missing: ${c.missing_scopes.join(', ')}` : (c.detail ?? undefined)}
               >
-                <Pill tone={c.ok ? 'green' : 'yellow'} mono>
+                <Pill tone={c.ok ? 'green' : notUsed(c) ? 'tx3' : 'yellow'} mono>
                   {c.name}
                 </Pill>
               </span>
@@ -401,6 +404,12 @@ function IntegrationCard({
         {missing.length ? (
           <p className="text-[12px] [overflow-wrap:anywhere] text-yellow">{`Missing scopes: ${missing.join(', ')}`}</p>
         ) : null}
+        {lacking.map((c) => (
+          <p key={c.name} className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+            <span className="font-mono">{c.name}</span>
+            {`: ${c.detail}`}
+          </p>
+        ))}
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
           <dt className="text-tx3">Projects</dt>
           <dd className="min-w-0 truncate text-tx2">{allowedText(i.allowed_projects, projects)}</dd>

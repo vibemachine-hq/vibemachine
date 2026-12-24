@@ -236,6 +236,33 @@ describe('integrations page (VM-1037)', () => {
     expect(deploy).toContain('Configured by the master&#x27;s environment');
   });
 
+  it('a tracker without a project key says so in text; what it does not use is grey, not yellow (VM-2700)', () => {
+    const jira: Integration = {
+      ...base,
+      id: '01JINT00000000000000000009',
+      name: 'jira-x',
+      provider: 'jira',
+      kinds: ['tracker'],
+      source: 'owner',
+      migrated_from: null,
+      capabilities: {
+        items: [
+          { name: 'issues.read', ok: false, missing_scopes: [], detail: 'no project key set (setting project)' },
+          { name: 'webhooks', ok: false, missing_scopes: [], detail: 'not used: the issues are polled' },
+        ],
+        detected_at: now,
+      },
+    };
+    const html = render('/integrations/trackers', [jira]).replace(/<!-- -->/g, '');
+    expect(html).toMatch(/>issues\.read<\/span>: no project key set \(setting project\)<\/p>/);
+    expect(html).toContain('title="not used: the issues are polled"');
+    expect(html).not.toContain('</span>: not used');
+    const pill = (name: string) => new RegExp(`<span ([^>]*)>${name}</span></span>`).exec(html)?.[1];
+    expect(pill('issues.read')).toContain('yellow');
+    expect(pill('webhooks')).toBeDefined();
+    expect(pill('webhooks')).not.toContain('yellow');
+  });
+
   it('panel tabs (VM-1038) host the legacy page and list only integrations not mirrored from it', () => {
     const git = render('/integrations/git');
     // gitea-lab (git_providers) and builtin are shown by the Git providers panel, not as cards.
