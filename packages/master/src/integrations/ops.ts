@@ -61,7 +61,7 @@ export interface IntegrationOpsDeps {
   events?: EventBus;
   /** The legacy git provider a migrated git integration mirrors (key = git provider name, VM-819). */
   legacyGit?: (name: string) => GitProvider | undefined;
-  /** The project's current git provider name (its repo host until the git code reads `integrations.roles`). */
+  /** The record name of the project's current git provider, not its kind (its repo host until the git code reads `integrations.roles`). */
   projectGitName?: (projectId: string) => string | undefined;
   ratePerMinute?: () => number;
   now?: () => number;
