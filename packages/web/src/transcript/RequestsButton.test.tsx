@@ -7,7 +7,14 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fullTime } from '../ui/format.js';
 import { chatRequestsKey } from './chatRequestParts.js';
-import { endsText, recentResult, requestsPanel, RequestsButton, RequestsPanelBody } from './RequestsButton.js';
+import {
+  endsText,
+  recentResult,
+  requestsLabel,
+  requestsPanel,
+  RequestsButton,
+  RequestsPanelBody,
+} from './RequestsButton.js';
 
 const NOW = Date.parse('2026-12-08T12:00:00.000Z');
 // The components read the clock (useNow): pin it to the fixtures' NOW, never wall time (VM-2101: the fixtures expired).
@@ -118,6 +125,13 @@ describe('requests panel model (VM-1363)', () => {
 });
 
 describe('requests button and panel (VM-1363)', () => {
+  it('the label counts in singular and leaves out what is zero (VM-2926)', () => {
+    expect(requestsLabel(1, 1)).toBe('Follow-ups and requests: 1 follow-up armed, 1 request waiting for you');
+    expect(requestsLabel(2, 0)).toBe('Follow-ups and requests: 2 follow-ups armed');
+    expect(requestsLabel(0, 2)).toBe('Follow-ups and requests: 2 requests waiting for you');
+    expect(requestsLabel(0, 0)).toBe('Follow-ups and requests');
+  });
+
   it('the button shows the count; nothing when there is nothing to list', () => {
     const html = render(<RequestsButton runId={RUN} />, items());
     expect(html).toContain('data-testid="chat-requests-button"');
