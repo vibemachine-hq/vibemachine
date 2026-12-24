@@ -14,6 +14,7 @@ import {
   runListQuery,
   shortRun,
   taskMergeLines,
+  limitsChange,
 } from './model.js';
 
 describe('runs list model (task 66)', () => {
@@ -222,5 +223,32 @@ describe('taskMergeLines (VM-1648)', () => {
         paths: 1,
       },
     ]);
+  });
+});
+
+describe('limitsChange: the Live limits dialog (VM-2620)', () => {
+  const lim = { cpus: 2, memory_mb: 2048 };
+  it('says that an emptied limit cannot be removed while the run is on', () => {
+    const r = limitsChange(lim, '', '2048');
+    expect(r).toMatchObject({ change: {}, mem: null });
+    expect(r.cpus).toContain('CPU limit cannot be removed while the run is on');
+    expect(limitsChange(lim, '2', ' ').mem).toContain('memory limit cannot be removed');
+  });
+
+  it('sends only what changed; a limit the run does not have may stay empty', () => {
+    expect(limitsChange(lim, '1.5', '2048')).toEqual({ change: { cpus: 1.5 }, cpus: null, mem: null });
+    expect(limitsChange(lim, '2', '2048').change).toEqual({});
+    expect(limitsChange({ cpus: null, memory_mb: null }, '', '512')).toEqual({
+      change: { memory_mb: 512 },
+      cpus: null,
+      mem: null,
+    });
+  });
+
+  it('names a value out of range', () => {
+    const r = limitsChange(lim, '0', '63');
+    expect(r.change).toEqual({});
+    expect(r.cpus).toContain('above 0');
+    expect(r.mem).toContain('at least 64');
   });
 });
