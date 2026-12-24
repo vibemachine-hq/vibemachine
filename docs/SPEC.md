@@ -5589,8 +5589,9 @@ types or prefixes; `when.if` holds conditions on the event context (`data.run.mo
 fields of actions take `{{path}}` placeholders. Actions: create task, inbox item, start run (mode or the
 scheduler's choice), signed webhook. Each rule runs at most once per event (`automation_executions` is unique per
 rule and event seq), logs `automation.executed` / `automation.failed`, and failures keep one open, non-blocking inbox
-item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). No rule can
-loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
+item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). An
+action a master crash cut off is not repeated, since it may have taken effect: after the restart its execution ends as
+failed ("interrupted by a master restart") and is reported like any failure (VM-2447). No rule can loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
 `max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). Rules with a removed action are
 refused by the VM-991 migration (§17.45.8), never dropped silently.
 
