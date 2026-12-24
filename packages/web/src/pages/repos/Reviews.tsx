@@ -29,7 +29,9 @@ export const gitLinksKey = (projectId: string, taskId?: string) =>
   (taskId ? ['git', 'links', projectId, taskId] : ['git', 'links', projectId]) as readonly string[];
 const commentsKey = (projectId: string) => ['activity', 'git-comments', projectId] as const;
 
-/** The project's git links (newest first), or a task's (`taskId`). */
+const RECENT_LINKS = 100;
+
+/** The project's newest git links, or a task's (`taskId`). */
 export function useGitLinks(projectId: string, taskId?: string, enabled = true) {
   return useQuery({
     queryKey: gitLinksKey(projectId, taskId),
@@ -38,7 +40,25 @@ export function useGitLinks(projectId: string, taskId?: string, enabled = true) 
       (
         (await api.ops.listGitLinks({
           params: { id: projectId },
-          query: { limit: 100, ...(taskId ? { filter: { task_ids: taskId } } : {}) } as never,
+          query: { limit: RECENT_LINKS, ...(taskId ? { filter: { task_ids: taskId } } : {}) } as never,
+        })) as { items: GitLink[] }
+      ).items,
+  });
+}
+
+/**
+ * Every open link of the project: the newest page may hold none of them (VM-2696). Asked only when that page is full, a
+ * shorter one is the whole list.
+ */
+function useOpenLinks(projectId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...gitLinksKey(projectId), 'open'],
+    enabled,
+    queryFn: async () =>
+      (
+        (await api.ops.listGitLinks({
+          params: { id: projectId },
+          query: { limit: 500, filter: { state: 'open' } } as never,
         })) as { items: GitLink[] }
       ).items,
   });
@@ -106,6 +126,8 @@ export function ReviewsCard({
   const view = switchable && !refused ? picked : 'mine';
   const optedIn = repos.some((r) => r.integration === 'pull_request' || r.issue_sync);
   const links = useGitLinks(project.id);
+  const full = (links.data?.length ?? 0) >= RECENT_LINKS;
+  const openLinks = useOpenLinks(project.id, full);
   const tasks = useBoardTasks(project.id);
   const comments = useQuery({
     queryKey: commentsKey(project.id),
@@ -130,7 +152,9 @@ export function ReviewsCard({
       void qc.invalidateQueries({ queryKey: commentsKey(project.id) });
     },
   });
-  const all = links.data ?? [];
+  const recent = links.data ?? [];
+  const listed = new Set(recent.map((l) => l.id));
+  const all = [...recent, ...(full ? (openLinks.data ?? []) : []).filter((l) => !listed.has(l.id))];
   if (!optedIn && all.length === 0 && !known) return null;
   const prs = all.filter((l) => l.kind === 'pull_request');
   const open = prs.filter((l) => l.state === 'open');
@@ -216,9 +240,23 @@ export function ReviewsCard({
             ) : (
               <>
                 <section aria-label="Open pull requests" className="flex flex-col gap-2">
-                  <h3 className="text-[12px] font-semibold text-tx2">{`Open pull requests · ${open.length}`}</h3>
+                  <h3 className="text-[12px] font-semibold text-tx2">
+                    {full && !openLinks.data ? 'Open pull requests' : `Open pull requests · ${open.length}`}
+                  </h3>
+                  {full && openLinks.error ? (
+                    <LoadError
+                      what="all open pull requests"
+                      error={openLinks.error}
+                      onRetry={() => void openLinks.refetch()}
+                      retrying={openLinks.isFetching}
+                    />
+                  ) : null}
                   {open.length ? (
                     <ul className="flex flex-col divide-y divide-bd rounded-md border border-bd">{open.map(row)}</ul>
+                  ) : full && !openLinks.data ? (
+                    openLinks.error ? null : (
+                      <Note>Loading…</Note>
+                    )
                   ) : (
                     <p className="text-[13px] text-tx3">
                       No open pull request. Runs of repos with integration “pull request” open one when they finish.
@@ -240,6 +278,11 @@ export function ReviewsCard({
                       {finished.map(row)}
                     </ul>
                   </details>
+                ) : null}
+                {full ? (
+                  <p className="text-[12px] text-tx3">
+                    {`Listed are the open ones and the newest ${RECENT_LINKS} of all.`}
+                  </p>
                 ) : null}
               </>
             )}

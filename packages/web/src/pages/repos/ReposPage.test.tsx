@@ -257,6 +257,25 @@ describe('pull requests and issue sync (VM-775)', () => {
     expect(html).toContain('Runs open a pull request into develop');
   });
 
+  it('an open pull request behind 100 newer entries is listed; none is claimed before all open ones are read (VM-2696)', () => {
+    const newer = Array.from({ length: 100 }, (_, n) => ({
+      ...link,
+      id: `merged-${n}`,
+      number: 200 + n,
+      state: 'merged',
+    }));
+    const page = (open?: unknown[]) =>
+      render('/projects/shop/settings?section=repos', (c) => {
+        setup(true, newer)(c);
+        if (open) c.setQueryData([...gitLinksKey(P), 'open'], open);
+      });
+    const html = page([{ ...link, title: 'Waits for a merge', state: 'open' }]);
+    expect(html).toContain('Open pull requests · 1');
+    expect(html).toContain('Waits for a merge');
+    expect(page()).not.toContain('No open pull request');
+    expect(page([])).toContain('No open pull request');
+  });
+
   it('with an issue tracker only the pull request switch is blocked (VM-2319)', () => {
     const sync = (tracker: object | null) => {
       const html = render('/projects/shop/settings?section=repos&repo=api', (c) => {
