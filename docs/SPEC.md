@@ -8685,7 +8685,7 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 /integrations/:ref/mcp`, `vibem integration mcp`) and the generated MCP entry. The capabilities are
 `integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
 `integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
-project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
+project's current git provider (its record, not its kind) counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
 `vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|wait|logs|jobs|checks` over the git ops
 `ci.runs`, `ci.run`, `ci.logs` (VM-1382: a run's failed or named jobs with their highlights and last lines), `ci.jobs` and
 `ci.checks` (VM-1769: a run's jobs; the checks of a branch, tag or commit), `repo.rulesets` (`vibem repo rulesets`) and
