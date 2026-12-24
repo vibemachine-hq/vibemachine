@@ -6325,6 +6325,9 @@ only tasks without one), and a run's `task start` of a task of another profile i
 stream: the main stream, then unpaused lanes without a run (a lane keeps one run at a time; a lane's own profile is its
 lane run's work) — within `workflow.max_dev_runs` together with the project's other dev runs, when dev runs may start
 (dev chosen, or `workflow.mode` parallel; never beside a merge/test phase in direct mode, not past the work cycle gate).
+On the main stream the auto stream's filter (§17.35) also holds between the starts of one pass (VM-2478): a dedicated
+start whose task is linked to or overlaps the task of a run started before it waits, and another profile task that may
+run beside them takes the slot.
 Further tasks of that profile go to that run through `vibem next`. A dedicated start refused for its pinned account
 (409 `run_profile_wait`) holds back only that task: the pass goes on with the project's other starts.
 
@@ -7382,7 +7385,7 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   overshoot — and while `tasks/next` for the main stream finds a task that may run beside theirs. A main-stream dev
   run's `tasks/next` (and the scheduler's question for the main stream) skips every task linked to a task in progress
   in another active run of the project — by `depends_on`, transitively in either direction, or as parent/subtask — or
-  whose footprint overlaps one of theirs; the `explain` reason names it ("VM-12 overlaps VM-9 in progress
+  whose footprint overlaps one of theirs — a task a run was started for counts from that start on (VM-2478); the `explain` reason names it ("VM-12 overlaps VM-9 in progress
   (packages/web/src/pages/** / packages/web/**)", with ", learned from merged tasks" when a learned footprint did). With only such tasks left a run gets none and ends, and the
   scheduler starts nothing new for them until the blocking task leaves `in_progress` (review after its per-task
   merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `max_dev_runs` 1 apply no such filter. The dev harness

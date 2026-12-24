@@ -79,13 +79,66 @@ function segmentsMeet(a: string, b: string): boolean {
   return pa.startsWith(pb) || pb.startsWith(pa);
 }
 
+/** A glob with more alternatives than this is not written out: it counts as overlapping. */
+const MAX_ALTERNATIVES = 64;
+
+/** The outermost brace groups of a glob with their alternatives; null when a brace is not closed. */
+function braceGroups(glob: string): { start: number; end: number; parts: string[] }[] | null {
+  const groups: { start: number; end: number; parts: string[] }[] = [];
+  let depth = 0;
+  let start = 0;
+  let from = 0;
+  let parts: string[] = [];
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '{' && ++depth === 1) {
+      start = i;
+      from = i + 1;
+      parts = [];
+    } else if (c === ',' && depth === 1) {
+      parts.push(glob.slice(from, i));
+      from = i + 1;
+    } else if (c === '}' && depth > 0 && --depth === 0) {
+      groups.push({ start, end: i, parts: [...parts, glob.slice(from, i)] });
+    }
+  }
+  return depth === 0 ? groups : null;
+}
+
+/**
+ * The glob with every brace group that spans a `/` written out (`{a/b,c}/**` → `a/b/**`, `c/**`), so that it can be cut
+ * at its slashes (VM-2478); groups within one segment stay. Null when it cannot be told (a brace not closed, too many).
+ */
+function alternatives(glob: string): string[] | null {
+  const out: string[] = [];
+  const todo = [glob];
+  while (todo.length > 0) {
+    const g = todo.pop()!;
+    const groups = braceGroups(g);
+    if (!groups) return null;
+    const group = groups.find((x) => x.parts.some((p) => p.includes('/')));
+    if (group) todo.push(...group.parts.map((p) => g.slice(0, group.start) + p + g.slice(group.end + 1)));
+    else out.push(g);
+    if (out.length + todo.length > MAX_ALTERNATIVES) return null;
+  }
+  return out;
+}
+
 /**
  * Whether two globs may own a common path — conservative (task VM-300): segment by segment from the root, `**` overlaps
  * everything below it, other segments must meet (`segmentsMeet`); when one glob ends first they overlap (a glob
  * without wildcards owns its directory). So `src/a/**` / `src/b/**` and `pages/SearchPage.tsx` / `pages/NodesPage*`
  * are disjoint, `src/**` / `src/a/*.ts`, `pages/NodesPage.tsx` / `pages/NodesPage*` and `*.md` / `README.md` overlap.
+ * Braces that span a `/` are compared by their alternatives.
  */
 export function globsOverlap(a: string, b: string): boolean {
+  const as = alternatives(a);
+  const bs = alternatives(b);
+  if (!as || !bs) return true;
+  return as.some((x) => bs.some((y) => segmentsOverlap(x, y)));
+}
+
+function segmentsOverlap(a: string, b: string): boolean {
   const sa = a.replace(/^\.\//, '').replace(/\/+$/, '').split('/');
   const sb = b.replace(/^\.\//, '').replace(/\/+$/, '').split('/');
   for (let i = 0; i < Math.min(sa.length, sb.length); i++) {
