@@ -1481,6 +1481,11 @@ export function actionLabel(a: TaskAction, mode: UiMode): string {
   return mode === 'simple' && a === 'block' ? 'Put on hold' : ACTION_LABEL[a];
 }
 
+/** Title of the dialog an action opens: the words of its button (VM-2509). */
+export function actionTitle(a: TaskAction, key: string, mode: UiMode): string {
+  return mode === 'simple' && a === 'block' ? `Put ${key} on hold` : `${ACTION_LABEL[a]} ${key}`;
+}
+
 /** New task › More fields: the fields of the full form, per mode (simple leaves out the run tuning). */
 export const FORM_FIELDS = [
   'type',

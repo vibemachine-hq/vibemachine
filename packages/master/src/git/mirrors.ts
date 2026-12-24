@@ -60,7 +60,14 @@ import {
   type MirrorScan,
 } from './mirror-scan.js';
 import { LfsUpstream } from './lfs-upstream.js';
-import { copyLfsContents, MirrorWithoutLfs, rangePointers } from './mirror-lfs.js';
+import {
+  copyLfsContents,
+  fetchLfsFile,
+  MirrorWithoutLfs,
+  planLfsCopy,
+  rangePointers,
+  type LfsCopy,
+} from './mirror-lfs.js';
 import { parseCredential, repoCredential } from './remote-creds.js';
 import type { ProjectGit } from './providers.js';
 import { reviewMoves } from './ref-events.js';
@@ -327,6 +334,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     const gitleaks: GitleaksRunner = {
       version: () => scanner.version(),
       scan: (dir, logOpts, config) => unlessStopped(() => scanner.scan(dir, logOpts, config, signal)),
+      scanDir: (dir, config) => unlessStopped(() => scanner.scanDir(dir, config, signal)),
     };
     const repo = opts.repos.repos.get(String(params.repo_id));
     if (!repo) throw new Error('repo not found');
@@ -362,11 +370,12 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     const src = credentialArgs(source);
     // A tag (VM-1389) travels as itself: `refs/tags/<name>` in the cache and on the mirror.
     const ref = branch.startsWith(TAG_REF) ? branch : `refs/heads/${branch}`;
+    const sshSource = viaSsh ? opts.sshSource!(repo) : null;
     log(`fetch ${refLabel(branch)} from ${repo.remote}`);
     const refspec = `+${ref}:${ref}`;
     await step(`fetch of ${branch} from ${repo.remote} failed`, branch, () =>
-      viaSsh
-        ? withSshGit(opts.ssh!, opts.sshSource!(repo), ({ env, transport }) =>
+      sshSource
+        ? withSshGit(opts.ssh!, sshSource, ({ env, transport }) =>
             exec([...transport, '-C', cache, 'fetch', '--quiet', repo.remote, refspec], env),
           )
         : exec([...src.args, '-C', cache, 'fetch', '--quiet', repo.remote, refspec], src.env),
@@ -451,6 +460,31 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       );
       if (known) exclude.push(oid);
     }
+    // Git LFS contents the push takes along (VM-2967); the scan reads them too (VM-2973).
+    const upstream = (url: string, creds: Creds) => ({
+      url,
+      project: repo.project_id,
+      ...(creds
+        ? { authorization: `Basic ${Buffer.from(`${creds.username}:${creds.password}`).toString('base64')}` }
+        : {}),
+    });
+    const copy: LfsCopy = {
+      lfs,
+      source: sshSource ? { ssh: sshSource, project: repo.project_id } : upstream(repo.remote, source),
+      mirror: upstream(mirror.url, target),
+      signal,
+      log,
+    };
+    const lfsStep = `Git LFS files of ${refLabel(branch)} for mirror ${mirror.name} (${mirror.url}) failed`;
+    const pointers = await unlessStopped(() => rangePointers(exec, cache, sha, exclude, signal));
+    const files = await step(lfsStep, branch, () => unlessStopped(() => planLfsCopy(copy, pointers))).catch(
+      (err: Error) => {
+        // Trying again changes nothing.
+        if (err.cause instanceof MirrorWithoutLfs)
+          throw new PermanentFailure(err.message, { status: 'no_lfs', ...base });
+        throw err;
+      },
+    );
     const settings = mirrorScanConfig(opts.repos, repo.project_id);
     const once = Array.isArray(params.allow) ? params.allow.map(String) : [];
     log(
@@ -465,6 +499,10 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       maxBlobBytes: settings.max_blob_mb * 1024 * 1024,
       deniedPaths: settings.denied_paths,
       allow: [...settings.scan_allow, ...once],
+      lfs: {
+        files,
+        fetch: (file, dest) => step(lfsStep, branch, () => unlessStopped(() => fetchLfsFile(copy, file, dest))),
+      },
       log,
     });
     if (signal.aborted) throw stopped();
@@ -492,33 +530,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       return { status: 'awaiting_approval', ...base, scan: scanJson };
     }
     // Before the refs (VM-2967): the mirror never holds a pointer whose contents are still on their way.
-    const pointers = await unlessStopped(() => rangePointers(exec, cache, sha, exclude, signal));
-    if (pointers.length) {
-      const upstream = (url: string, creds: Creds) => ({
-        url,
-        project: repo.project_id,
-        ...(creds
-          ? { authorization: `Basic ${Buffer.from(`${creds.username}:${creds.password}`).toString('base64')}` }
-          : {}),
-      });
-      await step(`Git LFS files of ${refLabel(branch)} for mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
-        unlessStopped(() =>
-          copyLfsContents({
-            lfs,
-            source: viaSsh ? { ssh: opts.sshSource!(repo), project: repo.project_id } : upstream(repo.remote, source),
-            mirror: upstream(mirror.url, target),
-            files: pointers,
-            signal,
-            log,
-          }),
-        ),
-      ).catch((err: Error) => {
-        // Trying again changes nothing.
-        if (err.cause instanceof MirrorWithoutLfs)
-          throw new PermanentFailure(err.message, { status: 'no_lfs', ...base, scan: scanJson });
-        throw err;
-      });
-    }
+    await step(lfsStep, branch, () => unlessStopped(() => copyLfsContents(copy, files)));
     log(`push ${refLabel(branch)} (${sha.slice(0, 12)}) to mirror ${mirror.name} ${mirror.url}`);
     // Without the signal: a push that is cut off may have arrived or not, one that ends says so.
     if (signal.aborted) throw stopped();

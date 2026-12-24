@@ -81,8 +81,8 @@ import { CiBranchLink, useCiOffered } from '../repos/Ci.js';
 import { GitLinkAnchor, GitLinkState, useGitLinks } from '../repos/Reviews.js';
 import { useSimple } from '../../ui/uiMode.js';
 import {
-  ACTION_LABEL,
   actionLabel,
+  actionTitle,
   actOnTask,
   asksFirst,
   assumptionLabel,
@@ -1800,6 +1800,8 @@ const NOTE_HINT: Partial<Record<TaskAction, string>> = {
   reject: 'The note becomes the handoff; the attempt counter goes up.',
 };
 
+const SIMPLE_HOLD_HINT = 'Needs me shows the note with the task.';
+
 /** Asks for the note of a block / reject before the action runs; the caller closes it once the action went through. */
 export function NotePrompt({
   task,
@@ -1819,15 +1821,17 @@ export function NotePrompt({
   onConfirm: (note: string) => void;
 }) {
   const [note, setNote] = useState('');
+  const mode = useSimple() ? 'simple' : 'expert';
+  const hint = mode === 'simple' && action === 'block' ? SIMPLE_HOLD_HINT : NOTE_HINT[action];
   return (
     <Dialog
-      title={`${ACTION_LABEL[action]} ${task.key}`}
+      title={actionTitle(action, task.key, mode)}
       onClose={onCancel}
       actions={
         <>
           <Button onClick={onCancel}>Back</Button>
           <Button kind="primary" disabled={busy} onClick={() => onConfirm(note)}>
-            {ACTION_LABEL[action]}
+            {actionLabel(action, mode)}
           </Button>
         </>
       }
@@ -1842,7 +1846,7 @@ export function NotePrompt({
         onChange={(e) => setNote(e.target.value)}
         className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
       />
-      {NOTE_HINT[action] ? <p className="mt-1 text-[12px] text-tx3">{NOTE_HINT[action]}</p> : null}
+      {hint ? <p className="mt-1 text-[12px] text-tx3">{hint}</p> : null}
       {error ? <ErrorLine className="mt-2 text-[13px]">{error}</ErrorLine> : null}
     </Dialog>
   );

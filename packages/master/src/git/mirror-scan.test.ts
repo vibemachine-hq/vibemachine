@@ -54,6 +54,7 @@ function fakeGitleaks(report: (range: string) => unknown[] = () => [], version: 
   const calls: { range: string; config: string | null }[] = [];
   const runner: GitleaksRunner = {
     version: async () => version,
+    scanDir: async () => '[]',
     scan: async (_dir, range, config) => {
       calls.push({ range, config });
       return JSON.stringify(report(range));
