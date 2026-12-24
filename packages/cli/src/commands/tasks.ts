@@ -1427,6 +1427,7 @@ export const taskCommands: Command[] = [
     path: ['milestone', 'check'],
     summary: 'record the acceptance check: --passed or --failed [-m note] (test runs, owner, controllers)',
     args: [{ name: 'milestone', required: true }],
+    write: true,
     options: {
       project: projectOpt,
       passed: { type: 'boolean', description: 'the acceptance holds' },

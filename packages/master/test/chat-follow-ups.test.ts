@@ -563,6 +563,9 @@ describe('follow-ups: deployed in another project (VM-1112)', () => {
     const deleted = followUp(svc, chat, { on: 'deployed', pipeline: 'stage', pipeline_id: prod.id });
     expect(when(deleted).pipeline_id).toBe(stage.id);
     mdb.repos.pipelines.update(prod.id, { name: 'release-prod' });
+    // Named by its new name (VM-2950); the other one is left alone.
+    expect(when(svc.get(renamed.id, undefined))).toMatchObject({ pipeline: 'release-prod', pipeline_id: prod.id });
+    expect(when(svc.get(deleted.id, undefined)).pipeline).toBe('stage');
     mdb.repos.pipelines.delete(stage.id);
     await svc.sweepFollowUps();
     expect(svc.get(renamed.id, undefined).state).toBe('pending');

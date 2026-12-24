@@ -305,6 +305,7 @@ export const artifactCommands: Command[] = [
     path: ['artifact', 'rm'],
     summary: 'remove an artifact',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       await ctx.call('deleteArtifact', { params: { id: ctx.arg('id') as string } });
       ctx.print({ ok: true }, () => [`removed ${ctx.arg('id') as string}`]);

@@ -42,7 +42,7 @@ export const Followup = named(
     pipeline_id: Ulid.nullable(),
     for: FollowupFor,
     status: FollowupStatus,
-    /** The trigger as given (`merged:VM-303`). */
+    /** The trigger as given (`merged:VM-303`); while it waits, a renamed pipeline is named by its new name (VM-2950). */
     when: z.string(),
     created_by: z.string(),
     created_at: Timestamp,
