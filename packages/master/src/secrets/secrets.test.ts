@@ -214,7 +214,7 @@ describe('/secrets API', () => {
   });
   afterEach(() => app.close());
 
-  const call = (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object, bearer = owner) =>
+  const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object, bearer = owner) =>
     app.inject({
       method,
       url: `/api/v1${url}`,
