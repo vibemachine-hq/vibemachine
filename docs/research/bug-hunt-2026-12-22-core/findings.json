@@ -1919,7 +1919,7 @@
   "priority": "3",
   "where": "packages/master/src/git/github-app.ts:124-134 (GitHubAppTokens.installationId keeps the id in this.installations for the life of the process); used by installationToken (:172), mint (:209) and describe (:140), none of which drops it on a 404. packages/master/src/extensions.ts:96 creates the adapter once at the start of the master, so nothing else clears it.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/hook-github-app-reinstalled.test.ts"
+   "packages/master/src/git/github-app-reinstalled.test.ts"
   ],
   "fail": "2 failed, 1 passed (the control: a master started after the reinstall).\nAssertionError: expected 'GitHub refused an installation token …' to be 'ghs_of_88' (:52)\nAssertionError: expected 'the GitHub App has no installation 77' to be '88' (:58, the integration's Test)",
   "reach": "1. A GitHub integration that signs in as an App (or has an App for per-run tokens) without the optional 'App installation id'; the dialog says 'empty = looked up from the owner'. The id is looked up once. 2. The owner uninstalls the App from the organisation and installs it again, for example after a mistake. GitHub creates a new installation with an id of its own. Changing the App's repositories or permissions does not do this. 3. When the last token has run out, at most 55 minutes later, every request names the old installation and GitHub answers 404.",

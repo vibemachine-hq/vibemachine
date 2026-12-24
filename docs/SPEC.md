@@ -8300,7 +8300,9 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   the integration the GitHub App itself: the secret is the App's private key (PEM), settings `app_id` and `owner`
   (required in the dialog; the organisation or user the App is installed on), optional `app_installation_id`. Every
   git call uses an installation token minted from it (all the installation may do, cached in memory until five
-  minutes before GitHub's one-hour expiry); nodes clone as `x-access-token`; repos are created only in an
+  minutes before GitHub's one-hour expiry). Without `app_installation_id` the installation found on `owner` is only
+  remembered: when GitHub no longer knows it (the App was uninstalled and installed again) it is looked up again, Test
+  always looks it up, and a cached token GitHub answers 401 to is replaced (VM-2315). Nodes clone as `x-access-token`; repos are created only in an
   organisation; `/user` is never called. Test names the App and the installation (`<slug> (App installation <id> on
   <account>)`); capabilities follow `GET /app/installations/:id` permissions (`contents` read/write → repos, push,
   merge; `administration: write` → repo create/delete, rulesets, deploy keys; `pull_requests: write`;
