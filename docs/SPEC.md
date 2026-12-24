@@ -1620,8 +1620,10 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   image an owner built on the run image inherits the title: it counts, but is never removed under its own name. `effective_resources.disk`
   shows `used_mb`, `budget_mb` (= `allocatable.disk_gb`), `host_free_pct`, `pressure` (> 90 % of the budget),
   `below_floor` (host < 10 % free) and `accepting_runs` (neither). The master starts a node GC (`disk.gc`) above 90 %,
-  at most every 10 min, down to 80 % of the budget; projects are `active` (status active with a run in the last 7
-  days), `inactive` (others) or `archived` (archived, or unknown to the master). If the GC cannot get below 90 % the
+  at most every 10 min, down to 80 % of the budget; projects are `active` (a queued,
+  starting or running run, whatever the project's status and the run's age, or status active with a run created or
+  ended in the last 7 days), `inactive` (others) or `archived` (archived, or unknown to the master). The node also
+  keeps the cache of every listed project with a live session on it (VM-2421). If the GC cannot get below 90 % the
   owner gets one `node` inbox item per episode. A run's quota is its `resources.limits.disk_gb` (task 212; the node's
   `limits_per_run_max.disk_gb` for runs from before): a `run.disk_warning` event at 90 %, at 100 % the master stops the run
   (`reason: disk_quota`, `blocked` inbox item, `run.ended`) and sends `run.stop` to the node so the container stops

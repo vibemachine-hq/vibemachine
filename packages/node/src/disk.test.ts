@@ -144,6 +144,21 @@ describe('disk accounting (task 132)', () => {
     expect(idle).toMatchObject({ items: [], over_target: false, before_mb: 1211, after_mb: 1211 });
   });
 
+  it('keeps the cache of a project with a live session, whatever its state (VM-2421)', async () => {
+    const fs = fakeFs({
+      '/d/cache/P1/npm': 100,
+      '/d/cache/P2/npm': 100,
+      '/d/workspaces/shop/sessions/R1/ws': 1,
+      '/d/workspaces/tools/sessions/R2/ws': 1,
+    });
+    const projects = [
+      { id: 'P1', slug: 'shop', state: 'inactive' as const },
+      { id: 'P2', slug: 'tools', state: 'inactive' as const },
+    ];
+    await runDiskGc(layout, fs, fakeDocker([]), { target_mb: 0, projects, active_runs: ['R1'] });
+    expect(fs.removed).toEqual(['/d/cache/P2']);
+  });
+
   it('the Nix store counts toward the total; its unreferenced paths are collected first (task 297)', async () => {
     const tree = { '/d/nix/store/a': 500, '/d/cache/P9/x': 100 };
     const fs = fakeFs(tree);
