@@ -21,7 +21,7 @@ import { isDeployKeySecret, sshRemote } from '../git/ssh.js';
 import { pushEvents, type GitProviderService } from '../git/providers.js';
 import { providerHosts } from '../projects/service.js';
 import { actorOf } from './actor.js';
-import { ownerOnlyFields, permissionOpens } from './owner-only.js';
+import { ownerOnlyFields, pastedSecretsOnly, permissionOpens } from './owner-only.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -66,6 +66,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
   );
   registerRoute(api, routes.addGitProvider, deps, ({ body, principal }) => {
     if (!git.providers) throw fixed();
+    if (principal?.grant.kind !== 'owner') pastedSecretsOnly({ token_secret: body.token_secret });
     return git.providers.create(body, actorOf(principal));
   });
   registerRoute(api, routes.patchGitProvider, deps, ({ params, body, ifMatch, principal, request }) => {

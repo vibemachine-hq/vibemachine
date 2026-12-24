@@ -7035,6 +7035,13 @@ with the milestone, also when the creation of the milestone is undone, and the d
 earlier delete stay listed until they are removed, but their focus holds nothing. An existing milestone without tasks
 still never fires (VM-95).
 
+### 2026-12-24 — Who adds an integration without being the owner brings its credential (VM-2349)
+
+`integrations.create` opens adding and testing integrations and git providers, not the vault: from a caller that is not
+the owner their credentials are pasted values, and the name of a stored secret or an external ref is refused (403),
+whatever permissions or presets allow. Changing a git provider keeps the rule of VM-917 (an explicit allow of
+`integrations.edit` opens `url` and `token_secret`).
+
 ### 2026-12-24 — Bulk acknowledge follows an explicit deny of the health capabilities (VM-2350)
 
 `POST /inbox/bulk` `acknowledge` asks for `inbox.answer`; a health item in it now also follows an explicit deny (or

@@ -4587,7 +4587,8 @@ routing stays in Settings.
   `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
   standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted. The inline
   owner checks inside handlers follow the same rule (task VM-917): an account's `secret`/`credential`/`enabled`
-  (`accounts.edit`), a git provider's `url`/`token_secret` (`integrations.edit`), deleting the secret with a provider
+  (`accounts.edit`), a git provider's `url`/`token_secret` (`integrations.edit`; adding or testing a new integration or git provider,
+  `integrations.create`, takes only pasted credentials from anyone but the owner, VM-2349), deleting the secret with a provider
   or automation and an automation's inline secret value (`secrets.write`), a node's owner-only runtime switches
   (`nodes.update`), root commands on a node (`nodes.host_exec`: deny refuses them even to the global controller, allow
   opens them to a role let onto the route by `nodes.exec`; the owner still confirms each controller call), and the
