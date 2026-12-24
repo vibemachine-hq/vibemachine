@@ -39,7 +39,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const service = () =>
+const service = (over: { redactor?: Redactor } = {}) =>
   new DbMaintenance({
     sqlite,
     dbName: 'vibemachine.db',
@@ -48,6 +48,7 @@ const service = () =>
     redactor: new Redactor(),
     migrationsDir: join(dir, 'drizzle'),
     now: () => Date.parse('2026-12-03T12:00:00.000Z'),
+    ...over,
   });
 
 describe('DbMaintenance migrations (VM-461)', () => {
@@ -87,6 +88,35 @@ describe('DbMaintenance migrations (VM-461)', () => {
     });
     expect(() => db.applyMigrations('owner')).toThrow(/no database file to copy/);
     expect(db.migrations().pending).toEqual(['0001_a']);
+  });
+});
+
+describe('DbMaintenance last runs (VM-2835)', () => {
+  it('keeps how each action ended: the result, a failure with its reason, never a scanned value', () => {
+    const value = 'plain words kept in the vault';
+    const redactor = new Redactor();
+    redactor.addSecret(value);
+    const db = service({ redactor });
+    expect(db.last()).toEqual({ integrity: null, backup: null, migrations: null, node_status: null, scan: null });
+    const integrity = db.integrity();
+    const backup = db.backup('owner');
+    const applied = db.applyMigrations('owner');
+    expect(() => db.applyMigrations('owner')).toThrow('no pending migrations');
+    sqlite.exec('CREATE TABLE leaky (note TEXT)');
+    sqlite.prepare('INSERT INTO leaky VALUES (?)').run(value);
+    const scan = db.scanSecrets('owner');
+    expect(scan.findings).toEqual([{ table: 'leaky', column: 'note', rows: 1, expected: false }]);
+    const at = '2026-12-03T12:00:00.000Z';
+    // The copy a repair takes is the repair's: the last copy asked for stays the one shown.
+    expect(applied.backup.name).not.toBe(backup.name);
+    expect(db.last()).toEqual({
+      integrity: { at, ms: 0, error: null, result: integrity },
+      backup: { at, ms: 0, error: null, result: backup },
+      migrations: { at, ms: 0, error: 'no pending migrations', result: null },
+      node_status: null,
+      scan: { at, ms: 0, error: null, result: scan },
+    });
+    expect(JSON.stringify(db.last())).not.toContain(value);
   });
 });
 

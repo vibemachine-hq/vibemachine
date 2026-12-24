@@ -177,6 +177,7 @@ import {
   DbBackupList,
   DbBackupRequest,
   DbIntegrity,
+  DbMaintenanceLast,
   DbMigrations,
   DbNodeStatusRequest,
   DbRepairResult,
@@ -4462,6 +4463,14 @@ const coreRoutes = defineRoutes({
     body: DbBackupRequest,
     response: DbBackup,
     status: 201,
+  },
+  getDbMaintenanceLast: {
+    method: 'GET',
+    path: '/admin/db/last',
+    summary: 'What each maintenance action last did since the master started: when, how long, its result or error',
+    tags: ['database'],
+    scopes: [O],
+    response: DbMaintenanceLast,
   },
   getDbIntegrity: {
     method: 'GET',

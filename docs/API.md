@@ -1046,6 +1046,7 @@ integration's own credential. CLI: `vibem integration mcp <name> --enable (--ser
 | DELETE | /backups/:name → `{ok}`; 404 unknown. Audited `backup.deleted` (VM-1530) | O | `vibem backup rm <name>` |
 | GET | /admin/db/backups → `DbBackupList {dir, keep, items: DbBackup[]}` — database copies taken by maintenance (task VM-461), newest first; `DbBackup {name, path, bytes, created_at}` | O | `vibem admin db backups` |
 | POST | /admin/db/backup `{reason?}` → 201 `DbBackup` — `VACUUM INTO <backups dir>/<db file>.bak-<UTC stamp>` now, the newest 10 kept; 409 for an in-memory database. Audited `db.maintenance` | O | `vibem admin db backup [--reason]` |
+| GET | /admin/db/last → `DbMaintenanceLast {integrity, backup, migrations, node_status, scan}`, each `{at, ms, error, result}` or null — what each action last did since the master started, with the result its own route answered; kept in memory (task VM-2835) | O | `vibem admin db last` |
 | GET | /admin/db/integrity → `DbIntegrity {ok, integrity[], foreign_keys[{table, rowid, parent}]}` (at most 100 each) | O | `vibem admin db integrity` |
 | GET | /admin/db/migrations → `DbMigrations {migrations[{tag, when, applied, out_of_order}], pending[], unknown}` | O | `vibem admin db migrations` |
 | POST | /admin/db/migrations/apply → `DbRepairResult {ok, what, backup, applied[]}` — a copy, then the pending (also out-of-order) migrations; 409 when none is pending | O | `vibem admin db migrations --apply` |

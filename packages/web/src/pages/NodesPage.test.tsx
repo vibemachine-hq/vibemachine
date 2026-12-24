@@ -531,7 +531,7 @@ describe('NodesPage (task 71)', () => {
     const page = (n: Node) => render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), n));
     const bare = page(node({ labels: {}, taints: [], work_windows: [] }));
     expect(bare).toContain('>Drain…<');
-    expect(bare).toMatch(/aria-label="More for [^"]*: rename, delete logins, remove" [^>]*aria-haspopup="menu"/);
+    expect(bare).toMatch(/aria-label="More for [^"]*: rename, set status, delete logins, remove" [^>]*aria-haspopup="menu"/);
     expect(bare).not.toContain('Remove node…');
     expect(bare).not.toContain('Tool versions, Nix profiles');
     expect(bare).not.toContain('>Placement<');
