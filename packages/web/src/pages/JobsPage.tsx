@@ -304,6 +304,10 @@ export function JobsPage() {
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <QueryRefreshError what="the jobs" q={refreshOf(q)} />
+      {/* Above the list (VM-2548): below its rows nobody sees why the linked job did not open. */}
+      {open && !selected && one.error ? (
+        <ErrorLine>{isNotFound(one.error) ? `Job ${open} not found.` : errorMessage(one.error)}</ErrorLine>
+      ) : null}
       <p className="text-[13px] text-tx2" aria-label="Jobs summary">
         {stats ? jobsSummary(stats) : counts.error ? 'Could not count the jobs' : 'Counting the jobs…'}
       </p>
@@ -442,8 +446,6 @@ export function JobsPage() {
           runHref={jobRunHref(selected, projects)}
           onClose={() => set('job', null)}
         />
-      ) : open && one.error ? (
-        <Note tone="red">{isNotFound(one.error) ? `Job ${open} not found.` : errorMessage(one.error)}</Note>
       ) : null}
     </div>
   );

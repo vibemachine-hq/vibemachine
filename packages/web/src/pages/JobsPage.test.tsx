@@ -15,6 +15,7 @@ import {
   jobLogsKey,
   canRetry,
   jobRunHref,
+  jobKey,
   jobTitle,
   jobsListKey,
   jobSortColumns,
@@ -95,7 +96,7 @@ function render(
   path: string,
   data: Job[] = jobs,
   projects: unknown[] = [],
-  more: { stats?: JobStats; active?: Job[]; next?: string } = {},
+  more: { stats?: JobStats; active?: Job[]; next?: string; one?: Job } = {},
 ) {
   const c = new QueryClient();
   const q = new URL(path, 'http://x').searchParams;
@@ -104,6 +105,7 @@ function render(
     pageParams: [undefined],
   });
   c.setQueryData(ACTIVE_JOBS_KEY, more.active ?? []);
+  if (more.one) c.setQueryData(jobKey(more.one.id), more.one);
   c.setQueryData(JOB_STATS_KEY, more.stats ?? statsOf(data));
   c.setQueryData(PROJECTS_KEY, projects);
   c.setQueryData(NODES_KEYS.list, [{ id: 'N1', name: 'pi5-master' }]);
@@ -186,6 +188,16 @@ describe('jobs page (task 375)', () => {
     expect(html).toContain('Retry');
     expect(html).not.toContain('Cancel job');
     expect(render('/activity/jobs?job=01JJOB000000000000000BUILD')).toContain('Cancel job');
+  });
+
+  it('a linked job that is not among the loaded rows opens its drawer (VM-2548)', () => {
+    const one = jobs[1]!;
+    const html = render(`/activity/jobs?job=${one.id}`, [jobs[2]!], [], { one, next: 'c1' });
+    expect(html).toContain('aria-label="Job details"');
+    expect(html).toContain('planning prune of 12 objects');
+    expect(html).not.toContain('not found');
+    // Hidden by a filter, too.
+    expect(render(`/activity/jobs?status=queued&job=${one.id}`, [], [], { one })).toContain('aria-label="Job details"');
   });
 
   it('shows a queued job next attempt as relative time with a formatted local timestamp on hover', () => {
