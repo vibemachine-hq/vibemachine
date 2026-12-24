@@ -5,16 +5,27 @@
  * an "update available" pill; the node page a banner on every tab and, on System, the latest update job with its log.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { updatesItself, type Job, type JobLogLine, type Node, type NodeUpdateRequest } from '@vibem/shared';
+import {
+  NODE_UPDATE_WAITING_PERCENT,
+  updatesItself,
+  type Job,
+  type JobLogLine,
+  type Node,
+  type NodeUpdateRequest,
+} from '@vibem/shared';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { readJobLog } from '../lib/jobLog.js';
-import { ago } from '../ui/format.js';
+import { ENTITY_HIT, EntityLink } from '../ui/EntityLink.js';
+import { ago, plural } from '../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, StatusPill, toneVar } from '../ui/kit.js';
+import { useProjectMap } from '../ui/projects.js';
+import { useSimple } from '../ui/uiMode.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { Button, Dialog } from './controls.js';
+import { shortRun } from './runs/model.js';
 
 type UpdateState = NonNullable<Node['update']>;
 
@@ -69,10 +80,72 @@ export function runsWarning(stopped: number, force: boolean, kept = 0): string |
     : `${active}: the update waits for ${one ? 'it' : 'them'} to end.`;
 }
 
-/** The request: when nothing differs the update is a reinstall, which still waits for the runs without `force`. */
-export function updateBody(available: boolean, force: boolean): NodeUpdateRequest {
+/**
+ * The request: when nothing differs the update is a reinstall, which still waits for the runs without `force`.
+ * `finish` (VM-2830): the running tasks finish and their runs end, instead of going on to the next task.
+ */
+export function updateBody(available: boolean, force: boolean, finish = false): NodeUpdateRequest {
   if (force) return { force: true };
-  return available ? {} : { reinstall: true };
+  return { ...(available ? {} : { reinstall: true }), ...(finish ? { finish: true } : {}) };
+}
+
+type ActiveRun = NonNullable<NonNullable<Node['runs_resources']>['runs']>[number];
+
+/** The runs a running update waits for now (VM-2830): none before or after that step, nor those that go on across it. */
+export function waitingRuns(n: Node, job: Pick<Job, 'status' | 'progress'> | undefined): ActiveRun[] {
+  if (job?.status !== 'running' || job.progress.percent !== NODE_UPDATE_WAITING_PERCENT) return [];
+  const adoptable = new Set(n.last_heartbeat?.adoptable_runs ?? []);
+  return (n.runs_resources?.runs ?? []).filter((r) => !adoptable.has(r.run_id));
+}
+
+/** The runs an update waits for, and "Start at once" with its confirmation. */
+export function UpdateWaits({ node: n, runs }: { node: Node; runs: readonly ActiveRun[] }) {
+  const projects = useProjectMap();
+  const [asking, setAsking] = useState(false);
+  const start = useStartUpdate(n, () => setAsking(false));
+  if (!runs.length) return null;
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="update-waits">
+      <p className="text-tx2">Waits for {plural(runs.length, 'run')} to end:</p>
+      <ul className="flex flex-col gap-1" aria-label="Runs the update waits for">
+        {runs.map((r) => {
+          const p = projects.get(r.project_id);
+          return (
+            <li key={r.run_id} className="flex min-w-0 flex-wrap items-center gap-x-2 max-md:min-h-11">
+              <span className="min-w-0 break-words">{p?.name ?? 'Project'}</span>
+              {r.task_key ? <span className="font-mono text-tx2">{r.task_key}</span> : null}
+              <EntityLink
+                to={p ? { kind: 'run', project: p.slug, id: r.run_id, mode: r.mode ?? undefined } : null}
+                className={ENTITY_HIT}
+              >
+                {[r.mode, `run ${shortRun(r.run_id)}`].filter(Boolean).join(' ')}
+              </EntityLink>
+            </li>
+          );
+        })}
+      </ul>
+      <div>
+        <Button onClick={() => setAsking(true)}>Start at once…</Button>
+      </div>
+      {asking ? (
+        <Dialog
+          title={`Update ${n.name} at once?`}
+          onClose={() => setAsking(false)}
+          actions={
+            <>
+              <Button onClick={() => setAsking(false)}>Keep waiting</Button>
+              <Button kind="danger" disabled={start.isPending} onClick={() => start.mutate({ force: true })}>
+                Start at once
+              </Button>
+            </>
+          }
+        >
+          <p className="text-red">{runsWarning(runs.length, true)}</p>
+          {start.error ? <ErrorLine className="mt-2 break-words">{errorMessage(start.error)}</ErrorLine> : null}
+        </Dialog>
+      ) : null}
+    </div>
+  );
 }
 
 function useStartUpdate(n: Node, onDone: () => void) {
@@ -91,6 +164,8 @@ function useStartUpdate(n: Node, onDone: () => void) {
 function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void }) {
   const u = n.update!;
   const [force, setForce] = useState(false);
+  const [finish, setFinish] = useState(false);
+  const simple = useSimple();
   const start = useStartUpdate(n, onClose);
   const { stopped, kept } = updateRuns(n);
   const warning = runsWarning(stopped, force, kept);
@@ -105,7 +180,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
           <Button
             kind="primary"
             disabled={start.isPending}
-            onClick={() => start.mutate(updateBody(u.available, force))}
+            onClick={() => start.mutate(updateBody(u.available, force, finish))}
           >
             Update node
           </Button>
@@ -127,6 +202,23 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
             {warning}
           </p>
         ) : null}
+        {stopped > 0 && !simple ? (
+          <label className="flex items-start gap-2 max-md:min-h-11">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={finish && !force}
+              disabled={force}
+              onChange={(e) => setFinish(e.target.checked)}
+            />
+            <span>
+              Let running tasks finish first
+              <span className="block text-[12px] text-tx3">
+                Each run finishes the task it works on, takes no new one and ends.
+              </span>
+            </span>
+          </label>
+        ) : null}
         <label className="flex items-start gap-2 max-md:min-h-11 max-md:items-center">
           <input
             type="checkbox"
@@ -146,8 +238,10 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
 export function NodeUpdateBanner({ node: n }: { node: Node }) {
   const [open, setOpen] = useState(false);
   const u = n.update;
+  const job = useUpdateJob(jobActive(u) ? u!.job!.id : null).data?.job;
   if (!u || (!u.available && !jobActive(u))) return null;
   const running = jobActive(u);
+  const waits = running ? waitingRuns(n, job) : [];
   if (!running && updatesItself(n.auto_update, Date.now())) return null;
   const summary = updateSummary(u);
   return (
@@ -168,6 +262,11 @@ export function NodeUpdateBanner({ node: n }: { node: Node }) {
           {summary ? ' — ' : ''}
           {u.reason}
         </p>
+        {waits.length ? (
+          <div className="mt-2 text-[12px]">
+            <UpdateWaits node={n} runs={waits} />
+          </div>
+        ) : null}
       </div>
       {running && u.job ? (
         <Link to={`/activity/jobs?job=${u.job.id}`} className="shrink-0 text-[12px] text-blue hover:underline">

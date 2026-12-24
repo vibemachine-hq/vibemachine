@@ -743,6 +743,34 @@ export class AccountService {
   }
 
   /**
+   * The owner deleted the logins `removed` (directory names: account ULID or name) on a node (VM-2830): the accounts
+   * leave its list and forget the login's state there, which would else still say "ok" or "invalid".
+   */
+  nodeLoginsWiped(nodeId: string, removed: readonly string[]): void {
+    const gone = new Set(removed);
+    for (const account of this.opts.repos.accounts.list()) {
+      if (account.secret || !(gone.has(account.id) || gone.has(account.name))) continue;
+      if (!account.nodes.includes(nodeId) && !account.node_states[nodeId]) continue;
+      const node_states = { ...account.node_states };
+      delete node_states[nodeId];
+      this.atomic(() => {
+        const nodes = account.nodes.filter((n) => n !== nodeId);
+        const updated = this.opts.repos.accounts.update(account.id, { nodes, node_states })!;
+        this.opts.events?.publish({
+          type: 'account.updated',
+          actor: 'owner',
+          node_id: nodeId,
+          summary: `account ${account.name} no longer logged in on node ${nodeId}`,
+          data: { account: updated, fields: ['nodes', 'node_states'] } as unknown as JsonObject,
+        });
+        if (account.node_states[nodeId]?.state === 'invalid') {
+          this.health.resolve(reloginKey(account.id, nodeId), 'its login was deleted from the node');
+        }
+      });
+    }
+  }
+
+  /**
    * The account for a run of `q`, or undefined (SPEC §9, VM-1728): among the usable accounts of its provider (a
    * design variant narrows them), those of the best (lowest) priority; of several, the one with the most headroom
    * (the lowest expected 5-hour / weekly utilization after the run, VM-968). Ties keep the name order.

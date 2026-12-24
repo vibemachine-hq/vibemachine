@@ -13,6 +13,8 @@ import {
   UpdatePill,
   updateRuns,
   updateSummary,
+  UpdateWaits,
+  waitingRuns,
 } from './NodeUpdateCard.js';
 
 type U = NonNullable<Node['update']>;
@@ -86,6 +88,27 @@ describe('node update UI (task VM-464)', () => {
     expect(updateBody(false, false)).toEqual({ reinstall: true });
     expect(updateBody(true, false)).toEqual({});
     expect(updateBody(false, true)).toEqual({ force: true });
+  });
+
+  it('an update that waits lists its runs and offers to start at once (VM-2830)', () => {
+    const run = (run_id: string, task_key: string | null) => ({ run_id, project_id: 'P1', mode: 'dev', task_key });
+    const busy = {
+      ...node(base),
+      runs_resources: { active_runs: 2, runs: [run('01RUNA', 'S-7'), run('01RUNB', null)] },
+      last_heartbeat: { adoptable_runs: ['01RUNB'] },
+    } as unknown as Node;
+    const job = (status: string, percent: number) => ({ status, progress: { percent, message: '' } }) as never;
+    expect(waitingRuns(busy, job('running', 20)).map((r) => r.run_id)).toEqual(['01RUNA']);
+    for (const j of [job('running', 40), job('queued', 0), job('failed', 20), undefined])
+      expect(waitingRuns(busy, j)).toEqual([]);
+    const html = render(<UpdateWaits node={busy} runs={waitingRuns(busy, job('running', 20))} />);
+    expect(html.replaceAll('<!-- -->', '')).toContain('Waits for 1 run to end:');
+    expect(html).toContain('S-7');
+    expect(html).toContain('Start at once…');
+    expect(render(<UpdateWaits node={busy} runs={[]} />)).toBe('');
+    expect(updateBody(true, false, true)).toEqual({ finish: true });
+    expect(updateBody(false, false, true)).toEqual({ reinstall: true, finish: true });
+    expect(updateBody(true, true, true)).toEqual({ force: true });
   });
 
   it('System card: the state and the button; none for the master’s own node', () => {
