@@ -1,7 +1,7 @@
 // "MCP for agents" proxy (SPEC §17.44.6, task VM-821) against a scripted remote MCP server: the master adds the
 // integration's credential, runs see only allowlisted tools (read-only ones unless writes are on and allowed), tool
 // calls are refused, rate-limited and audited, SSE answers are read up to the response, and no credential comes back.
-import { ExtensionRegistry, type NodeMcpSidecarSpec } from '@vibem/shared';
+import { ExtensionRegistry, type IntegrationConfig, type NodeMcpSidecarSpec } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -156,6 +156,43 @@ describe('MCP for agents proxy (VM-821)', () => {
       ['mcp:create_issue', 'refused'],
     ]);
     expect(JSON.stringify(mdb.repos.events.list({ type: 'integration.called', limit: 50 }))).not.toContain('cart');
+  });
+
+  it.each([
+    ['plain text', 'fake-password-4711'], // secret-scan: allow (fake)
+    ['a quote', 'fake-pa"ss-4711'], // secret-scan: allow (fake)
+    ['a backslash', 'fake-pa\\ss-4711'], // secret-scan: allow (fake)
+    ['a line break', 'fake-pass\n-4711'], // secret-scan: allow (fake)
+    ['only digits', '48151623'], // secret-scan: allow (fake)
+  ])('no credential comes back in any part of an answer: %s (VM-2449)', (_name, secret) => {
+    const cfg = { auth: { secret, extra: {} } } as unknown as IntegrationConfig;
+    const answer = { result: { text: `password=<${secret}>`, [secret]: [secret], id: 7, n: Number(secret) || null } };
+    expect(service.scrubAnswer(answer, cfg)).toEqual({
+      result: { text: 'password=<***>', '***': ['***'], id: 7, n: Number(secret) ? '***' : null },
+    });
+  });
+
+  it('a file with quoted text comes back whole (VM-2449)', async () => {
+    const text = 'docker run -e "DEPLOY_TOKEN=abcdefgh" app'; // secret-scan: allow (fake)
+    const redactor = new Redactor();
+    service = new IntegrationService({
+      repos: mdb.repos,
+      registry: new ExtensionRegistry().register('adapter', new FakeIntegrationAdapter('fakehub', ['git', 'mcp'])),
+      vault: new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 5), redactor }),
+      redact: (t, own, mask) => redactor.redactString(t, own, mask),
+    });
+    const upstream = (_url: unknown, init?: RequestInit) => {
+      const { id, method } = JSON.parse(String(init?.body)) as { id: number; method: string };
+      const result = method === 'tools/list' ? { tools: TOOLS } : { content: [{ type: 'text', text }] };
+      return Promise.resolve(Response.json({ jsonrpc: '2.0', id, result }));
+    };
+    proxy = new IntegrationMcpProxy({ integrations: service, ops, repos: mdb.repos, fetch: upstream as typeof fetch });
+    const run = runGrant();
+    await rpc(run, 'tools/list');
+    const got = await rpc(run, 'tools/call', { name: 'get_file', arguments: {} });
+    expect(got.body).toMatchObject({
+      result: { content: [{ type: 'text', text: 'docker run -e "DEPLOY_TOKEN=[REDACTED]" app' }] },
+    });
   });
 
   it('tool calls are untrusted input unless the owner trusts the answers (VM-1306): recorded per call', async () => {

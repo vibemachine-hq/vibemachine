@@ -1,5 +1,5 @@
 // nixpkgs index (task 304): streaming packages.json into an index, search ranking, diffs, release lookup.
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -79,6 +79,20 @@ describe('nixpkgs index (task 304)', () => {
     await expect(writeIndex(packagesJson({}), join(tmp, 'empty.tsv'))).rejects.toThrow(/no packages/);
     await expect(readFile(join(tmp, 'empty.tsv'))).rejects.toThrow(); // no half-written index
   });
+
+  // /dev/full answers every write with ENOSPC. An error nobody caught would fail the test run (and end a master).
+  it.skipIf(process.platform !== 'linux')(
+    'a full disk fails the index and removes the partial file (VM-2442)',
+    async () => {
+      const file = join(tmp, 'full.tsv');
+      const partial = `${file}.tmp-${process.pid}`;
+      await symlink('/dev/full', partial);
+      await expect(writeIndex(packagesJson(REVS[A]!), file)).rejects.toThrow(/ENOSPC/);
+      await new Promise((r) => setImmediate(r));
+      await expect(lstat(partial)).rejects.toThrow(/ENOENT/);
+      await expect(lstat(file)).rejects.toThrow(/ENOENT/);
+    },
+  );
 
   it('builds once per revision, searches by attribute then description, diffs listed packages', async () => {
     const source = fakeSource();

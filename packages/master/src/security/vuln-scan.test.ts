@@ -3,7 +3,7 @@
 // stand-in, both report modes, the threshold and the per-period schedule.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Job, JsonObject } from '@vibem/shared';
@@ -14,6 +14,7 @@ import { listenOnTestPort } from '../../test/ports.js';
 import type { MasterDatabase } from '../db/index.js';
 import { JobService } from '../jobs/service.js';
 import {
+  hostTrivy,
   isLockfile,
   parseTrivy,
   periodOf,
@@ -178,6 +179,47 @@ describe('vuln_scan job (VM-1134)', () => {
     expect(scanned.map((s) => s.files)).toEqual([['küche/package-lock.json']]);
   });
 
+  it('names every requirements*.txt to trivy, which reads only requirements.txt by itself (VM-2450)', async () => {
+    const bin = join(tmp, 'trivy-args');
+    await writeFile(bin, '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)));\n');
+    await chmod(bin, 0o755);
+    const args = JSON.parse(await hostTrivy(bin).scan('/dir', '/cache', ['HIGH'])) as string[];
+    const pattern = args[args.indexOf('--file-patterns') + 1]!;
+    expect(pattern).toMatch(/^pip:/);
+    const names = new RegExp(pattern.slice('pip:'.length));
+    for (const f of [
+      'requirements.txt',
+      'api/requirements-dev.txt',
+      'küche/requirements_prod.txt',
+      'a/old-requirements.txt',
+      'requirements.in',
+    ])
+      expect(names.test(f), f).toBe(isLockfile(f));
+    expect(args.at(-1)).toBe('/dir');
+  });
+
+  it.each(['archived', 'deleted'] as const)(
+    'scans and reports nothing once its project is %s (VM-2450)',
+    async (status) => {
+      const r = repo('app');
+      const putAway = () => mdb.repos.projects.update(projectId, { status } as never);
+      // During the scan: what it found is not filed any more.
+      const during = await runner({
+        ...fakeTrivy,
+        scan: async (...a) => {
+          putAway();
+          return fakeTrivy.scan(...a);
+        },
+      })(ctx(r.id));
+      expect(during).toEqual({ repo: 'app', skipped: `the project is ${status}` });
+      expect(scanned).toHaveLength(1);
+      // Before it: the queued job ends without work.
+      expect(await runner()(ctx(r.id))).toEqual(during);
+      expect(scanned).toHaveLength(1);
+      expect([...notices, ...tasks]).toEqual([]);
+    },
+  );
+
   it('tasks mode files one bug task per package, critical at priority 0', async () => {
     mdb.repos.config.put({ security: { vuln_report: 'tasks', vuln_severity: 'medium' } });
     const r = repo('app');
@@ -228,5 +270,20 @@ describe('vuln scan schedule (VM-1134)', () => {
     for (const j of queued) mdb.repos.jobs.update(j.id, { status: 'failed' });
     expect(queueVulnScans({ repos: mdb.repos, jobs }, day + 7_200_000)).toEqual([]);
     expect(queueVulnScans({ repos: mdb.repos, jobs }, day + 86_400_000)).toHaveLength(2);
+  });
+
+  it('leaves out archived projects and those in the trash (VM-2450)', () => {
+    const jobs = new JobService({ db: mdb });
+    repo('app');
+    mdb.repos.config.put({ security: { vuln_scan: 'daily' } });
+    const day = Date.parse('2026-12-10T08:00:00Z');
+    for (const [status, n] of [
+      ['archived', 0],
+      ['deleted', 0],
+      ['active', 1],
+    ] as const) {
+      mdb.repos.projects.update(projectId, { status } as never);
+      expect(queueVulnScans({ repos: mdb.repos, jobs }, day), status).toHaveLength(n);
+    }
   });
 });

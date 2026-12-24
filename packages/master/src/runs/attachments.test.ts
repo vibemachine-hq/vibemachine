@@ -1,4 +1,7 @@
 // Message attachments (task 537): validation, redaction, workspace paths, the agent's note, and RunService delivery.
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DEFAULT_CONFIG, Redactor, type NodeAttachment, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -41,9 +44,29 @@ describe('validateAttachments', () => {
     ]);
   });
 
+  // A missing folder gives the error on the copy's stream, as a full disk does. An error nobody caught would fail the
+  // test run (and end a master).
+  it('a redacted copy that cannot be written refuses the message with the reason (VM-2442)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vibem-att-'));
+    try {
+      const file = join(dir, 'upload');
+      await writeFile(file, 'GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123\n'); // secret-scan: allow (fake)
+      const attach = (copy: string) =>
+        validateAttachments([{ name: 'build.log', mime: 'text/plain', upload_id: 'u' } as never], limits, redact, NOW, {
+          upload: () => ({ file, size: 48 }) as never,
+          tempPath: () => Promise.resolve(copy),
+        });
+      await expect(attach(join(dir, 'copy'))).resolves.toMatchObject([{ redacted: true }]);
+      await expect(attach(join(dir, 'missing', 'copy'))).rejects.toThrow(/ENOENT/);
+      await new Promise((r) => setImmediate(r));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('redacts secrets from text files with the redaction rules; binary files stay as they are', async () => {
     const log =
-      'deploy ok\nGITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123\nANTHROPIC sk-ant-api03-secretsecretsecret\n';
+      'deploy ok\nGITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123\nANTHROPIC sk-ant-api03-secretsecretsecret\n'; // secret-scan: allow (fake)
     const [text, bin] = await validateAttachments(
       [
         { name: 'deploy.log', mime: 'text/plain', data: b64(log) },
@@ -63,7 +86,7 @@ describe('validateAttachments', () => {
   // Task 556 (security session 60): redaction trusts the client's claimed type. Browsers type `.ts` as video/mp2t,
   // `.pem` as application/x-x509-ca-cert, `.key` as application/pgp-keys — plain UTF-8 text that is saved unredacted.
   it('redacts UTF-8 text files whatever type the client claims (task 556)', async () => {
-    const src = 'export const token = "ghp_abcdefghijklmnopqrstuvwxyz0123";\n';
+    const src = 'export const token = "ghp_abcdefghijklmnopqrstuvwxyz0123";\n'; // secret-scan: allow (fake)
     const out = await validateAttachments(
       [
         { name: 'config.ts', mime: 'video/mp2t', data: b64(src) },
