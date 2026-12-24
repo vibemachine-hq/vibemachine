@@ -99,3 +99,27 @@ it('without a usable tracker the git provider decides as before', async () => {
   await trackers([]);
   expect((await api('PATCH', '/projects/shop/repos/app', { issue_sync: true })).status).toBe(400);
 });
+
+it('an import keeps issue sync on a kept repo while the role names a usable tracker, and the dry run agrees (VM-2873)', async () => {
+  expect((await api('PATCH', '/projects/shop/repos/app', { issue_sync: true })).status).toBe(200);
+  const archive = (await api('GET', '/projects/shop/export')).body;
+  const off = 'repo app: issue sync is off here';
+  let n = 0;
+  const imported = async () => {
+    const name = `Copy ${++n}`;
+    const dry = await api('POST', '/projects/import', { archive, name, dry_run: true });
+    const real = await api('POST', '/projects/import', { archive, name });
+    expect([dry.status, real.status], JSON.stringify([dry.body, real.body])).toEqual([201, 201]);
+    const told = (r: typeof dry) => (r.body.notes as string[]).some((t) => t.startsWith(off));
+    const sync = db.repos.repos.getByName(real.body.project.id as string, 'app')!.issue_sync;
+    return { sync, dry: told(dry), real: told(real) };
+  };
+  expect(await imported()).toEqual({ sync: true, dry: false, real: false });
+  // A tracker of other projects only, or one switched off, is none for the new project.
+  const lost = { sync: false, dry: true, real: true };
+  const now = db.repos.projects.list().map((p) => p.id);
+  expect((await api('PATCH', '/integrations/jira', { allowed_projects: now })).status).toBe(200);
+  expect(await imported()).toEqual(lost);
+  expect((await api('PATCH', '/integrations/jira', { allowed_projects: [], enabled: false })).status).toBe(200);
+  expect(await imported()).toEqual(lost);
+});

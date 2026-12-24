@@ -188,12 +188,23 @@ describe('repoModes', () => {
   it('nothing stays on a repo provisioned anew, one no provider hosts, or one with its own credential', () => {
     for (const out of [
       repoModes(at('provisioned'), git, true),
-      repoModes(at('kept'), git, false, false),
+      repoModes(at('kept'), git, false, { access: false }),
       repoModes(at('kept', { credential: 'TOKEN' }), git, false),
     ]) {
       expect(out.set).toEqual({});
       expect(out.notes).toHaveLength(2);
     }
+  });
+
+  it('with an issue tracker, issue sync stays on a kept repo whatever hosts it, not the pull request mode (VM-2873)', () => {
+    for (const out of [
+      repoModes(at('kept'), undefined, false, { tracker: true }),
+      repoModes(at('kept', { credential: 'TOKEN' }), git, false, { access: false, tracker: true }),
+    ]) {
+      expect(out.set).toEqual({ issue_sync: true });
+      expect(out.notes).toEqual([expect.stringContaining('pull request mode is off here')]);
+    }
+    expect(repoModes(at('remote'), git, false, { tracker: true }).set).toEqual({ integration: 'pull_request' });
   });
 
   it('a provider that lists no issues keeps the pull request mode; a direct repo needs no note', () => {

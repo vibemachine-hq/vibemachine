@@ -1394,6 +1394,19 @@ export class IntegrationService {
   }
 
   /**
+   * The same for a project that does not exist yet, by its config layer (the dry run of an import, VM-2873). An
+   * integration limited to some projects is none of a new one's.
+   */
+  hasTrackerWith(layer: JsonObject): boolean {
+    const names = this.layerRoles(layer).issue_sources ?? this.layerRoles(this.globalLayer()).issue_sources ?? [];
+    return names.some((name) => {
+      if (this.roleProblem(name, 'issue_sources', null)) return false;
+      const row = this.find(name)!;
+      return row.allowed_projects.length === 0 && !!this.adapter(row.provider)?.facets?.tracker;
+    });
+  }
+
+  /**
    * The project's issue tracker (task VM-846): the first enabled integration with a tracker facet its `issue_sources`
    * role names, with its credentials resolved (external refs read first); null = none (issues come from the repo host).
    */
