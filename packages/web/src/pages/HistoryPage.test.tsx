@@ -23,6 +23,7 @@ import {
   pickItem,
   previewUndo,
   scopedItems,
+  undoActors,
   versionSummary,
   versionsKey,
 } from './HistoryPage.js';
@@ -341,6 +342,15 @@ describe('undo plan rows (VM-2074)', () => {
 
   it('falls back to the raw id without a label (an older master)', () => {
     expect(row()).toContain('font-mono');
+  });
+});
+
+describe('actors of an undo (VM-2645)', () => {
+  it('offers the owner, everyone in the range and the present choice, each once', () => {
+    const changed = [{ actor: 'run:1' }, { actor: 'owner' }, { actor: 'system' }];
+    expect(undoActors(changed, 'owner')).toEqual(['owner', 'run:1', 'system']);
+    // A shorter range without the chosen actor does not switch the choice.
+    expect(undoActors([], 'run:1')).toEqual(['owner', 'run:1']);
   });
 });
 

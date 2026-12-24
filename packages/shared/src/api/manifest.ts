@@ -174,6 +174,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listActivity: { operationId: 'listActivity', method: 'GET', path: '/activity', body: false },
   listHistory: { operationId: 'listHistory', method: 'GET', path: '/history', body: false },
   diffHistory: { operationId: 'diffHistory', method: 'GET', path: '/history/diff', body: false },
+  getHistoryActors: { operationId: 'getHistoryActors', method: 'GET', path: '/history/actors', body: false },
   revertHistory: { operationId: 'revertHistory', method: 'POST', path: '/history/revert', body: true, ifMatch: true },
   undoHistory: { operationId: 'undoHistory', method: 'POST', path: '/history/undo', body: true },
   getDoctor: { operationId: 'getDoctor', method: 'GET', path: '/doctor', body: false },

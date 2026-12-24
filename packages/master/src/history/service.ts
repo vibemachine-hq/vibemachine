@@ -7,6 +7,7 @@ import type {
   HistoryDiff,
   HistoryEntity,
   HistoryEntry,
+  HistoryActors,
   HistoryUndo,
   HistoryUndoResult,
   JsonObject,
@@ -237,6 +238,12 @@ export class HistoryService {
       .filter((f) => JSON.stringify(a.data[f]) !== JSON.stringify(b.data[f]))
       .map((field) => ({ field, from: a.data[field] ?? null, to: b.data[field] ?? null }));
     return { from, to, changes };
+  }
+
+  /** Everyone who changed something in [since, until]: the actors `undo` has something for (VM-2645). */
+  actors(since: string, until: string | undefined, grant: Grant | null): HistoryActors {
+    const own = grant ? projectRestriction(grant) : null;
+    return { items: this.repos.history.actors(since, until, own) };
   }
 
   private version(entity: HistoryEntity, id: string, version: number) {
