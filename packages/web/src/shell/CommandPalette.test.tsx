@@ -3,16 +3,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { SearchHit } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   CommandPalette,
   PALETTE_HITS,
   jumpTargets,
+  groupStarts,
   moveActive,
-  paletteOptions,
+  queryGroups,
   paletteSearchKey,
   rankJumps,
+  recentJumps,
+  startActions,
 } from './CommandPalette.js';
 import { settingJumps } from './CommandPalette.js';
 import { NAV, NAV_TARGETS } from './nav.js';
@@ -38,13 +41,13 @@ function hit(i: number, over: Partial<SearchHit> = {}): SearchHit {
   };
 }
 
-function render(open: boolean, initialQuery = '', hits: SearchHit[] | null = null) {
+function render(open: boolean, initialQuery = '', hits: SearchHit[] | null = null, location = '/') {
   const client = new QueryClient();
   client.setQueryData(PROJECTS_KEY, projects);
   if (hits) client.setQueryData(paletteSearchKey(initialQuery), hits);
   return renderToString(
     <QueryClientProvider client={client}>
-      <StaticRouter location="/">
+      <StaticRouter location={location}>
         <CommandPalette open={open} onClose={() => undefined} initialQuery={initialQuery} />
       </StaticRouter>
     </QueryClientProvider>,
@@ -84,12 +87,11 @@ describe('palette helpers (task 72)', () => {
 
   it('options: jumps, at most five hits, then "All results"', () => {
     const hits = [1, 2, 3, 4, 5, 6].map((i) => hit(i));
-    const opts = paletteOptions(rankJumps(targets, 'set'), hits, ' set ', () => 'shop');
+    const opts = queryGroups(rankJumps(targets, 'set'), hits, ' set ', () => 'shop').flatMap((g) => g.options);
     expect(opts.map((o) => o.kind)).toEqual(['jump', 'hit', 'hit', 'hit', 'hit', 'hit', 'all']);
     expect(opts.filter((o) => o.kind === 'hit')).toHaveLength(PALETTE_HITS);
     expect(opts[1]?.href).toBe(`/projects/shop/board?task=${hits[0]?.id}`);
     expect(opts.at(-1)?.href).toBe('/search?q=set');
-    expect(paletteOptions([], [], '  ', () => undefined)).toEqual([]);
   });
 
   it('arrow keys wrap around', () => {
@@ -119,13 +121,16 @@ describe('command palette (task 72)', () => {
     expect(html).toContain('role="combobox"');
     expect(html).toContain('role="listbox"');
     expect(html).toMatch(/aria-activedescendant="[^"]+-opt-0"/);
-    expect(html).toContain('Jump to');
+    expect(html).toContain('aria-label="Pages"');
     expect(html).not.toContain('Search results');
     for (const n of NAV.slice(0, 8)) expect(html).toContain(n.label);
-    expect(html).toMatch(/role="option" aria-selected="true"[^>]*>.*?Dashboard/);
     expect((html.match(/aria-selected="true"/g) ?? []).length).toBe(1);
     for (const s of ['navigate', 'open', 'close', 'Esc']) expect(html).toContain(s);
-    // Phone: full width near the top.
+    // Every row says what it is; no 'page' on the right (VM-2771).
+    expect(html).not.toContain('>page<');
+    expect(html).toContain('aria-label="Close"');
+    // Phone: no keyboard hints, full width near the top.
+    expect(html).toMatch(/<footer class="[^"]*max-md:hidden/);
     expect(html).toContain('max-md:w-full');
     expect(html).toContain('max-md:pt-2');
   });
@@ -156,15 +161,8 @@ describe('palette actions (task 385)', () => {
     { id: 'P2', slug: 'sync-music', name: 'Sync Music', status: 'paused' as const },
     { id: 'P3', slug: 'old', name: 'Old', status: 'archived' as const },
   ];
-  it('offers the open project’s actions without a query, matched projects’ with one', async () => {
+  it('offers the actions of the projects the query matches', async () => {
     const { paletteActions } = await import('./CommandPalette.js');
-    expect(paletteActions(projects, '', 'shop').map((a) => a.label)).toEqual([
-      'Run now · Shop',
-      'Pause · Shop',
-      'Create task in Shop…',
-      'Pin project · Shop',
-    ]);
-    expect(paletteActions(projects, '', null)).toEqual([]);
     const sync = paletteActions(projects, 'sync', null);
     expect(sync.map((a) => a.label)).toEqual([
       'Resume · Sync Music',
@@ -231,11 +229,55 @@ describe('palette actions (task 385)', () => {
 
   it('Tab jumps to the first option of the next group, wrapping', async () => {
     const { nextGroupStart } = await import('./CommandPalette.js');
-    const opts = [{ kind: 'jump' }, { kind: 'jump' }, { kind: 'action' }, { kind: 'hit' }, { kind: 'all' }] as const;
+    const opts = groupStarts([{ options: [1, 2] }, { options: [3] }, { options: [4, 5] }]);
+    expect(opts).toEqual([0, 2, 3]);
     expect(nextGroupStart(opts, 0, 1)).toBe(2);
     expect(nextGroupStart(opts, 2, 1)).toBe(3);
     expect(nextGroupStart(opts, 4, 1)).toBe(0);
     expect(nextGroupStart(opts, 0, -1)).toBe(3);
     expect(nextGroupStart([], 0, 1)).toBe(-1);
+  });
+});
+
+describe('palette without a query (VM-2771)', () => {
+  const all = [
+    { id: P1, slug: 'shop', name: 'Shop', status: 'active' as const },
+    { id: P2, slug: 'sync-music', name: 'Sync Music', status: 'paused' as const },
+    { id: 'P3', slug: 'old', name: 'Old', status: 'archived' as const },
+  ];
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('the open project’s actions, Create task first: Enter must not start or pause anything', () => {
+    expect(startActions(all, 'shop', [P2]).map((a) => a.label)).toEqual([
+      'Create task in Shop…',
+      'Run now · Shop',
+      'Pause · Shop',
+      'Pin project · Shop',
+    ]);
+  });
+
+  it('elsewhere those of the project opened last that can take them, else the new-project ones', () => {
+    expect(startActions(all, null, ['P3', 'gone', P1]).map((a) => a.label)).toEqual([
+      'Create task in Shop…',
+      'Run now · Shop',
+    ]);
+    expect(startActions(all, null, [P2]).map((a) => a.label)).toEqual([
+      'Create task in Sync Music…',
+      'Resume · Sync Music',
+    ]);
+    expect(startActions(all, null, []).map((a) => a.label)).toEqual(['New project…', 'New workshop…']);
+  });
+
+  it('recent projects: newest first, without the open and the deleted ones', () => {
+    expect(recentJumps(all, ['gone', P2, P1], 'shop').map((t) => t.label)).toEqual(['Sync Music']);
+    expect(recentJumps(all, ['P3', P1], null).map((t) => t.label)).toEqual(['Old', 'Shop']);
+  });
+
+  it('shows actions, then recent projects, then pages', () => {
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify([P1, P2]) });
+    const html = render(true, '', null, '/projects/shop/board');
+    const at = ['Actions', 'Recent projects', 'Pages'].map((l) => html.indexOf(`role="group" aria-label="${l}"`));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 });

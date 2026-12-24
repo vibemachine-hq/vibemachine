@@ -80,6 +80,17 @@ describe('setting metadata (task 546)', () => {
     }
   });
 
+  it('labels name a role in words, never by its key (VM-2771)', () => {
+    expect(settingMeta('permissions.workshop_chat')!.label).toBe('Permissions of workshop chats');
+    expect(settingMeta('permissions_until.workshop_chat')!.label).toBe('Permission expiry of workshop chats');
+    expect(settingMeta('permissions.global_controller')!.label).toBe('Permissions of the Controller');
+    expect(settingMeta('vibem_mcp.tools.global_controller')!.label).toBe('VibeMachine tools (Controller)');
+    const raw = leaves
+      .map((l) => settingMeta(l.path)!.label)
+      .filter((l) => /workshop_chat|_controller|parallel_test/.test(l));
+    expect(raw).toEqual([]);
+  });
+
   it('every key is marked "project too" or "whole master only" (VM-2840)', () => {
     const marks = ['project', 'master'];
     expect(Object.entries(SETTINGS_META).filter(([, m]) => !marks.includes(m.scope))).toEqual([]);

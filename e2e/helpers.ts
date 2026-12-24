@@ -274,19 +274,17 @@ export async function smallTargets(page: Page): Promise<string[]> {
       if (el.closest('[aria-hidden="true"], [inert], [aria-readonly="true"]')) continue;
       let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
       const after = getComputedStyle(el, '::after');
+      // An element that clips its overflow clips its ::after too, except within an `overflow: clip` margin and in an
+      // axis it leaves visible beside a clipped one (`overflow-x: clip` on cut lines, VM-2708).
       const own = getComputedStyle(el);
-      // An element that clips its overflow clips its ::after too, except within an `overflow: clip` margin.
-      const margin =
-        own.overflowX === 'visible' && own.overflowY === 'visible'
-          ? Infinity
-          : own.overflowX === 'clip' && own.overflowY === 'clip'
-            ? px(own.overflowClipMargin)
-            : 0;
+      const reach = (axis: string, other: string) =>
+        axis === 'visible' ? Infinity : axis === 'clip' && other === 'clip' ? px(own.overflowClipMargin) : 0;
+      const [mx, my] = [reach(own.overflowX, own.overflowY), reach(own.overflowY, own.overflowX)];
       if (after.content !== 'none' && after.position === 'absolute') {
-        l = Math.min(l, r.left + Math.max(px(after.left), -margin));
-        t = Math.min(t, r.top + Math.max(px(after.top), -margin));
-        rr = Math.max(rr, r.right - Math.max(px(after.right), -margin));
-        b = Math.max(b, r.bottom - Math.max(px(after.bottom), -margin));
+        l = Math.min(l, r.left + Math.max(px(after.left), -mx));
+        t = Math.min(t, r.top + Math.max(px(after.top), -my));
+        rr = Math.max(rr, r.right - Math.max(px(after.right), -mx));
+        b = Math.max(b, r.bottom - Math.max(px(after.bottom), -my));
       }
       const label = el.closest('label');
       if (label) {
@@ -310,9 +308,13 @@ export async function smallTargets(page: Page): Promise<string[]> {
           ];
           continue;
         }
-        const x0 = pr.left + p.clientLeft - p.scrollLeft;
-        [l, rr] = [Math.max(l, x0), Math.min(rr, x0 + p.scrollWidth)];
-        [t, b] = [Math.max(t, pr.top + p.clientTop), Math.min(b, pr.top + p.clientTop + p.clientHeight)];
+        if (cs.overflowX !== 'visible') {
+          const x0 = pr.left + p.clientLeft - p.scrollLeft;
+          [l, rr] = [Math.max(l, x0), Math.min(rr, x0 + p.scrollWidth)];
+        }
+        if (cs.overflowY !== 'visible') {
+          [t, b] = [Math.max(t, pr.top + p.clientTop), Math.min(b, pr.top + p.clientTop + p.clientHeight)];
+        }
       }
       if (rr - l >= 43.5 && b - t >= 43.5) continue;
       const name = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || el.tagName)

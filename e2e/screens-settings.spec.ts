@@ -2151,7 +2151,10 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(results).toContainText('Longest dev phase');
       await check(page, w, info, 'settings-search');
       await page.getByLabel('Search settings').fill('longest dev phase');
-      await results.getByRole('link', { name: 'Open' }).first().click();
+      await results
+        .getByRole('link', { name: /longest dev phase/i })
+        .first()
+        .click();
       await expect(page).toHaveURL(/setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
@@ -2159,10 +2162,13 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await settle(page);
       await page.getByLabel('Search settings').fill('longest dev phase');
       await expect(results).toContainText('Work cycle');
-      // Only this project's settings (VM-1020): each key says where its value comes from, one Open link, no Platform.
+      // Only this project's settings (VM-1020): each key says where its value comes from, one link, no Platform.
       await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
       await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
-      await results.getByRole('link', { name: 'Open', exact: true }).first().click();
+      await results
+        .getByRole('link', { name: /longest dev phase/i })
+        .first()
+        .click();
       await expect(page).toHaveURL(/projects\/shop\/settings\?setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);

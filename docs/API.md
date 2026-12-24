@@ -1327,7 +1327,9 @@ any `--json` answer is `--field <name>`; several are `--fields a,b`.
 `run.queued|context|started|event|ended` (`run.context`: what went into the prompt, task 46), `project.stalled` (task 49: `{until, item_id, runs}`), `project.setup_held` (task VM-49: `{reason, item_id, runs}` — the loop holds after two identical setup failures in a row), `run.setup_retry` (VM-1744: `{attempt, max, cause, key, retry_at, node_id}` — a transient setup failure re-queued the run; it is dispatched again at `retry_at`), `budget.exceeded` (task 55: `{scope: run|project|global, spent_usd, limit_usd, until?, run_id?, item_id}`), `inbox.created|answered|resolved`, `node.heartbeat|status|device`,
 `account.state`, `memory.created`, `config.changed`, `prompt.changed`, `job.created|updated|finished`, `activity`. Clients resume with `since_seq`.
 - Query: `topics` (comma list of types or prefixes, e.g. `task,inbox.created`; unknown → 400; default all),
-  `project` (ULID or slug), `since_seq` (replay durable events with a greater seq, then go live).
+  `project` (ULID or slug), `since_seq` (replay durable events with a greater seq, then go live), `alive=1` (also send
+  `{type: "alive"}`, without `seq` or any other field, when the stream starts and with every ping: browsers cannot see
+  ping frames, so a page tells a quiet stream from a dead connection by it, VM-2728).
 - Scopes: O, C, R (cookie or `Authorization: Bearer`; errors are HTTP responses before the upgrade). Project
   controller and run tokens only receive events of their own project; N/join → 403. Run tokens follow the `runs.read`
   rule of the transcript and log reads (VM-883, VM-1284): `run.event` / `run.log` of other runs arrive only for runs
