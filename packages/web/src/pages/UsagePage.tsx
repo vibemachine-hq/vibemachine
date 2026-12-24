@@ -24,6 +24,7 @@ import { NodesSection } from './usage/NodesSection.js';
 import { SpendSection } from './usage/SpendSection.js';
 import { AccountLegend, accountKey, accountSeries, useUsageAccounts } from '../ui/usageAccounts.js';
 import { CsvButton, csvName, type CsvCell } from '../ui/csv.js';
+import { DayField } from './usage/DayField.js';
 import {
   ComparableContext,
   Delta,
@@ -416,23 +417,14 @@ export function UsagePage() {
           </div>
           {period.key === 'custom' ? (
             <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx2">
-              <input
-                type="date"
-                aria-label="From"
-                value={period.from}
-                max={period.to}
-                onChange={(e) => e.target.value && set('from', e.target.value)}
-                className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 font-mono text-[12px] text-tx max-md:h-11"
-              />
+              <DayField label="From" value={period.from} max={period.to} onDay={(d) => set('from', d)} />
               <span aria-hidden="true">–</span>
-              <input
-                type="date"
-                aria-label="To"
+              <DayField
+                label="To"
                 value={period.to}
                 min={period.from}
                 max={dayKey(Date.now())}
-                onChange={(e) => e.target.value && set('to', e.target.value)}
-                className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 font-mono text-[12px] text-tx max-md:h-11"
+                onDay={(d) => set('to', d)}
               />
             </div>
           ) : null}
