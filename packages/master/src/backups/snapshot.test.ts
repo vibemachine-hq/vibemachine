@@ -54,6 +54,7 @@ describe('createBackup (task VM-6)', () => {
     put('tls/ca.crt');
     put('git/repos/a.git/HEAD');
     put('git/repos/a.git/objects/ab/cdef');
+    put('git/repos/a.git/lfs/objects/ab/cd/abcd');
     put('git/index-123-abcd');
     put('artifacts/x/y.png');
     put('transcripts/r1.jsonl.gz');
@@ -77,6 +78,7 @@ describe('createBackup (task VM-6)', () => {
     expect(copy.prepare('SELECT v FROM t').pluck().all()).toEqual(['one', 'two']);
     copy.close();
     expect(existsSync(join(path, 'git/repos/a.git/objects/ab/cdef'))).toBe(true);
+    expect(existsSync(join(path, 'git/repos/a.git/lfs/objects/ab/cd/abcd'))).toBe(true);
     expect(existsSync(join(path, 'git/index-123-abcd'))).toBe(false);
     expect(existsSync(join(path, 'node/node.json'))).toBe(true);
     expect(existsSync(join(path, 'node/accounts/acc1/.credentials.json'))).toBe(true);

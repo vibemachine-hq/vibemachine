@@ -5,8 +5,10 @@
  * mirror push (no host config, no prompts, http(s) remotes only, credentials through the environment).
  */
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import {
   PROJECT_ARCHIVE_HISTORY_MAX_BYTES,
   type GitProvider,
@@ -14,8 +16,11 @@ import {
   type Repo,
 } from '@vibem/shared';
 import { HttpError } from '../errors.js';
+import { BuiltinGitProvider } from '../git/builtin.js';
+import { LfsStore } from '../git/lfs-store.js';
 import { credentialArgs, hostGitExec, type Creds, type GitExec } from '../git/mirrors.js';
 import type { ProjectGit } from '../git/providers.js';
+import { remoteName } from '../git/provider-sync.js';
 import { repoCredential } from '../git/remote-creds.js';
 
 const REFSPECS = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'];
@@ -57,6 +62,12 @@ export const BUILTIN_KIND = 'builtin';
 
 const httpOnly = (remote: string) => /^https?:\/\//i.test(remote);
 
+/** The LFS contents of a repo on the built-in git; undefined on any other provider. */
+function lfsStoreOf(git: unknown, remote: string): LfsStore | undefined {
+  const name = remoteName({ remote, credential: null });
+  return git instanceof BuiltinGitProvider && name && git.hasRepo(name) ? new LfsStore(git.repoDir(name)) : undefined;
+}
+
 export class RepoHistory {
   private readonly exec: GitExec;
 
@@ -72,10 +83,8 @@ export class RepoHistory {
     const max = this.opts.maxBytes ?? PROJECT_ARCHIVE_HISTORY_MAX_BYTES;
     const out: ProjectArchiveBundle[] = [];
     let total = 0;
-    for (const repo of repos) {
-      const bundle = await this.bundle(repo);
-      if (!bundle) continue;
-      total += bundle.bytes;
+    const count = (bytes: number, repo: Repo) => {
+      total += bytes;
       if (total > max) {
         throw new HttpError(
           413,
@@ -83,7 +92,18 @@ export class RepoHistory {
           `the repo history is more than ${Math.round(max / 1024 / 1024)} MB (at ${repo.name}): export without repos and push the history yourself, or import with --remote <repo>=<url>`,
         );
       }
-      out.push(bundle);
+    };
+    for (const repo of repos) {
+      const bundle = await this.bundle(repo);
+      if (!bundle) continue;
+      count(bundle.bytes, repo);
+      // After the refs: every pointer in the bundle was pushed after its contents (VM-2901).
+      const store = lfsStoreOf(this.opts.gitFor.forProject(repo.project_id), repo.remote);
+      const stored = (await store?.list()) ?? [];
+      for (const o of stored) count(o.size, repo);
+      const lfs = [];
+      for (const { oid } of stored) lfs.push({ oid, data: (await store!.readAll(oid)).toString('base64') });
+      out.push(lfs.length ? { ...bundle, lfs } : bundle);
     }
     return out;
   }
@@ -117,6 +137,10 @@ export class RepoHistory {
 
   /** Checks a bundle without a repo (`git bundle verify` needs none for a complete history). */
   async verify(bundle: ProjectArchiveBundle): Promise<void> {
+    for (const { oid, data } of bundle.lfs ?? []) {
+      if (createHash('sha256').update(Buffer.from(data, 'base64')).digest('hex') !== oid)
+        throw new HttpError(400, 'validation_failed', `a Git LFS file of repo ${bundle.repo} is damaged: ${oid}`);
+    }
     await this.inTemp(async (dir) => {
       const file = await this.write(dir, bundle);
       const bare = join(dir, 'check.git');
@@ -143,6 +167,16 @@ export class RepoHistory {
     opts: { force?: boolean } = {},
   ): Promise<void> {
     if (!(this.opts.allowRemote ?? httpOnly)(remote)) throw new Error(`repo ${bundle.repo}: no http(s) remote to push`);
+    if (bundle.lfs?.length) {
+      const store = lfsStoreOf(git, remote);
+      // Pointers without their contents would look like a complete import.
+      if (!store)
+        throw new Error(`repo ${bundle.repo} has Git LFS files, which only the built-in git takes from an archive`);
+      for (const { oid, data } of bundle.lfs) {
+        const content = Buffer.from(data, 'base64');
+        await store.put({ oid, size: content.length }, Readable.from([content]));
+      }
+    }
     const creds = (await git.gitCredential?.()) ?? null;
     await this.inTemp(async (dir) => {
       const file = await this.write(dir, bundle);
