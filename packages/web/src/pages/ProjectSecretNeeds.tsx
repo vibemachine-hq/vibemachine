@@ -16,7 +16,11 @@ import { api } from '../lib/api.js';
 import { plural } from '../ui/format.js';
 import { SECRETS_KEY, SecretDialog } from './settings/VaultSettings.js';
 
-export const secretNeedsKey = (projectId: string) => ['projects', projectId, 'secret-needs'] as const;
+/**
+ * Under the `secrets` root (VM-2559): whatever changes the vault refreshes it, and so do the events of all that refers
+ * to a secret (`domainsOf`). The project frame keeps the banner mounted, so nothing else would.
+ */
+export const secretNeedsKey = (projectId: string) => ['secrets', 'needs', projectId] as const;
 
 export function useSecretNeeds(projectId: string, enabled = true) {
   return useQuery({
