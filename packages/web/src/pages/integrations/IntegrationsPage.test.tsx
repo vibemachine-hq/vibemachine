@@ -624,11 +624,11 @@ describe('removing an integration in use (VM-2560)', () => {
       },
     ],
   });
-  const dialog = (blockers: ReturnType<typeof removalBlockers>) =>
+  const dialog = (blockers: ReturnType<typeof removalBlockers>, entry = base) =>
     renderToString(
       <QueryClientProvider client={new QueryClient()}>
         <StaticRouter location="/integrations/trackers">
-          <RemoveDialog entry={base} blockers={blockers} onClose={() => {}} />
+          <RemoveDialog entry={entry} blockers={blockers} onClose={() => {}} />
         </StaticRouter>
       </QueryClientProvider>,
     );
@@ -647,6 +647,16 @@ describe('removing an integration in use (VM-2560)', () => {
       global: [],
       projects: [],
     });
+  });
+
+  it('pipelines that name it are listed and Remove waits for the tick (VM-2562)', () => {
+    const used_by = [{ kind: 'pipeline', id: '01JPIPE0000000000000000001', label: 'pipeline deploy (shop)' }];
+    const html = dialog({ global: [], projects: [] }, { ...base, used_by });
+    expect(html).toContain('pipeline deploy (shop)');
+    expect(html).toContain('Remove it anyway');
+    expect(html).not.toContain('No project uses it');
+    expect(removeOff(html)).toBe(true);
+    expect(removeOff(dialog({ global: [], projects: [] }, { ...base, used_by: [] }))).toBe(false);
   });
 
   it('the dialog says where to change it, with Remove off; a free one can be removed', () => {
