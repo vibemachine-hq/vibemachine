@@ -319,15 +319,17 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('Archive…');
   });
 
-  it('an archived project can be unarchived from the danger zone and the header (VM-2099)', () => {
+  it('an archived project can be unarchived from the danger zone and the archived line (VM-2099, VM-2716)', () => {
     const html = render('/projects/shop/settings?section=danger', (c) =>
       c.setQueryData(projectKey('shop'), { ...project, status: 'archived' }),
     );
     expect(html).toMatch(/<button[^>]*>Unarchive<\/button>/);
     expect(html).not.toContain('Archive…');
     expect(html).toContain('Unarchive makes it active again.');
-    // The banner under the header has the button too (VM-2716).
-    expect(html).toMatch(/aria-label="Project archived"(?:(?!<\/section>).)*<button[^>]*>Unarchive<\/button>/);
+    // The line under the header has the button too and says that nothing starts (VM-2716).
+    expect(html).toMatch(
+      /aria-label="Project archived"(?:(?!<\/section>).)*Nothing starts here until you(?:(?!<\/section>).)*<button[^>]*>Unarchive<\/button>/,
+    );
   });
 
   it('Prompts: option groups with provenance, live preview blocks, versions (task 143)', () => {
