@@ -5,39 +5,18 @@
  * "reconnecting" state and reconnects with back-off, replaying from the last seen `seq` (a master restart or upgrade
  * loses nothing); when the master asks for a resync, every query is refetched. When the socket keeps failing while the
  * master answers over REST (a proxy without WebSocket upgrades, VM-2094), the state is `degraded`: the shell names the
- * cause and the shown queries are refetched every {@link POLL_MS} until the socket opens again.
+ * cause and the shown queries are refetched every {@link POLL_MS} until the socket opens again. The connection itself,
+ * and how one that went silent is noticed (VM-2728), is `event-socket.ts`.
  * Views kept live from raw events outside the query cache (a run's or a controller chat's transcript, VM-2177) read
  * again on {@link useResync}: after a reconnect (live-only `run.event` entries are not replayed) and on every poll while
  * degraded, so a chat never misses a reply until it is left and opened again.
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { openEventSocket, type LiveState } from './event-socket.js';
 import { LiveRefresh } from './live-refresh.js';
 
-export type LiveState = 'connecting' | 'live' | 'reconnecting' | 'degraded';
-
-/** Failed socket attempts in a row before the master is asked over REST whether it is up (VM-2094). */
-export const PROBE_AFTER = 3;
-/** How often the shown queries are refetched while the socket is refused but the master answers. */
-export const POLL_MS = 15_000;
-
-/** Whether the master answers over REST (`GET /api/v1/health`): a refused socket then is the proxy's, not the master. */
-export async function masterReachable(fetchFn: typeof fetch = globalThis.fetch): Promise<boolean> {
-  try {
-    const res = await fetchFn('/api/v1/health', { credentials: 'same-origin', cache: 'no-store' });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-/** Close code the master uses when the client is too far behind (`WS_CLOSE.resyncRequired`). */
-const RESYNC_REQUIRED = 4410;
-
-/** Reconnect delay after `attempt` failed tries: 1 s doubling to 30 s. */
-export function backoffMs(attempt: number): number {
-  return Math.min(30_000, 1000 * 2 ** Math.max(0, attempt));
-}
+export { backoffMs, eventsUrl, masterReachable, POLL_MS, PROBE_AFTER, type LiveState } from './event-socket.js';
 
 /**
  * Query-key root of each event domain: events are singular (`milestone.done`), query keys plural
@@ -177,11 +156,6 @@ export function unwrapEvent(event: LiveEvent): LiveEvent {
   return type === event.type ? event : { ...event, type, data: (event.data as { data?: unknown }).data };
 }
 
-export function eventsUrl(loc: Pick<Location, 'protocol' | 'host'>, sinceSeq: number | null): string {
-  const scheme = loc.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${loc.host}/api/v1/events${sinceSeq !== null ? `?since_seq=${sinceSeq}` : ''}`;
-}
-
 const LiveContext = createContext<LiveState>('connecting');
 
 /**
@@ -255,104 +229,37 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
 
   useEffect(() => {
     if (!enabled || typeof WebSocket === 'undefined') return;
-    let socket: WebSocket | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let attempt = 0;
-    let lastSeq: number | null = null;
-    let stopped = false;
     const refresh = new LiveRefresh(client);
     const onVisible = () => {
       if (globalThis.document?.visibilityState === 'visible') refresh.shown();
     };
     globalThis.document?.addEventListener?.('visibilitychange', onVisible);
-    // Socket refused, master up (VM-2094): poll the shown queries instead of waiting for events.
-    let poll: ReturnType<typeof setInterval> | undefined;
-    const degrade = (on: boolean) => {
-      if (on && poll === undefined) {
-        poll = setInterval(() => {
-          void client.refetchQueries({ type: 'active' }, { cancelRefetch: false });
-          setResync((n) => n + 1);
-        }, POLL_MS);
-      }
-      if (!on && poll !== undefined) {
-        clearInterval(poll);
-        poll = undefined;
-      }
-    };
-
-    const connect = () => {
-      socket = new WebSocket(eventsUrl(location, lastSeq));
-      socket.onopen = () => {
+    const close = openEventSocket({
+      onState: setState,
+      onReopened: () => {
         // After a drop the cached data may be stale (events while away are replayed, but be sure).
         // Live-only `run.event` entries are not replayed: transcripts read what they missed (VM-2177).
-        if (attempt > 0) {
-          void client.invalidateQueries();
-          setResync((n) => n + 1);
-        }
-        attempt = 0;
-        degrade(false);
-        setState('live');
-      };
-      socket.onmessage = (msg) => {
-        try {
-          const envelope = JSON.parse(String(msg.data)) as { seq?: number; type?: string };
-          if (typeof envelope.seq === 'number') lastSeq = envelope.seq;
-          if (typeof envelope.type !== 'string') return;
-          const event = unwrapEvent(envelope as LiveEvent);
-          for (const fn of listeners) fn(event);
-          refresh.touch(domainsOf(event.type));
-        } catch {
-          // not an event envelope
-        }
-      };
-      socket.onclose = (ev) => {
-        socket = null;
-        if (stopped) return;
-        if (ev.code === RESYNC_REQUIRED) lastSeq = null;
-        // The master closes the socket of a revoked session (4401), and refuses the upgrade of a signed-out one (seen
-        // here as a plain drop): ask `/auth/me` again, so the app shows the sign-in instead of reconnecting forever
-        // (VM-2089). The key is AuthGate's ME_KEY (not imported: the gate imports the app's pages).
-        if (ev.code !== 1000) void client.invalidateQueries({ queryKey: ['auth', 'me'] });
-        // Already degraded: stay so (no flicker to "offline" on every refused attempt) unless the probe says otherwise.
-        if (poll === undefined) setState('reconnecting');
-        timer = setTimeout(connect, backoffMs(attempt++));
-        if (attempt >= PROBE_AFTER && globalThis.navigator?.onLine !== false) {
-          void masterReachable().then((up) => {
-            if (stopped || socket?.readyState === WebSocket.OPEN) return;
-            degrade(up);
-            setState(up ? 'degraded' : 'reconnecting');
-          });
-        }
-      };
-    };
-    connect();
-    // The browser's own offline state (VM-2090): the socket may outlive a dropped network for a while, so the pill says
-    // offline at once; back online, a socket waiting for its next attempt reconnects now instead of after the back-off.
-    const offline = () => {
-      degrade(false);
-      setState('reconnecting');
-    };
-    const online = () => {
-      if (stopped) return;
-      if (socket?.readyState === WebSocket.OPEN) {
-        setState('live');
-        return;
-      }
-      if (socket) return; // connecting: its open or close decides
-      clearTimeout(timer);
-      connect();
-    };
-    globalThis.addEventListener?.('offline', offline);
-    globalThis.addEventListener?.('online', online);
+        void client.invalidateQueries();
+        setResync((n) => n + 1);
+      },
+      onPoll: () => {
+        void client.refetchQueries({ type: 'active' }, { cancelRefetch: false });
+        setResync((n) => n + 1);
+      },
+      // The master closes the socket of a revoked session (4401), and refuses the upgrade of a signed-out one (seen
+      // here as a plain drop): ask `/auth/me` again, so the app shows the sign-in instead of reconnecting forever
+      // (VM-2089). The key is AuthGate's ME_KEY (not imported: the gate imports the app's pages).
+      onLost: () => void client.invalidateQueries({ queryKey: ['auth', 'me'] }),
+      onEvent: (envelope) => {
+        const event = unwrapEvent(envelope);
+        for (const fn of listeners) fn(event);
+        refresh.touch(domainsOf(event.type));
+      },
+    });
     return () => {
-      globalThis.removeEventListener?.('offline', offline);
-      globalThis.removeEventListener?.('online', online);
-      stopped = true;
-      clearTimeout(timer);
       globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
       refresh.stop();
-      degrade(false);
-      socket?.close();
+      close();
     };
   }, [client, enabled, listeners]);
 
