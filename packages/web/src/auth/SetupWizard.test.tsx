@@ -11,6 +11,7 @@ import {
   setupDefaultsProblem,
   SETUP_INFO_KEY,
   SetupWizard,
+  skipStep,
   stepMark,
   DRAFT_KEY,
   GUIDED_STATE_KEY,
@@ -274,6 +275,29 @@ describe('AI account step counts confirmed logins only (VM-1855)', () => {
     expect(stepMark(1, 3, skipped)).toBe('skipped');
     expect(stepMark(1, 3, new Set())).toBe('done');
     expect(stepMark(3, 3, skipped)).toBeNull();
+  });
+});
+
+describe('Skip on a guided step (VM-2525)', () => {
+  const none = { account: false, project: false, task: false };
+  it('marks what is missing as skipped; no project skips the task too', () => {
+    expect(skipStep(1, none)).toEqual({ step: 2, marks: [[1, true]] });
+    expect(skipStep(2, none)).toEqual({
+      step: 4,
+      marks: [
+        [2, true],
+        [3, true],
+      ],
+    });
+    expect(skipStep(3, { ...none, project: true })).toEqual({ step: 4, marks: [[3, true]] });
+  });
+  it('keeps the check mark of a step whose login, project or task exists', () => {
+    const all = { account: true, project: true, task: true };
+    expect([1, 2, 3].map((s) => skipStep(s, all))).toEqual([
+      { step: 2, marks: [[1, false]] },
+      { step: 3, marks: [[2, false]] },
+      { step: 4, marks: [[3, false]] },
+    ]);
   });
 });
 

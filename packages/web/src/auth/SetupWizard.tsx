@@ -50,6 +50,27 @@ export function stepMark(i: number, step: number, skipped: ReadonlySet<number>):
   return skipped.has(i) ? 'skipped' : 'done';
 }
 
+/**
+ * What Skip does on a guided step (VM-2525): the step that follows and the marks it sets. A step whose thing exists (a
+ * confirmed login, the project, the task) is done, not skipped; without a project the task is skipped with it.
+ */
+export function skipStep(
+  step: number,
+  exists: { account: boolean; project: boolean; task: boolean },
+): { step: number; marks: [step: number, skipped: boolean][] } {
+  if (step === PROJECT_STEP && !exists.project) {
+    return {
+      step: READY_STEP,
+      marks: [
+        [PROJECT_STEP, true],
+        [TASK_STEP, true],
+      ],
+    };
+  }
+  const done = step === ACCOUNT_STEP ? exists.account : step === PROJECT_STEP ? exists.project : exists.task;
+  return { step: step + 1, marks: [[step, !done]] };
+}
+
 /** The first task before it is added: the title as shown, and the prefilled description it is created with. */
 export interface TaskDraft {
   title: string;
@@ -393,13 +414,9 @@ export function SetupWizard({
   };
   const skip = () => {
     if (step === READY_STEP) return finish();
-    markSkipped(step, true);
-    // No project: no task either, the ready check names both.
-    if (step === PROJECT_STEP && !project) {
-      markSkipped(TASK_STEP, true);
-      return setStep(READY_STEP);
-    }
-    setStep(step + 1);
+    const to = skipStep(step, { account: accountsConfirmed, project: project !== null, task: task !== null });
+    for (const [i, on] of to.marks) markSkipped(i, on);
+    setStep(to.step);
   };
   const continueLabel =
     step === SETUP_STEP
@@ -419,7 +436,9 @@ export function SetupWizard({
             ? 'Adding…'
             : 'Add task'
           : `Continue — ${(STEPS[step + 1] ?? STEPS[READY_STEP]).toLowerCase()}`;
-  const error = setup.error ?? createProject.error ?? createTask.error;
+  // Only on the step it belongs to: a refused project is not a problem of the ready check (VM-2525).
+  const error =
+    setup.error ?? (step === PROJECT_STEP ? createProject.error : step === TASK_STEP ? createTask.error : null);
 
   return (
     <main className="flex min-h-full flex-col items-center bg-bg px-4 py-7 max-md:px-0 max-md:py-0">
