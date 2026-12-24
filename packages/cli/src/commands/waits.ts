@@ -29,13 +29,13 @@ export async function wait(ctx: Context, spec: WaitSpec): Promise<number> {
     timeoutMs: timeoutS * 1000,
     // The first state is the starting point; later ones are progress (stderr keeps stdout to the final line).
     onState: (state) => {
-      if (!first) ctx.io.err(state);
+      if (!first) ctx.err(state);
       first = false;
     },
   });
   ctx.print(result, () => [result.state]);
-  if (result.outcome === 'timeout') ctx.io.err(`vibem: not reached after ${timeoutS}s: ${result.state}`);
-  if (result.outcome === 'never') ctx.io.err(`vibem: can no longer be reached: ${result.state}`);
+  if (result.outcome === 'timeout') ctx.err(`vibem: not reached after ${timeoutS}s: ${result.state}`);
+  if (result.outcome === 'never') ctx.err(`vibem: can no longer be reached: ${result.state}`);
   return result.outcome === 'reached' ? 0 : 1;
 }
 

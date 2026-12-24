@@ -67,7 +67,7 @@ async function waitForAnswer(ctx: Context, req: ChatRequest): Promise<number> {
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? WAIT_S) * 1000;
   const patient = outlast(ctx.io, deadline);
-  ctx.io.err(`waiting for the owner to answer ${req.id} in the chat…`);
+  ctx.err(`waiting for the owner to answer ${req.id} in the chat…`);
   for (;;) {
     const current = await patient(() => ctx.call('getChatRequest', { params: { id: req.id } }));
     if (current.state === 'answered') {
@@ -75,11 +75,11 @@ async function waitForAnswer(ctx: Context, req: ChatRequest): Promise<number> {
       return 0;
     }
     if (current.state !== 'pending') {
-      ctx.io.err(`vibem: chat request ${current.id} ${current.state}${current.summary ? `: ${current.summary}` : ''}`);
+      ctx.err(`vibem: chat request ${current.id} ${current.state}${current.summary ? `: ${current.summary}` : ''}`);
       return 1;
     }
     if (now() >= deadline) {
-      ctx.io.err(
+      ctx.err(
         `vibem: no answer after the timeout; the request stays open in the chat and its answer arrives as a message ` +
           `(vibem chat requests)`,
       );

@@ -38,7 +38,7 @@ import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { outlast } from '../outlast.js';
 import { projectOpt, textArg } from './inbox.js';
-import { detail, line, oneLine } from '../output.js';
+import { clean, detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
 const globalControllerOpt = { type: 'boolean', description: 'the global controller' } as const;
@@ -275,7 +275,7 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 
 /** One normalised event as a readable line (text messages keep their line breaks). */
 export function eventLine(seq: number, ev: Ev): string {
-  const s = (k: string) => (typeof ev[k] === 'string' ? (ev[k] as string) : '');
+  const s = (k: string) => (typeof ev[k] === 'string' ? clean(ev[k]) : '');
   switch (ev.kind) {
     case 'session':
       return `#${seq} session ${s('sessionId')}`;
@@ -917,7 +917,7 @@ export const runCommands: Command[] = [
       }
       // Task VM-888: the cause is how run requests are measured; one sent without it counts as `other`.
       if (cause === undefined) {
-        ctx.io.err(`vibem: no --cause given, counted as other (${CONTROLLER_REQUEST_CAUSES.join('|')})`);
+        ctx.err(`vibem: no --cause given, counted as other (${CONTROLLER_REQUEST_CAUSES.join('|')})`);
       }
       const details = await textArg(ctx, ctx.str('details'));
       const r = await ctx.call('requestController', {

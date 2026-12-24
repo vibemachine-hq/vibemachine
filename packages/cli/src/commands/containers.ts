@@ -89,11 +89,11 @@ async function inventories(ctx: Context): Promise<NodeInventoryView[]> {
   for (const id of ids) {
     const v = await ctx.call('getNodeInventory', { params: { id } });
     if (!v.inventory) silent.push(v.node_name);
-    else if (v.inventory.error) ctx.io.err(`node ${v.node_name}: ${oneLine(v.inventory.error)}`);
+    else if (v.inventory.error) ctx.err(`node ${v.node_name}: ${oneLine(v.inventory.error)}`);
     views.push(v);
   }
-  if (ref && silent.length) ctx.io.err(`node ${silent[0]}: no inventory report yet`);
-  else if (silent.length) ctx.io.err(`no inventory report yet: ${silent.join(', ')}`);
+  if (ref && silent.length) ctx.err(`node ${silent[0]}: no inventory report yet`);
+  else if (silent.length) ctx.err(`no inventory report yet: ${silent.join(', ')}`);
   return views;
 }
 
@@ -167,7 +167,7 @@ async function listKind(ctx: Context, kind: Kind, fmt: Fmt): Promise<void> {
   } catch (err) {
     const own = ctx.settings.project;
     if (!(err instanceof ApiError) || err.status !== 403 || !own) throw err;
-    ctx.io.err(`node inventories are not readable with this token: managed ${kind} of project ${own} only`);
+    ctx.err(`node inventories are not readable with this token: managed ${kind} of project ${own} only`);
     return printRows(ctx, await fromProject(own), fmt);
   }
   const rows = collect(views, (i) => i[kind] as Owned[], ctx.flag('unmanaged'));

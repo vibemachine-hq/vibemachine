@@ -302,8 +302,8 @@ export const knowledgeCommands: Command[] = [
         ]);
         return;
       }
-      ctx.io.err(`deleting ${preview.count} ${preview.count === 1 ? 'entry' : 'entries'}:`);
-      for (const l of listing(preview)) ctx.io.err(l);
+      ctx.err(`deleting ${preview.count} ${preview.count === 1 ? 'entry' : 'entries'}:`);
+      for (const l of listing(preview)) ctx.err(l);
       const done = await ctx.call('pruneMemory', { params: { id }, body: { ...body, dry_run: false } });
       ctx.print(done, () => [`deleted ${done.count}`]);
     },
