@@ -119,6 +119,25 @@ describe('POST /git/remote-access (VM-2185)', () => {
     expect(mdb.repos.secrets.list().map((s) => s.name)).toEqual(['APP_HTTP']);
   });
 
+  it('a pasted token or ssh key the vault already holds arrives intact, not as [REDACTED] (VM-2448)', async () => {
+    const token = 'fake-access-token-0123456789'; // secret-scan: allow (fake)
+    const key = generateDeployKey().trim();
+    for (const [name, value] of Object.entries({ TEAM_GIT: token, TEAM_KEY: key })) {
+      const stored = await app.inject({
+        method: 'POST',
+        url: '/api/v1/secrets',
+        headers: { authorization: `Bearer ${owner}` },
+        payload: { name, value },
+      });
+      expect(stored.statusCode, stored.body).toBe(201);
+    }
+    expect((await call({ remote: 'https://x.dev/o/team.git', credential: { value: token } })).body.ok).toBe(true);
+    expect(http[0]).toMatchObject({ password: token });
+    // Redacted, the key is no key: 400 "an ssh remote needs an SSH private key".
+    const res = await call({ remote: 'ssh://git@keys.example.com/team/app.git', credential: { value: key } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  });
+
   it("uses the provider's credential for a remote the provider hosts", async () => {
     const res = await call({ remote: 'http://git.fake/vibem/private-hosted.git' });
     expect(res.body).toMatchObject({ ok: true });
