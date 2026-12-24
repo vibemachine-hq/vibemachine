@@ -1362,7 +1362,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - **2026-11-30 — Diagnose with controller through the probe and the existing confirmations (task VM-30).** The
   diagnostic session is the global controller's own session: `POST /diagnose` (owner) sends it a brief (subject,
   related self-test results, node state, recent events, log tail); no separate node-scoped session kind. Root access to
-  a machine goes only through its provisioning probe (matched by name/hostname, a diagnostic probe session per call,
+  a machine goes only through its provisioning probe (matched by name, by hostname only when it cannot be another machine (VM-2437), a diagnostic probe session per call,
   every command audited as `probe.exec`): `POST /diagnostics/inspect` runs reading commands only (the provisioning
   inspection allowlist) without approval; `POST /diagnostics/fix` is a destructive route, so the owner approves the
   exact plan via the task-147 confirmation (409 → inbox → repeat with `X-Vibem-Confirm`). A step the provisioning guard
@@ -7089,3 +7089,10 @@ A closing master stops its job runners first, then answers every `GET /confirmat
 (approved calls being executed still get 3 s to end). Other long answers (git packs, MCP calls, long polls) may end
 until 10 s before `VIBEM_SHUTDOWN_TIMEOUT_MS` (at most half of it before); then their connections are closed, so that
 the close hooks run and the database and the lock are released in order.
+
+### 2026-12-24 — Probe and master ping each other (VM-2434)
+
+The provisioning probe pings the master every 30 s itself, instead of waiting for the master's first ping: every
+WebSocket server answers pings, so this works with older masters too. The master pings its probes the same way. Each
+side ends the connection after three pings without a word. Pings are counted, not clock time, so that a machine back
+from suspend does not drop a live connection and the command running on it.

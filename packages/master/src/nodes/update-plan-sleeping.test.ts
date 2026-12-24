@@ -35,7 +35,9 @@ class FakeProbe implements ProbeSocket {
     queueMicrotask(() => this.emit({ type: 'exec.result', request_id: m.request_id, result }));
   }
   close(): void {}
-  on(event: 'message' | 'close', listener: (d?: unknown) => void): unknown {
+  ping(): void {}
+  terminate(): void {}
+  on(event: 'message' | 'close' | 'pong', listener: (d?: unknown) => void): unknown {
     if (event === 'message') this.msg.push(listener);
     return this;
   }

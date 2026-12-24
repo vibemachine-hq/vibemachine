@@ -5826,10 +5826,15 @@ export async function buildApp({
             scheduleTimer.unref();
           });
           app.addHook('onClose', async () => clearInterval(scheduleTimer));
-          // The owner's timezone drives every expression: a config change recomputes the next fires.
+          // The owner's timezone drives every expression: a config change recomputes the next fires. Imported schedules
+          // arrive without a next fire and get it here (VM-2414).
           if (bus) {
             const off = bus.subscribe((event) => {
-              if (event.type === 'config.changed') schedules.recompute();
+              // Types that are not WebSocket types travel as `activity`.
+              const type = event.type === 'activity' ? (event.data as { type?: string }).type : event.type;
+              if (type === 'config.changed' || type === 'project.imported' || type === 'settings.imported') {
+                schedules.recompute();
+              }
               if (event.type === 'inbox.answered') {
                 void schedules.onInboxAnswered(event.data as InboxItem).catch(() => undefined);
               }

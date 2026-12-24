@@ -32,7 +32,7 @@ import {
   type Run,
 } from '@vibem/shared';
 import { parseUpdateOutput, UPDATE_SCRIPT } from '@vibem/node';
-import { checkPlanSteps, probeOfNode } from '../doctor/diagnostics.js';
+import { checkPlanSteps, probeOfNode, skippedNote } from '../doctor/diagnostics.js';
 import { HttpError } from '../errors.js';
 import { describeCommand } from './probes.js';
 import { PROBE_REMOVE_SCRIPT } from './provision-agent.js';
@@ -54,6 +54,7 @@ export interface UpdatePlanProbes {
 export interface NodeUpdatePlansOptions {
   probes: UpdatePlanProbes;
   nodes: {
+    list(): Node[];
     get(id: string): Node | undefined;
     getByName(name: string): Node | undefined;
     setState(id: string, patch: { status?: NodeStatus; cordon_reason?: NodeCordonReason | null }): Node | undefined;
@@ -100,14 +101,14 @@ export class NodeUpdatePlans {
     const req = NodeUpdatePlanRequest.parse(input);
     const dangers = checkPlanSteps(req.steps);
     const node = this.node(nodeRef);
-    const probe = probeOfNode(this.opts.probes.list(), node);
+    const { probe, skipped } = probeOfNode(this.opts.probes.list(), node, this.opts.nodes.list());
     if (!probe) {
       throw new HttpError(
         409,
         'conflict',
         `no connected probe on ${node.name}'s machine: ask the owner to run the bootstrap line there (Nodes → Add ` +
-          `machine, named like the node); it gives root for this plan only and is removed afterwards — then repeat the call`,
-        { reason: 'no_probe', node: node.name },
+          `machine, named like the node); it gives root for this plan only and is removed afterwards — then repeat the call${skippedNote(skipped)}`,
+        { reason: 'no_probe', node: node.name, ...(skipped.length ? { skipped_probes: skipped } : {}) },
       );
     }
     if (this.running.has(node.id)) {
