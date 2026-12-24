@@ -5072,6 +5072,7 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           notice: (projectId, text, taskIds) =>
             inbox.notice(projectId, { text, tasks: taskIds }, { kind: 'controller', actor: 'system' }),
+          closeNotice: (item, actor) => void inbox.resolve(item, { kind: 'owner', actor }),
           // Nobody sends a diagnosis again: a controller that cannot take it now (queued, starting, no node) gets it
           // held in its queue (VM-2045, like follow-ups VM-2018).
           ...(runService
