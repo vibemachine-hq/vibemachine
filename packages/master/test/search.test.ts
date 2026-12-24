@@ -339,6 +339,29 @@ describe('GET /search', () => {
     expect((await call('GET', '/search?q=bulk&offset=901')).status).toBe(400);
   });
 
+  it.each([
+    ['a word of a script without spaces', '发票导出', '发票', { labels: ['web'] }],
+    ['plain words of equal length', 'invoice page', 'invoice', undefined],
+  ])('pages list every hit once after some were edited: %s (VM-2473)', async (_name, word, q, patch) => {
+    const keys: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const title = `${word} ${String.fromCharCode(97 + i)}`;
+      const { body } = await call<Task>('POST', '/projects/sync-music/tasks', { title, allow_duplicate: true });
+      keys.push(body.key);
+    }
+    // An edit moves a row to the end of the index.
+    for (const key of keys.slice(0, 5)) {
+      const res = await call('PATCH', `/tasks/${key}`, patch ?? { title: `Invoice page ${key.slice(-1)}` });
+      expect(res.status).toBe(200);
+    }
+    const seen: (string | null)[] = [];
+    for (let offset = 0; offset < 12; offset += 4) {
+      const hits = await search(`types=task&q=${encodeURIComponent(q)}&limit=4&offset=${offset}`);
+      seen.push(...hits.map((h) => h.key));
+    }
+    expect(seen.sort()).toEqual(keys.sort());
+  });
+
   it('a task found by its key counts once and stays first on page one only (VM-699)', async () => {
     const t = await seed();
     const byKey = (await call('GET', `/search?q=${t.key}&types=task`)).body;
@@ -404,6 +427,42 @@ describe('transcript search (task VM-9)', () => {
     const cjk = await search(`q=${encodeURIComponent('运费')}&types=run`);
     expect(cjk).toHaveLength(1);
     expect(cjk[0]!.snippet).toBe('我修复了购物车的\uE000运费\uE001计算。');
+  });
+
+  it('a run that says the word many times hides no other run, on one page or over several (VM-2473)', async () => {
+    const node = mdb.repos.nodes.create({ name: 'pi-many', arch: 'arm64' } as never).id;
+    const run = (lines: string[]) => {
+      const { id } = mdb.repos.runs.create({
+        project_id: music.id,
+        mode: 'dev',
+        node_id: node,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        task_ids: [],
+      });
+      const entries = lines.map((text, i) => ({ seq: i + 1, text }));
+      mdb.repos.transcriptIndex.add(id, entries, lines.length);
+      return id;
+    };
+    const long = 'The checkout page was slow, so I looked at the invoice job and what it reads from the database.';
+    const talker = run(Array.from({ length: 120 }, (_, i) => `Invoice step ${i + 1}.`));
+    const runs = [talker, ...Array.from({ length: 5 }, () => run(['Nothing here.', long]))].sort();
+    for (const q of ['q=invoice', 'q=invoice%20checkout&match=any']) {
+      const { body } = await call('GET', `/search?types=run&${q}&limit=20`);
+      expect(body.counts.run).toBe(6);
+      expect(body.items.map((h) => h.id).sort()).toEqual(runs);
+      // The best entry of each run, with its snippet.
+      for (const h of body.items) {
+        expect(h.seq).toBe(h.id === talker ? 1 : 2);
+        expect(h.snippet).toMatch(/invoice/i);
+      }
+      const paged: string[] = [];
+      for (let offset = 0; offset < 6; offset += 2) {
+        paged.push(...(await search(`types=run&${q}&limit=2&offset=${offset}`)).map((h) => h.id));
+      }
+      expect(paged).toEqual(body.items.map((h) => h.id));
+    }
   });
 
   it('backfills runs indexed before (gc) and drops a run from the index when retention removes its transcript', async () => {
