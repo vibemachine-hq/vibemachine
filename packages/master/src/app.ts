@@ -6484,7 +6484,12 @@ export async function buildApp({
           // Follow-ups (VM-1002): a time or an event of the session's project; the instruction wakes the session.
           followUps: new ChatFollowUps({
             repos: db.repos,
-            ...(ciRuns ? { ciProblem: (projectId: string) => ciRuns.problem(projectId) } : {}),
+            ...(ciRuns
+              ? {
+                  ciProblem: (projectId: string) => ciRuns.problem(projectId),
+                  ciRerun: (repoId: string, runId: string) => ciRuns.rerun(repoId, runId),
+                }
+              : {}),
           }),
           // Tables and charts (VM-1003): datasets read from usage, accounts, node history and run stats when shown.
           data: new ChatData({

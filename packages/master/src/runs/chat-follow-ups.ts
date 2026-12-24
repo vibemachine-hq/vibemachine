@@ -26,6 +26,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import {
   matchesWorkflow,
+  type RerunState,
   WORKFLOW_RUN_EVENT,
   type WorkflowRunEventData,
   workflowRunNote,
@@ -39,6 +40,8 @@ export interface ChatFollowUpDeps {
    * runs), or null when they can; absent = no project can.
    */
   ciProblem?: (projectId: string) => string | null;
+  /** Whether a recorded CI run is being run again on its host (VM-2893); absent = nobody can tell. */
+  ciRerun?: (repoId: string, runId: string) => Promise<RerunState | null>;
   now?: () => number;
 }
 
@@ -46,6 +49,8 @@ export interface ChatFollowUpDeps {
 export interface FollowUpOutcome {
   met: boolean;
   note: string;
+  /** The CI run it rests on, recorded before the follow-up was set: it may be running again (VM-2893). */
+  recorded_run?: { repo_id: string; run: string };
 }
 
 /** Workflow run events read per query. */
@@ -113,6 +118,12 @@ export class ChatFollowUps {
   firesAt(spec: ChatRequestFollowUpSpec): number | null {
     const w = spec.when;
     return w.on === 'time' || (w.on === 'cron' && w.at) ? Date.parse(w.at!) : null;
+  }
+
+  /** Whether the CI run an outcome rests on is being run again, so the follow-up waits for that attempt (VM-2893). */
+  async rerun(outcome: FollowUpOutcome): Promise<RerunState | null> {
+    const r = outcome.recorded_run;
+    return r && this.deps.ciRerun ? this.deps.ciRerun(r.repo_id, r.run) : null;
   }
 
   /** Whether the condition holds now (or can no longer hold); null while it waits. */
@@ -195,21 +206,30 @@ export class ChatFollowUps {
       case 'ci_finished': {
         // VM-1421: the next run of the workflow (on the branch) that completed after the follow-up was set, also one
         // queued or running then (VM-1710: "trigger it, then follow it"). A pinned run (`ci_run`) counts whenever it
-        // completed: its event may be older than the follow-up.
+        // completed: its event may be older than the follow-up, and the run may be running again since (VM-2893).
         const scope = w.project_id ?? projectId;
-        const hit = w.ci_run
-          ? r.events
-              .list({
-                type: WORKFLOW_RUN_EVENT,
-                project_id: scope,
-                host_run_id: w.ci_run,
-                order: 'desc',
-                limit: CI_EVENTS_PAGE,
-              })
-              .map((e) => e.data as unknown as WorkflowRunEventData | null)
-              .find((d) => d?.trusted === true && matchesWorkflow(d, w))
-          : this.nextWorkflowRun(w, scope, createdAt);
-        return hit ? { met: true, note: workflowRunNote(hit) } : null;
+        if (!w.ci_run) {
+          const hit = this.nextWorkflowRun(w, scope, createdAt);
+          return hit ? { met: true, note: workflowRunNote(hit) } : null;
+        }
+        const pinned = r.events.list({
+          type: WORKFLOW_RUN_EVENT,
+          project_id: scope,
+          host_run_id: w.ci_run,
+          order: 'desc',
+          limit: CI_EVENTS_PAGE,
+        });
+        for (const e of pinned) {
+          const d = e.data as unknown as WorkflowRunEventData | null;
+          if (d?.trusted !== true || !matchesWorkflow(d, w)) continue;
+          const older = Date.parse(e.ts) <= Date.parse(createdAt);
+          return {
+            met: true,
+            note: workflowRunNote(d),
+            ...(older ? { recorded_run: { repo_id: d.repo_id, run: d.host_run_id } } : {}),
+          };
+        }
+        return null;
       }
     }
   }

@@ -7157,3 +7157,11 @@ while the session sleeps: the next turn pushes anyway, and the master gives an i
 kept session do not apply to one with such work, because the dir is the only copy; it stays until the session ends.
 A stop that did not reach the node is repeated when the node connects: waiting for its next restart could take longer
 than the 7 days in which the master still gives credentials.
+
+### 2026-12-24 — A pinned `ci:` follow-up waits for a rerun in progress (VM-2893)
+
+A run id pins a run, not an attempt, so the failure recorded before "Re-run failed jobs" answered the follow-up at once.
+Before a completion older than the follow-up counts, the master now asks the host whether the run is queued or running
+again, and waits for that attempt if so. A host that cannot be read is asked three times, 2.5 min apart; then the
+recorded completion counts, as before. Once a rerun is known, a host that is away no longer ends the wait. At the
+follow-up's expiry the session gets the recorded attempt with a note that the run is still being run again.

@@ -4109,7 +4109,8 @@ event's `data.placement`.
   `ci:<workflow>[@<branch>][#<project>][:<run id>]` → `{on: ci_finished, workflow, branch?, project?, ci_run?}` (task
   VM-1421: the first run of that GitHub Actions workflow — its name or its file name like `nightly.yml` (VM-1710),
   case-insensitive, on that branch when given — that completed after it was registered, also one that was queued or
-  running then; `:<run id>` waits for that one run only, also when it completed before; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
+  running then; `:<run id>` waits for that one run only, also when it completed before — unless the host says that run is queued or
+  running again: then it waits for that attempt (VM-2893); the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
   of the project on a provider that reports workflow runs (GitHub), else 400 `invalid_spec` with the reason; the global
   controller must name the project. Only runs trusted under §6.5 qualify, including for pinned follow-ups (VM-2016).
   They become `git.workflow_run` events `{trusted: true, repo_id, repo, workflow, workflow_file?,
