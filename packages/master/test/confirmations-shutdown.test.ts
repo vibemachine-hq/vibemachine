@@ -1,15 +1,13 @@
-// VM-2222: a caller that waits for the owner's approval (GET /confirmations/:id?wait=, what the CLI does for 120 s in
-// every controller session) holds the master's shutdown: app.close() waits for that answer, the 30 s of
-// VIBEM_SHUTDOWN_TIMEOUT_MS run out first and the process exits with 1 before the onClose hooks (jobs, outbox,
-// schedulers) and db.close() ran. Expected: closing answers the waiting call at once with the state it has.
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
+// A caller that waits for the owner's approval (GET /confirmations/:id?wait=, the CLI in every controller session) does
+// not hold the master's shutdown (VM-2415): closing answers it with the state it has, and the onClose hooks run.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { pino } from 'pino';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
 
 let mdb: MasterDatabase;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -56,10 +54,14 @@ it('closes at once while a controller waits for an approval', async () => {
   // The call has reached the master and waits there.
   const waiters = (app as unknown as { confirmations: { waiters: Map<string, unknown> } }).confirmations.waiters;
   await expect.poll(() => waiters.size, { timeout: 3000 }).toBe(1);
+  const jobs = vi.spyOn(app.jobs!, 'stop');
   const inTime = await closesInTime();
   const hooks = hooksRan;
-  gone.abort(); // lets the hanging close end
-  await waiting;
+  if (!inTime) gone.abort(); // lets the hanging close end
+  const answer = await waiting;
   await app.close();
   expect({ closedInTime: inTime, onCloseHooksRan: hooks }).toEqual({ closedInTime: true, onCloseHooksRan: true });
+  expect(answer?.status).toBe(200);
+  expect(await answer!.json()).toMatchObject({ id: item.id, state: 'pending' });
+  expect(jobs).toHaveBeenCalled();
 });
