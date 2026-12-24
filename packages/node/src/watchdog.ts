@@ -3,7 +3,8 @@
  * the master (or its database, which the node handshake needs) is unreachable, nothing there can tell the owner. The
  * node notices it from its own channel: when the channel stays down for `after_s`, it pushes directly — ntfy,
  * Telegram and Web Push with the credentials the master handed it (`watchdog.config`, kept in `<data>/watchdog/`,
- * 0700) — and always writes the alert to `<data>/watchdog/alerts.log` and the node log (the local fallback). The
+ * 0700) — and always writes the alert to `<data>/watchdog/alerts.log` and the node log (the local fallback). A
+ * channel that did not take the alert is tried again while the outage lasts ({@link WATCHDOG_RETRY_MS}, VM-2472). The
  * outage is queued on disk; when the master is back the node sends a short "reachable again" push and reports the
  * queue (`watchdog.events`), which the master turns into a health item. No LLM, no provider: plain HTTP requests.
  * A master that answers and refuses this node's token (the node was removed) is not down: no alert (VM-2457).
@@ -37,6 +38,8 @@ export const fetchHttp: WatchdogHttp = async (url, init) => {
 export const WATCHDOG_QUEUE_MAX = 100;
 /** Until the master sent its settings: alert after 3 min, local log only. */
 export const WATCHDOG_DEFAULT_AFTER_S = 180;
+/** Waits before the next try on the channels that have not taken the alert; the last one repeats (VM-2472). */
+export const WATCHDOG_RETRY_MS: readonly number[] = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 
 type Config = Omit<NodeWatchdogConfigMessage, 'type'>;
 
@@ -63,6 +66,19 @@ interface Alert {
   urgent: boolean;
 }
 
+/** An alerted outage that is going on. */
+interface Outage {
+  /** Its entry in the queue. */
+  event: WatchdogEvent;
+  alert: Alert;
+  /** Channels that took the alert: they do not get it again. */
+  taken: Set<string>;
+  /** Tries that left a channel without the alert. */
+  failures: number;
+  /** When the other channels are tried again; undefined while a try is on its way or nothing is left to send. */
+  retryAt: number | undefined;
+}
+
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** `4 min`, `2 h 5 min`. */
@@ -78,8 +94,8 @@ export class MasterWatchdog {
   /** Since when the channel is down (undefined while connected). */
   private downSince: number | undefined;
   private reason = 'no connection yet';
-  /** The queued event of the outage that is going on and was alerted. */
-  private current: WatchdogEvent | undefined;
+  /** The outage that is going on and was alerted. */
+  private current: Outage | undefined;
   /** The question to the master before an alert is on its way. */
   private asking = false;
   /** The master refused this node's token: silent until the channel is connected again. */
@@ -148,7 +164,7 @@ export class MasterWatchdog {
     if (state === 'connected') {
       this.downSince = undefined;
       this.removed = false;
-      const ended = this.current;
+      const ended = this.current?.event;
       this.current = undefined;
       if (ended) {
         ended.ended_at = iso(this.now());
@@ -170,15 +186,20 @@ export class MasterWatchdog {
     this.downSince ??= this.now();
   }
 
-  /** Alerts once per outage when the channel has been down for `after_s`. */
+  /**
+   * Alerts once per outage when the channel has been down for `after_s`; later in the outage, tries the channels again
+   * that did not take the alert.
+   */
   tick(): void {
-    if (this.downSince === undefined || this.current || this.asking || this.removed) return;
+    if (this.downSince === undefined || this.asking || this.removed) return;
     if (this.config && !this.config.enabled) return;
-    const afterS = this.config?.after_s ?? WATCHDOG_DEFAULT_AFTER_S;
     const since = this.downSince;
-    if (this.now() - since < afterS * 1000) return;
+    const outage = this.current;
+    const dueAt = outage ? outage.retryAt : since + (this.config?.after_s ?? WATCHDOG_DEFAULT_AFTER_S) * 1000;
+    if (dueAt === undefined || this.now() < dueAt) return;
+    const send = () => (outage ? this.deliver(outage) : this.alert(since));
     const refused = this.opts.refused;
-    if (!refused) return this.alert(since);
+    if (!refused) return send();
     this.asking = true;
     this.sending = this.sending.then(async () => {
       const removed = await refused().catch(() => false);
@@ -186,7 +207,7 @@ export class MasterWatchdog {
       // Connected or stopped while the master was asked: this outage is over.
       if (this.downSince !== since) return;
       if (removed) this.onRemoved();
-      else this.alert(since);
+      else send();
     });
   }
 
@@ -218,21 +239,31 @@ export class MasterWatchdog {
       pushed: [],
       errors: [],
     };
-    this.current = event;
     this.queue.push(event);
     if (this.queue.length > WATCHDOG_QUEUE_MAX) this.queue.splice(0, this.queue.length - WATCHDOG_QUEUE_MAX);
     void this.persistQueue();
     const since = new Date(downSince).toISOString().replace('T', ' ').slice(0, 16);
-    this.dispatch(
-      {
+    const outage: Outage = {
+      event,
+      alert: {
         title: 'VibeMachine master unreachable',
         body:
           `Node ${this.opts.nodeName()} cannot reach the master (${this.opts.master}) since ${since} UTC: ` +
           `${this.reason}. Inbox items and notifications from the master do not come through until it is back.`,
         urgent: true,
       },
-      event,
-    );
+      taken: new Set(),
+      failures: 0,
+      retryAt: undefined,
+    };
+    this.current = outage;
+    this.deliver(outage);
+  }
+
+  /** Sends the alert of an outage to the channels that have not taken it, and plans the next try for those that fail. */
+  private deliver(outage: Outage): void {
+    outage.retryAt = undefined;
+    this.dispatch(outage.alert, outage);
   }
 
   /** Outages to report after `welcome` (finished ones; the master acknowledges them with `watchdog.ack`). */
@@ -255,18 +286,19 @@ export class MasterWatchdog {
     await this.writes;
   }
 
-  private dispatch(alert: Alert, event?: WatchdogEvent): void {
-    this.sending = this.sending.then(() => this.send(alert, event)).catch((err: unknown) => this.log(String(err)));
+  private dispatch(alert: Alert, outage?: Outage): void {
+    this.sending = this.sending.then(() => this.send(alert, outage)).catch((err: unknown) => this.log(String(err)));
   }
 
-  /** Sends one alert on every channel it has; the local log always gets it. */
-  private async send(alert: Alert, event?: WatchdogEvent): Promise<void> {
+  /** Sends one alert on every channel it has (of an outage: that has not taken it); the local log always gets it. */
+  private async send(alert: Alert, outage?: Outage): Promise<void> {
     const pushed: string[] = [];
     const errors: string[] = [];
     const channels = this.config?.channels;
     const uiUrl = this.config?.ui_url ?? null;
     const http = this.opts.http ?? fetchHttp;
     const attempt = async (name: string, fn: () => Promise<void>) => {
+      if (outage?.taken.has(name)) return;
       try {
         await fn();
         pushed.push(name);
@@ -365,10 +397,18 @@ export class MasterWatchdog {
     this.log(
       `${alert.title} — sent: ${pushed.join(', ') || 'local log only'}${errors.length ? `; failed: ${errors.join('; ')}` : ''}`,
     );
-    if (event) {
-      event.pushed = pushed.length > 0 ? pushed : ['local'];
-      event.errors = errors.slice(0, 10);
+    if (outage) {
+      const { event, taken } = outage;
+      const retry = outage.failures > 0;
+      for (const name of pushed) taken.add(name);
+      event.pushed = taken.size > 0 ? [...taken] : ['local'];
+      event.errors = errors.slice(0, 10); // of the channels still without the alert
+      if (errors.length > 0) {
+        outage.retryAt = this.now() + WATCHDOG_RETRY_MS[Math.min(outage.failures, WATCHDOG_RETRY_MS.length - 1)]!;
+        outage.failures++;
+      }
       await this.persistQueue();
+      if (retry) return; // alerts.log has this alert
     }
     await appendFile(join(this.opts.dir, 'alerts.log'), `${line}\n`, { mode: 0o600 }).catch((err: Error) =>
       this.log(`alerts.log: ${err.message}`),
