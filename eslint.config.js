@@ -56,6 +56,12 @@ export default tseslint.config(
             ':matches(ConditionalExpression > .consequent, ConditionalExpression > .alternate, LogicalExpression > .right, IfStatement > .consequent, IfStatement > .alternate):matches(CallExpression[callee.name=/^use[A-Z]/], :has(CallExpression[callee.name=/^use[A-Z]/]))',
           message: 'Call hooks unconditionally; put the condition on the result (VM-2601).',
         },
+        {
+          // VM-2692: without a locale a date or number follows the browser's language inside the English UI.
+          selector:
+            "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/]:matches([arguments.length=0], [arguments.0.type='ArrayExpression'], [arguments.0.type='Identifier'][arguments.0.name='undefined'])",
+          message: "Name the locale: fullTime/clock/shortDay from ui/format, else 'en-GB' for dates (VM-2692).",
+        },
       ],
     },
   },

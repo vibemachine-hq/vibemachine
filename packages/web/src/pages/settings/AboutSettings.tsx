@@ -12,7 +12,7 @@ import { promptInstall, useInstallState, type InstallState } from '../../lib/pwa
 import { api, errorMessage } from '../../lib/api.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { useCopied } from '../../ui/clipboard.js';
-import { ago } from '../../ui/format.js';
+import { ago, clock } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, NodeStatePill, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { nodeState, useNodeList } from '../NodesPage.js';
@@ -95,8 +95,7 @@ export function buildTime(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const utc = `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`;
-  const local = d.toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  return `${utc} · ${local} local`;
+  return `${utc} · ${clock(iso)} local`;
 }
 
 /**

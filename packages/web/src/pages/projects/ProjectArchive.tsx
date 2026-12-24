@@ -25,6 +25,7 @@ import { useGitProviders } from '../../ui/git.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { Button, Dialog, INPUT } from '../controls.js';
 import { providerLabel } from '../repos/MoveProvider.js';
+import { fullTime } from '../../ui/format.js';
 
 const LABEL = 'flex flex-col gap-1 text-[12px] text-tx2';
 /** The master's body limit of `POST /projects/import`. */
@@ -514,7 +515,7 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
         {file && source ? (
           <p className="text-[12px] text-tx3">
             <span className="font-mono text-tx2">{source.slug}</span> ({source.key_prefix}) exported{' '}
-            {new Date(file.archive.exported_at).toLocaleString()} from VibeMachine {source.version}
+            {fullTime(file.archive.exported_at)} from VibeMachine {source.version}
           </p>
         ) : null}
         {internal ? (

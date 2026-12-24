@@ -102,7 +102,7 @@ function useOwnerTimeZone(): string {
 }
 
 const when = (iso: string, tz: string) =>
-  new Date(iso).toLocaleString(undefined, {
+  new Date(iso).toLocaleString('en-GB', {
     timeZone: tz,
     weekday: 'short',
     day: 'numeric',

@@ -231,7 +231,7 @@ function Sessions() {
                 </td>
                 <td className="px-2 py-2 text-[12px] text-tx3 max-md:p-0" title={fullTime(s.expires_at)}>
                   <span className="md:hidden">expires </span>
-                  {new Date(s.expires_at).toLocaleString(undefined, {
+                  {new Date(s.expires_at).toLocaleString('en-GB', {
                     month: 'short',
                     day: 'numeric',
                     hour: '2-digit',

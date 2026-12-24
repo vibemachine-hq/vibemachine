@@ -6,6 +6,7 @@
  */
 import type { MilestoneView, Task } from '@vibem/shared';
 import { progressOf } from './model.js';
+import { shortDay } from '../../ui/format.js';
 
 export const PACE_DAYS = 14;
 const DAY = 86_400_000;
@@ -61,20 +62,19 @@ export function forecastMilestone(
   };
 }
 
-const dayFormat = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
-const monthFormat = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric' });
+const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'short', year: 'numeric' });
 /** A date of another year further away than this is told by its month: the forecast is no better than that. */
 const DAYS_AHEAD = 90;
 
 /**
- * One date of a forecast as seen on `now` (VM-2538): "Dec 12" in the current year, "Jan 2, 2027" soon after it,
+ * One date of a forecast as seen on `now` (VM-2538): "12 Dec" in the current year, "2 Jan 2027" soon after it,
  * "Jun 2027" further ahead (the owner's locale is English-only, rule 9).
  */
 export function dayText(iso: string, now: number): string {
   const d = new Date(iso);
-  if (d.getFullYear() === new Date(now).getFullYear()) return dayFormat.format(d);
-  if (Math.abs(d.getTime() - now) > DAYS_AHEAD * DAY) return monthFormat.format(d);
-  return `${dayFormat.format(d)}, ${d.getFullYear()}`;
+  const thisYear = d.getFullYear() === new Date(now).getFullYear();
+  if (!thisYear && Math.abs(d.getTime() - now) > DAYS_AHEAD * DAY) return monthFormat.format(d);
+  return shortDay(iso, now);
 }
 
 /** "0.9/day", "2/day", "0.07/day". */
@@ -84,7 +84,7 @@ export function paceText(p: Pace): string {
   return `${n}/day`;
 }
 
-/** The card line: "Pace 0.9/day (14 d) · 5 left · done ≈ Dec 12 (Dec 10 – Dec 16)". */
+/** The card line: "Pace 0.9/day (14 d) · 5 left · done ≈ 12 Dec (10 Dec – 16 Dec)". */
 export function forecastText(f: MilestoneForecast, now: number): string {
   const left = `${f.remaining} left`;
   if (f.remaining === 0) return 'Nothing left';
@@ -95,20 +95,19 @@ export function forecastText(f: MilestoneForecast, now: number): string {
   return `${pace} · ${left} · done ≈ ${dayText(likely, now)}${from === to ? '' : ` (${from} – ${to})`}`;
 }
 
-/** A date with its day: month, day and ", year" outside the current year. */
-const DAY_TEXT = /^(\w+) (\d{1,2})(, \d{4})?$/;
+/** A date with its day: day, month and " year" outside the current year. */
+const DAY_TEXT = /^(\d{1,2}) (\w+)( \d{4})?$/;
 
 /**
- * The table's "Done by" cell (VM-1443): "≈ Dec 10", "≈ Dec 10–12", "≈ Dec 30 – Jan 2, 2027", "≈ Jun 2027 – Jan 2028"
+ * The table's "Done by" cell (VM-1443): "≈ 10 Dec", "≈ 10–12 Dec", "≈ 30 Dec – 2 Jan 2027", "≈ Jun 2027 – Jan 2028"
  * (early – late); "—" with nothing left or no pace yet.
  */
 export function etaText(f: MilestoneForecast, now: number): string {
   if (f.remaining === 0 || !f.finish) return '—';
   const [a, b] = [dayText(f.finish.early, now), dayText(f.finish.late, now)];
   if (a === b) return `≈ ${a}`;
-  // A month and a year both ends share are named once: "Dec 10–12", "Jan 5–20, 2027", "Jan 5 – Feb 3, 2027".
+  // A month and a year both ends share are named once: "10–12 Dec", "5–20 Jan 2027", "5 Jan – 3 Feb 2027".
   const [from, to] = [DAY_TEXT.exec(a), DAY_TEXT.exec(b)];
   if (!from || !to || from[3] !== to[3]) return `≈ ${a} – ${b}`;
-  const end = from[1] === to[1] ? `–${to[2]}` : ` – ${to[1]} ${to[2]}`;
-  return `≈ ${from[1]} ${from[2]}${end}${to[3] ?? ''}`;
+  return `≈ ${from[1]}${from[2] === to[2] ? '–' : ` ${from[2]} – `}${b}`;
 }

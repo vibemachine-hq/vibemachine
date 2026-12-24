@@ -665,11 +665,13 @@ function writeExpandAll(on: boolean): void {
   }
 }
 
-/** `12 s`, `1 min 5 s` (group headers). */
-function shortDuration(ms: number): string {
+/** `12 s`, `1 min 5 s`, `2 min` (group headers). */
+export function shortDuration(ms: number): string {
   if (ms < 1000) return '';
-  if (ms < 60_000) return `${Math.round(ms / 1000)} s`;
-  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+  // Rounded before the split: 119.7 s is `2 min`, never `1 min 60 s` (VM-2692).
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`;
 }
 
 /**
