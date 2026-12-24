@@ -19,6 +19,7 @@ import {
   providerOptions,
   runTimings,
   settingMeta,
+  settingScope,
   settingNullable,
   shareText,
   validateSetting,
@@ -92,6 +93,7 @@ export function resolveSetting(path: string, value: unknown): SettingMeta {
     description: '',
     group: 'advanced',
     basic: false,
+    scope: settingScope(path) ?? 'project', // no setting covers it: nothing refuses it in a project
     effect: 'next_run',
     risk: 'normal',
     control,
