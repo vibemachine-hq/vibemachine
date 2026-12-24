@@ -32,6 +32,7 @@ import { containerNixRunner, NixManager, type NixRunner } from './nix.js';
 import { AccountLocks, hostToolPlatform, type NodeDataDir, type ToolPlatform } from './data-dir.js';
 import {
   engineDiskDocker,
+  GC_DU_TIMEOUT_MS,
   hostDiskFs,
   measureDisk,
   runDiskGc,
@@ -597,7 +598,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           ...nodeDiskLayout(input.dataDir, nix),
           runImages: () => [runImageState.current(), runImageState.own],
         },
-        input.diskFs ?? hostDiskFs(),
+        input.diskFs ?? hostDiskFs(GC_DU_TIMEOUT_MS),
         input.diskDocker ?? engineDiskDocker(engine(120_000)),
         gc,
       ),
