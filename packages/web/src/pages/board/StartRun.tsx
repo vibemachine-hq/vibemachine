@@ -162,7 +162,7 @@ const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx hover:border-tx3 max-md:h-11';
 
 /** Nodes a run can be placed on now: ready ones (placement still checks the rest and says why). */
-function useReadyNodes() {
+function useReadyNodes(enabled: boolean) {
   return useQuery({
     queryKey: ['nodes', 'start-run'],
     queryFn: async () =>
@@ -171,6 +171,7 @@ function useReadyNodes() {
         (n) => n.status === 'ready' && !isTestNode(n),
       ),
     staleTime: 30_000,
+    enabled,
   });
 }
 
@@ -258,10 +259,18 @@ function useProjectTasks(projectId: string, enabled: boolean) {
   });
 }
 
+/** Simple mode's one line in place of the choices: what the usual run on this task does (VM-2510). */
+function plainStart(mode: RunPreview['mode']): string {
+  if (mode === 'test') return 'An agent starts checking this task now.';
+  if (mode === 'merge') return 'An agent starts merging this work now.';
+  return 'An agent starts working on this task now.';
+}
+
 /**
  * The start dialog (VM-499, VM-956): mode (preselected from the task, or the Run now item), the task (a picker
  * filtered to the mode when the dialog is not opened on a task), the node with its modes and memory, the owner's
- * overcommit, and the master's preview of exactly that start.
+ * overcommit, and the master's preview of exactly that start. On a task in simple mode it is a plain confirmation of
+ * the usual run (VM-2510): no modes, model, node, lane or overcommit; a refusal still shows.
  */
 export function StartRunDialog({
   project,
@@ -285,16 +294,19 @@ export function StartRunDialog({
   const [picked, setPicked] = useState('');
   const [node, setNode] = useState('');
   const [force, setForce] = useState(false);
-  const nodes = useReadyNodes();
+  const plain = useSimple() && !!task;
+  const nodes = useReadyNodes(!plain);
   const tasks = useProjectTasks(project.id, !task);
   const offered = task ? [] : tasksForMode(tasks.data ?? [], mode);
-  const choice: StartChoice = {
-    // On a task, its own mode is left to the master (same choice, its reason); another one is forced.
-    mode: task && mode === taskMode ? '' : mode,
-    task: task?.key ?? picked,
-    node,
-    force: owner && force,
-  };
+  const choice: StartChoice = plain
+    ? { mode: '', task: task.key, node: '', force: false }
+    : {
+        // On a task, its own mode is left to the master (same choice, its reason); another one is forced.
+        mode: task && mode === taskMode ? '' : mode,
+        task: task?.key ?? picked,
+        node,
+        force: owner && force,
+      };
   const preview = useQuery({
     queryKey: runPreviewKey(project.id, choice, task?.version ?? 0),
     queryFn: async () =>
@@ -330,129 +342,134 @@ export function StartRunDialog({
     >
       <div className="flex flex-col gap-2.5" data-testid="start-run">
         {task ? <p className="line-clamp-2 break-words text-tx">{task.title}</p> : null}
-        <dl className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
-          <dt className="text-tx3">
-            <label htmlFor="start-run-mode-select">Mode</label>
-          </dt>
-          <dd className="flex min-w-0 flex-col gap-1">
-            <select
-              id="start-run-mode-select"
-              className={field}
-              value={mode}
-              onChange={(e) => {
-                const m = e.target.value as StartMode;
-                setMode(m);
-                // A picked task the new mode does not take is dropped.
-                if (picked && !tasksForMode(tasks.data ?? [], m).some((t) => t.key === picked)) setPicked('');
-                changed();
-              }}
-            >
-              {START_MODES.map((m) => (
-                <option key={m.label} value={m.mode}>
-                  {m.mode && m.mode === taskMode ? `${m.label} (from the task)` : m.label}
-                </option>
-              ))}
-            </select>
-            <span className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="start-run-mode">
+        {plain ? <p className="text-tx2">{plainStart(p?.mode ?? taskStartMode(task))}</p> : null}
+        {plain ? null : (
+          <dl className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+            <dt className="text-tx3">
+              <label htmlFor="start-run-mode-select">Mode</label>
+            </dt>
+            <dd className="flex min-w-0 flex-col gap-1">
+              <select
+                id="start-run-mode-select"
+                className={field}
+                value={mode}
+                onChange={(e) => {
+                  const m = e.target.value as StartMode;
+                  setMode(m);
+                  // A picked task the new mode does not take is dropped.
+                  if (picked && !tasksForMode(tasks.data ?? [], m).some((t) => t.key === picked)) setPicked('');
+                  changed();
+                }}
+              >
+                {START_MODES.map((m) => (
+                  <option key={m.label} value={m.mode}>
+                    {m.mode && m.mode === taskMode ? `${m.label} (from the task)` : m.label}
+                  </option>
+                ))}
+              </select>
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="start-run-mode">
+                {p ? (
+                  <>
+                    <ModePill mode={p.mode} />
+                    <span className="min-w-0 break-words text-tx2">{p.mode_reason}</span>
+                  </>
+                ) : (
+                  <span className="text-tx3">{preview.isPending ? 'Checking…' : '—'}</span>
+                )}
+              </span>
+            </dd>
+            {task ? null : (
+              <>
+                <dt className="text-tx3">
+                  <label htmlFor="start-run-task">Task</label>
+                </dt>
+                <dd className="min-w-0">
+                  <select
+                    id="start-run-task"
+                    className={field}
+                    value={picked}
+                    onChange={(e) => {
+                      setPicked(e.target.value);
+                      changed();
+                    }}
+                  >
+                    <option value="">
+                      {tasks.isPending
+                        ? 'Loading tasks…'
+                        : offered.length
+                          ? 'Any (the agent picks the next one)'
+                          : `None ${mode ? `for ${mode}` : 'ready'} (the agent picks)`}
+                    </option>
+                    {offered.map((t) => (
+                      <option key={t.id} value={t.key}>
+                        {`${t.key} · ${t.title}`}
+                      </option>
+                    ))}
+                  </select>
+                </dd>
+              </>
+            )}
+            <dt className="text-tx3">Model</dt>
+            <dd className="min-w-0" data-testid="start-run-model">
               {p ? (
                 <>
-                  <ModePill mode={p.mode} />
-                  <span className="min-w-0 break-words text-tx2">{p.mode_reason}</span>
+                  <span className="font-mono text-[12px] break-all text-tx">{`${p.provider} · ${p.model} · ${p.effort}`}</span>
+                  {/* The plain cell of the model table (VM-1675; `mode profile` before it) needs no line. */}
+                  {p.model_reason &&
+                  p.model_reason !== 'mode profile' &&
+                  !p.model_reason.startsWith('model table (') ? (
+                    <span className="block text-[12px] break-words text-tx3">{p.model_reason}</span>
+                  ) : null}
                 </>
               ) : (
                 <span className="text-tx3">{preview.isPending ? 'Checking…' : '—'}</span>
               )}
-            </span>
-          </dd>
-          {task ? null : (
-            <>
-              <dt className="text-tx3">
-                <label htmlFor="start-run-task">Task</label>
-              </dt>
-              <dd className="min-w-0">
-                <select
-                  id="start-run-task"
-                  className={field}
-                  value={picked}
-                  onChange={(e) => {
-                    setPicked(e.target.value);
-                    changed();
-                  }}
-                >
-                  <option value="">
-                    {tasks.isPending
-                      ? 'Loading tasks…'
-                      : offered.length
-                        ? 'Any (the agent picks the next one)'
-                        : `None ${mode ? `for ${mode}` : 'ready'} (the agent picks)`}
+            </dd>
+            <dt className="text-tx3">
+              <label htmlFor="start-run-node">Node</label>
+            </dt>
+            <dd className="min-w-0">
+              <select
+                id="start-run-node"
+                className={field}
+                value={node}
+                onChange={(e) => {
+                  setNode(e.target.value);
+                  changed();
+                }}
+              >
+                <option value="">{!node && p ? `Auto (${p.node.name})` : 'Auto'}</option>
+                {(nodes.data ?? []).map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {nodeOption(n, mode)}
                   </option>
-                  {offered.map((t) => (
-                    <option key={t.id} value={t.key}>
-                      {`${t.key} · ${t.title}`}
-                    </option>
-                  ))}
-                </select>
-              </dd>
-            </>
-          )}
-          <dt className="text-tx3">Model</dt>
-          <dd className="min-w-0" data-testid="start-run-model">
-            {p ? (
-              <>
-                <span className="font-mono text-[12px] break-all text-tx">{`${p.provider} · ${p.model} · ${p.effort}`}</span>
-                {/* The plain cell of the model table (VM-1675; `mode profile` before it) needs no line. */}
-                {p.model_reason && p.model_reason !== 'mode profile' && !p.model_reason.startsWith('model table (') ? (
-                  <span className="block text-[12px] break-words text-tx3">{p.model_reason}</span>
-                ) : null}
-              </>
-            ) : (
-              <span className="text-tx3">{preview.isPending ? 'Checking…' : '—'}</span>
-            )}
-          </dd>
-          <dt className="text-tx3">
-            <label htmlFor="start-run-node">Node</label>
-          </dt>
-          <dd className="min-w-0">
-            <select
-              id="start-run-node"
-              className={field}
-              value={node}
-              onChange={(e) => {
-                setNode(e.target.value);
-                changed();
-              }}
-            >
-              <option value="">{!node && p ? `Auto (${p.node.name})` : 'Auto'}</option>
-              {(nodes.data ?? []).map((n) => (
-                <option key={n.id} value={n.id}>
-                  {nodeOption(n, mode)}
-                </option>
-              ))}
-            </select>
-          </dd>
-          <dd className="col-span-2 min-w-0">
-            <NodeFacts nodes={nodes.data ?? []} mode={mode} chosen={node || (p?.node.id ?? '')} />
-          </dd>
-          <dt className="text-tx3">Lane</dt>
-          <dd className="flex min-w-0 items-center gap-1.5" data-testid="start-run-lane">
-            {p ? (
-              p.lane ? (
-                <>
-                  <LaneBadge lane={p.lane} />
-                  <span className="min-w-0 truncate text-tx2">{p.lane.name}</span>
-                </>
+                ))}
+              </select>
+            </dd>
+            <dd className="col-span-2 min-w-0">
+              <NodeFacts nodes={nodes.data ?? []} mode={mode} chosen={node || (p?.node.id ?? '')} />
+            </dd>
+            <dt className="text-tx3">Lane</dt>
+            <dd className="flex min-w-0 items-center gap-1.5" data-testid="start-run-lane">
+              {p ? (
+                p.lane ? (
+                  <>
+                    <LaneBadge lane={p.lane} />
+                    <span className="min-w-0 truncate text-tx2">{p.lane.name}</span>
+                  </>
+                ) : (
+                  <>
+                    <LaneBadge lane={null} />
+                    <span className="text-tx2">{p.mode === 'dev' ? 'main stream' : `none (${p.mode} run)`}</span>
+                  </>
+                )
               ) : (
-                <>
-                  <LaneBadge lane={null} />
-                  <span className="text-tx2">{p.mode === 'dev' ? 'main stream' : `none (${p.mode} run)`}</span>
-                </>
-              )
-            ) : (
-              <span className="text-tx3">—</span>
-            )}
-          </dd>
-        </dl>
-        {owner ? (
+                <span className="text-tx3">—</span>
+              )}
+            </dd>
+          </dl>
+        )}
+        {owner && !plain ? (
           // `--force` (task VM-177): placement skips only the allocatable requests sum; the API refuses it to others.
           <div className="flex flex-col gap-1" data-testid="start-run-force">
             <label className="flex min-w-0 items-start gap-2 text-[13px] text-tx">
