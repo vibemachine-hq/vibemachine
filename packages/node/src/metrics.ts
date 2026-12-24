@@ -94,6 +94,7 @@ export interface MetricsOptions {
   /** VibeMachine disk usage (task 132); measured in the background at most every `diskEveryMs` (default 60 s). */
   diskUsage?: () => Promise<DiskReport>;
   diskEveryMs?: number;
+  log?: (msg: string) => void;
   /** Live CPU/memory per run (task 277); measured in the background at most every `statsEveryMs` (default 30 s). */
   runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
   statsEveryMs?: number;
@@ -241,6 +242,8 @@ export class MetricsCollector {
   private diskReport: DiskReport | undefined;
   private diskStarted: number | undefined;
   private diskInflight: Promise<void> | undefined;
+  /** The last measurement failed (logged). */
+  private diskFailed = false;
   private stats: Record<string, { cpu_pct: number | null; memory_mb: number }> | undefined;
   private statsStarted: number | undefined;
   private statsInflight: Promise<void> | undefined;
@@ -432,7 +435,8 @@ export class MetricsCollector {
 
   /**
    * Starts a disk measurement when the last one is older than `diskEveryMs`; the heartbeat carries the latest finished
-   * one, so a slow `du` on a big workspace never delays heartbeats.
+   * one, so a slow `du` on a big workspace never delays heartbeats. A failed one changes nothing and is logged once,
+   * until one succeeds again (VM-2433).
    */
   private refreshDiskUsage(now: number): void {
     const measure = this.opts.diskUsage;
@@ -442,8 +446,14 @@ export class MetricsCollector {
     this.diskInflight = measure()
       .then((r) => {
         this.diskReport = r;
+        this.diskFailed = false;
       })
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        if (this.diskFailed) return;
+        this.diskFailed = true;
+        const kept = this.diskReport ? `the one of ${this.diskReport.measured_at} stays` : 'none so far';
+        this.opts.log?.(`disk usage not measured (${kept}): ${(err as Error)?.message ?? String(err)}`);
+      })
       .finally(() => {
         this.diskInflight = undefined;
       });

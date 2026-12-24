@@ -126,6 +126,24 @@ describe('node disk monitor (task 132)', () => {
     expect(t.gcs).toHaveLength(2);
   });
 
+  it.each([
+    ['of a paused project', 'paused', 0],
+    ['of an archived project', 'archived', 0],
+    ['started 8 days ago (a controller)', 'active', 8],
+  ] as const)('a project with a live run counts as active: a run %s (VM-2421)', (_name, status, days) => {
+    const t = setup();
+    t.mdb.repos.projects.update(t.shop.id, { status });
+    t.tick(Date.parse(t.run.created_at) + days * 86_400_000 - Date.parse('2026-11-25T12:00:00Z'));
+    const state = () => t.monitor.gcInput(t.node.id, 0, false).projects.find((p) => p.id === t.shop.id)!.state;
+    expect(state()).toBe('active');
+    const ended_at = new Date(Date.parse(t.run.created_at) + days * 86_400_000).toISOString();
+    t.mdb.repos.runs.update(t.run.id, { status: 'succeeded', ended_at });
+    // The end of a long run is activity too; a project that is not active needs a live run.
+    expect(state()).toBe(status === 'active' ? 'active' : status === 'paused' ? 'inactive' : 'archived');
+    t.tick(8 * 86_400_000);
+    expect(state()).toBe(status === 'archived' ? 'archived' : 'inactive');
+  });
+
   it('raises one health item per episode when the GC cannot get below 90 %, resolved below it (VM-166)', async () => {
     const t = setup(9500);
     await t.beat({ disk_usage: t.usage(9800) });

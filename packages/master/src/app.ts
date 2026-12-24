@@ -1866,10 +1866,14 @@ export async function buildApp({
       }
     }
     app.addHook('onReady', async () => jobs.start());
+    // Before the wait for requests in flight (VM-2415): a closing master starts no more jobs. Again at the end for a job
+    // such a request started (`startNow`).
+    app.addHook('preClose', async () => jobs.stop());
     app.addHook('onClose', async () => jobs.stop());
   }
   if (nodeUpdateJobs) {
     app.addHook('onReady', async () => nodeUpdateJobs.start());
+    app.addHook('preClose', async () => nodeUpdateJobs.stop());
     app.addHook('onClose', async () => nodeUpdateJobs.stop());
   }
   app.decorate('jobs', jobs);
@@ -4973,8 +4977,8 @@ export async function buildApp({
           return { status: res.statusCode, body };
         };
         app.decorate('confirmations', confirmations);
-        // A stop gives running calls a moment to end; what it still cuts off is settled at the next start (VM-2297).
-        app.addHook('preClose', () => confirmations.drain(CONFIRMATION_DRAIN_MS));
+        // A stop gives running calls a moment to end, then answers the waiting reads (VM-2415); what it still cuts off is settled at the next start (VM-2297).
+        app.addHook('preClose', () => confirmations.close(CONFIRMATION_DRAIN_MS));
         app.addHook('onReady', async () => {
           const interrupted = confirmations.settleInterrupted();
           if (interrupted) app.log.warn({ interrupted }, 'approved calls interrupted by the last stop ended as failed');
