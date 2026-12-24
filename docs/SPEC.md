@@ -2386,7 +2386,8 @@ again; a master restart or a project import is no new time, VM-2244). When it fi
 starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner
 (Resume now resumes; resuming any other way resolves it). With `focus` the scheduler gives out only the trigger's
 tasks (and an allowlist) while the point is pending — the replacement for gate tasks every new task had to depend
-on. API.md "pause-points". UI (task VM-175): *Pause after this* in the task and milestone drawers (a dialog: done or
+on. A recurring point stays pending after it fired, but its focus rests while its condition holds: other work goes on
+after the resume, and the focus is back once the condition stops holding, e.g. with a new task in the milestone (VM-2311). API.md "pause-points". UI (task VM-175): *Pause after this* in the task and milestone drawers (a dialog: done or
 review for a task, focus, every time; once set the drawer names the point with Remove) and the pending points as chips
 with Remove under the project header. `GET /scheduler` (per project) and `vibem run mode` (`next-mode`) carry `pause
 {paused_by, pending[]}`: the point that paused the project while its question is open, and the pending ones; the
