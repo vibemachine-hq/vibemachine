@@ -117,8 +117,8 @@ it('an import keeps issue sync on a kept repo while the role names a usable trac
   expect(await imported()).toEqual({ sync: true, dry: false, real: false });
   // A tracker of other projects only, or one switched off, is none for the new project.
   const lost = { sync: false, dry: true, real: true };
-  const shop = db.repos.projects.getBySlug('shop')!.id;
-  expect((await api('PATCH', '/integrations/jira', { allowed_projects: [shop] })).status).toBe(200);
+  const now = db.repos.projects.list().map((p) => p.id);
+  expect((await api('PATCH', '/integrations/jira', { allowed_projects: now })).status).toBe(200);
   expect(await imported()).toEqual(lost);
   expect((await api('PATCH', '/integrations/jira', { allowed_projects: [], enabled: false })).status).toBe(200);
   expect(await imported()).toEqual(lost);
