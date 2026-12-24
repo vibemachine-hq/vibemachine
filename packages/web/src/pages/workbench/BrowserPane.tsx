@@ -180,6 +180,8 @@ function BrowserFrame({
   const [typedUrl, setTypedUrl] = useState<string | null>(null);
   const [editingUrl, setEditingUrl] = useState(false);
   const [control, setControl] = useState(false);
+  // The connection ended while the owner was driving (VM-2667).
+  const [lostControl, setLostControl] = useState(false);
   const [full, setFull] = useState(false);
   const [shot, setShot] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -204,12 +206,12 @@ function BrowserFrame({
     return pages;
   }, [session.cdp_path]);
 
-  // First load: pick the first page target.
+  // First load and every reconnect: keep the tab, else pick the first page target.
   useEffect(() => {
     let gone = false;
     loadTargets()
       .then((pages) => {
-        if (!gone) setTargetId((cur) => cur ?? pages[0]?.id ?? null);
+        if (!gone) setTargetId((cur) => (pages.some((t) => t.id === cur) ? cur : (pages[0]?.id ?? null)));
       })
       .catch((err: unknown) => {
         if (!gone) {
@@ -220,7 +222,7 @@ function BrowserFrame({
     return () => {
       gone = true;
     };
-  }, [loadTargets]);
+  }, [loadTargets, attempt]);
 
   // Titles and tabs opened by the page or an agent: refresh the list while the view is live.
   useEffect(() => {
@@ -262,14 +264,33 @@ function BrowserFrame({
       await s.send('Page.enable');
       await s.send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: 1600, maxHeight: 1200 });
     })().catch((err: unknown) => {
+      if (cdp.current !== s) return;
       setStatus('error');
       setError(errorMessage(err));
     });
     return () => {
+      // Replaced (another tab, a reconnect): its end says nothing about the new connection.
+      s.onClose = null;
       s.close();
       if (cdp.current === s) cdp.current = null;
     };
   }, [targetId, known, attempt, session.cdp_path, loadTargets]);
+
+  // Nothing is forwarded without a connection, and a new one starts by watching (VM-2667).
+  const down = status === 'closed' || status === 'error';
+  useEffect(() => {
+    if (!down || !control) return;
+    setControl(false);
+    setLostControl(true);
+  }, [down, control]);
+  useEffect(() => {
+    if (status === 'live') setLostControl(false);
+  }, [status]);
+  const reconnect = () => {
+    setError(null);
+    setStatus('connecting');
+    setAttempt((n) => n + 1);
+  };
 
   const navigate = (raw: string) => {
     const to = normalizeUrl(raw);
@@ -464,7 +485,9 @@ function BrowserFrame({
           style={{ background: control ? 'var(--blue)' : agents.length ? 'var(--ac)' : 'var(--tx3)' }}
         />
         <span className="min-w-0 flex-1" role="status">
-          <b className="font-semibold">{control ? 'You are driving' : agents.length ? 'Agent activity' : 'Watching'}</b>
+          <b className="font-semibold">
+            {down ? 'Not connected' : control ? 'You are driving' : agents.length ? 'Agent activity' : 'Watching'}
+          </b>
           <span className="text-tx2">
             {control ? ' · clicks, scrolling and keys go to the browser; agents see your changes' : ` · ${agentLine}`}
           </span>
@@ -583,11 +606,19 @@ function BrowserFrame({
             />
           </form>
         </div>
-        {status === 'closed' ? (
-          <p role="status" className="flex items-center gap-3 border-b border-bd px-3 py-2 text-[12px] text-tx2">
-            The connection to the browser closed.
-            <button type="button" className="text-blue hover:underline" onClick={() => setAttempt((n) => n + 1)}>
-              Reconnect
+        {down ? (
+          <p
+            role={status === 'error' ? 'alert' : 'status'}
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-3 py-2 text-[12px] text-tx2"
+          >
+            <span className={`min-w-0 break-words ${status === 'error' ? 'text-red' : ''}`}>
+              {status === 'error'
+                ? `Could not connect to the browser: ${error ?? 'no answer'}`
+                : 'The connection to the browser closed.'}
+              {lostControl ? ' You no longer have control: take it again once it is connected.' : ''}
+            </span>
+            <button type="button" className="text-blue hover:underline max-md:min-h-11" onClick={reconnect}>
+              {status === 'error' ? 'Retry' : 'Reconnect'}
             </button>
           </p>
         ) : null}
@@ -595,7 +626,7 @@ function BrowserFrame({
           {full ? (
             <div className="flex shrink-0 items-center gap-2 border-b border-bd bg-s1 px-3 py-2 text-[12px]">
               <span className="min-w-0 flex-1 truncate font-mono text-tx2">{url}</span>
-              {drive}
+              {down ? <Button onClick={reconnect}>Reconnect</Button> : drive}
               <Button label="Leave full screen" onClick={() => setFull(false)}>
                 <X size={14} aria-hidden="true" /> Close
               </Button>
@@ -653,7 +684,7 @@ function BrowserFrame({
           </div>
         </div>
       </div>
-      {error ? <Note tone="red">{error}</Note> : null}
+      {error && status !== 'error' ? <Note tone="red">{error}</Note> : null}
       {screenshot.error ? <Note tone="red">{errorMessage(screenshot.error)}</Note> : null}
       {shot ? (
         <Note tone="green">
