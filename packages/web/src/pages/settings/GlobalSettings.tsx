@@ -323,7 +323,7 @@ export function GlobalSettings() {
             ) : section === 'skills' ? (
               <SkillsPanel project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
             ) : section === 'prompts' ? (
-              <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
+              <PromptBuilder project={null} doc={doc.data} />
             ) : section === 'rules' ? (
               <RulesPanel project={null} />
             ) : section === 'templates' ? (

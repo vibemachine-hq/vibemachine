@@ -265,11 +265,7 @@ export function ProjectSettings({ project }: { project: Project }) {
               )
             ) : section === 'prompts' ? (
               <>
-                {loadError ? (
-                  <Card>{loadError}</Card>
-                ) : (
-                  <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
-                )}
+                {loadError ? <Card>{loadError}</Card> : <PromptBuilder project={project} doc={doc.data} />}
                 <PromptOverrides project={project} />
               </>
             ) : section === 'rules' ? (

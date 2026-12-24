@@ -42,6 +42,7 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   pullListLimit,
   type RemoteRepo,
@@ -136,6 +137,8 @@ interface GlMergeRequest {
   merge_commit_sha?: string | null;
   squash_commit_sha?: string | null;
   sha?: string | null;
+  description?: string | null;
+  author?: { username?: string } | null;
   has_conflicts?: boolean;
   detailed_merge_status?: string;
   merge_status?: string;
@@ -448,7 +451,9 @@ export class GitLabProvider implements GitProvider {
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
     const project = await this.projectPath(name);
     const r = await this.request<GlMergeRequest>('GET', `${project}/merge_requests/${number}`, { allow: [404] });
-    return r.status === 404 || !r.body ? null : toPull(r.body);
+    return r.status === 404 || !r.body
+      ? null
+      : { ...toPull(r.body), body: r.body.description ?? '', ...(r.body.sha ? { headSha: r.body.sha } : {}) };
   }
 
   /**
@@ -496,22 +501,26 @@ export class GitLabProvider implements GitProvider {
   async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
     const project = await this.projectPath(name);
     const limit = pullListLimit(opts.limit);
-    const state = opts.state === 'open' || opts.state === undefined ? 'opened' : 'all';
-    const per = opts.state === 'closed' ? 100 : limit;
-    const r = await this.request<GlMergeRequest[]>(
-      'GET',
-      `${project}/merge_requests?state=${state}&order_by=created_at&sort=desc&per_page=${per}&page=1`,
-    );
-    return (r.body ?? [])
-      .map(toPull)
-      .filter((p) => opts.state !== 'closed' || p.state !== 'open')
-      .slice(0, limit);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const list = (state: string) => `${project}/merge_requests?state=${state}&order_by=created_at&sort=desc`;
+    if (opts.state === 'closed') {
+      const done = (all: GlMergeRequest[]) => all.map(toPull).filter((p) => p.state !== 'open');
+      const all = await this.pages<GlMergeRequest>(list('all'), (found) => done(found).length >= page * limit);
+      return done(all).slice((page - 1) * limit, page * limit);
+    }
+    const state = opts.state === 'all' ? 'all' : 'opened';
+    const r = await this.request<GlMergeRequest[]>('GET', `${list(state)}&per_page=${limit}&page=${page}`);
+    return (r.body ?? []).map(toPull).slice(0, limit);
   }
 
-  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+  async listIssues(name: string, opts: ListIssuesOptions = {}): Promise<ProviderIssue[]> {
     const project = await this.projectPath(name);
     const since = opts.since ? `&updated_after=${enc(opts.since)}` : '';
-    const issues = await this.pages<GlIssue>(`${project}/issues?state=all&order_by=updated_at&sort=desc${since}`);
+    const state = opts.state === 'open' ? 'opened' : (opts.state ?? 'all');
+    const issues = await this.pages<GlIssue>(
+      `${project}/issues?state=${state}&order_by=updated_at&sort=desc${since}`,
+      (found) => !!opts.max && found.length >= opts.max,
+    );
     return issues.map(toIssue);
   }
 
@@ -558,6 +567,12 @@ export class GitLabProvider implements GitProvider {
     const kind = issue.status === 404 ? 'merge_requests' : 'issues';
     if (body) await this.request('POST', `${project}/${kind}/${number}/notes`, { body: { body } });
     if (opts.close) await this.request('PUT', `${project}/${kind}/${number}`, { body: { state_event: 'close' } });
+  }
+
+  /** Merge requests are numbered apart from issues. */
+  async commentPullRequest(name: string, number: number, body: string): Promise<void> {
+    const project = await this.projectPath(name);
+    await this.request('POST', `${project}/merge_requests/${number}/notes`, { body: { body } });
   }
 
   /**
@@ -776,14 +791,14 @@ export class GitLabProvider implements GitProvider {
     return `/projects/${enc(`${ns.path}/${name}`)}`;
   }
 
-  private async pages<T>(path: string): Promise<T[]> {
+  private async pages<T>(path: string, enough?: (items: T[]) => boolean): Promise<T[]> {
     const out: T[] = [];
     const sep = path.includes('?') ? '&' : '?';
     for (let page = 1; page <= 10; page++) {
       const r = await this.request<T[]>('GET', `${path}${sep}per_page=100&page=${page}`);
       const items = r.body ?? [];
       out.push(...items);
-      if (items.length < 100) break;
+      if (items.length < 100 || enough?.(out)) break;
     }
     return out;
   }
@@ -884,6 +899,7 @@ function toPull(m: GlMergeRequest): PullRequestInfo {
     head: m.source_branch ?? '',
     base: m.target_branch ?? '',
     mergeSha: merged ? (m.merge_commit_sha ?? m.squash_commit_sha ?? m.sha ?? null) : null,
+    ...(m.author?.username ? { author: m.author.username } : {}),
   };
 }
 

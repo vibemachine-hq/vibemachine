@@ -526,6 +526,14 @@ export function QueryRefreshError({
   return <RefreshError what={what} error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />;
 }
 
+/**
+ * A query's error only while it has no data (VM-2910): a failed background refresh keeps `data` beside the error, and
+ * the view then keeps its content under a {@link QueryRefreshError} or the page's one `PageRefreshError`.
+ */
+export function errorWithoutData(q: { data: unknown; error: unknown }): unknown {
+  return q.data === undefined ? q.error : null;
+}
+
 /** Centered empty state of a whole page. */
 export function EmptyState({
   title,

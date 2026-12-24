@@ -6,7 +6,7 @@
  * live in the URL (`by`, `kind`; `spend` in older links).
  */
 import { EntityLink, entityHref } from '../../ui/EntityLink.js';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UsageBreakdown, UsageGroup } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -47,13 +47,14 @@ export const spendKey = (group: UsageGroup, kind: SpendKind, win: UsageWindow, p
   ['usage', 'breakdown', group, kind, win.since, win.until, project, limit] as const;
 
 function useSpend(group: UsageGroup, kind: SpendKind, win: UsageWindow, project: string | null, limit: number) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: spendKey(group, kind, win, project, limit),
     queryFn: () =>
       api.ops.getUsageBreakdown({
         query: { group_by: group, kind, ...windowQuery(win), limit, ...(project ? { project } : {}) },
       }) as Promise<UsageBreakdown>,
-    ...movingWindow(win, group, kind, project, limit),
+    ...movingWindow<UsageBreakdown>(client, win, group, kind, project, limit),
   });
 }
 
@@ -251,7 +252,7 @@ function SpendCard({
           ))}
         </div>
       </div>
-      {q.error ? (
+      {q.error && !q.data ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !b ? (
         <Note>Loading…</Note>
@@ -438,7 +439,7 @@ function TopTasks({ win, project }: PeriodProps) {
         right={<span className="text-tx3 max-md:hidden">worker runs in the range</span>}
         wrap
       />
-      {q.error ? (
+      {q.error && !q.data ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
         <Note>Loading…</Note>
@@ -522,7 +523,7 @@ function TopRuns({ win, slug, project }: PeriodProps) {
         }
         wrap
       />
-      {q.error ? (
+      {q.error && !q.data ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
         <Note>Loading…</Note>

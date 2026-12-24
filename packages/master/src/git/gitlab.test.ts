@@ -501,6 +501,33 @@ describe('GitLabProvider (VM-16)', () => {
     expect(await gl.getIssue('app', 9)).toBeNull();
   });
 
+  it('pages of closed merge requests skip the open ones; a comment goes to the merge request (VM-2839)', async () => {
+    const mr = (iid: number) => ({ iid, web_url: `m${iid}`, title: `T${iid}`, state: iid % 2 ? 'closed' : 'opened' });
+    const all = Array.from({ length: 250 }, (_, i) => mr(250 - i));
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/merge_requests`]: (c) => {
+        const page = Number(/[?&]page=(\d+)/.exec(c.path)![1]);
+        return [200, all.slice((page - 1) * 100, page * 100)];
+      },
+      [`GET ${P}/merge_requests/3`]: () => [
+        200,
+        { ...mr(3), description: 'Why', sha: 'abc', author: { username: 'dev' } },
+      ],
+      [`GET ${P}/issues`]: () => [200, []],
+      [`POST ${P}/merge_requests/3/notes`]: () => [201, {}],
+    });
+    const gl = provider(s.fetchFn);
+    const page = await gl.listPullRequests('app', { state: 'closed', limit: 40, page: 2 });
+    expect([page.length, page[0]!.number, page.at(-1)!.number]).toEqual([40, 169, 91]);
+    expect(s.calls.filter((c) => c.path.includes('/merge_requests?'))).toHaveLength(2);
+    expect(await gl.getPullRequest('app', 3)).toMatchObject({ body: 'Why', headSha: 'abc', author: 'dev' });
+    await gl.listIssues('app', { state: 'open', max: 20 });
+    expect(s.calls.at(-1)!.path).toContain('/issues?state=opened');
+    await gl.commentPullRequest('app', 3, 'Hi');
+    expect(s.calls.at(-1)).toMatchObject({ method: 'POST', path: `${P}/merge_requests/3/notes`, body: { body: 'Hi' } });
+  });
+
   describe('tags and CI checks for pipeline git steps (VM-1367)', () => {
     const SHA = 'c'.repeat(40);
     const TAGGED = 't'.repeat(40);

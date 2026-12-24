@@ -93,6 +93,7 @@ describe('git ops through a migrated git integration (VM-821)', () => {
       ['ci.checks', true],
       ['repo.rulesets', true],
       ['ci.dispatch', false],
+      ['pr.comment', false],
       ['issue.comment', false],
     ]);
     const res = await ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');
@@ -185,6 +186,42 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     expect(((await call({ state: 'closed' })).result as { title: string }[]).map((p) => p.title)).toEqual(['One']);
     expect(((await call({ state: 'all', limit: '2' })).result as unknown[]).length).toBe(2);
     await expect(call({ state: 'merged' })).rejects.toMatchObject({ statusCode: 400 });
+    // Pages (VM-2839).
+    expect(
+      ((await call({ state: 'all', limit: 2, page: 2 })).result as { number: number }[]).map((p) => p.number),
+    ).toEqual([1]);
+    await expect(call({ page: 0 })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('issue.list pages by state and reads no more than it needs; pr.comment goes to the pull request (VM-2839)', async () => {
+    const issue = git.issues.get('shop-app')![0]!;
+    git.issues.set(
+      'shop-app',
+      [9, 8, 7, 6, 5].map((number) => ({
+        ...issue,
+        number,
+        state: number === 8 ? ('closed' as const) : ('open' as const),
+      })),
+    );
+    const asked: unknown[] = [];
+    const list = git.listIssues.bind(git);
+    git.listIssues = (repo, opts) => (asked.push(opts), list(repo, opts));
+    const call = async (args: Record<string, string | number>) =>
+      (
+        (await ops.call('home', 'issue.list', { args: { repo: 'app', ...args } }, { grant: run }, 'run')).result as {
+          number: number;
+        }[]
+      ).map((i) => i.number);
+    expect(await call({ state: 'open', limit: 2 })).toEqual([9, 7]);
+    expect(await call({ state: 'open', limit: 2, page: 2 })).toEqual([6, 5]);
+    expect(await call({ state: 'closed', limit: 2 })).toEqual([8]);
+    expect(await call({})).toEqual([9, 8, 7, 6, 5]);
+    expect(asked).toEqual([{ state: 'open', max: 2 }, { state: 'open', max: 4 }, { state: 'closed', max: 2 }, {}]);
+    await expect(call({ state: 'merged' })).rejects.toMatchObject({ statusCode: 400 });
+
+    const comment = gitOps(() => git).find((o) => o.name === 'pr.comment')!;
+    await comment.run({} as never, { number: 3, body: 'Looks good' }, { repo: 'shop-app' });
+    expect(git.calls.at(-1)).toBe('commentPullRequest:shop-app#3');
   });
 
   it('issue.get answers one issue, null when missing (VM-1056)', async () => {

@@ -97,7 +97,10 @@ describe('a session that waits when its node restarts (VM-2287)', () => {
   });
 
   it('for a wake-up that came while no node ran: its turn keeps the input', async () => {
-    const s = await session([wakeUp(1500), result('waiting for it')]);
+    // Every look at the clock is later than the one before, as on a busy node (VM-2898).
+    let looks = 0;
+    const now = () => Date.now() + 2 * looks++;
+    const s = await session([wakeUp(1500), result('waiting for it')], { ...opts, now });
     const { rec2 } = await s.restart(() => {
       const state = JSON.parse(readFileSync(w.stateFile(), 'utf8')) as { adopt: { waits: { wakeAt: number } } };
       state.adopt.waits.wakeAt = Date.now() - 1000;

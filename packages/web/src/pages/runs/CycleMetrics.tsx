@@ -127,7 +127,7 @@ export function CycleMetricsCard({ projectId }: { projectId: string }) {
           {`Work cycle · last ${CYCLE_DAYS} days`}
         </span>
         <span className="min-w-0 text-[12px] text-tx2">
-          {q.error ? errorMessage(q.error) : q.data ? cycleSummary(q.data) : '…'}
+          {q.data ? cycleSummary(q.data) : q.error ? errorMessage(q.error) : '…'}
         </span>
       </button>
       {open && q.data ? (

@@ -3173,6 +3173,12 @@ dev|test|merge] [--global]`.
   repo through `ci.runs` (paged with `page`), `ci.jobs` and `ci.logs` (`first_error`: the lines around the first error
   when the last ones do not hold it) on the role `repo_host`, and starts a workflow with `ci.dispatch`; the rights are
   those of the operations. Task and run pages link to the runs of their branch.
+- **Pull requests, issues and branch rules in the web UI (task VM-2839):** Settings › Repos & Git (expert mode) lists every
+  pull request and issue of a repo through `pr.list` and `issue.list` (`state`, `limit`, `page`) on the role `repo_host`,
+  opens one with `pr.get`, the comments and the `ci.checks` of its head commit, and comments with `pr.comment` /
+  `issue.comment`; the rights are those of the operations. A task made of an entry is created in the backlog with
+  `untrusted` and the entry's address as `external_url`. For a repo with integration `direct` the active rules of
+  `merge_to` (`repo.rulesets`) that refuse a push are named on the opened repo.
 - **Trusted CI output (task VM-1538):** the CI ops `ci.runs`, `ci.run` and `ci.logs` judge each answer instead of
   being untrusted as a whole (`git/ci-trust.ts`). A CI run is trusted when it was started by `push`, `schedule` or
   `workflow_dispatch` (only the repo's writers or its own schedule start these), its code came from the repo itself
@@ -7030,7 +7036,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   `pullRequests`.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.
   Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
-  and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
+  and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches — told in every repo by the
+  workspace repo's `agent_branch_pattern` with a run id, plus chats' `vibem/chat-<id>` and salvaged ones, VM-2932 — and commits of recent
   `task.merged`, `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
   push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads. SSH remotes are polled
   too (VM-964): `git ls-remote` over SSH with the repo's key (its own vault key, else the project's deploy key) and the
@@ -8519,12 +8526,17 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   requests and issues `since` the last check), each a **conditional request** (`If-None-Match`/`If-Modified-Since`; a
   304 answers the cached body and costs no GitHub rate limit). Moved, new or deleted branches become `repo.pushed`
   (`data.via: poll`) like a push webhook — run branches, VibeMachine's own recent merges and a head a webhook already
-  reported are skipped; the first pass after a start only records the heads. A changed issue or pull request asks the
+  reported are skipped, and so is a webhook delivery that comes after the pass that reported its push (VM-2227); the
+  first pass after a start only records the heads, and so does one after a pause of over 7 days. After a shorter pause
+  (webhooks arrived meanwhile) own merges and reported pushes are looked up as far back as the last heads read
+  (VM-2290). A changed issue or pull request asks the
   provider sync (§17.13) for a pass soon, as an issue webhook does. Every answer's rate-limit headers (`X-RateLimit-*`,
   `RateLimit-*`, Bitbucket's `X-RateLimit-NearLimit`) are the integration's **budget**, shown on its card and in
   `vibem integration show`; under 10 % left it raises one `health` item `integration-budget:<id>` and polls nothing
   until the reset, leaving the rest for merges and pull requests. A 429 (or a 403 with nothing left) waits for
-  `Retry-After` or the reset; other failures double the interval (at most 1 h) until a pass succeeds. Poll state and
+  `Retry-After` or the reset. A repo that cannot be read (deleted, renamed, no access) is named in the last error and
+  does not stop the others (VM-2290); a pass that read no repo's branches doubles the interval (at most 1 h) until one
+  succeeds, and three repos in a row without any answer end the pass. Poll state and
   the budget live in memory (a restart begins with a baseline pass). Tracker-only providers (Jira Cloud, VM-846)
   are read by the provider sync's own pass (`git.poll_minutes`), not by this poller.
 - **Webhook checks (task VM-2195)**. Installing a project's webhooks (`POST /projects/:id/git/webhooks`, the project's

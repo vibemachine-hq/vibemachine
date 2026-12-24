@@ -374,8 +374,11 @@ palette still jumps to Activity, Jobs and History by name.
   state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
   (wrapping); "default → merge target · path"; "direct · n mirrors"; Edit, Remove (not on the workspace repo) and a
   chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
-  credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, and the mirrors. Below:
-  reviews, in expert mode a **CI** card per own repo (VM-2838: branch filter, runs with workflow, branch, commit, result
+  credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, and the mirrors; in expert mode a yellow
+  note when a rule of the git provider refuses the merges of runs (VM-2839; every rule: "Branch rules at the provider" in
+  the Edit dialog). Below: reviews, in expert mode with a switch `From VibeMachine | All` (VM-2839: every pull request or
+  issue of a repo, open or closed, 20 per page; an entry opens its text, checks and comments with "Comment" and "Make a
+  task of it…"), in expert mode a **CI** card per own repo (VM-2838: branch filter, runs with workflow, branch, commit, result
   pill, duration and provider link; a run opens its jobs, a job its log at the first error; "Run workflow…"; one line
   instead where the provider has no CI; `?ci_repo=<name>&ci=<branch>` from task and run pages), the SSH deploy key and
   the **Commit identity** card.
