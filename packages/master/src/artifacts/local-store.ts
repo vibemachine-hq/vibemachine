@@ -1,7 +1,7 @@
 /**
  * `ArtifactStore` on the master's file system (SPEC §17.5, task 155): `<root>/<yyyy-mm>/<uuid>` (0600, dirs 0700).
- * Content is streamed to a temporary file while its sha256 and size are computed; more than `maxBytes` aborts the
- * write and removes the partial file. The directory is created on the first write.
+ * Content is streamed to a temporary file while its sha256 and size are computed; more than `maxBytes` or a failed
+ * write (a full disk) aborts it and removes the partial file. The directory is created on the first write.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -45,7 +45,8 @@ export class LocalArtifactStore implements ArtifactStore {
         size += chunk.byteLength;
         if (size > limit) throw new ArtifactTooLargeError(limit);
         hash.update(chunk);
-        await fh.write(chunk);
+        // Not write(): on a disk running full it may take only a part of the chunk and report no error (VM-2442).
+        await fh.appendFile(chunk);
       }
       await fh.close();
       await rename(tmp, path);

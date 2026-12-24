@@ -284,6 +284,10 @@ async function redactFile(
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const target = sources.tempPath ? await sources.tempPath('redacted') : `${file}.redacted`;
   const out = createWriteStream(target, { flags: 'wx', mode: 0o600 });
+  // Without a listener a failed copy (a full disk) would end the master (VM-2442). It is also the reason to report: a
+  // write after it only says that the stream is destroyed.
+  let failed: Error | undefined;
+  out.on('error', (err) => (failed ??= err));
   const write = (text: string) =>
     new Promise<number>((resolve, reject) => {
       const buf = Buffer.from(text, 'utf8');
@@ -320,7 +324,7 @@ async function redactFile(
     out.destroy();
     await rm(target, { force: true });
     if (err instanceof NotText || err instanceof TypeError) return { text: false, size: 0 };
-    throw err;
+    throw failed ?? err;
   }
   if (!changed) {
     await rm(target, { force: true });

@@ -1,20 +1,14 @@
-/**
- * VM-2222: a run kept on a usage limit whose resume its node refuses goes back to sleep and keeps the exclusive device
- * that NodeRunDispatcher.attachDevices (runs/dispatch.ts) locked for that resume. An idle run counts as active, so no
- * other run gets the device while nothing uses it, until a later resume works or the run ends (36 h at most).
- * Expected: a start or resume that failed gives the device back (comment in onExit: "An idle interactive session keeps
- * no device: the next message acquires them again", task 519; startOnNode() does it for the git credentials, VM-688).
- */
-import type { Project, Run } from '@vibem/shared';
+// A run kept on a usage limit whose resume fails goes back to sleep without the exclusive device and GPU locked for that
+// resume (VM-2446); when the node did start it, the run keeps them.
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { Redactor } from '../../../../packages/shared/src/index.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { DeviceService } from '../../../../packages/master/src/nodes/devices.js';
-import { NodeRunDispatcher } from '../../../../packages/master/src/runs/dispatch.js';
-import { ENDED_RUN_STATUSES, RunService } from '../../../../packages/master/src/runs/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { Redactor, type Project, type Run } from '@vibem/shared';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { DeviceService } from '../nodes/devices.js';
+import { NodeRunDispatcher } from './dispatch.js';
+import { ENDED_RUN_STATUSES, RunService } from './service.js';
+import { memoryDb } from '../../test/db.js';
 
 let db: MasterDatabase;
 let project: Project;
@@ -22,11 +16,12 @@ let nodeId: string;
 let devices: DeviceService;
 let runs: RunService;
 let dispatcher: NodeRunDispatcher;
-let refuse: boolean;
+/** How the node answers a start; null = it starts the run. */
+let answer: (() => void) | null;
 
 beforeEach(() => {
   db = memoryDb();
-  refuse = false;
+  answer = null;
   const events = new EventBus({ repos: db.repos, transaction: db.transaction });
   project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   db.repos.repos.create({
@@ -56,7 +51,10 @@ beforeEach(() => {
   dispatcher = new NodeRunDispatcher({
     repos: db.repos,
     nodes: {
-      startRun: () => (refuse ? Promise.reject(new Error('the node did not answer')) : Promise.resolve()),
+      startRun: async () => {
+        await Promise.resolve();
+        answer?.();
+      },
       stopRun: () => Promise.resolve(true),
     },
     runs,
@@ -113,10 +111,60 @@ it('control: a resume that works holds the device again', async () => {
   expect(holder()).toBe(run.id);
 });
 
+const noAnswer = () => {
+  throw new Error('the node did not answer');
+};
+const resume = (run: Run) => runs.resumeLimited(run, 'The usage limit reset; go on.', 'system');
+const reportRunning = (run: Run) =>
+  dispatcher.onStatus(nodeId, {
+    type: 'run.status',
+    run_id: run.id,
+    status: 'running',
+    image: 'img',
+    at: new Date().toISOString(),
+  } as never);
+
 it('a resume the node refuses leaves the device free for other runs', async () => {
   const run = await keptRun();
-  refuse = true;
-  await expect(runs.resumeLimited(run, 'The usage limit reset; go on.', 'system')).rejects.toThrow('did not answer');
+  answer = noAnswer;
+  await expect(resume(run)).rejects.toThrow('did not answer');
   expect(get(run.id).status).toBe('idle');
   expect(holder()).toBeNull();
+});
+
+it('a resume that gets its device but no GPU gives the device back', async () => {
+  const run = await keptRun();
+  db.repos.runs.update(run.id, { resources: { limits: {}, requests: {}, gpu: { count: 1 } } } as never);
+  await expect(resume(get(run.id))).rejects.toThrow('no GPU');
+  expect(get(run.id).status).toBe('idle');
+  expect(holder()).toBeNull();
+});
+
+it('a node that started the run and answered late: the run gets the device again', async () => {
+  const run = await keptRun();
+  answer = noAnswer;
+  await expect(resume(run)).rejects.toThrow('did not answer');
+  reportRunning(run);
+  expect(get(run.id).status).toBe('running');
+  expect(holder()).toBe(run.id);
+});
+
+it('a node that reported the run running before its answer got lost: the run stays active with its device', async () => {
+  const run = await keptRun();
+  answer = () => {
+    reportRunning(run);
+    noAnswer();
+  };
+  await expect(resume(run)).rejects.toThrow('did not answer');
+  expect(get(run.id).status).toBe('running');
+  expect(holder()).toBe(run.id);
+});
+
+it('a node that already runs the session keeps its device', async () => {
+  const run = await keptRun();
+  answer = () => {
+    throw new Error(`run ${run.id} is already active on this node`);
+  };
+  await expect(resume(run)).rejects.toThrow('already active');
+  expect(holder()).toBe(run.id);
 });
