@@ -846,7 +846,8 @@ agent_branch_pattern (default "vibem/run-{run}"; `{run}` once, the workspace rep
   commits; when the path runs through commits the upstream already has, e.g. a fast-forward to `merge_to` after a
   per-task merge, the master fetches the pack's boundary commits from the upstream into a commits-only cache,
   `<data>/git-proxy-ancestry`, and accepts the push when the old commit is their ancestor, VM-1999), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
-  (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys), each blob scanned whole: the
+  (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys) outside a line with the inline marker
+  `secret-scan: allow` or `gitleaks:allow` (a private key: its BEGIN line; VM-2316), each blob scanned whole: the
   proxy adds `no-thin` to the receive-pack advertisement so git sends full objects, and refuses a pack that still holds
   thin deltas (VM-1271); files are unpacked, scanned and dropped one at a time, one pack at a time, a file over the blob
   limit is only hashed for its name, and a push that unpacks to more than 8 GiB, or whose commits, trees and delta bases
