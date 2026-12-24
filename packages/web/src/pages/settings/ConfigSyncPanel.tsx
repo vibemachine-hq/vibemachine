@@ -7,6 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigSyncStatus, Project } from '@vibem/shared';
+import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -58,6 +59,22 @@ export function actionText(action: ConfigSyncStatus['action']): string | null {
   }
 }
 
+/** The state's pill; a sync that is on and has not run yet is not "in sync" (VM-2671). */
+export function syncPill(s: Pick<ConfigSyncStatus, 'status' | 'synced_at'>): { label: string; tone: Tone } {
+  if (s.status === 'ok' && !s.synced_at) return { label: 'not synced yet', tone: 'gray' };
+  return { label: SYNC_LABEL[s.status], tone: SYNC_TONE[s.status] };
+}
+
+/**
+ * What the last "Sync now" did, while the status still is the one it answered (VM-2671): a later sync, a new or solved
+ * conflict or the switch turned off make it old news.
+ */
+export function syncDoneText(s: ConfigSyncStatus, answer: ConfigSyncStatus | undefined): string | null {
+  if (!answer || !s.enabled || s.status !== answer.status || s.synced_at !== answer.synced_at) return null;
+  // `none` with a problem (no workspace repo, an error) is no "already in sync": the problem line says what happened.
+  return answer.action !== 'none' || answer.status === 'ok' ? actionText(answer.action) : null;
+}
+
 /** `.vibemachine/project.yaml in shop@main`, or a note without a workspace repo. */
 export function whereText(s: Pick<ConfigSyncStatus, 'path' | 'repo' | 'branch'>): string {
   return s.repo ? `${s.repo}@${s.branch ?? '?'}` : 'no workspace repo on the git provider';
@@ -68,6 +85,8 @@ export function useConfigSync(projectId: string, version?: number) {
     // The config version in the key: saving `config_sync.enabled` (or any synced key) reads the status again.
     queryKey: [...configSyncKey(projectId), version ?? null],
     queryFn: () => api.ops.getConfigSync({ params: { id: projectId } }),
+    // A save keeps the panel in place until the new status is there; another project starts empty.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === projectId ? prev : undefined),
   });
 }
 
@@ -94,23 +113,27 @@ export function ConfigSyncPanel({
       if (s.action === 'applied') void qc.invalidateQueries({ queryKey: configKey });
     },
   });
+  // The answer of "Sync now" is in the query's cache: the panel shows only that status, which later reads replace.
+  const s = q.data;
+  // Turned off: what the last sync said or failed with does not come back when it is turned on again.
+  const off = s?.enabled === false;
+  const { reset } = sync;
+  useEffect(() => {
+    if (off) reset();
+  }, [off, reset]);
   if (q.error) return <span className="block text-red">{`Config sync status: ${errorMessage(q.error)}`}</span>;
-  const s = sync.data && !sync.isPending ? { ...(q.data ?? sync.data), ...sync.data } : q.data;
   if (!s) return <span className="block">Loading the sync status…</span>;
   const unsaved = pendingEnabled !== undefined && pendingEnabled !== s.enabled;
   const problem = s.error ?? SYNC_HINT[s.status] ?? null;
-  // `none` with a problem (no workspace repo, an error) is no "already in sync": the problem line says what happened.
-  const done =
-    sync.data && !sync.isPending && (sync.data.action !== 'none' || sync.data.status === 'ok')
-      ? actionText(sync.data.action)
-      : null;
+  const pill = syncPill(s);
+  const done = sync.isPending ? null : syncDoneText(s, sync.data);
   return (
     <span
       className="mt-1 flex min-w-0 flex-col gap-1.5 rounded-md border border-bd bg-s2/40 px-3 py-2"
       data-testid="config-sync"
     >
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <Pill tone={SYNC_TONE[s.status]}>{SYNC_LABEL[s.status]}</Pill>
+        <Pill tone={pill.tone}>{pill.label}</Pill>
         <span
           className="min-w-0 break-all font-mono text-[11px] text-tx2"
           title={s.git_sha ? `blob ${s.git_sha}` : undefined}
@@ -164,9 +187,10 @@ export function ConfigSyncPanel({
 
 /** One line for the Project facts card: the state and a link to the switch with the panel. */
 export function ConfigSyncFact({ status: s, href }: { status: ConfigSyncStatus; href: string }) {
+  const pill = syncPill(s);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-2">
-      <Pill tone={SYNC_TONE[s.status]}>{SYNC_LABEL[s.status]}</Pill>
+      <Pill tone={pill.tone}>{pill.label}</Pill>
       <Link className="text-[12px] text-blue hover:underline" to={href}>
         {s.item_id ? 'Details and inbox item' : 'Details'}
       </Link>

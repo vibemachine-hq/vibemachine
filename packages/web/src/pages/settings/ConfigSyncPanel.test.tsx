@@ -10,6 +10,8 @@ import {
   ConfigSyncPanel,
   configSyncKey,
   SYNC_LABEL,
+  syncDoneText,
+  syncPill,
   SYNC_TONE,
   whereText,
 } from './ConfigSyncPanel.js';
@@ -86,6 +88,26 @@ describe('ConfigSyncPanel (task VM-780)', () => {
     expect(html).toContain('Turn the switch on and save');
     expect(render(status({ enabled: false, status: 'off' }), true)).toContain('Save to turn the sync on.');
     expect(render(undefined)).toContain('Loading the sync status');
+  });
+
+  it('on but not synced yet is not "in sync" (VM-2671)', () => {
+    const html = render(status({ synced_at: null }));
+    expect(html).toContain('not synced yet');
+    expect(html).not.toContain('>in sync<');
+    expect(syncPill(status()).label).toBe('in sync');
+    expect(syncPill(status({ status: 'error', synced_at: null })).label).toBe('error');
+  });
+
+  it('the line of the last Sync now goes when the status moves on (VM-2671)', () => {
+    const answer = status({ action: 'none' });
+    expect(syncDoneText(status({ synced_at: answer.synced_at }), answer)).toContain('Already in sync');
+    expect(syncDoneText({ ...answer, enabled: false, status: 'off' }, answer)).toBeNull();
+    expect(syncDoneText({ ...answer, status: 'conflict' }, answer)).toBeNull();
+    expect(syncDoneText({ ...answer, synced_at: new Date().toISOString() }, answer)).toBeNull();
+    expect(syncDoneText(answer, undefined)).toBeNull();
+    // Nothing done because of a problem: the problem line says so.
+    const failed = status({ status: 'error', error: 'the project has no workspace repo', action: 'none' });
+    expect(syncDoneText(failed, failed)).toBeNull();
   });
 
   it('the facts line: the state and a link to the switch', () => {
