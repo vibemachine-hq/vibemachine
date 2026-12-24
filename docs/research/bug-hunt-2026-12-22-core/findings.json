@@ -1660,7 +1660,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/service.ts:3336 (reaches follows only depends_on), used by resolveDeps:3320; resolveParent:3351 (follows only parent_id); waitForDesign:1431 (adds the dependency without a check, called at :1356 and :1940)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-container-dependency-deadlock.test.ts"
+   "packages/master/src/tasks/waits-cycle.test.ts"
   ],
   "fail": "Four rows over the HTTP API, each: AssertionError: expected 'accepted, nothing can ever start: no actionable dev task: DEM-1 has open subtasks DEM-2 (ready); DEM-2 waits for DEM-1 (ready)' to match /^refused$|^accepted, a task can start$/\nRows: a new subtask that depends on its parent; a subtask that depends on a task waiting for the parent; PATCH parent_id of a task that depends on that parent; a design with for_task_id X and depends_on X.\nControl passes: a plain A<->B cycle answers 400.",
   "reach": "POST /projects/:id/tasks or PATCH /tasks/:id by the owner, a controller or a run that may file tasks, for example an agent that files a follow-up of a large task as its subtask and also names the task as a dependency. A parent with open subtasks is a container (VM-108): it is not given out and cannot go to review until they are done, so it waits for them as for a dependency. A read-only look at this installation found no such loop among its 2234 tasks, therefore priority 3.",

@@ -151,6 +151,16 @@ describe('task reverts and links (VM-2247)', () => {
     expect(last.summary).toContain(`left out, it would form a cycle: dependency ${a.key}`);
   });
 
+  it('a revert under a parent leaves out a dependency that waits for that parent (VM-2305)', async () => {
+    const parent = await task('Import');
+    const base = await task('Schema');
+    const part = await task('Parser', { parent_id: parent.key, depends_on: [base.key] });
+    await call('PATCH', `/tasks/${part.key}`, { parent_id: null, depends_on: [] });
+    expect((await call('PATCH', `/tasks/${base.key}`, { depends_on: [parent.key] })).status).toBe(200);
+    expect((await call('POST', '/history/revert', { entity: 'task', id: part.id, version: 1 })).status).toBe(200);
+    expect(row(part.id)).toMatchObject({ parent_id: parent.id, depends_on: [] });
+  });
+
   it('an undo of a turned link restores it whatever the order of the tasks', async () => {
     const controller = tokens.create({ scope: 'controller:global' }).secret;
     const a = await task('Epic');
