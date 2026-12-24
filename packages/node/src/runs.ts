@@ -1692,16 +1692,15 @@ export class RunExecutor {
       if (failed.length) return;
       await this.releaseLostRun(state);
       settled = true;
-      // An ended run also with nothing to push: the master no longer waits for its work.
-      if (pushed.length || ended) {
-        this.channel?.reportRun({
-          type: 'run.salvaged',
-          run_id: id,
-          at: new Date(this.now()).toISOString(),
-          pushed,
-          errors,
-        });
-      }
+      // Also with nothing to push: the master no longer waits for its work. Whether it does is not known here for a
+      // session cut off by the restart (VM-2961: its owner may have ended it before this node asked).
+      this.channel?.reportRun({
+        type: 'run.salvaged',
+        run_id: id,
+        at: new Date(this.now()).toISOString(),
+        pushed,
+        errors,
+      });
       if (!pushed.length) log('nothing to salvage; session dir removed');
     } catch (err) {
       log(`salvaging failed: ${(err as Error).message}`);
@@ -1717,14 +1716,18 @@ export class RunExecutor {
   /**
    * A session that died with the previous node process but goes on (VM-2220): the master keeps it idle or is resuming
    * it. It becomes a kept session like one that went idle by itself. So does one that was idle already and has work to
-   * push (VM-2869, `state.ended`): it stays as it was.
+   * push (VM-2869, `state.ended`): it stays as it was. No post-run git ran for the turn that was cut off, so what it
+   * committed and left uncommitted is only in the session dir (VM-2961): saved when the session ends before its next turn.
    */
   private async keepLostSession(state: RunState): Promise<void> {
     const { run, ws } = state;
     // State files of older nodes lack provider and network; the kept state of its last idle time may have them.
     const stored = (await this.loadKeptStates()).find((k) => k.id === run.id);
     const before = stored?.kept;
-    const unsaved = state.ended ? state : before?.unsaved;
+    const writable = ws.repos.some((r) => !r.readonly && r.role !== 'reference' && r.branch);
+    const cutOff: RunState | undefined =
+      this.opts.workspace.push && writable ? { run, ws, ended: { wip: true } } : before?.unsaved;
+    const unsaved = state.ended ? state : cutOff;
     const kept: KeptSession = {
       projectId: run.project_id,
       projectSlug: run.project_slug,

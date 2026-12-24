@@ -35,7 +35,9 @@ export { checkVersion };
 type Out<S> = S extends z.ZodType ? z.output<S> : undefined;
 
 /** What a registry route handler receives: validated input and the authorised caller. */
-export interface RouteCall<R extends RouteDef> {
+export type RouteCall<R extends RouteDef> = BaseCall<R> & (R extends { ifMatch: true } ? VersionCheck : unknown);
+
+interface BaseCall<R extends RouteDef> {
   params: Out<R['params']>;
   query: Out<R['query']>;
   body: Out<R['body']>;
@@ -45,6 +47,10 @@ export interface RouteCall<R extends RouteDef> {
   target: AccessTarget;
   request: FastifyRequest;
   reply: FastifyReply;
+}
+
+/** Only for routes marked `ifMatch` in the registry: any other write refuses the header (VM-2948). */
+export interface VersionCheck {
   /**
    * Optimistic concurrency (SPEC §17.1): versions from `If-Match`, or undefined when the header is absent or `*`
    * (last writer wins).
@@ -118,6 +124,26 @@ export function parseIfMatch(header: string | string[] | undefined): number[] | 
 /** `If-Match` as it is stored with a call the owner decides later (`"3"`, `"3", "4"`); undefined without a condition. */
 function ifMatchOf(request: FastifyRequest): string | undefined {
   return parseIfMatch(request.headers['if-match'])?.map(etagOf).join(', ');
+}
+
+/**
+ * `If-Match` on a write that has no version to check (VM-2948): refused, or the caller would believe the write was
+ * protected. `*` asks for no check and passes.
+ */
+function unversionedWrite(route: RouteDef, ifMatch: unknown): HttpError | undefined {
+  if (ifMatch === undefined || route.ifMatch || route.method === 'GET') return undefined;
+  return new HttpError(
+    400,
+    'bad_request',
+    `${route.method} ${route.path} has no version to check: repeat the call without If-Match (--if-version)`,
+    { reason: 'if_match_unsupported', operation: route.operationId },
+  );
+}
+
+/** {@link unversionedWrite} for the sign-in writes, which are not registered with {@link registerRoute}. */
+export function refuseIfMatch(route: RouteDef, request: FastifyRequest): void {
+  const err = unversionedWrite(route, parseIfMatch(request.headers['if-match']));
+  if (err) throw err;
 }
 
 /** Strong entity tag of a versioned entity (`"3"`). */
@@ -269,6 +295,8 @@ export function registerRoute<R extends RouteDef>(
         }
       }
       const ifMatch = parseIfMatch(request.headers['if-match']);
+      const unversioned = unversionedWrite(route, ifMatch);
+      if (unversioned) throw unversioned;
       // Parsing runs inside the try: a validation error must release the idempotency slot (bug 187).
       const call = {
         params: parse(route.params, request.params, 'params'),
@@ -280,7 +308,7 @@ export function registerRoute<R extends RouteDef>(
         reply,
         ifMatch,
         expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
-      } as RouteCall<R>;
+      } as unknown as RouteCall<R>;
       fields = (call.query as { fields?: string[] } | undefined)?.fields;
       // A request the handler would refuse anyway must not ask the owner first (task VM-30).
       options.validate?.(call);
@@ -382,6 +410,9 @@ function ownerOnlyCard(caught: unknown, route: RouteDef, request: FastifyRequest
   const details = err.details as (RefusedCall & { reason?: unknown }) | undefined;
   if (details?.reason !== 'owner_only') return err;
   const ifMatch = ifMatchOf(request);
+  // No card for a call the API would refuse again when the owner applies it (VM-2948).
+  const unversioned = unversionedWrite(route, ifMatch);
+  if (unversioned) return unversioned;
   const withActor = {
     ...details,
     ...(ifMatch ? { if_match: ifMatch } : {}),

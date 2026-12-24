@@ -205,7 +205,7 @@ export const skillCommands: Command[] = [
     path: ['skill', 'add'],
     summary: 'add a custom skill from a SKILL.md (- = stdin); global, or the project with -p; same name = override',
     args: [{ name: 'file', required: true }],
-    write: true,
+    write: 'unversioned',
     options: { project: projectOpt, file: fileOpt },
     async run(ctx) {
       const content = await readContent(ctx, ctx.arg('file') as string);
