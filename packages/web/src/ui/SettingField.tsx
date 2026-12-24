@@ -35,7 +35,7 @@ import {
   PROVIDER_NAMES,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, X } from 'lucide-react';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
@@ -1055,18 +1055,29 @@ export function TimeRanges({
   );
 }
 
+/** The secret a row had before a value was typed over it: the last one chosen, else (an edit kept from before) the stored one. */
+export function secretBeforePaste(value: unknown, last: string | null | undefined, saved: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return null;
+  return last !== undefined ? last : typeof saved === 'string' ? saved : null;
+}
+
 /**
  * A secret-name setting: pick a vault secret (or none), or paste a value in place — staged as `{"value"}` and stored
- * in the vault by the master on save (inline secrets, task VM-67).
+ * in the vault by the master on save (inline secrets, task VM-67). An emptied box and "Use existing secret" give the
+ * secret chosen before back (VM-2611); only choosing none in the list clears it.
  */
 function SecretPicker({
   value,
+  saved,
   onChange,
   label,
   nullLabel,
   disabled,
 }: {
   value: unknown;
+  /** The stored value, for a pasted one kept from before this row was shown. */
+  saved?: unknown;
   onChange: (v: unknown) => void;
   label: string;
   nullLabel: string;
@@ -1074,6 +1085,11 @@ function SecretPicker({
 }) {
   const pasted = typeof value === 'object' && value !== null && 'value' in value ? String(value.value) : null;
   const [pasting, setPasting] = useState(pasted !== null);
+  const last = useRef<string | null | undefined>(undefined);
+  const before = secretBeforePaste(value, last.current, saved);
+  useEffect(() => {
+    last.current = before;
+  }, [before]);
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
     queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
@@ -1092,7 +1108,7 @@ function SecretPicker({
           placeholder="Paste value (stored in the vault)"
           value={pasted ?? ''}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value ? { value: e.target.value } : null)}
+          onChange={(e) => onChange(e.target.value ? { value: e.target.value } : before)}
           className={`${FIELD} max-w-[320px] font-mono text-[12px]`}
         />
       ) : (
@@ -1114,7 +1130,7 @@ function SecretPicker({
       <Button
         disabled={disabled}
         onClick={() => {
-          if (pasting) onChange(null);
+          if (pasting && pasted !== null) onChange(before);
           setPasting((p) => !p);
         }}
       >
@@ -1414,6 +1430,7 @@ export function SettingInput({
   path,
   meta,
   value,
+  saved,
   onChange,
   ctx = NO_CONTEXT,
   disabled,
@@ -1422,6 +1439,8 @@ export function SettingInput({
   path: string;
   meta: SettingMeta;
   value: unknown;
+  /** The stored value while `value` is an unsaved edit of it. */
+  saved?: unknown;
   onChange: (v: unknown) => void;
   ctx?: SettingContext;
   disabled?: boolean | undefined;
@@ -1679,7 +1698,14 @@ export function SettingInput({
       break;
     case 'secret':
       widget = (
-        <SecretPicker value={value} onChange={onChange} label={label} nullLabel={nullLabel} disabled={disabled} />
+        <SecretPicker
+          value={value}
+          saved={saved}
+          onChange={onChange}
+          label={label}
+          nullLabel={nullLabel}
+          disabled={disabled}
+        />
       );
       break;
     case 'account':
@@ -2029,6 +2055,7 @@ export function SettingField({
                 path={row.path}
                 meta={meta}
                 value={value}
+                saved={row.value}
                 onChange={change}
                 ctx={ctx}
                 disabled={!!row.env_override || saving}
