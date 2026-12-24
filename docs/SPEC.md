@@ -4089,7 +4089,8 @@ event's `data.placement`.
   current session gets it. A controller that cannot take it now gets it from its queue (§4.3); a chat has no queue, so
   what did not reach an open chat is sent again every 30 s until it does (`delivered_to` set, VM-2226). A condition that can no longer hold (the task cancelled, the run ended without a push, the
   run, item or job gone) fires with `met: false` (`cannot happen`). Nobody answers one (409 `not_answerable`); it
-  expires after 7 days by default, or an hour after its time (at most 30 days), and an expired one tells the session
+  expires after 7 days by default, or an hour after its time (at most 30 days) — one whose time came or whose event
+  happened while the master was down still fires after that (VM-2377) — and an expired one tells the session
   (`[follow-up <id> expired] …`). The session records what it did with `vibem chat follow-up result <id> "<line>"
   [--failed|--skipped]` (the results route, item `result`, the newest wins), shown on the card. The chat shows a card:
   the condition, the instruction and **Cancel follow-up** while it waits (the session is told), then what fired and
