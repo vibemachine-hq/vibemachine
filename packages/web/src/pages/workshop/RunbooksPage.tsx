@@ -325,7 +325,7 @@ export function RunbookPolicy({ project, runbook: rb }: { project: Project; runb
   const policy = useMutation({
     mutationFn: (p: 'ask' | 'auto') =>
       api.ops.patchRunbook({ params: { id: rb.id }, body: { policy: p } }, { ifVersion: rb.version }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: runbooksKey(project.id) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: runbooksKey(project.id) }),
   });
   return (
     <>
@@ -334,7 +334,7 @@ export function RunbookPolicy({ project, runbook: rb }: { project: Project; runb
         value={rb.policy}
         options={['ask', 'auto'] as const}
         labels={{ ask: 'ask first', auto: 'auto' }}
-        disabled={policy.isPending}
+        saving={policy.isPending}
         onChange={(p) => policy.mutate(p)}
       />
       {policy.error ? (

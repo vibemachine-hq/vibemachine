@@ -3,7 +3,7 @@
  * buttons, a confirm `Dialog` and a list editor for `key=value` strings (labels, taints, work windows).
  */
 import { X } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
 import { useTypedText } from '../ui/typedText.js';
 import { rovingTabIndexes } from '../ui/ariaKeys.js';
@@ -44,12 +44,24 @@ export function Tag({
 }
 
 /**
+ * The pick to send when a save ended: the last one made during it, unless it is the one just sent (saved, or refused:
+ * never retried) or already the value.
+ */
+export function nextPick<T extends string>(picked: T | null, sent: T | null, value: T | undefined): T | null {
+  return picked === null || picked === sent || picked === value ? null : picked;
+}
+
+/**
  * Segmented control (radio group semantics). `labels` overrides the shown text of options (default: the value).
  * As wide as its options, never wider (VM-249, DESIGN §4): `w-fit` keeps a flex column or grid parent from stretching
  * it with empty space after the last option, `max-w-full` lets long labels wrap inside their segment instead of
  * pushing the page sideways. `fill` spans the full width on phones with equal segments — only for options that split
  * it evenly (DESIGN §4, VM-623: run tabs, the runs status filter). Both states use the same weight, so switching never
  * changes a segment's width (VM-623).
+ *
+ * A choice that saves at once passes `saving`, not `disabled`, while its save runs (VM-2531): a browser drops the focus
+ * of a disabled button, so the next arrow key did nothing. The options stay usable: the pick shows at once, and one
+ * made during the save goes out when it ended (`nextPick`). The save should end only once `value` is fresh.
  */
 export function Segmented<T extends string>({
   value,
@@ -57,6 +69,7 @@ export function Segmented<T extends string>({
   onChange,
   label,
   disabled = false,
+  saving = false,
   labels,
   nowrap = false,
   fill = false,
@@ -67,6 +80,8 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
   label: string;
   disabled?: boolean;
+  /** The last pick is being saved. */
+  saving?: boolean;
   /** Options shown but not choosable right now, with the reason (their title; VM-1251). */
   unavailable?: Partial<Record<T, string>>;
   labels?: Partial<Record<T, ReactNode>>;
@@ -75,15 +90,39 @@ export function Segmented<T extends string>({
   /** Full width with equal segments on phones. */
   fill?: boolean;
 }) {
+  const [picked, setPicked] = useState<T | null>(null);
+  const sent = useRef<T | null>(null);
+  const shown = saving && picked !== null ? picked : value;
+  const send = (o: T) => {
+    sent.current = o;
+    onChange(o);
+  };
+  const saveEnded = useEffectEvent(() => {
+    const next = nextPick(picked, sent.current, value);
+    sent.current = null;
+    setPicked(next);
+    if (next !== null) send(next);
+  });
+  const wasSaving = useRef(false);
+  useEffect(() => {
+    if (wasSaving.current && !saving) saveEnded();
+    wasSaving.current = saving;
+  }, [saving]);
+  const choose = (o: T) => {
+    if (o === shown) return;
+    setPicked(o);
+    if (!saving) send(o);
+  };
   // One Tab stop; the arrow keys move between the options (ui/ariaKeys.ts, VM-2053).
   const stops = rovingTabIndexes(
-    options.map((o) => o === value),
+    options.map((o) => o === shown),
     options.map((o) => !disabled && unavailable?.[o] === undefined),
   );
   return (
     <div
       role="radiogroup"
       aria-label={label}
+      aria-busy={saving || undefined}
       className={`inline-flex w-fit max-w-full rounded-md border border-bd bg-s2 p-0.5 max-md:p-px ${fill ? 'max-md:flex max-md:w-full' : ''}`}
     >
       {options.map((o, i) => (
@@ -91,14 +130,14 @@ export function Segmented<T extends string>({
           key={o}
           type="button"
           role="radio"
-          aria-checked={o === value}
+          aria-checked={o === shown}
           tabIndex={stops[i]}
           disabled={disabled || unavailable?.[o] !== undefined}
           title={unavailable?.[o]}
-          onClick={() => o !== value && onChange(o)}
+          onClick={() => choose(o)}
           className={`min-h-[26px] min-w-16 rounded px-3 py-0.5 text-[12px] leading-4 font-medium ${nowrap ? 'whitespace-nowrap' : ''} disabled:opacity-60 max-md:min-h-11 ${
             fill ? 'max-md:min-w-0 max-md:flex-1 max-md:px-1' : ''
-          } ${o === value ? 'bg-s3 text-tx' : 'text-tx2 hover:text-tx'}`}
+          } ${o === shown ? 'bg-s3 text-tx' : 'text-tx2 hover:text-tx'}`}
         >
           {labels?.[o] ?? o}
         </button>

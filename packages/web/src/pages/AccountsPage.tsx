@@ -305,9 +305,10 @@ function useConfigPatch() {
   return useMutation({
     mutationFn: (v: { limits: Partial<LimitsConfig>; version: number }) =>
       api.ops.patchConfig({ body: { limits: v.limits } as never }, { ifVersion: v.version }) as Promise<ConfigDocument>,
+    // Pending until the config is reloaded: the next patch needs its version (VM-2531).
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['config'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
+      return qc.invalidateQueries({ queryKey: ['config'] });
     },
   });
 }
@@ -1284,7 +1285,7 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
               value={limits.on_limit}
               options={ON_LIMIT}
               {...(simple ? { labels: PLAIN_ON_LIMIT } : {})}
-              disabled={patch.isPending}
+              saving={patch.isPending}
               onChange={(on_limit) => patch.mutate({ limits: { on_limit }, version: doc.version })}
             />
             {limits.on_limit && <span className="text-tx2">{POLICY_TEXT[limits.on_limit]}</span>}

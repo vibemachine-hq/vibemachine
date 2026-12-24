@@ -601,7 +601,7 @@ function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }
   const save = useMutation({
     mutationFn: (body: { integration?: Repo['integration']; issue_sync?: boolean }) =>
       api.ops.updateRepo({ params: { id: project.id, repo: r.id }, body: body as never }, { ifVersion: r.version }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repos'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['repos'] }),
   });
   const error =
     save.error instanceof ApiError && save.error.code === 'version_conflict'
@@ -619,7 +619,8 @@ function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }
           value={r.integration}
           options={['direct', 'pull_request'] as const}
           labels={INTEGRATION_LABELS}
-          disabled={save.isPending || (block !== null && !pr)}
+          saving={save.isPending}
+          disabled={block !== null && !pr}
           onChange={(v) => save.mutate({ integration: v })}
         />
       </div>
