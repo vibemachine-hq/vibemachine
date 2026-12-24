@@ -22,7 +22,7 @@ import {
 } from '../lib/share.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import { AttachButtons, AttachmentTray, useComposerAttachments } from '../ui/Attachments.js';
-import { Note } from '../ui/kit.js';
+import { LoadError, Note } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { taskHref } from '../ui/TaskRef.js';
 import { duplicateCandidates } from './board/model.js';
@@ -189,7 +189,13 @@ function ShareForm({
     void navigate('/');
   };
 
-  if (projects.isSuccess && choices.length === 0) {
+  // Offline the list is not asked for until the connection is back; then it loads by itself.
+  const unloaded = projects.error
+    ? 'Projects not loaded'
+    : projects.fetchStatus === 'paused'
+      ? 'Offline: waiting for the connection'
+      : 'Loading projects…';
+  if (projects.data && choices.length === 0) {
     return <Note>There is no active project to share to yet. Create a project first.</Note>;
   }
   return (
@@ -203,10 +209,10 @@ function ShareForm({
           id={`${uid}-project`}
           className={INPUT}
           value={projectId}
-          disabled={!projects.isSuccess}
+          disabled={!projects.data}
           onChange={(e) => setProjectId(e.currentTarget.value)}
         >
-          {projects.isSuccess ? null : <option value="">Loading projects…</option>}
+          {projects.data ? null : <option value="">{unloaded}</option>}
           {choices.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -214,6 +220,16 @@ function ShareForm({
           ))}
         </select>
       </label>
+      {projects.error && !projects.data ? (
+        <div className="[&>p]:p-0">
+          <LoadError
+            what="the projects"
+            error={projects.error}
+            retrying={projects.isFetching}
+            onRetry={() => void projects.refetch()}
+          />
+        </div>
+      ) : null}
       <Segmented
         label="Send as"
         value={target}
