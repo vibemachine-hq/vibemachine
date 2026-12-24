@@ -2475,9 +2475,21 @@ export async function buildApp({
       },
       () => db.repos.pipelines.list().flatMap(pipelineExternalRefs),
     );
-    // Node env vars (VM-1221): only their external refs, which follow a rename of their integration (VM-2322).
+    // Node env vars (VM-1221, VM-2445); their external refs follow a rename of their integration (VM-2322).
     inlineSecrets.addSource(
-      () => [],
+      function* () {
+        for (const n of db.repos.nodes.list()) {
+          for (const e of n.env ?? []) {
+            if (!e.secret || parseExternalSecretRef(e.secret)) continue;
+            yield {
+              secret: e.secret,
+              kind: 'node_env',
+              id: `${n.name}/${e.name}`,
+              label: `env ${e.name} of node ${n.name}`,
+            };
+          }
+        }
+      },
       (from, to) => {
         for (const n of db.repos.nodes.list()) {
           if (!n.env?.some((e) => e.secret === from)) continue;
