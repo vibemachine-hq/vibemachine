@@ -496,7 +496,7 @@ function WorkshopStart({
           }
         >
           <div className="flex flex-col gap-3 text-[12px] text-tx2">
-            <ChatOptionFields value={options} onChange={setOptions} withDefault />
+            <ChatOptionFields value={options} onChange={setOptions} />
             <p className="text-tx3">{chatRightsNote(project.internal === true)}</p>
           </div>
         </Dialog>
@@ -508,16 +508,7 @@ function WorkshopStart({
 const FIELD = 'h-10 w-full rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx placeholder:text-tx3';
 
 /** Provider, model, effort and node of a new chat: the New chat dialog and the workshop's start box. */
-function ChatOptionFields({
-  value,
-  onChange,
-  withDefault = false,
-}: {
-  value: ChatOptions;
-  onChange: (o: ChatOptions) => void;
-  /** Offers the project's own provider and model too. */
-  withDefault?: boolean;
-}) {
+function ChatOptionFields({ value, onChange }: { value: ChatOptions; onChange: (o: ChatOptions) => void }) {
   const nodes = useQuery({
     queryKey: ['nodes', 'list'],
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
@@ -532,7 +523,7 @@ function ChatOptionFields({
       <Segmented
         label="Provider"
         value={value.provider || 'default'}
-        options={withDefault ? (['default', 'claude', 'codex'] as const) : (['claude', 'codex'] as const)}
+        options={['default', 'claude', 'codex'] as const}
         labels={{ default: 'Default', ...PROVIDER_NAMES }}
         // A model belongs to its provider: the project's default brings its own.
         onChange={(p) => (p === 'default' ? set({ provider: '', model: '' }) : set({ provider: p }))}
@@ -666,7 +657,8 @@ function ChatNotFound({ project }: { project: Project }) {
   );
 }
 
-function NewChatDialog({
+/** The New chat dialog. It opens on the project's defaults: the master then takes the provider that can run (VM-2613). */
+export function NewChatDialog({
   project,
   onClose,
   href,
@@ -677,7 +669,7 @@ function NewChatDialog({
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [options, setOptions] = useState<ChatOptions>({ ...DEFAULT_OPTIONS, provider: 'claude' });
+  const [options, setOptions] = useState<ChatOptions>(DEFAULT_OPTIONS);
   const [text, setText] = useState('');
   const att = useComposerAttachments(null);
   const liveRun = useQuery({
