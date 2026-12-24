@@ -306,6 +306,7 @@ describe('entity schemas accept valid samples', () => {
         order: 0,
         status: 'open',
         checked: null,
+        failed_check: null,
       },
     ],
     [

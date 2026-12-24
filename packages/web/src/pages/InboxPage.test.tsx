@@ -593,6 +593,20 @@ describe('system health items (VM-145)', () => {
     context: '93 % used\n\nRecovered after 3 h 12 min: 61 % used.',
   });
 
+  it("the opened card hides the master's machine markers (VM-2608)", () => {
+    const marked = item({
+      id: '01JITEM000000000000000000M',
+      type: 'health',
+      dedup_key: 'doctor:selftest@N1',
+      title: 'Self-test failed',
+      context: '93 % used\n\n<!-- vibem-episode 1 2026-12-22T19:42:13.256Z - 2026-12-22T19:45:13.217Z -->',
+    });
+    const html = render(`/inbox?item=${marked.id}`, [marked], (c) => c.setQueryData(inboxItemKey(marked.id), marked));
+    const card = html.slice(html.indexOf('data-testid="inbox-expanded"'));
+    expect(card).toContain('93 % used');
+    expect(card).not.toContain('vibem-episode');
+  });
+
   it('healthOutcome: the last recovered line, a running mute, nothing for open episodes or other types', () => {
     expect(healthOutcome(recovered, t0)).toEqual({ kind: 'recovered', after: '3 h 12 min' });
     const twice = { ...recovered, context: 'x\n\nRecovered after 4 min.\n\nRecovered after 2 days.' };

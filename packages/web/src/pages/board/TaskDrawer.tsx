@@ -39,6 +39,7 @@ import {
   X,
 } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCopied } from '../../ui/clipboard.js';
 import { useModal } from '../../ui/useModal.js';
 import { useNextMode } from '../../ui/phase.js';
 import { Link } from 'react-router';
@@ -423,7 +424,7 @@ function PhoneActionBar({
   const [starting, setStarting] = useState(false);
   const [model, setModel] = useState(false);
   const [del, setDel] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopied();
   const [undoing, setUndoing] = useState(false);
   const [pausing, setPausing] = useState(false);
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
@@ -537,11 +538,7 @@ function PhoneActionBar({
           <button
             type="button"
             className={SHEET_ROW}
-            onClick={() => {
-              void navigator.clipboard
-                ?.writeText(new URL(taskPageHref(project, task.key), window.location.origin).href)
-                .then(() => setCopied(true));
-            }}
+            onClick={() => copy(new URL(taskPageHref(project, task.key), window.location.origin).href)}
           >
             <Link2 size={14} aria-hidden="true" className="shrink-0 text-tx3" />
             {copied ? 'Link copied' : 'Copy link'}
