@@ -236,6 +236,50 @@ esac`,
   });
 });
 
+// A master and a node install with their own directories and a shared service and command directory (VM-2875).
+describe.each(['linux', 'darwin'])('two installs that share the service and command directories (%s)', (os) => {
+  const paths = (name) => moved({ prefix: `${name}/app`, data: `${name}/data`, etc: `${name}/etc` });
+  const service = (name) =>
+    at('units', os === 'darwin' ? `com.vibemachine.${name}.plist` : `vibemachine-${name}.service`);
+  // The shared directories stand for the default ones of a real machine.
+  const shared = () => ['--bin', at('bin'), '--systemd-dir', at('units')];
+  const label = (name) => (os === 'darwin' ? `com.vibemachine.${name}` : `vibemachine-${name}.service`);
+  beforeEach(() => {
+    install(os, ...paths('m'));
+    put(at('n/data/node/node.json'), '{}'); // joined: the install asks for no token
+    const r = run(os, at('bundle'), '--role', 'node', '--no-start', '--user', userInfo().username, ...paths('n'));
+    expect(r.status, r.out).toBe(0);
+    mkdirSync(at('run-systemd'));
+    for (const name of ['systemctl', 'launchctl'])
+      script(at('stub', name), `echo "$*" >>'${at('calls')}'\n[ "$1" != print ]`);
+  });
+
+  it.each([
+    ['m', 'master', 'n', 'node'],
+    ['n', 'node', 'm', 'master'],
+  ])('--uninstall --purge of %s leaves the other alone', (mine, own, theirs, other) => {
+    for (const s of [service(own), service(other), at(`bin/vibem-${own}`), at(`bin/vibem-${other}`)])
+      expect(existsSync(s), s).toBe(true);
+    const r = run(os, at(mine, 'app/current'), '--uninstall', '--purge', ...shared());
+    expect(r.status, r.out).toBe(0);
+    for (const gone of [service(own), at(`bin/vibem-${own}`), at(mine, 'app'), at(mine, 'data'), at(mine, 'etc')])
+      expect(existsSync(gone), gone).toBe(false);
+    for (const kept of [service(other), at(`bin/vibem-${other}`), at(theirs, 'app/current'), at(theirs, 'etc')])
+      expect(existsSync(kept), kept).toBe(true);
+    // `vibem` is the one of the install that came last.
+    expect(existsSync(at('bin/vibem'))).toBe(mine === 'm');
+    expect(r.out).toContain(`kept ${service(other)}: it belongs to the install in ${at(theirs, 'app')}`);
+    const calls = readFileSync(at('calls'), 'utf8');
+    expect(calls).toContain(label(own));
+    expect(calls).not.toContain(label(other));
+    // The other one is still found and goes completely.
+    const last = run(os, at(theirs, 'app/current'), '--uninstall', '--purge', ...shared());
+    expect(last.status, last.out).toBe(0);
+    for (const gone of [service(other), at(`bin/vibem-${other}`), at('bin/vibem'), at(theirs, 'app')])
+      expect(existsSync(gone), gone).toBe(false);
+  });
+});
+
 describe('the paths come from install.conf', () => {
   const base = () => at('home/Library/VibeMachine-native');
 
