@@ -47,6 +47,7 @@ import { markedInvalid, MarkWorkingDialog } from './MarkWorkingDialog.js';
 import { AccountHealth, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
 import { useIntegrations } from './integrations/query.js';
 import { RowMenu, type RowMenuItem } from './automations/AutomationRow.js';
+import { SecretName } from '../ui/SecretName.js';
 import { ExpertOnly, OnDemand, PLAIN_ON_LIMIT, useKitMode } from '../ui/simple.js';
 import { Button, Dialog, Segmented, Toggle } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
@@ -764,9 +765,9 @@ function NodeList({ a, ctx }: { a: Account; ctx: RowCtx }) {
     return (
       <span className="block min-w-0 text-[12px] text-tx3">
         {a.secret_missing ? 'vault · secret missing' : 'vault · all nodes'}
-        {/* The whole name, wrapped at any point if it must (VM-433: 'CLAUDE_SETUP_TOK…' at 1280). */}
-        <span className="block font-mono text-[11px] [overflow-wrap:anywhere]" title={a.secret}>
-          {a.secret}
+        {/* The whole name (VM-433: 'CLAUDE_SETUP_TOK…' at 1280), never broken inside a word that fits (VM-2862). */}
+        <span className="block font-mono text-[11px] break-words" title={a.secret}>
+          <SecretName name={a.secret} />
         </span>
       </span>
     );
