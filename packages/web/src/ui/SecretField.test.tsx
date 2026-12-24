@@ -85,6 +85,35 @@ describe('SecretField (task VM-66)', () => {
   });
 });
 
+describe('SecretField: the vault list of "Use existing secret" (VM-2554)', () => {
+  const picker = async (list: Secret[] | Error | undefined) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
+    if (list instanceof Error)
+      await qc.prefetchQuery({ queryKey: SECRETS_KEY, queryFn: () => Promise.reject(list), retry: false });
+    else if (list) qc.setQueryData(SECRETS_KEY, list);
+    return renderToString(
+      <QueryClientProvider client={qc}>
+        <SecretField label="Credential" value={null} onChange={() => {}} initialMode="existing" />
+      </QueryClientProvider>,
+    );
+  };
+
+  it('a list that could not be read shows the error with Retry, not an empty vault', async () => {
+    const html = await picker(new Error('boom'));
+    expect(html).toContain('Could not load the vault secrets: Boom.');
+    expect(html).toContain('Retry');
+    expect(html).not.toContain('The vault is empty');
+  });
+
+  it('says loading, empty or lists the secrets otherwise', async () => {
+    expect(await picker(undefined)).toContain('Loading…');
+    expect(await picker([])).toContain('The vault is empty');
+    const html = await picker(secrets);
+    expect(html).toContain('SHARED');
+    expect(html).not.toContain('load-error');
+  });
+});
+
 describe('SecretField: a ref into a secrets integration (VM-1194)', () => {
   it('offers "Secrets integration" only with sources', () => {
     const plain = render(<SecretField label="Token" value={null} onChange={() => {}} />);
