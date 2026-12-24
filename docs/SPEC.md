@@ -8102,7 +8102,7 @@ only privileged containers a run can obtain.
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
   later).
 - **UI (VM-2829, expert mode)**: the run page's Details tab lists the run's machines (name, node, memory, expiry) and
-  the node page's System tab those of every run on the node (`GET /nodes/:id/test-machines`, owner), both with Remove
+  the node page's System tab those of every run on the node (`GET /nodes/:id/test-machines`, owner and global controller), both with Remove
   after a confirmation.
 
 ### 17.44 Integrations (task VM-816, owner 2026-12-06; planned, milestones M13–M20)

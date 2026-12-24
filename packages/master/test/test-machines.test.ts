@@ -411,7 +411,7 @@ describe('test machines (task VM-534)', () => {
     expect(ex.data).toMatchObject({ id, command: 'systemctl is-active docker; docker info | grep Server' });
   });
 
-  it('a node lists the machines of every run on it, for the owner only (VM-2829)', async () => {
+  it('a node lists the machines of every run on it, for the owner and the global controller (VM-2829)', async () => {
     const deck = await connectNode('deck', new FakeMachines());
     const plain = await connectNode('plain', undefined);
     await enable();
@@ -427,7 +427,8 @@ describe('test machines (task VM-534)', () => {
     expect(list.body.items[0]).toMatchObject({ node: 'deck', node_id: deck.id });
     // A node without the handler has none.
     expect((await api('GET', `/nodes/${plain.id}/test-machines`)).body).toEqual({ items: [], errors: [] });
-    for (const token of [runs[0]!.token, projectCtl, ctl]) {
+    expect((await api('GET', `/nodes/${deck.id}/test-machines`, undefined, ctl)).status).toBe(200);
+    for (const token of [runs[0]!.token, projectCtl]) {
       expect((await api('GET', `/nodes/${deck.id}/test-machines`, undefined, token)).status).toBe(403);
     }
     expect((await api('GET', '/nodes/nowhere/test-machines')).status).toBe(404);
