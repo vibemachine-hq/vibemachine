@@ -7,6 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CONFIRMATION_FINAL, type Confirmation, type InboxItem } from '@vibem/shared';
+import { hideMarkers } from '@vibem/shared/light';
 import { ShieldAlert, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -74,7 +75,7 @@ function ApprovedRow({ id, title, onDismiss }: { id: string; title: string; onDi
       {item.data ? (
         <details className="text-[12px] text-tx2">
           <summary className="cursor-pointer text-tx3">Request and result</summary>
-          <Markdown text={item.data.context} className="mt-1 [overflow-wrap:anywhere]" breaks />
+          <Markdown text={hideMarkers(item.data.context)} className="mt-1 [overflow-wrap:anywhere]" breaks />
         </details>
       ) : null}
     </li>
@@ -138,7 +139,7 @@ export function Confirmations({ actor }: { actor: string }) {
             </div>
             <details className="text-[12px] text-tx2">
               <summary className="cursor-pointer text-tx3">What it will do (Approve runs it at once)</summary>
-              <Markdown text={i.context} className="mt-1 [overflow-wrap:anywhere]" breaks />
+              <Markdown text={hideMarkers(i.context)} className="mt-1 [overflow-wrap:anywhere]" breaks />
             </details>
           </li>
         ))}
