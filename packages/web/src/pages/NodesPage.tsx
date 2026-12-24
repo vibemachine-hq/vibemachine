@@ -1991,8 +1991,8 @@ function GpusCard({ node }: { node: Node }) {
     mutationFn: ({ d, body }: { d: Device; body: { expose?: boolean; share?: Device['share'] } }) =>
       api.ops.patchNodeDevice({ params: { id: node.id, dev: d.id }, body }),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
       void qc.invalidateQueries({ queryKey: NODES_KEYS.list });
+      return qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
     },
   });
   const schedulable = gpus.filter((d) => !gpuBlocker(d, gpusOn)).length;
@@ -2053,7 +2053,7 @@ function GpusCard({ node }: { node: Node }) {
                     value={d.share}
                     options={['exclusive', 'shared'] as const}
                     labels={{ shared: `shared · max ${d.max_shared_runs ?? 1}` }}
-                    disabled={patch.isPending}
+                    saving={patch.isPending}
                     onChange={(share) => patch.mutate({ d, body: { share } })}
                   />
                   <div className="min-w-0 max-md:w-full" title="VRAM in use (last heartbeat)">
