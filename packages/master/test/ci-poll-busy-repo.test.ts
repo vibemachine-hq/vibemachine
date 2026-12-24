@@ -1,6 +1,6 @@
 // VM-2394: the poll behind `ci:` follow-ups and pipeline `ci` triggers on a busy repo. GitHub lists runs by creation, so
 // a long run (a nightly) ends behind many younger ones: it must be found there, and a pinned run is read by its id.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project, Run } from '@vibem/shared';
 import type { MasterDatabase } from '../src/db/index.js';
 import { EventBus } from '../src/events/bus.js';
@@ -215,6 +215,72 @@ describe('polling for a workflow run on a busy repo', () => {
     follow({ on: 'ci_finished', workflow: 'nightly.yml', ci_run: '42' });
     expect(await ci.poll()).toBe(0);
     expect(ci.record(repo, run(42, 'Nightly'), 'poll')).toBe(false);
+    await svc.sweepFollowUps();
+    expect(delivered.join('\n')).toContain('Nightly on develop finished: success');
+  });
+
+  for (const workflow of ['nightly.yml', 'Nightly']) {
+    it(`an unpinned follow-up on ${workflow} fires behind 510 recorded runs of another workflow (VM-2884)`, async () => {
+      const repo = db.repos.repos.list(session.project_id!)[0]!;
+      const record = (id: number, name: string) =>
+        ci.record(
+          repo,
+          {
+            id: String(id),
+            event: 'push',
+            name,
+            file: `${name.toLowerCase()}.yml`,
+            branch: 'develop',
+            sha: 'a'.repeat(40),
+            conclusion: 'success',
+            url: '',
+            completed_at: new Date(clock).toISOString(),
+            failed_jobs: [],
+          },
+          'webhook',
+        );
+      follow({ on: 'ci_finished', workflow });
+      clock = T0 + 60_000;
+      for (let i = 0; i < 510; i++) record(1000 + i, 'Lint');
+      await svc.sweepFollowUps();
+      expect(delivered).toEqual([]);
+      // The next check reads only what was recorded since, not the 510 again.
+      const list = vi.spyOn(db.repos.events, 'list');
+      record(1600, 'Lint');
+      list.mockClear();
+      await svc.sweepFollowUps();
+      const read = list.mock.results.flatMap((r) => r.value as { type: string }[]);
+      expect(read.filter((e) => e.type === 'git.workflow_run')).toHaveLength(1);
+      record(42, 'Nightly');
+      await svc.sweepFollowUps();
+      expect(delivered.join('\n')).toContain('Nightly on develop finished: success');
+      expect(delivered).toHaveLength(1);
+    });
+  }
+
+  it('finds a run already recorded behind 510 others at the first check, as after a restart (VM-2884)', async () => {
+    follow({ on: 'ci_finished', workflow: 'nightly.yml' });
+    clock = T0 + 60_000;
+    const repo = db.repos.repos.list(session.project_id!)[0]!;
+    for (let i = 0; i <= 510; i++) {
+      const name = i === 510 ? 'Nightly' : 'Lint';
+      ci.record(
+        repo,
+        {
+          id: String(1000 + i),
+          event: 'push',
+          name,
+          file: `${name.toLowerCase()}.yml`,
+          branch: 'develop',
+          sha: 'a'.repeat(40),
+          conclusion: 'success',
+          url: '',
+          completed_at: at(1),
+          failed_jobs: [],
+        },
+        'webhook',
+      );
+    }
     await svc.sweepFollowUps();
     expect(delivered.join('\n')).toContain('Nightly on develop finished: success');
   });
