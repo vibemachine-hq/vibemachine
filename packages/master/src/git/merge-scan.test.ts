@@ -118,7 +118,7 @@ let mdb: MasterDatabase;
 let projectId: string;
 let repo: Repo;
 let run: Run;
-let blocks: { project_id: string; title: string; context: string }[];
+let blocks: { id: string; project_id: string; title: string; context: string }[];
 let warns: { project_id: string; key: string; title: string; context: string }[];
 let again: { runId: string; repo: string; allow: string[] }[];
 let allowed: string[][];
@@ -148,17 +148,21 @@ afterEach(() => mdb.close());
 
 function scanner(
   gitleaks: GitleaksRunner = fakeGitleaks,
-  events?: EventBus,
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction }),
   ssh: Partial<ConstructorParameters<typeof MergeSecretScan>[0]> = {},
 ) {
   return new MergeSecretScan({
-    ...(events ? { events } : {}),
+    events,
     repos: mdb.repos,
     git: {},
     vault: { reveal: (name) => (name === 'CODE' ? 'u:pw' : '') },
     cacheDir: join(tmp, `cache-${Math.random().toString(36).slice(2)}`),
     gitleaks,
-    block: (i) => blocks.push(i),
+    block: (i, raised) => {
+      const id = `card-${blocks.length + 1}`;
+      blocks.push({ id, ...i });
+      raised(id);
+    },
     warn: (i) => warns.push(i),
     allowFindings: (_p, f) => allowed.push(f),
     mergeAgain: (runId, r, allow) => again.push({ runId, repo: r, allow }),
@@ -335,9 +339,7 @@ describe('secret scan before the merge (VM-1133)', () => {
       ({
         type: 'approval',
         gate: MERGE_SCAN_GATE,
-        project_id: projectId,
-        title: blocks[0]!.title,
-        context: blocks[0]!.context,
+        ...blocks[0]!,
         answer: { option, by },
       }) as unknown as Partial<InboxItem>;
     const fp = `${leakCommit}:leak.txt:aws-access-token:1`;
@@ -352,6 +354,27 @@ describe('secret scan before the merge (VM-1133)', () => {
     expect(again).toHaveLength(2);
   });
 
+  it('an item without stored findings accepts nothing: the branch is scanned again (VM-2351)', async () => {
+    setMode('block');
+    const s = scanner();
+    await s.check(run, repo, LEAKY);
+    for (const option of [MERGE_SCAN_FALSE_POSITIVE, MERGE_SCAN_ALLOW_ONCE]) {
+      s.afterAnswer({
+        type: 'approval',
+        gate: MERGE_SCAN_GATE,
+        ...blocks[0]!,
+        id: 'card-of-an-older-version',
+        answer: { option, by: 'owner' },
+      } as unknown as Partial<InboxItem>);
+    }
+    expect(allowed).toEqual([]);
+    expect(again).toEqual([
+      { runId: run.id, repo: 'code', allow: [] },
+      { runId: run.id, repo: 'code', allow: [] },
+    ]);
+    expect(mdb.repos.events.list({ type: 'run.merge_scan_allowed' })).toEqual([]);
+  });
+
   it('allow once answered while the run is active holds for its later merges: no second card (VM-1635)', async () => {
     setMode('block');
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
@@ -361,9 +384,7 @@ describe('secret scan before the merge (VM-1133)', () => {
     s.afterAnswer({
       type: 'approval',
       gate: MERGE_SCAN_GATE,
-      project_id: projectId,
-      title: blocks[0]!.title,
-      context: blocks[0]!.context,
+      ...blocks[0]!,
       answer: { option: MERGE_SCAN_ALLOW_ONCE, by: 'owner' },
     } as unknown as Partial<InboxItem>);
     // The run-end merge (or the task's next review) scans the same commits again: accepted, no new card.

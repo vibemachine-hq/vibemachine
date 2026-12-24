@@ -279,58 +279,37 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
     },
   );
 
-  await step(
-    page,
-    'settings: dangling references show as missing with Remove and a fix link, global and project (VM-235)',
-    async () => {
-      const w = watch(page);
-      // registry.* is gone (VM-1695): the companion repo credential, a secret row on both layers. (A gate hook's
-      // secret is no row of its own: gate_hooks is one JSON setting.)
-      const credential = (name: string | null) => ({ controllers: { danger_companion_credential: name } });
-      const setGlobal = (name: string | null) =>
-        page.request.patch(`${base()}/api/v1/config`, { data: credential(name) });
-      const setShop = (name: string | null) =>
-        page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: credential(name) });
-      // Unknown secret names are saved with a warning (onUnknown: warn); GET /config/check reports them.
-      const global = await setGlobal('REGISTRY_TOKEN_GONE');
-      expect(global.ok(), await global.text()).toBe(true);
-      const shop = await setShop('SHOP_PULL_TOKEN_GONE');
-      expect(shop.ok(), await shop.text()).toBe(true);
-      try {
-        await page.goto(`${base()}/settings?setting=controllers.danger_companion_credential`);
-        await settle(page);
-        const row = page
-          .locator('[data-setting="controllers.danger_companion_credential"]')
-          .locator('visible=true')
-          .first();
-        const list = row.getByRole('list', { name: 'Missing references' });
-        await expect(list).toContainText('missing secret');
-        await expect(list).toContainText('REGISTRY_TOKEN_GONE');
-        await expect(list.getByRole('link', { name: 'Add secret' })).toHaveAttribute('href', '/settings/secrets');
-        await row.scrollIntoViewIfNeeded();
-        await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-dangling-row.png') });
-        // Remove stages the setting without the name: the row shows as edited and the list goes away.
-        await list.getByRole('button', { name: 'Remove REGISTRY_TOKEN_GONE' }).click();
-        await expect(row.getByRole('list', { name: 'Missing references' })).toHaveCount(0);
-        await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible();
-        await check(page, w, info, 'settings-dangling-global');
-        // The project page shows the project's own dangling names only.
-        await page.goto(`${base()}/projects/shop/settings?setting=controllers.danger_companion_credential`);
-        await settle(page);
-        const pull = page
-          .locator('[data-setting="controllers.danger_companion_credential"]')
-          .locator('visible=true')
-          .first();
-        await expect(pull.getByRole('list', { name: 'Missing references' })).toContainText('SHOP_PULL_TOKEN_GONE');
-        // The global name shows only as the overridden inherited value, never as a missing reference here.
-        await expect(
-          page.getByRole('list', { name: 'Missing references' }).filter({ hasText: 'REGISTRY_TOKEN_GONE' }),
-        ).toHaveCount(0);
-        await check(page, w, info, 'settings-dangling-project');
-      } finally {
-        await setShop(null);
-        await setGlobal(null);
-      }
-    },
-  );
+  await step(page, 'settings: dangling references show as missing with Remove and a fix link (VM-235)', async () => {
+    const w = watch(page);
+    // registry.* is gone (VM-1695): the companion repo credential, a secret row. It works for the whole master only
+    // (VM-2840), so there is no project layer to check. (A gate hook's secret is no row of its own: gate_hooks is one
+    // JSON setting.)
+    const credential = (name: string | null) => ({ controllers: { danger_companion_credential: name } });
+    const setGlobal = (name: string | null) =>
+      page.request.patch(`${base()}/api/v1/config`, { data: credential(name) });
+    // Unknown secret names are saved with a warning (onUnknown: warn); GET /config/check reports them.
+    const global = await setGlobal('REGISTRY_TOKEN_GONE');
+    expect(global.ok(), await global.text()).toBe(true);
+    try {
+      await page.goto(`${base()}/settings?setting=controllers.danger_companion_credential`);
+      await settle(page);
+      const row = page
+        .locator('[data-setting="controllers.danger_companion_credential"]')
+        .locator('visible=true')
+        .first();
+      const list = row.getByRole('list', { name: 'Missing references' });
+      await expect(list).toContainText('missing secret');
+      await expect(list).toContainText('REGISTRY_TOKEN_GONE');
+      await expect(list.getByRole('link', { name: 'Add secret' })).toHaveAttribute('href', '/settings/secrets');
+      await row.scrollIntoViewIfNeeded();
+      await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-dangling-row.png') });
+      // Remove stages the setting without the name: the row shows as edited and the list goes away.
+      await list.getByRole('button', { name: 'Remove REGISTRY_TOKEN_GONE' }).click();
+      await expect(row.getByRole('list', { name: 'Missing references' })).toHaveCount(0);
+      await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible();
+      await check(page, w, info, 'settings-dangling-global');
+    } finally {
+      await setGlobal(null);
+    }
+  });
 });

@@ -7047,3 +7047,9 @@ whatever permissions or presets allow. Changing a git provider keeps the rule of
 `POST /inbox/bulk` `acknowledge` asks for `inbox.answer`; a health item in it now also follows an explicit deny (or
 `ask`) of `inbox.acknowledge` or `inbox.acknowledge_many` and fails with `forbidden`, as VM-2010 did for bulk task ops.
 Without an override nothing changes: a project controller may still acknowledge health items of its project in bulk.
+
+### 2026-12-24 — The answer on a blocked merge uses the stored scan result (VM-2351)
+
+What "Allow this once" and "Mark false positive" accept is stored with the item as the event `run.merge_scan_blocked`, like
+the mirror scan takes it from its job. The item's text is for reading. An item that is still open from an earlier version
+has no stored result: its answer accepts nothing, the branch is scanned again and a new item asks.
