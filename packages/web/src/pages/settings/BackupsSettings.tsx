@@ -263,6 +263,11 @@ function BackupRow({ backup: b }: { backup: Backup }) {
       void qc.invalidateQueries({ queryKey: BACKUPS_KEY });
     },
   });
+  // Opens clean: the error of an earlier try is not one of this dialog (VM-2679).
+  const confirm = () => {
+    if (!remove.isPending) remove.reset();
+    setConfirming(true);
+  };
   return (
     <li className="flex min-w-0 flex-col gap-1 px-4 py-2.5 text-[13px]" data-testid="backup-row">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -294,7 +299,7 @@ function BackupRow({ backup: b }: { backup: Backup }) {
           >
             <Download size={14} aria-hidden="true" />
           </a>
-          <Button square label={`Delete ${b.name}`} title="Delete this backup" onClick={() => setConfirming(true)}>
+          <Button square label={`Delete ${b.name}`} title="Delete this backup" onClick={confirm}>
             <Trash2 size={14} aria-hidden="true" />
           </Button>
         </span>
@@ -326,10 +331,7 @@ function BackupRow({ backup: b }: { backup: Backup }) {
       {confirming ? (
         <Dialog
           title="Delete backup"
-          onClose={() => {
-            setConfirming(false);
-            remove.reset();
-          }}
+          onClose={() => setConfirming(false)}
           actions={
             <>
               <Button onClick={() => setConfirming(false)}>Cancel</Button>
