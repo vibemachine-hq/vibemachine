@@ -14,6 +14,7 @@ import {
   stepMark,
   DRAFT_KEY,
   GUIDED_STATE_KEY,
+  firstTaskBody,
   firstTaskPrefill,
   loadDraft,
   loadGuided,
@@ -98,18 +99,23 @@ describe('setup wizard, onboarding v2 (VM-1750)', () => {
   });
 
   it('keeps the guided step, project and task across a reload; a broken entry starts at the AI account', () => {
+    const none = { title: '', description: '' };
     const store = memoryStorage();
-    expect(loadGuided(store)).toEqual({ step: 1, project: null, task: null, skipped: [] });
+    expect(loadGuided(store)).toEqual({ step: 1, project: null, task: null, skipped: [], taskDraft: none });
     const state = {
       step: 4,
       project: { id: 'P1', slug: 'sync', name: 'Sync' },
       task: { id: 'T1', key: 'SYNC-1', title: 'Plan' },
       skipped: [1],
+      taskDraft: { title: 'Plan', description: 'Syncs playlists.' },
     };
     saveGuided(state, store);
     expect(loadGuided(store)).toEqual(state);
     saveGuided({ ...state, step: 99, project: null }, store);
-    expect(loadGuided(store)).toEqual({ step: 4, project: null, task: null, skipped: [1] });
+    expect(loadGuided(store)).toEqual({ step: 4, project: null, task: null, skipped: [1], taskDraft: none });
+    // Saved before the draft was kept, or another shape: no draft, the rest stays.
+    store.setItem(GUIDED_STATE_KEY, JSON.stringify({ ...state, taskDraft: { title: 1 } }));
+    expect(loadGuided(store)).toEqual({ ...state, taskDraft: none });
     store.setItem(GUIDED_STATE_KEY, '{nope');
     expect(loadGuided(store).step).toBe(1);
   });
@@ -281,6 +287,7 @@ describe('the ready check screen (VM-1750)', () => {
         project: { id: 'P1', slug: 'sync', name: 'Sync' },
         task: { id: 'T1', key: 'SYNC-1', title: 'Plan Sync' },
         skipped: [1],
+        taskDraft: { title: 'Plan Sync', description: '' },
       },
       store,
     );
@@ -296,6 +303,34 @@ describe('the ready check screen (VM-1750)', () => {
     expect(html).toContain('Start the first run');
     expect(html).toContain('>Finish later<');
     expect(html).not.toContain('Continue —');
+  });
+});
+
+describe('a reload on the First task step (VM-2524)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('keeps the suggested title, and the task still carries the owner’s description', () => {
+    const store = memoryStorage();
+    const taskDraft = firstTaskPrefill(
+      { source: 'description', name: 'Notes app', description: 'Notes with tags.' },
+      null,
+    );
+    saveGuided(
+      { step: 3, project: { id: 'P1', slug: 'notes', name: 'Notes app' }, task: null, skipped: [1], taskDraft },
+      store,
+    );
+    vi.stubGlobal('sessionStorage', store);
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <SetupWizard resume />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('4 / 5');
+    expect(html).toContain('value="Plan Notes app and build its first step"');
+    expect(html).toMatch(/<button type="submit"(?![^>]*disabled="")[^>]*>Add task</);
+    // A title typed over the suggestion keeps the description.
+    const body = firstTaskBody({ ...loadGuided(store).taskDraft, title: ' My title ' });
+    expect(body).toMatchObject({ title: 'My title', status: 'ready' });
+    expect(body.description).toMatch(/^Notes with tags\.\n\n.*build the smallest useful first step/s);
   });
 });
 

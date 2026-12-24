@@ -171,6 +171,9 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   // Step 4: one line, prefilled with the template's sample task.
   await expect(page.getByRole('heading', { name: 'First task' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Task' })).toHaveValue('Add a README section');
+  // A reload keeps the suggestion (VM-2524).
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Task' })).toHaveValue('Add a README section');
   await shot('setup-4-task');
   await cont.click();
 

@@ -50,9 +50,15 @@ export function stepMark(i: number, step: number, skipped: ReadonlySet<number>):
   return skipped.has(i) ? 'skipped' : 'done';
 }
 
+/** The first task before it is added: the title as shown, and the prefilled description it is created with. */
+export interface TaskDraft {
+  title: string;
+  description: string;
+}
+
 /** Session flag: setup is done, the guided steps are still open (VM-1657). */
 export const GUIDED_KEY = 'vm-guided-setup';
-/** Where the guided steps are (VM-1750): the step, the project and task created so far, the skipped steps. */
+/** Where the guided steps are (VM-1750): the step, the project and task created so far, the skipped steps, the first task. */
 export const GUIDED_STATE_KEY = 'vm-guided-state';
 
 export interface GuidedState {
@@ -60,6 +66,8 @@ export interface GuidedState {
   project: Pick<Project, 'id' | 'slug' | 'name'> | null;
   task: Pick<Task, 'id' | 'key' | 'title'> | null;
   skipped: number[];
+  /** Kept so a reload on the First task step loses neither the title nor the owner's description (VM-2524). */
+  taskDraft: TaskDraft;
 }
 
 function draftStorage(): Storage | null {
@@ -92,7 +100,8 @@ function setGuided(on: boolean, storage: Storage | null = draftStorage()): void 
 
 /** The guided state saved for this tab, or the start (the AI account step). */
 export function loadGuided(storage: Storage | null = draftStorage()): GuidedState {
-  const start: GuidedState = { step: ACCOUNT_STEP, project: null, task: null, skipped: [] };
+  const noDraft: TaskDraft = { title: '', description: '' };
+  const start: GuidedState = { step: ACCOUNT_STEP, project: null, task: null, skipped: [], taskDraft: noDraft };
   try {
     const raw = storage?.getItem(GUIDED_STATE_KEY);
     if (!raw) return start;
@@ -101,7 +110,12 @@ export function loadGuided(storage: Storage | null = draftStorage()): GuidedStat
     const project = g.project && typeof g.project.id === 'string' ? g.project : null;
     const task = project && g.task && typeof g.task.id === 'string' ? g.task : null;
     const skipped = Array.isArray(g.skipped) ? g.skipped.filter((n): n is number => typeof n === 'number') : [];
-    return { step, project, task, skipped };
+    const d = project ? g.taskDraft : null;
+    const taskDraft =
+      d && typeof d.title === 'string' && typeof d.description === 'string'
+        ? { title: d.title, description: d.description }
+        : noDraft;
+    return { step, project, task, skipped, taskDraft };
   } catch {
     return start;
   }
@@ -200,8 +214,8 @@ export function setupDefaultsBody(d: SetupDefaults): {
 /** The first task's title and description for a new project (step 4's prefill). */
 export function firstTaskPrefill(
   form: Pick<FirstProjectForm, 'source' | 'description' | 'name'>,
-  sample: { title: string; description: string } | null,
-): { title: string; description: string } {
+  sample: TaskDraft | null,
+): TaskDraft {
   if (form.source === 'description') {
     return {
       title: `Plan ${form.name.trim() || 'the project'} and build its first step`,
@@ -214,6 +228,15 @@ export function firstTaskPrefill(
   return {
     title: 'Add a README that says what this project is for',
     description: 'Write a short README: what the project does, how to run it, and how to work on it.',
+  };
+}
+
+/** The body that adds the first task: ready to run; an empty description is left out. */
+export function firstTaskBody(draft: TaskDraft): { title: string; description?: string; status: 'ready' } {
+  return {
+    title: draft.title.trim(),
+    ...(draft.description ? { description: draft.description } : {}),
+    status: 'ready',
   };
 }
 
@@ -262,9 +285,10 @@ export function SetupWizard({
     });
   const [project, setProject] = useState<GuidedState['project']>(guided?.project ?? null);
   const [task, setTask] = useState<GuidedState['task']>(guided?.task ?? null);
+  const [taskDraft, setTaskDraft] = useState<TaskDraft>(guided?.taskDraft ?? { title: '', description: '' });
   useEffect(() => {
-    if (step > SETUP_STEP) saveGuided({ step, project, task, skipped: [...skipped] });
-  }, [step, project, task, skipped]);
+    if (step > SETUP_STEP) saveGuided({ step, project, task, skipped: [...skipped], taskDraft });
+  }, [step, project, task, skipped, taskDraft]);
   const [form, setForm] = useState<FirstProjectForm>({
     source: 'new',
     name: '',
@@ -277,8 +301,6 @@ export function SetupWizard({
   const projectBody = firstProjectBody(form);
   // An existing repository is tested before the project is created (VM-2185).
   const remote = useRemoteCheck(remoteTestBody(form));
-  const [taskTitle, setTaskTitle] = useState('');
-  const [taskDescription, setTaskDescription] = useState('');
   /** Ends the guided steps; `to` = the address the app opens at (a run, a fix page), else where it was. */
   const finish = (to?: string) => {
     setGuided(false);
@@ -295,9 +317,7 @@ export function SetupWizard({
       void client.invalidateQueries({ queryKey: ['projects'] });
       setProject({ id: p.id, slug: p.slug, name: p.name });
       const sample = templates.data?.find((t) => t.name === form.template)?.sample_task ?? null;
-      const prefill = firstTaskPrefill(form, sample);
-      setTaskTitle(prefill.title);
-      setTaskDescription(prefill.description);
+      setTaskDraft(firstTaskPrefill(form, sample));
       markSkipped(PROJECT_STEP, false);
       setStep(TASK_STEP);
     },
@@ -306,11 +326,7 @@ export function SetupWizard({
     mutationFn: () =>
       api.ops.createTask({
         params: { id: project!.id },
-        body: {
-          title: taskTitle.trim(),
-          ...(taskDescription ? { description: taskDescription } : {}),
-          status: 'ready',
-        },
+        body: firstTaskBody(taskDraft),
       }) as Promise<Task>,
     onSuccess: (t) => {
       void client.invalidateQueries({ queryKey: ['tasks'] });
@@ -360,7 +376,7 @@ export function SetupWizard({
         defaultsProblem === null,
       true,
       project !== null || !('problem' in projectBody),
-      project !== null && taskTitle.trim().length > 0,
+      project !== null && taskDraft.title.trim().length > 0,
       false,
     ][step]!;
   const next = (e: FormEvent) => {
@@ -475,8 +491,8 @@ export function SetupWizard({
           ) : step === TASK_STEP ? (
             <TaskStep
               project={project}
-              title={task ? task.title : taskTitle}
-              setTitle={setTaskTitle}
+              title={task ? task.title : taskDraft.title}
+              setTitle={(title) => setTaskDraft((d) => ({ ...d, title }))}
               added={task !== null}
             />
           ) : (

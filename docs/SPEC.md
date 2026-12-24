@@ -4485,7 +4485,7 @@ routing stays in Settings.
   project" (from a description — a new project carrying it as its description —, new and empty, or an existing
   repository URL as its code repo with a pasted http(s) credential; ssh remotes use the deploy key), 4 "First task"
   (one line, prefilled with the template's sample task, or "Plan <name> and build its first step" with the description
-  for a described project, filed `ready`), 5 "Ready check": AI account signed in, a ready node with its container
+  for a described project, filed `ready`; a page reload keeps the title and that description, VM-2524), 5 "Ready check": AI account signed in, a ready node with its container
   runtime, git working (the last self-test's `git.*` results; **Check again** runs it), tools (never blocking: the
   recommended list installs in the background, anything else on first use), the project, the task, and whether a start
   would be placed now (the start's dry run, `POST /projects/:id/runs/preview` with the task: its refusal is shown as
