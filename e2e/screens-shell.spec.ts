@@ -2506,7 +2506,7 @@ test('shell: self-update reload', async ({ page }, info) => {
 
       // 1. An unsaved dialog: ticked a checkbox in the node's Allowed modes dialog.
       const id = (await api<{ items: Item[] }>(page, '/nodes')).items[0]!.id;
-      await page.goto(`${base()}/nodes/${id}/settings`);
+      await page.goto(`${base()}/nodes/${id}/settings?section=runtime`);
       await settle(page);
       await page
         .getByTestId('node-settings')
@@ -2547,7 +2547,7 @@ test('shell: self-update reload', async ({ page }, info) => {
       expect(new URL(page.url()).pathname).toBe('/controller');
 
       // 3. A save, send or upload in flight (a held mutation): no reload until it finished.
-      await page.goto(`${base()}/nodes/${id}/settings`);
+      await page.goto(`${base()}/nodes/${id}/settings?section=runtime`);
       await settle(page);
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));

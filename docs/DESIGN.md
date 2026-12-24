@@ -510,14 +510,14 @@ palette still jumps to Activity, Jobs and History by name.
   · Devices & GPUs · Terminals · Settings · System (counts, an attention dot). Overview = `StatTile`s Health / Load /
   Runs / Updates, Live `MeterRow`s, active runs, pending updates, self-test, placement summary (only what is set). Settings = section
   index + search, sections Capacity & reserve, Per-run limits, Concurrency, Placement, Runtime & isolation, Disk &
-  cleanup, Health & thermal, Maintenance, Mounts & env; `SettingRow` label + key + description | value | effective +
-  source (`default`/`detected`/`node`), changed rows orange with a save bar. As built (VM-363): one scrolling page of
-  section cards with a row count and **Reset section** (only when something in it is set; a dialog lists what returns
-  to its default); the index is the settings sub-nav (a chip row on phones) and the search hides sections without a hit.
-  Numbers, text, switches and choices are edited in the row and staged — the save bar names them and what they apply
-  to (new runs, placement, …), Save sends one patch; lists keep their dialog, every other row also offers it (range,
-  default, Reset to default); labels, taints and work windows stay inline tags. `detected` = unset keys measured on the
-  machine (reserve memory, allocatable CPUs/memory/disk). The Cordon / drain row says where the actions are (header
+  cleanup, Health & thermal, Maintenance, Mounts & env; as built (VM-363, reworked by VM-2787): one section at a time, chosen in the
+  menu (`?section=`; a chip row on phones), and a search over all of them. `SettingRow` is one line: name with a `?`,
+  a field of fixed width, the unit; narrow cards wrap the field below the name. The `?` holds description, default,
+  range, key and what it applies to. An empty field shows the default in force (built in or measured on the machine) as
+  its placeholder; only a value that is not the default says so (`set here`, with Reset). Numbers, text, switches and
+  choices are staged: changed rows orange with the old value, the save bar names the changes of every section and what
+  they apply to, Save sends one patch. Only lists have a dialog (pencil); labels, taints and work windows are inline
+  tags. **Reset section** (only when something in it is set) lists what returns to its default. The Cordon / drain row says where the actions are (header
   buttons when the page offers them, else the CLI), never "above" without buttons. States as `StateBanner`s: unreachable
   (red, with what to do; last-known values grey at a contrast of at least 4.5 to 1; a cordon held until the node is back
   shows a second pill `cordoned` and Uncordon; a lost connection alone is not repeated by the Problems card and the
