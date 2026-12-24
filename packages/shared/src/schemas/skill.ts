@@ -163,5 +163,5 @@ export function withSkillName(content: string, name: string): string {
   const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
   if (!m) return content;
   const head = m[1]!.replace(/^name:.*$/m, `name: ${name}`);
-  return content.slice(0, m.index) + m[0].replace(m[1]!, head) + content.slice(m.index + m[0].length);
+  return content.slice(0, m.index) + m[0].replace(m[1]!, () => head) + content.slice(m.index + m[0].length);
 }
