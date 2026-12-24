@@ -94,7 +94,7 @@ function notice(opts: ProviderAccessRepairOptions, project: Project, cleared: Re
     '',
     "Runs get no provider token for them now and merges into them go through the node. If a remote is the provider's " +
       "repo under another spelling of its host, set it to the provider's clone URL (or a provider ref like " +
-      '`<provider>:owner/repo`): `vibem repo set <repo> --remote <url>` gives the access back.',
+      `\`<provider>:owner/repo\`): \`vibem repo set <repo> --project ${project.slug} --remote <url>\` gives the access back.`,
   ].join('\n');
   const key = providerAccessNoticeKey(project.id);
   const work = () => {

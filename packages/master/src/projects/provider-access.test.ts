@@ -67,6 +67,7 @@ describe('provider access repair (VM-1369)', () => {
     });
     expect(notices[0]!.context).toContain('- moved: https://github.com/vibem/shop-code.git');
     expect(notices[0]!.context).toContain("set it to the provider's clone URL");
+    expect(notices[0]!.context).toContain('vibem repo set <repo> --project shop --remote <url>');
 
     // A second start finds nothing more and raises nothing.
     expect(

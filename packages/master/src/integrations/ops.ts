@@ -894,7 +894,11 @@ export class IntegrationOpsService {
           : `repo ${repo.name} is not hosted on integration ${row.name}`,
         {
           reason: 'not_project_resource',
-          ...(confirm ? { hint: `the owner sets it with vibem repo set ${repo.name} --remote ${repo.remote}` } : {}),
+          ...(confirm
+            ? {
+                hint: `the owner sets it with vibem repo set ${repo.name} --project ${this.deps.repos.projects.get(projectId)?.slug ?? projectId} --remote ${repo.remote}`,
+              }
+            : {}),
         },
       );
     }
