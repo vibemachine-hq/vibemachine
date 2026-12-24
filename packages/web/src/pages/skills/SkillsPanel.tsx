@@ -36,6 +36,7 @@ import {
 } from './model.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { dropSentTabDraft, readTabJson, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
+import { latestError } from '../../lib/latestError.js';
 
 type KindFilter = 'all' | SkillKind;
 const FILTERS: { key: KindFilter; label: string }[] = [
@@ -424,7 +425,7 @@ function SkillEditor({
     },
   });
   const busy = create.isPending || save.isPending || remove.isPending;
-  const error = create.error ?? save.error ?? remove.error;
+  const error = latestError(create, save, remove);
   const fileNames = Object.keys(files).sort();
   const editingFile = tab !== 'SKILL.md' && tab in files;
   const meta = skill

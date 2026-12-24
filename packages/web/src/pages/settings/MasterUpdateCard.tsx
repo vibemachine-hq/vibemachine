@@ -16,6 +16,7 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader } from '../../ui/kit.js';
 import { CopyRow } from '../AccountLogins.js';
 import { Button } from '../controls.js';
+import { latestError } from '../../lib/latestError.js';
 
 export const MASTER_UPDATE_KEY = ['system', 'update'] as const;
 
@@ -146,9 +147,9 @@ export function MasterUpdateCard() {
             <span className="text-tx">{channelLabel(s.channel)}</span> ·{' '}
             <span title={s.checked_at ? fullTime(s.checked_at) : undefined}>{checkText(s)}</span>
           </p>
-          {check.error || skip.error ? (
+          {latestError(check, skip) ? (
             <p role="alert" className="border-b border-bd px-4 py-2 text-[12px] break-words text-red">
-              {errorMessage(check.error ?? skip.error)}
+              {errorMessage(latestError(check, skip))}
             </p>
           ) : null}
           {s.error ? (

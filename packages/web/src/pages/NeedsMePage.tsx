@@ -37,6 +37,7 @@ import {
   parseGroup,
 } from './needs-me/model.js';
 import { useNeedsMe } from './needs-me/query.js';
+import { latestError } from '../lib/latestError.js';
 
 function kindTone(item: NeedsMeItem): Tone {
   if (item.kind === 'approval' || item.kind === 'owner_task') return 'ac';
@@ -377,8 +378,8 @@ function InboxAnswer({ item, onDone, onOpen }: { item: InboxItem; onDone: () => 
           <Button onClick={onOpen}>Answer in the Inbox</Button>
         </div>
       ) : null}
-      {answer.error || acknowledge.error ? (
-        <ErrorLine className="px-3 pb-2.5 text-[12px]">{errorMessage(answer.error ?? acknowledge.error)}</ErrorLine>
+      {latestError(answer, acknowledge) ? (
+        <ErrorLine className="px-3 pb-2.5 text-[12px]">{errorMessage(latestError(answer, acknowledge))}</ErrorLine>
       ) : null}
     </>
   );

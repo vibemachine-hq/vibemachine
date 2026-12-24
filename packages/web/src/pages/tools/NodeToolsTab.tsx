@@ -36,6 +36,7 @@ import {
 import { NODE_STATE_TONE, nodeStateLabel } from './packages-model.js';
 import { useProjectLists } from './ProjectsOverview.js';
 import { NodeStatusDots, useCatalog, usePackages, useToolsRefresh } from './parts.js';
+import { latestError } from '../../lib/latestError.js';
 
 const STATE_TONE: Record<NodeCell['state'], Tone> = {
   installed: 'green',
@@ -182,7 +183,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
         : undefined;
   const pk = packages.data?.nodes.find((x) => x.node_id === n.id);
   const store = n.last_heartbeat?.disk_usage?.nix_mb;
-  const error = update.error ?? rollback.error ?? sync.error ?? gc.error;
+  const error = latestError(update, rollback, sync, gc);
   return (
     <div className={`flex min-w-0 flex-col gap-4 ${reachable ? '' : 'opacity-70'}`}>
       <p className="text-[13px] text-tx2">
