@@ -118,7 +118,7 @@ export function UpdateWaits({ node: n, runs }: { node: Node; runs: readonly Acti
                 to={p ? { kind: 'run', project: p.slug, id: r.run_id, mode: r.mode ?? undefined } : null}
                 className={ENTITY_HIT}
               >
-                {[r.mode, `run ${shortRun(r.run_id)}`].filter(Boolean).join(' ')}
+                {[r.mode, shortRun(r.run_id)].filter(Boolean).join(' ')}
               </EntityLink>
             </li>
           );

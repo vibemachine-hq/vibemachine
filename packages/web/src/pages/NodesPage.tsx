@@ -1628,19 +1628,6 @@ function RemoveNode({
                   The machine keeps its data and the node process: stop it there (for example{' '}
                   <span className="whitespace-nowrap font-mono text-[12px]">docker compose -p vibem-node down</span>).
                   Joining again creates a new node.
-                  {onDeleteLogins ? (
-                    <>
-                      {' '}
-                      Its account logins stay there too:{' '}
-                      <button
-                        type="button"
-                        onClick={onDeleteLogins}
-                        className="text-start text-blue hover:underline max-md:min-h-11"
-                      >
-                        delete them first…
-                      </button>
-                    </>
-                  ) : null}
                 </p>
               ) : (
                 <p className="text-red">
@@ -1649,6 +1636,18 @@ function RemoveNode({
                   offline or older node keeps its data. Docker images stay.
                 </p>
               )}
+              {mode === 'keep' && onDeleteLogins ? (
+                <p className="flex flex-wrap items-center gap-x-1.5">
+                  Its account logins stay on the machine too:
+                  <button
+                    type="button"
+                    onClick={onDeleteLogins}
+                    className="text-start text-blue hover:underline max-md:min-h-11"
+                  >
+                    delete them first…
+                  </button>
+                </p>
+              ) : null}
               <label className="flex flex-col gap-1">
                 <span>
                   Type <b className="break-all font-mono">{n.name}</b> to confirm

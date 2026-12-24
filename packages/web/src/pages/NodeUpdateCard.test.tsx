@@ -104,6 +104,8 @@ describe('node update UI (task VM-464)', () => {
     const html = render(<UpdateWaits node={busy} runs={waitingRuns(busy, job('running', 20))} />);
     expect(html.replaceAll('<!-- -->', '')).toContain('Waits for 1 run to end:');
     expect(html).toContain('S-7');
+    expect(html).toMatch(/>dev run [^<]*runa</);
+    expect(html).not.toContain('run run');
     expect(html).toContain('Start at once…');
     expect(render(<UpdateWaits node={busy} runs={[]} />)).toBe('');
     expect(updateBody(true, false, true)).toEqual({ finish: true });
