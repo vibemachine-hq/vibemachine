@@ -3,9 +3,10 @@
  * project settings, a task, a milestone, a skill or a pipeline: VM-2541), see every stored version newest first, the field diff of the selected
  * version against the one before it, and revert to that earlier version (applied as a new version). Below: undo by
  * actor and time range — a dry-run preview of `POST /history/undo`, then apply. VM-1129: a sort row over the versions
- * (`?sort=`: time newest first by default, actor, change).
+ * (`?sort=`: time newest first by default, actor, change). VM-2537: older versions load on demand, a linked one
+ * (`?v=`) by itself; a version whose predecessor is gone (retention) says so instead of showing every field as added.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ActivityEvent,
   Automation,
@@ -16,10 +17,11 @@ import type {
   Skill,
   Task,
 } from '@vibem/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, type Tone } from '../ui/kit.js';
+import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../ui/LoadOlder.js';
 import { useProjects } from '../ui/projects.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
@@ -126,6 +128,7 @@ export function versionSummary(entry: HistoryEntry, previous: HistoryEntry | und
     return keys.length ? `created · ${list(keys)}` : 'created';
   }
   if (entry.op === 'delete') return 'deleted';
+  if (!previous) return 'oldest kept version';
   const paths = [...new Set(diffLines(contentOf(previous), contentOf(entry)).map((l) => l.path))];
   if (paths.length === 0) return 'no field changes';
   return list(paths);
@@ -388,6 +391,17 @@ const VERSION_SORT_FIELDS = [
   { k: 'change', label: 'Change' },
 ] as const;
 
+/** The versions of an entity, a page at a time; under the entity's `['history', kind, id]`, which every save refreshes. */
+export const versionsKey = (kind: HistoryKind, id: string) => ['history', kind, id, 'pages'] as const;
+
+/**
+ * The versions to list, newest first: the oldest loaded one waits for the next page, because its change can only be
+ * told against the version before it.
+ */
+export function listedVersions(loaded: readonly HistoryEntry[], older: boolean): HistoryEntry[] {
+  return older && loaded.length > 1 ? loaded.slice(0, -1) : [...loaded];
+}
+
 function Versions({
   kind,
   entityId,
@@ -411,11 +425,24 @@ function Versions({
   onSelect: (v: string | null) => void;
 }) {
   const qc = useQueryClient();
-  const history = useQuery({
-    queryKey: ['history', kind, entityId],
-    queryFn: async () =>
-      (await api.ops.listHistory({ query: { entity: kind, id: entityId, limit: 100 } })).items as HistoryEntry[],
+  const history = useInfiniteQuery({
+    queryKey: versionsKey(kind, entityId),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      (await api.ops.listHistory({
+        query: { entity: kind, id: entityId, limit: 100, ...(pageParam ? { cursor: pageParam } : {}) },
+      })) as ListPage<HistoryEntry>,
+    getNextPageParam: nextCursor,
   });
+  const loaded = pageItems(history.data);
+  const list = listedVersions(loaded, history.hasNextPage);
+  const linked = selected ? list.find((h) => String(h.version) === selected) : undefined;
+  // A linked version older than the loaded ones: load until it is there.
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = history;
+  const seeking = !!selected && !linked && hasNextPage && Number(selected) <= (loaded.at(-1)?.version ?? 0);
+  useEffect(() => {
+    if (seeking && !isFetching && !isFetchNextPageError) void fetchNextPage();
+  }, [seeking, isFetching, isFetchNextPageError, fetchNextPage]);
   const [confirm, setConfirm] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const table = useTableSort(VERSION_SORT_COLUMNS);
@@ -438,8 +465,7 @@ function Versions({
   if (history.error && !history.data)
     return <Note tone="red">{`Could not load the history: ${errorMessage(history.error)}`}</Note>;
   if (!history.data) return <Note>Loading the history…</Note>;
-  const list = history.data;
-  const failed = <QueryRefreshError what="the history" q={history} />;
+  const failed = <QueryRefreshError what="the history" q={refreshOf(history)} />;
   if (list.length === 0) {
     return (
       <>
@@ -448,14 +474,20 @@ function Versions({
       </>
     );
   }
-  const byVersion = new Map(list.map((h) => [h.version, h]));
-  const current = list.find((h) => String(h.version) === selected) ?? list[0]!;
-  const previous = byVersion.get(current.version - 1);
+  const byVersion = new Map(loaded.map((h) => [h.version, h]));
+  // Never another version than the linked one (VM-2537).
+  const current = selected ? linked : list[0]!;
+  const previous = current && byVersion.get(current.version - 1);
   const latest = list[0]!;
-  const lines = diffLines(
-    current.op === 'create' ? {} : contentOf(previous),
-    current.op === 'delete' ? {} : contentOf(current),
-  );
+  // The version before the oldest kept one is gone (history retention): nothing to compare with.
+  const noBase = !!current && !previous && current.op !== 'create';
+  const lines =
+    !current || noBase
+      ? []
+      : diffLines(
+          current.op === 'create' ? {} : contentOf(previous),
+          current.op === 'delete' ? {} : contentOf(current),
+        );
   const canRevert = !!previous && latest.op !== 'delete';
   return (
     <>
@@ -477,7 +509,7 @@ function Versions({
           ) : null}
           <ul aria-label="Versions" className="flex max-h-[520px] flex-col gap-0.5 overflow-y-auto">
             {table.sorted(list).map((h) => {
-              const on = h.version === current.version;
+              const on = h.version === current?.version;
               return (
                 <li key={h.seq}>
                   <button
@@ -501,52 +533,75 @@ function Versions({
                 </li>
               );
             })}
+            {hasNextPage ? (
+              <li>
+                <LoadOlder q={history} shown={list.length} what="versions" className="py-2" />
+              </li>
+            ) : null}
           </ul>
         </Card>
-        <Card className="min-w-0 flex-[999_1_420px] overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 border-b border-bd px-3 py-2.5">
-            {previous ? <span className="font-mono text-[12px]">{`v${previous.version}`}</span> : null}
-            {previous ? <span className="text-tx3">→</span> : null}
-            <span className="font-mono text-[12px] font-semibold">{`v${current.version}`}</span>
-            <Pill tone="gray" title={fullTime(current.at)}>
-              <EntityLink to={actorEntity(current.actor, project)} quiet>
-                {current.actor}
-              </EntityLink>
-              {` · ${ago(current.at)}${current.event_seq ? ` · event #${current.event_seq}` : ''}`}
-            </Pill>
-            <span className="flex-1" />
-            {task ? <Button onClick={() => setUndoing(true)}>Undo my last change…</Button> : null}
-            {canRevert ? (
-              <Button kind="primary" disabled={revert.isPending} onClick={() => setConfirm(true)}>
-                {`Revert to v${previous.version}`}
-              </Button>
-            ) : null}
-          </div>
-          {lines.length === 0 ? (
-            <Note>{current.op === 'create' ? 'Created empty.' : 'No field changes in this version.'}</Note>
-          ) : (
-            <div className="overflow-x-auto py-2 font-mono text-[12px] leading-[1.65]" aria-label="Changes">
-              {lines.map((l, i) => (
-                <div
-                  key={`${l.path}-${l.kind}-${i}`}
-                  className={`px-3 break-words whitespace-pre-wrap ${
-                    l.kind === 'del'
-                      ? 'bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red'
-                      : 'bg-[color-mix(in_srgb,var(--green)_10%,transparent)] text-green'
-                  }`}
-                >
-                  {`${l.kind === 'del' ? '-' : '+'} ${l.path}: ${diffValueText(l.value)}`}
-                </div>
-              ))}
+        {current ? (
+          <Card className="min-w-0 flex-[999_1_420px] overflow-hidden">
+            <div className="flex flex-wrap items-center gap-2 border-b border-bd px-3 py-2.5">
+              {previous ? <span className="font-mono text-[12px]">{`v${previous.version}`}</span> : null}
+              {previous ? <span className="text-tx3">→</span> : null}
+              <span className="font-mono text-[12px] font-semibold">{`v${current.version}`}</span>
+              <Pill tone="gray" title={fullTime(current.at)}>
+                <EntityLink to={actorEntity(current.actor, project)} quiet>
+                  {current.actor}
+                </EntityLink>
+                {` · ${ago(current.at)}${current.event_seq ? ` · event #${current.event_seq}` : ''}`}
+              </Pill>
+              <span className="flex-1" />
+              {task ? <Button onClick={() => setUndoing(true)}>Undo my last change…</Button> : null}
+              {canRevert ? (
+                <Button kind="primary" disabled={revert.isPending} onClick={() => setConfirm(true)}>
+                  {`Revert to v${previous.version}`}
+                </Button>
+              ) : null}
             </div>
-          )}
-          {latest.op === 'delete' ? (
-            <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">Deleted — it cannot be reverted here.</p>
-          ) : null}
-          {revert.error ? <ErrorLine className="px-3 pb-2 text-[12px]">{errorMessage(revert.error)}</ErrorLine> : null}
-        </Card>
+            {lines.length === 0 ? (
+              <Note>
+                {noBase
+                  ? 'The version before this one is no longer kept, so its changes cannot be shown.'
+                  : current.op === 'create'
+                    ? 'Created empty.'
+                    : 'No field changes in this version.'}
+              </Note>
+            ) : (
+              <div className="overflow-x-auto py-2 font-mono text-[12px] leading-[1.65]" aria-label="Changes">
+                {lines.map((l, i) => (
+                  <div
+                    key={`${l.path}-${l.kind}-${i}`}
+                    className={`px-3 break-words whitespace-pre-wrap ${
+                      l.kind === 'del'
+                        ? 'bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red'
+                        : 'bg-[color-mix(in_srgb,var(--green)_10%,transparent)] text-green'
+                    }`}
+                  >
+                    {`${l.kind === 'del' ? '-' : '+'} ${l.path}: ${diffValueText(l.value)}`}
+                  </div>
+                ))}
+              </div>
+            )}
+            {latest.op === 'delete' ? (
+              <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">Deleted — it cannot be reverted here.</p>
+            ) : null}
+            {revert.error ? (
+              <ErrorLine className="px-3 pb-2 text-[12px]">{errorMessage(revert.error)}</ErrorLine>
+            ) : null}
+          </Card>
+        ) : (
+          <Card className="min-w-0 flex-[999_1_420px]">
+            <Note>
+              {seeking && !isFetchNextPageError
+                ? 'Loading older versions…'
+                : `Version ${selected} is not in this history.`}
+            </Note>
+          </Card>
+        )}
         {undoing && task ? <UndoTaskDialog task={task} historyHref={null} onClose={() => setUndoing(false)} /> : null}
-        {confirm && previous ? (
+        {confirm && current && previous ? (
           <Dialog
             title={`Revert to v${previous.version}?`}
             onClose={() => setConfirm(false)}

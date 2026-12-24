@@ -12,8 +12,8 @@ import { boardKey, taskKey } from './board/model.js';
 import { TaskPage } from './board/TaskPage.js';
 import { ContainersPanel, containersKey } from './containers/ContainersPanel.js';
 import { DASH_KEYS, DashboardPage } from './DashboardPage.js';
-import { HistoryPage } from './HistoryPage.js';
-import { JOBS_KEY, jobLogsKey, JobsPage } from './JobsPage.js';
+import { HistoryPage, versionsKey } from './HistoryPage.js';
+import { jobLogsKey, jobsListKey, JobsPage } from './JobsPage.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './memory/model.js';
 import { PipelineRunsList, PipelineRunView, runKey as pipelineRunKey, runsKey } from './pipelines/PipelineRuns.js';
@@ -177,7 +177,7 @@ const cases: Case[] = [
   {
     name: 'runs of a pipeline',
     key: runsKey(pipeline.id),
-    data: [pipelineRun],
+    data: { pages: [{ items: [pipelineRun], next_cursor: null }], pageParams: [undefined] },
     el: <PipelineRunsList pipeline={pipeline as never} base={pages} />,
     what: 'the runs',
     keeps: 'aria-label="Runs"',
@@ -224,8 +224,8 @@ const cases: Case[] = [
   },
   {
     name: 'jobs',
-    key: JOBS_KEY,
-    data: [job],
+    key: jobsListKey('all', null),
+    data: { pages: [{ items: [job], next_cursor: null }], pageParams: [undefined] },
     el: <JobsPage />,
     what: 'the jobs',
     keeps: 'removing',
@@ -236,16 +236,33 @@ const cases: Case[] = [
     data: [{ seq: 1, attempt: 1, line: 'removing old images' }],
     el: <JobsPage />,
     path: `/activity/jobs?job=${job.id}`,
-    also: [[JOBS_KEY, [job]]],
+    also: [[jobsListKey('all', null), { pages: [{ items: [job], next_cursor: null }], pageParams: [undefined] }]],
     what: 'the log',
     keeps: 'removing old images',
   },
   {
     name: 'history',
-    key: ['history', 'config', 'global'],
-    data: [
-      { seq: 1, entity: 'config', entity_id: 'global', version: 1, op: 'create', data: {}, actor: 'owner', at: now },
-    ],
+    key: versionsKey('config', 'global'),
+    data: {
+      pages: [
+        {
+          items: [
+            {
+              seq: 1,
+              entity: 'config',
+              entity_id: 'global',
+              version: 1,
+              op: 'create',
+              data: {},
+              actor: 'owner',
+              at: now,
+            },
+          ],
+          next_cursor: null,
+        },
+      ],
+      pageParams: [undefined],
+    },
     el: <HistoryPage />,
     path: '/activity/history?entity=config',
     what: 'the history',

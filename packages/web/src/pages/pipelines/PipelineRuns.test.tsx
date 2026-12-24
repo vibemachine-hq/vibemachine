@@ -83,10 +83,13 @@ describe('pipeline runs link their entities (VM-2162)', () => {
     ended_at: null,
     logs: {},
   } as unknown as PipelineRunDetail;
-  const render = (el: ReactElement, base: string, pick = true) => {
+  const render = (el: ReactElement, base: string, pick = true, next: string | null = null) => {
     const c = new QueryClient();
     c.setQueryData(PROJECTS_KEY, [project]);
-    c.setQueryData(runsKey(pipeline.id), [run as PipelineRun]);
+    c.setQueryData(runsKey(pipeline.id), {
+      pages: [{ items: [run as PipelineRun], next_cursor: next }],
+      pageParams: [undefined],
+    });
     c.setQueryData(runKey(run.id), run);
     c.setQueryData(['pipelines', 'one', P, 'deploy'], pipeline);
     c.setQueryData(['pipelines', 'pickers', 'nodes'], pick ? [{ id: 'N1', name: 'pi5' }] : []);
@@ -107,6 +110,14 @@ describe('pipeline runs link their entities (VM-2162)', () => {
       /<a [^>]*data-row-link=""[^>]*href="\/projects\/shop\/automation\/pipelines\/deploy\/runs\/01JRUN00000000000000000002"/,
     );
     expect(out).toContain('href="/projects/shop/board?task=SHO-7"');
+  });
+
+  it('the runs list offers older runs only while there are more (VM-2537)', () => {
+    const list = <PipelineRunsList pipeline={pipeline} base={base} />;
+    expect(render(list, `${base}/deploy/runs`)).not.toContain('Load older');
+    const more = render(list, `${base}/deploy/runs`, true, 'c1');
+    expect(more).toContain('Showing the newest 1 runs');
+    expect(more).toContain('Load older');
   });
 
   it("the run page: task, job, rerun-of run and the steps' node and integration", () => {

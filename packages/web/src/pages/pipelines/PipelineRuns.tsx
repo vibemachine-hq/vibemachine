@@ -4,7 +4,7 @@
  * steps the master allows it for, Rerun (from the first step that did not succeed) and Cancel. Active runs refresh
  * every 2 s (step progress has no event of its own); pipeline events refresh the rest.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Pipeline, PipelineRun, PipelineRunDetail, PipelineRunStep } from '@vibem/shared';
 import { ArrowLeft, ChevronDown, ChevronRight, RotateCcw, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -13,6 +13,7 @@ import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
 import { EmptyState, ErrorLine, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
+import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../../ui/LoadOlder.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
@@ -40,19 +41,25 @@ export function RunStatus({ status }: { status: string }) {
 }
 
 export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base: string }) {
-  const q = useQuery({
+  const q = useInfiniteQuery({
     queryKey: runsKey(pipeline.id),
-    queryFn: async () =>
-      (await api.ops.listPipelineRuns({ params: { id: pipeline.id }, query: { limit: 50 } as never }))
-        .items as PipelineRun[],
-    refetchInterval: (query) => ((query.state.data ?? []).some(isActiveRun) ? 3000 : false),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      (await api.ops.listPipelineRuns({
+        params: { id: pipeline.id },
+        query: { limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } as never,
+      })) as ListPage<PipelineRun>,
+    getNextPageParam: nextCursor,
+    // A refresh reads every loaded page again: the more pages, the slower.
+    refetchInterval: (query) =>
+      pageItems(query.state.data).some(isActiveRun) ? 3000 * query.state.data!.pages.length : false,
   });
-  const runs = q.data ?? [];
+  const runs = pageItems(q.data);
   const projects = useProjectMap();
   const slug = pipeline.project_id ? projects.get(pipeline.project_id)?.slug : undefined;
   if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (q.isPending) return <Note>Loading…</Note>;
-  const failed = <QueryRefreshError what="the runs" q={q} />;
+  const failed = <QueryRefreshError what="the runs" q={refreshOf(q)} />;
   if (runs.length === 0) {
     return (
       <>
@@ -103,6 +110,7 @@ export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base:
           );
         })}
       </ul>
+      <LoadOlder q={q} shown={runs.length} what="runs" className="mt-3" />
     </>
   );
 }

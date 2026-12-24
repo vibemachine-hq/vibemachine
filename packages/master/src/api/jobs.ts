@@ -4,6 +4,7 @@ import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import { explicitPermission } from '../auth/permissions.js';
+import type { Principal } from '../auth/routes.js';
 import { HttpError } from '../errors.js';
 import type { BackupService } from '../backups/service.js';
 import type { JobService } from '../jobs/index.js';
@@ -27,15 +28,14 @@ export function registerJobRoutes(
   /** Pipeline runs: cancelling the job of one goes through them (VM-2240). */
   pipelineRuns?: () => PipelineRunService | undefined,
 ): void {
+  /** The project a list or count is about: a project token's own, else the asked one, else all. */
+  const projectOf = (ref: string | undefined, principal: Principal | null): string | undefined => {
+    const project = ref ? deps.repos.projects.resolve(ref) : undefined;
+    if (ref && !project) throw HttpError.notFound('project not found');
+    return (principal ? projectRestriction(principal.grant) : null) ?? project?.id;
+  };
   registerRoute(api, routes.listJobs, deps, ({ query, principal }) => {
-    let projectId: string | undefined;
-    if (query.project) {
-      const project = deps.repos.projects.resolve(query.project);
-      if (!project) throw HttpError.notFound('project not found');
-      projectId = project.id;
-    }
-    const own = principal ? projectRestriction(principal.grant) : null;
-    if (own !== null) projectId = own;
+    const projectId = projectOf(query.project, principal);
     const items = deps.repos.jobs!.list({
       ...(projectId ? { project_id: projectId } : {}),
       ...(query.status ? { status: query.status } : {}),
@@ -45,6 +45,14 @@ export function registerJobRoutes(
       filters: filtersOf(routes.listJobs),
       sort: (j) => [j.created_at, j.id],
       order: 'desc',
+    });
+  });
+  registerRoute(api, routes.getJobStats, deps, ({ query, principal }) => {
+    const projectId = projectOf(query.project, principal);
+    return deps.repos.jobs!.stats({
+      ...(projectId ? { project_id: projectId } : {}),
+      // Stored times are UTC with milliseconds; `since` may be written otherwise.
+      ...(query.since ? { since: new Date(query.since).toISOString() } : {}),
     });
   });
   registerRoute(api, routes.getJob, deps, ({ params }) => jobs.load(params.id));

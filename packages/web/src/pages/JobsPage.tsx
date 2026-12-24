@@ -6,17 +6,19 @@
  * live work first); phone cards get the same sort as a row of fields above them. VM-1240: a job shows a human title
  * beside its kind tag (a pipeline run: the pipeline's name), and a pipeline run links to its run page. VM-2774: the cards
  * also stand in for the table when it would be under 900 px wide, the short id is in the name's hover title (the drawer
- * has the whole id) and the attempts show only for a job tried more than once.
+ * has the whole id) and the attempts show only for a job tried more than once. VM-2537: the counts are of all jobs
+ * (`GET /jobs/stats`), queued and running jobs show however old they are, and older pages load on demand.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { JOB_TERMINAL, type Job, type JobLogLine, type JobStats, type Node, type Project } from '@vibem/shared';
 import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../lib/api.js';
+import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { readJobLog } from '../lib/jobLog.js';
 import { ago, fullTime, until } from '../ui/format.js';
 import { Card, Chip, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, SCROLL_FADE, type Tone } from '../ui/kit.js';
+import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../ui/LoadOlder.js';
 import { useProjects } from '../ui/projects.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
@@ -29,6 +31,10 @@ import { useLiveSearchParams } from '../ui/searchParams.js';
 import { EntityLink, actorEntity } from '../ui/EntityLink.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
+export const jobsListKey = (status: JobStatusFilter, kind: string | null) => [...JOBS_KEY, status, kind] as const;
+export const ACTIVE_JOBS_KEY = ['jobs', 'active'] as const;
+export const JOB_STATS_KEY = ['jobs', 'stats'] as const;
+export const jobKey = (id: string) => ['jobs', 'one', id] as const;
 export const jobLogsKey = (id: string) => ['jobs', 'logs', id] as const;
 
 export const JOB_STATUS_FILTERS = ['all', 'running', 'queued', 'failed', 'done'] as const;
@@ -40,14 +46,29 @@ export function matchesStatus(job: Pick<Job, 'status'>, f: JobStatusFilter): boo
   return job.status === f;
 }
 
-/** `1 running · 2 queued · 1 failed today`. */
-export function jobsSummary(jobs: Pick<Job, 'status' | 'ended_at'>[], now = Date.now()): string {
-  const day = new Date(now);
-  day.setHours(0, 0, 0, 0);
-  const running = jobs.filter((j) => j.status === 'running').length;
-  const queued = jobs.filter((j) => j.status === 'queued').length;
-  const failed = jobs.filter((j) => j.status === 'failed' && j.ended_at && Date.parse(j.ended_at) >= day.getTime());
-  return `${running} running · ${queued} queued · ${failed.length} failed today`;
+/** `1 running · 2 queued · 1 failed today`, of all jobs (the stats count failures since the start of the day). */
+export function jobsSummary(stats: Pick<JobStats, 'by_status' | 'failed_since'>): string {
+  return `${stats.by_status.running} running · ${stats.by_status.queued} queued · ${stats.failed_since} failed today`;
+}
+
+/** All jobs behind a status chip. */
+export function statusCount(stats: Pick<JobStats, 'total' | 'by_status'>, f: JobStatusFilter): number {
+  if (f === 'all') return stats.total;
+  if (f === 'done') return stats.by_status.succeeded + stats.by_status.cancelled;
+  return stats.by_status[f];
+}
+
+/** How many jobs the filters match, when the counts can tell (they do not combine status and kind). */
+export function filteredTotal(stats: JobStats | undefined, f: JobStatusFilter, kind: string | null) {
+  if (!stats) return undefined;
+  if (!kind) return statusCount(stats, f);
+  return f === 'all' ? (stats.kinds.find((k) => k.kind === kind)?.total ?? 0) : undefined;
+}
+
+/** The loaded rows and every queued or running job, also one older than the loaded pages; the live copy wins. */
+export function withActive<J extends Pick<Job, 'id'>>(rows: readonly J[], active: readonly J[]): J[] {
+  const live = new Set(active.map((j) => j.id));
+  return [...active, ...rows.filter((j) => !live.has(j.id))];
 }
 
 /** `3m 41s`, `1h 2m`, `12s`; null before the start. */
@@ -189,13 +210,53 @@ const JOB_SORT_FIELDS = [
   { k: 'progress', label: 'Progress' },
 ] as const;
 
-export function useJobs() {
-  return useQuery({
-    queryKey: JOBS_KEY,
-    queryFn: async () => (await api.ops.listJobs({ query: { limit: 200 } })).items as Job[],
-    // Live enough without a job event subscription: every 5 s while something is queued or running.
+const isActive = (j: Pick<Job, 'status'>) => !JOB_TERMINAL.includes(j.status);
+
+/** Live enough without a job event subscription: every 5 s while something is queued or running. */
+const pollMs = (active: boolean) => (active ? 5000 : 30_000);
+
+/** The jobs of the filters, newest first, a page at a time. */
+function useJobs(status: JobStatusFilter, kind: string | null) {
+  return useInfiniteQuery({
+    queryKey: jobsListKey(status, kind),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      (await api.ops.listJobs({
+        query: {
+          limit: 200,
+          ...(status === 'all' ? {} : { 'filter[status]': status === 'done' ? 'succeeded,cancelled' : status }),
+          ...(kind ? { kind } : {}),
+          ...(pageParam ? { cursor: pageParam } : {}),
+        } as never,
+      })) as ListPage<Job>,
+    getNextPageParam: nextCursor,
+    // Another chip filters the rows at hand until its own arrive.
+    placeholderData: keepPreviousData,
+    // A refresh reads every loaded page again: only the first one is polled fast.
     refetchInterval: (q) =>
-      (q.state.data as Job[] | undefined)?.some((j) => !JOB_TERMINAL.includes(j.status)) ? 5000 : 30_000,
+      pollMs(q.state.data?.pages.length === 1 && q.state.data.pages.some((p) => p.items.some(isActive))),
+  });
+}
+
+function useActiveJobs() {
+  return useQuery({
+    queryKey: ACTIVE_JOBS_KEY,
+    queryFn: async () =>
+      (await api.ops.listJobs({ query: { 'filter[status]': 'queued,running', limit: 500 } as never })).items as Job[],
+    refetchInterval: (q) => pollMs((q.state.data?.length ?? 0) > 0),
+  });
+}
+
+function useJobStats() {
+  return useQuery({
+    queryKey: JOB_STATS_KEY,
+    queryFn: async () => {
+      const day = new Date();
+      day.setHours(0, 0, 0, 0);
+      return (await api.ops.getJobStats({ query: { since: day.toISOString() } })) as JobStats;
+    },
+    refetchInterval: (q) =>
+      pollMs(!!q.state.data && q.state.data.by_status.queued + q.state.data.by_status.running > 0),
   });
 }
 
@@ -206,7 +267,10 @@ export function JobsPage() {
     : 'all';
   const kind = params.get('kind');
   const open = params.get('job');
-  const q = useJobs();
+  const q = useJobs(status, kind);
+  const active = useActiveJobs().data ?? [];
+  const counts = useJobStats();
+  const stats = counts.data;
   const projects = useProjects().data ?? [];
   const nodes = useNodeList().data ?? [];
   const table = useTableSort(jobSortColumns(projects, nodes));
@@ -222,18 +286,26 @@ export function JobsPage() {
       { replace: k !== 'job' },
     );
   };
+  const jobs = withActive(pageItems(q.data), active);
+  // A linked job that is not among the rows (older, or hidden by a filter) is read by itself.
+  const listed = open ? jobs.find((j) => j.id === open) : undefined;
+  const one = useQuery({
+    queryKey: jobKey(open ?? ''),
+    queryFn: async () => (await api.ops.getJob({ params: { id: open! } })) as Job,
+    enabled: !!open && !!q.data && !listed,
+    refetchInterval: (r) => (r.state.data && isActive(r.state.data) ? 5000 : false),
+  });
   if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (!q.data) return <Note>Loading…</Note>;
-  const jobs = q.data;
-  const kinds = [...new Set(jobs.map((j) => j.kind))].sort();
+  const kinds = [...new Set([...(stats?.kinds.map((k) => k.kind) ?? []), ...jobs.map((j) => j.kind)])].sort();
   // Ties keep the live-first order of `sortJobs` (task 392).
   const shown = table.sorted(sortJobs(jobs.filter((j) => matchesStatus(j, status) && (!kind || j.kind === kind))));
-  const selected = open ? (jobs.find((j) => j.id === open) ?? null) : null;
+  const selected = open ? (listed ?? one.data ?? null) : null;
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
-      <QueryRefreshError what="the jobs" q={q} />
+      <QueryRefreshError what="the jobs" q={refreshOf(q)} />
       <p className="text-[13px] text-tx2" aria-label="Jobs summary">
-        {jobsSummary(jobs)}
+        {stats ? jobsSummary(stats) : counts.error ? 'Could not count the jobs' : 'Counting the jobs…'}
       </p>
       <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}>
         {JOB_STATUS_FILTERS.map((f) => (
@@ -241,7 +313,7 @@ export function JobsPage() {
             key={f}
             active={status === f}
             onClick={() => set('status', f === 'all' ? null : f)}
-            count={jobs.filter((j) => matchesStatus(j, f)).length}
+            count={stats ? statusCount(stats, f) : undefined}
           >
             {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
           </Chip>
@@ -255,13 +327,13 @@ export function JobsPage() {
             ))
           : null}
       </div>
-      {jobs.length === 0 ? (
+      {jobs.length === 0 && status === 'all' && !kind ? (
         <EmptyState title="No jobs yet">
           Image builds, MCP and tool installs, prunes and exports run as background jobs and show up here with their
           logs.
         </EmptyState>
       ) : shown.length === 0 ? (
-        <Note>No jobs with these filters.</Note>
+        <Note>{q.isPlaceholderData ? 'Loading…' : 'No jobs with these filters.'}</Note>
       ) : (
         <Card>
           <div className="@container">
@@ -358,6 +430,9 @@ export function JobsPage() {
           </div>
         </Card>
       )}
+      {q.isPlaceholderData ? null : (
+        <LoadOlder q={q} shown={shown.length} what="jobs" total={filteredTotal(stats, status, kind)} />
+      )}
       {selected ? (
         <JobDrawer
           key={selected.id}
@@ -367,8 +442,8 @@ export function JobsPage() {
           runHref={jobRunHref(selected, projects)}
           onClose={() => set('job', null)}
         />
-      ) : open && q.data ? (
-        <Note tone="red">{`Job ${open} not found.`}</Note>
+      ) : open && one.error ? (
+        <Note tone="red">{isNotFound(one.error) ? `Job ${open} not found.` : errorMessage(one.error)}</Note>
       ) : null}
     </div>
   );

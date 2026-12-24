@@ -1,5 +1,5 @@
-import type { Job, JobLogLine, JobScope, JobStatus, JsonObject } from '@vibem/shared';
-import { and, asc, desc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
+import type { Job, JobLogLine, JobScope, JobStats, JobStatus, JsonObject } from '@vibem/shared';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import { jobLogs, jobs } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
@@ -101,6 +101,36 @@ export function jobRepository({ db, newId, now }: RepoContext) {
         .orderBy(desc(jobs.created_at), desc(jobs.id))
         .limit(filter.limit ?? -1)
         .all() as Job[];
+    },
+
+    /** Counts of all jobs (of a project), and of those that failed since a time (VM-2537). */
+    stats(filter: { project_id?: string; since?: string } = {}): JobStats {
+      const project = filter.project_id ? eq(jobs.project_id, filter.project_id) : undefined;
+      const rows = db
+        .select({ kind: jobs.kind, status: jobs.status, n: sql<number>`count(*)` })
+        .from(jobs)
+        .where(project)
+        .groupBy(jobs.kind, jobs.status)
+        .all();
+      const by_status = { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0 };
+      const kinds = new Map<string, number>();
+      for (const r of rows) {
+        by_status[r.status as JobStatus] += r.n;
+        kinds.set(r.kind, (kinds.get(r.kind) ?? 0) + r.n);
+      }
+      const failed_since = filter.since
+        ? (db
+            .select({ n: sql<number>`count(*)` })
+            .from(jobs)
+            .where(and(project, eq(jobs.status, 'failed'), gte(jobs.ended_at, filter.since)))
+            .get()?.n ?? 0)
+        : by_status.failed;
+      return {
+        total: Object.values(by_status).reduce((a, b) => a + b, 0),
+        by_status,
+        kinds: [...kinds].map(([kind, total]) => ({ kind, total })).sort((a, b) => (a.kind < b.kind ? -1 : 1)),
+        failed_since,
+      };
     },
 
     /**

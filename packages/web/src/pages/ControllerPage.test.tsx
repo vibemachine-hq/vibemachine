@@ -47,7 +47,10 @@ function render(earlier: Run[], chats: ControllerChatList = MAIN_ONLY, url = '/c
   c.setQueryData(globalChatsKey, chats);
   // No current session in any chat.
   for (const ch of chats.items) c.setQueryData(['controller', 'global', 'chat', ch.id], null);
-  c.setQueryData(['runs', 'controller-history', INTERNAL], earlier);
+  c.setQueryData(['runs', 'controller-history', INTERNAL], {
+    pages: [{ items: earlier, next_cursor: null }],
+    pageParams: [undefined],
+  });
   return renderToString(
     <QueryClientProvider client={c}>
       <MemoryRouter initialEntries={[url]}>

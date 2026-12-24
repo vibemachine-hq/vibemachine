@@ -570,6 +570,11 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
       { row: 'runs.read: system log of another run', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.target}/log`] },
       // VM-1773: jobs of the project like runs; global jobs stay the owner's and the global controller's.
       { row: 'runs.read: jobs of the project', expect: ALL_OK, call: (f) => ['GET', `/jobs?project=${pid(f)}`] },
+      {
+        row: 'runs.read: job counts of the project',
+        expect: ALL_OK,
+        call: (f) => ['GET', `/jobs/stats?project=${pid(f)}`],
+      },
       { row: 'runs.read: a job of the project', expect: ALL_OK, call: (f) => ['GET', `/jobs/${projectJob[pid(f)]}`] },
       {
         row: 'runs.read: log of a job of the project',

@@ -90,6 +90,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getProjectContainers: 'runs.inspect',
   // VM-1773: jobs of the project are read like runs (run tokens too; logs are redacted on write).
   listJobs: 'runs.read',
+  getJobStats: 'runs.read',
   getJob: 'runs.read',
   listJobLogs: 'runs.read',
   startRun: 'runs.start',
