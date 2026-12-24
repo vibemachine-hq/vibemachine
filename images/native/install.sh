@@ -732,7 +732,6 @@ VIBEM_LOG_LEVEL=info
 $host_runtime_line
 EOF
     umask 022
-    chown "root:$group" "$etc/vibemachine.env" 2>/dev/null || true
     chmod 0640 "$etc/vibemachine.env"
   fi
   if ! grep -q '^VIBEM_INSTALL_KIND=' "$etc/vibemachine.env"; then
@@ -790,7 +789,6 @@ $node_home_line
 $host_runtime_line
 EOF
     umask 022
-    chown "root:$group" "$etc/vibemachine-node.env" 2>/dev/null || true
     chmod 0640 "$etc/vibemachine-node.env"
   fi
 fi
@@ -804,6 +802,15 @@ if [ "$allow_root_runs" = 1 ]; then
     fi
   done
 fi
+
+# The service user reads the settings through its group (the commands below, and on macOS the services, run as it). On
+# every install: an upgrade may have moved it to another user (VM-2379).
+for f in "$etc/vibemachine.env" "$etc/vibemachine-node.env"; do
+  if [ -f "$f" ]; then
+    chown "root:$group" "$f" 2>/dev/null || true
+    chmod g+r "$f"
+  fi
+done
 
 # Where this install lives, for `vibem self-update` (task VM-583); rewritten by every install.
 cat >"$etc/install.conf" <<EOF
@@ -833,7 +840,11 @@ wrapper() {
   {
     echo '#!/bin/sh'
     echo "# VibeMachine native install ($2): $1"
-    if [ "$2" != - ]; then echo "if [ -r '$2' ]; then set -a; . '$2'; set +a; fi"; fi
+    if [ "$2" != - ]; then
+      echo "if [ -r '$2' ]; then set -a; . '$2'; set +a"
+      # Without its settings it would look for the data in the wrong place (VM-2379).
+      echo "elif [ -e '$2' ]; then echo \"$1: cannot read the settings $2 as \$(id -un): run it as root or as the service user $user\" >&2; exit 1; fi"
+    fi
     if [ -n "${4:-}" ]; then echo "export $4"; fi
     echo "exec '$node_bin' '$3' \"\$@\""
   } >"$bin/$1"
