@@ -518,7 +518,12 @@ export function SettingsGroups({
         <MasterOnlyTarget path={target} />
       ) : null}
       {targetHome ? (
-        <p role="status" className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2">
+        // The notes carry the key like a row, so the jump lands on them (VM-2519): they are below the page's cards.
+        <p
+          role="status"
+          data-setting={target}
+          className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2"
+        >
           {`${targetMeta?.label ?? target} is edited `}
           {layer === 'project' ? (
             <Link className="text-blue hover:underline" to={sectionHref(targetHome.project)}>
@@ -535,6 +540,7 @@ export function SettingsGroups({
       {unknownTarget ? (
         <div
           role="status"
+          data-setting={target}
           className="flex items-center gap-3 rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5"
         >
           <span className="min-w-0 flex-1 text-[13px] text-tx2">
