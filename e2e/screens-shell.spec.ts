@@ -1247,7 +1247,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
     await page.goto(`${base()}/projects`);
     await settle(page);
     await page.getByRole('button', { name: /^new/i }).first().click();
-    await page.getByRole('menuitem', { name: /workshop/i }).click();
+    await page.getByRole('menuitem', { name: /^workshop/i }).click();
     const dialog = page.getByRole('dialog');
     await dialog
       .getByRole('textbox')
