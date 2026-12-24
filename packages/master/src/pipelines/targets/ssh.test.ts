@@ -278,8 +278,10 @@ describe('dry-run login (VM-2192)', () => {
 
     const refused = await target().dryRun(step({ host: 'fail-auth' }), pipeline, signal(), read);
     expect(refused[1]).toMatchObject({ check: 'login', status: 'error' });
-    expect(refused[1]!.detail).toContain('fail-auth refused the login of deploy with key DEPLOY_KEY');
-    expect(refused[1]!.detail).toContain('Fix: check the user and the secret');
+    // One period, though ssh's own message ends with one (VM-2924).
+    expect(refused[1]!.detail).toContain(
+      'fail-auth refused the login of deploy with key DEPLOY_KEY: user@fail-auth: Permission denied (publickey). Fix: check the user and the secret',
+    );
     expect(refused[1]!.detail).toContain('~deploy/.ssh/authorized_keys');
 
     const missing = await target().dryRun(step({ key_secret: 'NOPE' }), pipeline, signal(), read);
