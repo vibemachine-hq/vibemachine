@@ -1,5 +1,6 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
-import { heldLine } from './ProjectSecretNeeds.js';
+import { heldLine, secretNeedsKey } from './ProjectSecretNeeds.js';
 
 describe('heldLine (VM-1518)', () => {
   it('counts missing secrets and git providers', () => {
@@ -12,4 +13,11 @@ describe('heldLine (VM-1518)', () => {
       'Runs are held: the git provider is missing on this master.',
     );
   });
+});
+
+it('the banner goes stale with the vault: refreshing `secrets` refreshes it, also without live events (VM-2559)', async () => {
+  const client = new QueryClient();
+  client.setQueryData(secretNeedsKey('p1'), { missing: [], hold: null });
+  await client.invalidateQueries({ queryKey: ['secrets'] });
+  expect(client.getQueryState(secretNeedsKey('p1'))?.isInvalidated).toBe(true);
 });

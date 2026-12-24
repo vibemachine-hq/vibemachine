@@ -383,13 +383,20 @@ describe('live events (task 60, 179)', () => {
       expect(domainsOf(domainTypeOf({ type: 'activity', data: { type } }))).toEqual([]);
     }
     expect(domainsOf('node.heartbeat')).toEqual(['nodes']);
-    expect(domainsOf('config.changed')).toEqual(['config', 'scheduler', 'activity']);
+    expect(domainsOf('config.changed')).toEqual(['config', 'scheduler', 'secrets', 'activity']);
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
     expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'lanes', 'activity']);
     // Project changes can drop a pinned project (task 539); pin changes of another device refetch the pins.
-    expect(domainsOf('project.updated')).toEqual(['projects', 'preferences', 'scheduler', 'next-mode', 'activity']);
+    expect(domainsOf('project.updated')).toEqual([
+      'projects',
+      'preferences',
+      'scheduler',
+      'next-mode',
+      'secrets',
+      'activity',
+    ]);
     expect(domainsOf('preferences.changed')).toEqual(['preferences', 'activity']);
     // Activity-only types (project.paused) arrive as `activity` envelopes carrying the row (task 502).
     expect(domainTypeOf({ type: 'activity', data: { type: 'project.paused', project_id: 'beta' } })).toBe(
@@ -400,6 +407,7 @@ describe('live events (task 60, 179)', () => {
       'preferences',
       'scheduler',
       'next-mode',
+      'secrets',
       'activity',
     ]);
     expect(domainTypeOf({ type: 'activity', data: null })).toBe('activity');
