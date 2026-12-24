@@ -273,3 +273,39 @@ body {
     animation: none;
   }
 }
+
+/*
+ * Windows contrast themes (VM-2694): forced colours drop every background, so what is drawn with one only disappears.
+ * Switches get an outline and a state in system colours; bars, chart columns, legend swatches and dots (empty boxes
+ * sized in percent, with an inline background or round) keep their own colour, outlined so it shows on any theme.
+ */
+@media (forced-colors: active) {
+  :is(span, div, i):empty:is([style*='%'], [style*='background'], .rounded-full) {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  /* The empty part of a meter. */
+  :has(> :empty[style*='width'][style*='%']) {
+    outline: 1px solid CanvasText;
+  }
+  .vm-switch-track {
+    border: 1px solid ButtonText;
+    background: Canvas !important;
+  }
+  .vm-switch-track:not([data-off]) {
+    border-color: Highlight;
+    background: Highlight !important;
+  }
+  .vm-switch-track > .vm-switch-knob:empty {
+    top: 1px;
+    outline: none;
+    background: ButtonText;
+  }
+  .vm-switch-track:not([data-off]) > .vm-switch-knob:empty {
+    background: HighlightText;
+  }
+  button:disabled > .vm-switch-track {
+    border-color: GrayText;
+  }
+}
