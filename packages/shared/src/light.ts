@@ -11,6 +11,7 @@ export * from './native-bundles.js';
 export * from './deprecation.js';
 export * from './suggest.js';
 export * from './wait.js';
+export * from './git-credential.js';
 export * from './api/call-context.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export {

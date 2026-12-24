@@ -68,6 +68,8 @@ import {
   RULES_MAX_BYTES,
   RULES_SOURCE,
   strayBranch,
+  envCredentialHelper,
+  printGitCredential,
 } from '@vibem/shared/node';
 import { gitEnv } from './git-env.js';
 import {
@@ -2300,7 +2302,7 @@ function credentialArgsFromEnv(origin: string): string[] {
     '-c',
     'credential.helper=',
     '-c',
-    `credential.${origin}.helper=!f() { test "$1" = get || exit 0; echo "username=$VIBEM_GIT_USER"; echo "password=$VIBEM_GIT_TOKEN"; }; f`,
+    `credential.${origin}.helper=${envCredentialHelper('VIBEM_GIT_USER', 'VIBEM_GIT_TOKEN')}`,
   ];
 }
 /** Git args + env that hand `c` to git for URLs of `c.origin` only (exported for tests). */
@@ -2432,8 +2434,7 @@ export function credentialHelperScript(remotes: readonly string[], origin: strin
   ${shq(prefix)}*)
     t=\${VIBEM_GIT_READ_TOKEN:-$VIBEM_GIT_TOKEN}
     [ -n "$t" ] || exit 0
-    echo "username=vibem-run"
-    echo "password=$t"
+    ${printGitCredential('vibem-run', '$t')}
     exit 0 ;;
 esac
 `;
@@ -2458,8 +2459,7 @@ ${cases || "  '') ;;"}
   *) exit 0 ;;
 esac
 [ -n "$VIBEM_GIT_TOKEN" ] || exit 0
-echo "username=\${VIBEM_GIT_USER:-vibem}"
-echo "password=$VIBEM_GIT_TOKEN"
+${printGitCredential('${VIBEM_GIT_USER:-vibem}', '$VIBEM_GIT_TOKEN')}
 `;
 }
 

@@ -12,6 +12,7 @@
  */
 import { execFile } from 'node:child_process';
 import { resolveConfig, type ConfigOverrides, type Repo } from '@vibem/shared';
+import { envCredentialHelper } from '@vibem/shared/node';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { diffRefs, publishRefUpdates } from './ref-events.js';
@@ -204,7 +205,7 @@ function lsRemote(
         '-c',
         'credential.helper=',
         '-c',
-        `credential.helper=!f() { test "$1" = get || exit 0; echo "username=$VIBEM_POLL_USER"; echo "password=$VIBEM_POLL_PASS"; }; f`,
+        `credential.helper=${envCredentialHelper('VIBEM_POLL_USER', 'VIBEM_POLL_PASS')}`,
         'ls-remote',
         ...args,
       ],
