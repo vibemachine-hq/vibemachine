@@ -6,6 +6,7 @@
  * recording the acceptance check.
  */
 import type { MilestoneCreate, MilestonePatch, MilestoneView, Task, TaskStatus } from '@vibem/shared';
+import { allPages } from '../../lib/allPages.js';
 import { api as defaultApi } from '../../lib/api.js';
 import type { Tone } from '../../ui/kit.js';
 import { criteriaText, parseCriteria, sameCriteria } from '../../ui/criteria.js';
@@ -277,15 +278,9 @@ export function milestonePatchBody(before: MilestoneForm, after: MilestoneForm):
 
 // ── Flows ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export async function loadMilestones(
-  projectId: string,
-  client: MilestoneClient = defaultApi,
-): Promise<MilestoneView[]> {
-  const page = (await client.ops.listMilestones({
-    params: { id: projectId },
-    query: { limit: 100 } as never,
-  })) as { items: MilestoneView[] };
-  return page.items;
+/** Every milestone of the project, finished ones too: a list cut at one page hides the newest (VM-2707). */
+export function loadMilestones(projectId: string, client: MilestoneClient = defaultApi): Promise<MilestoneView[]> {
+  return allPages<MilestoneView>((query) => client.ops.listMilestones({ params: { id: projectId }, query }));
 }
 
 export function createMilestone(
