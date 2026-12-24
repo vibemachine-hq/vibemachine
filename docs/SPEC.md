@@ -3584,7 +3584,8 @@ event's `data.placement`.
   capacity.max_temp_c` or Pi "throttled now" it is hot — placement refuses it, and every running docker run on it
   gets half its CPU limit (the owner's live limit if set; at least 0.5) through run control (`run.control`, actor
   `thermal`, audited). Runs that start while hot are throttled too. When the node is 5 °C below its limit and not
-  throttled, the runs get their limits back (unless the owner changed them meanwhile). Each change is a `node.thermal`
+  throttled, the runs get their limits back (unless the owner changed them meanwhile). The limit to give back is stored
+  on the run, so this also holds when the master restarts while the node is hot (VM-2388). Each change is a `node.thermal`
   event (`state hot|cool`, temperature, runs). Host runs have no live limits and are left alone.
 
 ## 9. Accounts and limits
