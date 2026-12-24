@@ -193,6 +193,15 @@ export function cordonHint(actions: { cordon: boolean; drain: boolean }): string
   return 'Change it with vibem node cordon | drain | uncordon.';
 }
 
+/**
+ * True when a refused save was about nothing but `keys` (VM-2607): the rows, the dialogs and Reset section share one
+ * save, and a dialog shows only the error of its own settings.
+ */
+export function refusedOnly(failed: NodePatch | undefined, keys: readonly string[]): boolean {
+  const sent = Object.keys(failed?.settings ?? {});
+  return sent.length > 0 && sent.every((k) => keys.includes(k));
+}
+
 export function NodeSettingsCard({
   node: n,
   actions = { cordon: false, drain: false },
@@ -265,6 +274,26 @@ export function NodeSettingsCard({
   const stagedIn = (key: NodeSettingSection) => changed.some((m) => nodeSettingSection(m.key) === key);
   const resetKeys = (key: NodeSettingSection) =>
     sections.find((s) => s.key === key)!.rows.filter((m) => m.type !== 'status' && isSettingSet(n, m));
+  const errorAbout = (keys: readonly string[]) =>
+    patch.error && refusedOnly(patch.variables, keys) ? patch.error : null;
+  // A dialog opens without the error of its last try, and takes its error along when it closes (VM-2607).
+  const forget = (keys: readonly string[]) => {
+    if (errorAbout(keys)) patch.reset();
+  };
+  const edit = (m: NodeSettingMeta) => {
+    forget([m.key]);
+    setEditing(m);
+  };
+  const sectionKeys = (key: NodeSettingSection) => sections.find((s) => s.key === key)!.rows.map((m) => m.key);
+  const askReset = (key: NodeSettingSection) => {
+    forget(sectionKeys(key));
+    setResetting(key);
+  };
+  const closeReset = () => {
+    if (resetting) forget(sectionKeys(resetting));
+    setResetting(null);
+  };
+  const resetError = resetting ? errorAbout(sectionKeys(resetting)) : null;
   const conflict =
     patch.error instanceof ApiError && patch.error.code === 'version_conflict'
       ? 'The node changed meanwhile — reloaded, try again.'
@@ -342,7 +371,7 @@ export function NodeSettingsCard({
                       <button
                         type="button"
                         className="text-[12px] text-blue hover:underline"
-                        onClick={() => setResetting(s.key)}
+                        onClick={() => askReset(s.key)}
                       >
                         Reset section
                       </button>
@@ -359,7 +388,7 @@ export function NodeSettingsCard({
                       busy={patch.isPending}
                       cordonHint={cordonHint(actions)}
                       onDraft={(text) => setDraft(m, text)}
-                      onEdit={() => setEditing(m)}
+                      onEdit={() => edit(m)}
                       onSave={(body) => patch.mutate(body)}
                     />
                   ))}
@@ -393,19 +422,27 @@ export function NodeSettingsCard({
         <SettingDialog
           node={n}
           meta={editing}
-          onClose={() => setEditing(null)}
-          save={(value) => patch.mutateAsync({ settings: { [editing.key]: value } }).then(() => setEditing(null))}
-          error={patch.error}
+          onClose={() => {
+            forget([editing.key]);
+            setEditing(null);
+          }}
+          save={(value) =>
+            patch
+              .mutateAsync({ settings: { [editing.key]: value } })
+              // Another setting's dialog, opened meanwhile, stays open.
+              .then(() => setEditing((open) => (open?.key === editing.key ? null : open)))
+          }
+          error={errorAbout([editing.key])}
           busy={patch.isPending}
         />
       ) : null}
       {resetting ? (
         <Dialog
           title={`Reset ${NODE_SETTING_SECTIONS.find((s) => s.key === resetting)!.label}?`}
-          onClose={() => setResetting(null)}
+          onClose={closeReset}
           actions={
             <>
-              <Button onClick={() => setResetting(null)}>Cancel</Button>
+              <Button onClick={closeReset}>Cancel</Button>
               <Button
                 kind="primary"
                 disabled={patch.isPending}
@@ -438,7 +475,7 @@ export function NodeSettingsCard({
               </li>
             ))}
           </ul>
-          {patch.error ? <ErrorLine className="mt-2">{errorMessage(patch.error)}</ErrorLine> : null}
+          {resetError ? <ErrorLine className="mt-2">{errorMessage(resetError)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
