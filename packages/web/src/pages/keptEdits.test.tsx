@@ -84,6 +84,25 @@ describe('kept edits (VM-2685)', () => {
     expect(page()).not.toContain('data-testid="save-bar"');
   });
 
+  it('a pipeline changed elsewhere since: the edits stay, the rest is the stored version, and the page says so (VM-2596)', () => {
+    const base = { ...blankDraft(true), name: 'deploy', description: 'first' };
+    const stored = { ...base, description: 'theirs', vars: { TAG: 'new' }, id: 'PL1', version: 4, project_id: null };
+    keep({
+      'pipeline:global:PL1': draftJson({ draft: { ...base, description: 'mine' }, version: 3, base, yaml: null }),
+    });
+    const html = render(<PipelinesPage project={null} sub="deploy" />, pipelineKey('global', 'deploy'), stored);
+    expect(html).toContain('changed elsewhere while you edited it (now v4)');
+    expect(html).toContain('Now as stored in v4: Variables.');
+    expect(html).toMatch(/aria-label="Stored: Description"[^>]*>theirs</);
+    expect(html).toMatch(/aria-label="Description"[^>]*>mine</);
+    expect(html).toContain('TAG=new');
+    // Kept by a build that did not store the base: every field that differs is named.
+    keep({ 'pipeline:global:PL1': draftJson({ draft: { ...base, description: 'mine' }, version: 3, yaml: null }) });
+    expect(render(<PipelinesPage project={null} sub="deploy" />, pipelineKey('global', 'deploy'), stored)).toContain(
+      'Changed there and by you: Description, Variables.',
+    );
+  });
+
   it('the Prompt builder shows its unsaved options', () => {
     const doc = { version: 1, data: {}, effective: {}, explain: [] } as unknown as ConfigDocument;
     const page = () => render(<PromptBuilder project={null} doc={doc} />, ['none'], null);
