@@ -60,6 +60,7 @@ import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 import { FieldChangeLine } from './ConfigChanges.js';
 import { ExpertOnly, PLAIN_CHOICES, useKitMode } from './simple.js';
+import { isImeKey } from './ime.js';
 
 /**
  * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
@@ -884,7 +885,7 @@ function CheckList({
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !isImeKey(e)) {
               e.preventDefault();
               add();
             }
@@ -999,7 +1000,7 @@ function ChipsInput({
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !isImeKey(e)) {
               e.preventDefault();
               add();
             }

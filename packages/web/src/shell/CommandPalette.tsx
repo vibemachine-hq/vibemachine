@@ -42,6 +42,7 @@ import { useChangePins, usePins } from '../ui/pins.js';
 import { NAV_TARGETS } from './nav.js';
 import { projectSlugOf } from './projectSlug.js';
 import { platformHref, projectHref, searchSettings } from '../ui/settingsSearchModel.js';
+import { isImeKey } from '../ui/ime.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -426,6 +427,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (isImeKey(e)) return; // the input method's own keys: Enter accepts its word (VM-2651)
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       setActive(moveActive(current, e.key === 'ArrowDown' ? 1 : -1, options.length));

@@ -16,6 +16,7 @@ import { useDiscardGuard } from '../DiscardGuard.js';
 import { letterOf } from './answers.js';
 import { awaitingReply, isDiscussed, suggestionView, threadView, type SuggestionView } from './discuss.js';
 import { recommendedOf } from './answers.js';
+import { isImeKey } from '../../ui/ime.js';
 
 /** The controller's proposed answer on a card (design `SuggestionStrip`): Apply answers, Open discussion opens the panel. */
 export function SuggestionStrip({
@@ -239,7 +240,7 @@ export function DiscussPanel({
                 rows={2}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e)) {
                     e.preventDefault();
                     send();
                   }
