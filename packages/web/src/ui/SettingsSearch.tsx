@@ -15,6 +15,9 @@ import { platformHref, platformSearchHref, projectHref, searchSettings } from '.
 /** Results listed at first; the rest on demand. */
 export const SEARCH_LIMIT = 20;
 
+/** A hit: the whole row is its link. */
+const HIT = 'flex min-w-0 flex-col justify-center px-4 py-2';
+
 export function SettingsSearch({
   project,
   valueOf,
@@ -59,8 +62,6 @@ export function SettingsSearch({
     if (phone?.open && !opened.current) input.current?.focus();
     opened.current = phone?.open ?? false;
   }, [phone?.open]);
-  const link =
-    'inline-flex h-7 items-center rounded-md border border-bd px-2 text-[12px] text-tx hover:bg-s2 max-md:h-9';
   const toPlatform = project ? (
     <Link
       to={platformSearchHref(q)}
@@ -109,42 +110,46 @@ export function SettingsSearch({
                 {hits.map((h) => {
                   const here = project ? projectHref(h, project.slug) : platformHref(h);
                   const source = project && h.kind === 'setting' ? sourceOf?.(h.id) : undefined;
-                  return (
-                    <li
-                      key={`${h.kind}:${h.id}`}
-                      className="flex min-w-0 flex-col gap-1 px-4 py-2 md:flex-row md:items-center md:gap-3"
-                    >
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="text-[13px] text-tx">
-                          {h.label}
-                          <span className="ml-2 text-[11px] text-tx3">
-                            {h.where}
-                            {/* No 'Advanced · Advanced' for keys of the Advanced group (VM-731). */}
-                            {h.advanced && h.kind === 'setting' && h.where !== 'Advanced' ? ' · Advanced' : ''}
+                  const body = (
+                    <>
+                      {/* Phones: name and group on one line, one line of description, no key (VM-2798). */}
+                      <span className="flex min-w-0 items-baseline gap-2 text-[13px] text-tx md:flex-wrap">
+                        <span className="min-w-0 max-md:max-w-[75%] max-md:shrink-0 max-md:truncate">{h.label}</span>
+                        <span className="min-w-0 text-[11px] text-tx3 max-md:truncate">
+                          {h.where}
+                          {/* No 'Advanced · Advanced' for keys of the Advanced group (VM-731). */}
+                          {h.advanced && h.kind === 'setting' && h.where !== 'Advanced' ? ' · Advanced' : ''}
+                        </span>
+                        {source ? (
+                          <span
+                            data-testid="settings-search-source"
+                            className={`shrink-0 text-[11px] ${source === 'project' ? 'text-blue' : 'text-tx3'}`}
+                          >
+                            {source === 'project' ? 'set here' : 'inherited'}
                           </span>
-                          {source ? (
-                            <span
-                              data-testid="settings-search-source"
-                              className={`ml-2 text-[11px] ${source === 'project' ? 'text-blue' : 'text-tx3'}`}
-                            >
-                              {source === 'project' ? 'set here' : 'inherited'}
-                            </span>
-                          ) : null}
-                        </span>
-                        {h.kind === 'setting' ? (
-                          <span className="truncate font-mono text-[11px] text-tx3">{h.id}</span>
                         ) : null}
-                        {h.kind === 'setting' && h.description ? (
-                          <span className="line-clamp-2 text-[12px] text-tx3">{h.description}</span>
-                        ) : null}
-                      </div>
-                      {here ? (
-                        <span className="flex shrink-0 flex-wrap gap-1.5">
-                          <Link to={here} onClick={done} className={link}>
-                            Open
-                          </Link>
-                        </span>
+                      </span>
+                      {h.kind === 'setting' ? (
+                        <span className="truncate font-mono text-[11px] text-tx3 max-md:hidden">{h.id}</span>
                       ) : null}
+                      {h.kind === 'setting' && h.description ? (
+                        <span className="line-clamp-1 text-[12px] text-tx3 md:line-clamp-2">{h.description}</span>
+                      ) : null}
+                    </>
+                  );
+                  return (
+                    <li key={`${h.kind}:${h.id}`}>
+                      {here ? (
+                        <Link
+                          to={here}
+                          onClick={done}
+                          className={`${HIT} hover:bg-s2 focus-visible:-outline-offset-2 max-md:min-h-11`}
+                        >
+                          {body}
+                        </Link>
+                      ) : (
+                        <div className={HIT}>{body}</div>
+                      )}
                     </li>
                   );
                 })}

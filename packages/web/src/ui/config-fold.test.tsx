@@ -17,6 +17,7 @@ import {
   verificationExceptionRows,
   type PendingEdit,
 } from './config.js';
+import { changeOf } from './SettingField.js';
 
 const MODES = ['dev', 'test', 'merge'] as const;
 const row = (path: string, value: unknown, source: ConfigRow['source'] = 'default'): ConfigRow => ({
@@ -335,6 +336,21 @@ describe('a default edit saves what the page shows (VM-2530)', () => {
     pending.delete(POLICY);
     apply(pending, unstageModeDefault(f, pending));
     expect(pending.size).toBe(0);
+  });
+
+  it('the staged value chosen again keeps the edit of the default (VM-3002)', () => {
+    const ALLOW = 'network.default.allow';
+    const layers: Layers = { global: { network: { default: { allow: ['a.example.com'] } } } };
+    const list = ['a.example.com', 'dup.example.com'];
+    const pending = editDefault(layers, 'global', ALLOW, set(list));
+    const shown = foldModeRows(rowsOf(layers), pending, null, 'global').rows.find((r) => r.path === ALLOW)!;
+    expect(changeOf(shown.value, pending.get(ALLOW), [...list])).toBeNull();
+    expect(changeOf(shown.value, pending.get(ALLOW), [...list, 'b.example.com'])).toEqual(
+      set([...list, 'b.example.com']),
+    );
+    // Any other row carries its saved value: that one again undoes the edit.
+    expect(changeOf(['a.example.com'], set(list), ['a.example.com'])).toBe('undo');
+    expect(changeOf(['a.example.com'], undefined, list)).toEqual(set(list));
   });
 
   it('built-in exceptions stay, also "never" (null)', () => {
