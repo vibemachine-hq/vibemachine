@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MasterToProbeMessage, ProbeExecResult, ProbeToMasterMessage } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { WebSocketLike } from '../agent.js';
-import { PROBE_EXIT_UNREGISTERED, ProbeClient, runAsProbe, type ProbeRunFn } from './client.js';
+import { PROBE_EXIT_UNREGISTERED, ProbeClient, runAsProbe, type ProbeRunFn, type ProbeWebSocket } from './client.js';
 import { collectInventory, parseDf, parseLsblk, parseLspci, type ProbeHost } from './inventory.js';
 
 const fakeHost = (over: Partial<ProbeHost> = {}): ProbeHost => {
@@ -101,19 +100,24 @@ describe('probe inventory (task 503)', () => {
   });
 });
 
-class FakeSocket implements WebSocketLike {
+class FakeSocket implements ProbeWebSocket {
   readyState = 0;
-  onopen: WebSocketLike['onopen'] = null;
-  onmessage: WebSocketLike['onmessage'] = null;
-  onclose: WebSocketLike['onclose'] = null;
-  onerror: WebSocketLike['onerror'] = null;
+  onopen: ProbeWebSocket['onopen'] = null;
+  onmessage: ProbeWebSocket['onmessage'] = null;
+  onclose: ProbeWebSocket['onclose'] = null;
+  onerror: ProbeWebSocket['onerror'] = null;
   sent: ProbeToMasterMessage[] = [];
   constructor(readonly headers: Record<string, string>) {}
   send(data: string): void {
     this.sent.push(JSON.parse(data) as ProbeToMasterMessage);
   }
+  ping(): void {}
+  on(): void {}
   close(): void {
     this.readyState = 3;
+  }
+  terminate(): void {
+    this.drop();
   }
   open(): void {
     this.readyState = 1;
