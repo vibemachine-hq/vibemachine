@@ -45,7 +45,6 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
     if (!live) return;
     const ctl = new AbortController();
     setStreamed([]);
-    setStreamError(null);
     void (async () => {
       try {
         await followLog(`/api/v1/nodes/${encodeURIComponent(n.id)}/logs?follow=true&tail=${NODE_LOG_KEEP_LINES}`, {
@@ -57,7 +56,11 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
         if (!ctl.signal.aborted) setStreamError(errorMessage(err));
       }
     })();
-    return () => ctl.abort();
+    return () => {
+      ctl.abort();
+      // How a follow ended says nothing about the stored lines (VM-2634).
+      setStreamError(null);
+    };
   }, [live, n.id]);
   // A node that went away ends Live; the stored lines show again.
   useEffect(() => {
