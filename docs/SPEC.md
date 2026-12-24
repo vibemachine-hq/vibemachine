@@ -224,7 +224,8 @@ one project.
   newer bundle's `install.sh` upgrades (role and user from the installed settings/units; `--user` moves the install
   to another user, its data chowned) and restarts the units;
   `--uninstall` keeps data and settings, `--purge` removes them and the `--user` system user the install created
-  (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670). Both take the paths
+  (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670, and so does one that a
+  kept service of another install needs, VM-2964). Both take the paths
   from `install.conf` unless an option gives them, keep it as `uninstalled.conf` while the data stays, and remove by
   name what the installer and the services made; a directory with other files stays (VM-2371). Both stop the
   host-runtime sessions (`vibem-run-*` units with a state file in the install's node data) after the services: stop,

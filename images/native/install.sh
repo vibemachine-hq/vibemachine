@@ -409,9 +409,31 @@ EOF
     [ "$(real_dir "$_ot")" != "$(real_dir "$prefix")" ] || return 1
     echo "kept $1: it belongs to the install in $_ot"
   }
+  # The users the kept services need (VM-2964): the one each runs as and, for a root service with host runs, the
+  # host-run user this install created. --purge leaves them.
+  kept_users=" "
+  keep_users_of() {
+    _ku="$(sed -n -e 's/^User=//p' -e 's#.*<key>UserName</key><string>\(.*\)</string>.*#\1#p' "$1" | head -n1)"
+    kept_users="$kept_users${_ku:-root} "
+    [ "${_ku:-root}" = root ] && [ -n "$created_run_user" ] || return 0
+    case "$1" in
+      *.plist) _ke="$(named_etc "$(sed -n 's#.*<string>\(/.*/vibem-[a-z]*\)</string>.*#\1#p' "$1" | head -n1)")" ;;
+      *) _ke="$(named_etc "$1")" ;;
+    esac
+    if [ -z "$_ke" ] || ! grep -qs '^VIBEM_HOST_RUNTIME=off' "$_ke/vibemachine.env" "$_ke/vibemachine-node.env"; then
+      kept_users="$kept_users$created_run_user "
+    fi
+  }
+  user_stays() {
+    case "$kept_users" in *" $1 "*) ;; *) return 1 ;; esac
+    echo "kept system user $1: a service of another install needs it; remove it by hand after that one"
+  }
   for u in $units; do
     if [ "$mac" = 1 ]; then _uf="$unitdir/$(mac_label "$u").plist"; else _uf="$unitdir/$u.service"; fi
-    if others "$_uf"; then continue; fi
+    if others "$_uf"; then
+      keep_users_of "$_uf"
+      continue
+    fi
     if [ "$mac" = 1 ]; then
       mac_stop "$u"
       rm -f "$unitdir/$(mac_label "$u").plist"
@@ -465,6 +487,8 @@ EOF
     remove_empty "$data"
     remove_empty "$etc"
     remove_empty "$prefix"
+    if [ -n "$created_user" ] && user_stays "$created_user"; then created_user=""; fi
+    if [ -n "$created_run_user" ] && user_stays "$created_run_user"; then created_run_user=""; fi
     # macOS: the hidden users this install created (the service user, the host-run user vibem).
     if [ "$mac" = 1 ]; then
       for cu in $created_user $created_run_user; do
