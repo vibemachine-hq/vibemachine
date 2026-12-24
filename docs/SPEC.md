@@ -3323,7 +3323,8 @@ dev|test|merge] [--global]`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request
   the admin account opens and merges at once — fast-forward-only first, else a merge commit; the run branch is
-  deleted after a merge, a conflict closes the pull request and leaves `merge_to` untouched) for every repo the node
+  deleted after a merge, a conflict closes the pull request, unless it was open before the merge (VM-2455), and leaves
+  `merge_to` untouched) for every repo the node
   pushed a run branch with commits for, after runs that ended `succeeded`, `stopped` or `limited` (a failed run's
   work stays on its branch). A conflict creates one merge task per branch (`Merge <branch> into <merge_to> (<repo>)`,
   type `merge`, priority 0, label `merge`, the branch's files and how to merge it) and seeds the project's

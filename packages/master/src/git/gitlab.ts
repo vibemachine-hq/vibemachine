@@ -397,7 +397,7 @@ export class GitLabProvider implements GitProvider {
     if (baseSha === headSha) return { status: 'up_to_date' };
     const ahead = await this.compare(project, input.base, input.head);
     if (ahead && ahead.commits === 0) return { status: 'up_to_date' };
-    const mr = await this.ensureMergeRequest(project, input.head, input.base, input.title, '');
+    const { mr, opened } = await this.ensureMergeRequest(project, input.head, input.base, input.title, '');
     const deadline = Date.now() + (this.opts.mergeCheckMs ?? 20_000);
     for (let tries = 0; ; tries++) {
       if (tries > 0) await sleep(500);
@@ -407,7 +407,10 @@ export class GitLabProvider implements GitProvider {
       const detail = m.detailed_merge_status ?? m.merge_status ?? '';
       if (m.has_conflicts || detail === 'conflict' || detail === 'cannot_be_merged' || detail === 'need_rebase') {
         const files = ahead?.files ?? [];
-        await this.request('PUT', `${project}/merge_requests/${mr.iid}`, { body: { state_event: 'close' } });
+        // One that was open before is somebody's own and stays open (VM-2455).
+        if (opened) {
+          await this.request('PUT', `${project}/merge_requests/${mr.iid}`, { body: { state_event: 'close' } });
+        }
         return { status: 'conflict', files };
       }
       if (!CHECKING.has(detail)) {
@@ -445,7 +448,13 @@ export class GitLabProvider implements GitProvider {
 
   async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {
     const project = await this.projectPath(input.repo);
-    return toPull(await this.ensureMergeRequest(project, input.head, input.base, input.title, input.body));
+    const { title, body: description } = input;
+    const { mr, opened } = await this.ensureMergeRequest(project, input.head, input.base, title, description);
+    if (opened) return toPull(mr);
+    const updated = await this.request<GlMergeRequest>('PUT', `${project}/merge_requests/${mr.iid}`, {
+      body: { title, ...(description ? { description } : {}) },
+    });
+    return toPull(updated.body?.iid ? updated.body : mr);
   }
 
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
@@ -690,12 +699,12 @@ export class GitLabProvider implements GitProvider {
     base: string,
     title: string,
     description: string,
-  ): Promise<GlMergeRequest> {
+  ): Promise<{ mr: GlMergeRequest; opened: boolean }> {
     const created = await this.request<GlMergeRequest>('POST', `${project}/merge_requests`, {
       body: { source_branch: head, target_branch: base, title, description },
       allow: [409, 422],
     });
-    if (created.status < 300) return created.body!;
+    if (created.status < 300) return { mr: created.body!, opened: true };
     const open = await this.pages<GlMergeRequest>(
       `${project}/merge_requests?state=opened&source_branch=${enc(head)}&target_branch=${enc(base)}`,
     );
@@ -704,10 +713,7 @@ export class GitLabProvider implements GitProvider {
     if (!found) {
       throw new GitProviderError('invalid', `GitLab refused the merge request${serverMessage(created.body)}`, 422);
     }
-    const updated = await this.request<GlMergeRequest>('PUT', `${project}/merge_requests/${found.iid}`, {
-      body: { title, ...(description ? { description } : {}) },
-    });
-    return updated.body?.iid ? updated.body : found;
+    return { mr: found, opened: false };
   }
 
   /** Commits of `head` that `base` lacks (`from=base&to=head`, merge-base diff) and the files they change. */
