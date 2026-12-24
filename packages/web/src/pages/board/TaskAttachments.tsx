@@ -119,9 +119,11 @@ export function TaskAttachments({
     void qc.invalidateQueries({ queryKey: ['artifacts', 'task-counts'] });
   };
   const upload = useMutation({
-    mutationFn: () => api.ops.addTaskAttachments({ params: { id: task.id }, body: { attachments: att.payload() } }),
-    onSuccess: () => {
-      att.clear();
+    mutationFn: ({ attachments }: { attachments: ReturnType<typeof att.payload>; ids: string[] }) =>
+      api.ops.addTaskAttachments({ params: { id: task.id }, body: { attachments } }),
+    onSuccess: (_r, { ids }) => {
+      // Files pasted or dropped while these were on their way stay for the next Attach (VM-2584).
+      ids.forEach(att.remove);
       refresh();
     },
   });
@@ -173,7 +175,11 @@ export function TaskAttachments({
           <AttachButtons att={att} disabled={upload.isPending} />
           <span className="min-w-0 flex-1 text-[12px] text-tx3">Paste, drop or pick screenshots and files</span>
           {att.drafts.length ? (
-            <Button kind="primary" disabled={!ready} onClick={() => upload.mutate()}>
+            <Button
+              kind="primary"
+              disabled={!ready}
+              onClick={() => upload.mutate({ attachments: att.payload(), ids: att.ids() })}
+            >
               <Paperclip size={13} aria-hidden="true" />
               {upload.isPending ? 'Attaching…' : `Attach ${att.drafts.length}`}
             </Button>

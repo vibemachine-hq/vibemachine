@@ -7,7 +7,7 @@
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { PreviewDnsCheck, PreviewSettings } from '@vibem/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -20,6 +20,8 @@ export const PREVIEW_SETTINGS_KEY = ['settings', 'preview'] as const;
 type Mode = 'public' | 'own' | 'off';
 const PUBLIC = /^(\d{1,3}(?:-\d{1,3}){3})\.(sslip\.io|nip\.io)$/;
 const DNS_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+
+const NOT_A_NAME = 'Expected a lower-case DNS name such as preview.home.lan';
 
 /** The mode a `preview.host` value stands for (null = the default, sslip.io unless the master sets an env suffix). */
 export function previewMode(host: string | null | undefined): Mode {
@@ -44,12 +46,24 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
   const dashed = ip ? ip.replaceAll('.', '-') : null;
   const service = host && PUBLIC.test(host) ? PUBLIC.exec(host)![2]! : 'sslip.io';
   const [own, setOwn] = useState(previewMode(host) === 'own' && host ? host : '');
+  const pendingChange = editing.pending.has('preview.host');
+  // Discard empties the edit behind the field: it shows the saved name again.
+  useEffect(() => {
+    if (!pendingChange && mode === 'own' && own) setOwn(previewMode(host) === 'own' && host ? host : '');
+  }, [pendingChange]);
   const [result, setResult] = useState<PreviewDnsCheck | null>(null);
   const check = useMutation({
     mutationFn: () => api.ops.checkPreviewDns() as Promise<PreviewDnsCheck>,
     onSuccess: setResult,
   });
   const set = (v: string | null) => stageValue(rows, editing, 'preview.host', v);
+  // A name that is none yet is staged as typed, marked invalid, so Save waits for it; no name = no edit (VM-2592).
+  const setOwnName = (v: string) => {
+    setOwn(v);
+    setPicked('own');
+    if (v === '') editing.undo('preview.host');
+    else stageValue(rows, editing, 'preview.host', v, DNS_NAME.test(v) ? undefined : NOT_A_NAME);
+  };
   const pickMode = (m: Mode) => {
     // A check result belongs to the mode it was made for (task 392).
     setResult(null);
@@ -57,7 +71,7 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
     setPicked(m);
     if (m === 'off') set('off');
     else if (m === 'public') set(null);
-    else if (DNS_NAME.test(own)) set(own);
+    else setOwnName(own);
   };
   const suffix =
     mode === 'off'
@@ -68,7 +82,6 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
           ? host
           : ((settings.data?.source === 'env' ? settings.data.suffix : null) ??
             (dashed ? `${dashed}.sslip.io` : '<master-ip>.sslip.io'));
-  const pendingChange = editing.pending.has('preview.host');
   return (
     <div className="flex flex-col gap-3">
       <Card>
@@ -129,16 +142,15 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
                 aria-label="Own wildcard domain"
                 value={own}
                 placeholder="preview.home.lan"
-                onChange={(e) => {
-                  const v = e.target.value.trim().toLowerCase();
-                  setOwn(v);
-                  if (DNS_NAME.test(v)) set(v);
-                }}
+                aria-invalid={own !== '' && !DNS_NAME.test(own) ? true : undefined}
+                onChange={(e) => setOwnName(e.target.value.trim().toLowerCase())}
                 className={`${field} max-w-[320px] font-mono ${own && !DNS_NAME.test(own) ? 'border-red' : ''}`}
               />
               <span className="font-mono text-[12px] text-tx3">{`example: 713-8080.${suffix}`}</span>
               {own && !DNS_NAME.test(own) ? (
-                <span className="text-[12px] text-red">Expected a lower-case DNS name such as preview.home.lan.</span>
+                <span className="text-[12px] text-red">{NOT_A_NAME}.</span>
+              ) : own === '' ? (
+                <span className="text-[12px] text-tx3">Type a name: without one nothing changes.</span>
               ) : null}
             </div>
           ) : (

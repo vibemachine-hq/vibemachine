@@ -63,6 +63,7 @@ import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink, type EntityRef } from '../ui/EntityLink.js';
 import { useAllProjects, useProjects } from '../ui/projects.js';
 import { useComposerKeys } from '../ui/composerKeys.js';
+import { afterSend } from '../ui/drafts.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
@@ -2635,7 +2636,7 @@ function DetailCard({
     const t = text.trim();
     answer.mutate(
       { id: item.id, ...(key ? { option: key } : {}), ...(t ? { text: t } : {}) },
-      { onSuccess: () => setText('') },
+      { onSuccess: () => setText((now) => afterSend(now, t)) },
     );
   };
   // Task 529: Enter answers (with the picked option, if any) by default.
@@ -3125,7 +3126,8 @@ function DetailCard({
             onSubmit={(e) => {
               e.preventDefault();
               const t = reply.trim();
-              if (t) message.mutate({ id: item.id, text: t }, { onSuccess: () => setReply('') });
+              if (t)
+                message.mutate({ id: item.id, text: t }, { onSuccess: () => setReply((now) => afterSend(now, t)) });
             }}
           >
             <input

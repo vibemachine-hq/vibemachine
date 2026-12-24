@@ -10,6 +10,7 @@ import { ExternalLink, Loader2, MessageSquare, SendHorizontal, Sparkles, Star, X
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { afterSend } from '../../ui/drafts.js';
 import { ago, clock } from '../../ui/format.js';
 import { useDiscardGuard } from '../DiscardGuard.js';
 import { letterOf } from './answers.js';
@@ -102,7 +103,8 @@ export function DiscussPanel({
   });
   const say = useMutation({
     mutationFn: (text: string) => api.ops.addInboxMessage({ params: { id: itemId }, body: { text } }),
-    onSuccess: () => setText(''),
+    // What was typed while it was on its way stays (VM-2584).
+    onSuccess: (_r, said) => setText((now) => afterSend(now, said)),
     onSettled: refresh,
   });
   const ignore = useMutation({
