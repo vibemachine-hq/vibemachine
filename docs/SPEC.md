@@ -3474,7 +3474,7 @@ sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424)
   global config does not set it, then the switch wins; `VIBEM_SCHEDULER_LOCK=off` is a hard lock (the switch shows
   "locked by environment", config explain marks the leaf with `env_override`). `GET /scheduler` reports the effective
   state and, per project, why a run is active, starts next, has no work or waits (paused, taken over, cooldown, work
-  window, no node, refused start with its reason, no free slot); the UI shows a "Scheduler is off" banner with Turn on
+  window, no node, no free slot, else the start the last pass refused with its reason; VM-2309); the UI shows a "Scheduler is off" banner with Turn on
   on the Dashboard and project pages, and the project's reason. Test masters never schedule.
 
 - **Runs that cannot start** (task VM-117): run limits are checked on save — a config patch changing `resources.*` whose
@@ -3509,7 +3509,8 @@ sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424)
   manual start does not count). Only the owner's answer applies a fix; a fix that worked resolves the item (a stream
   still stuck starts a new episode), one that failed reopens it with the error in its thread. The item resolves itself
   when a run of its mode/lane starts or its work stops waiting for a node (gone, or a run of it is active); open
-  items of episodes that ended while the master was down are resolved on the first pass after start.
+  items of episodes that ended while the master was down are resolved on the first pass after start. A pass that runs out
+  of free slots before it tries the work ends no episode: the item and its waiting time go on (VM-2309).
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices

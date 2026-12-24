@@ -1769,8 +1769,8 @@
   "size": "S",
   "where": "packages/master/src/scheduler/service.ts:602 (settleWaits ends every episode the pass did not touch) with :502 (`if (free <= 0) break;` leaves the remaining candidates untried); :922-933 (status() asks `reported`, which only a start clears (:511), before `full`); :999 (addStreams: `streamRefused` of a lane, the same while passes are skipped as `full`)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-placement-wait-ends-when-slots-fill.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-status-shows-old-refusal.test.ts"
+   "packages/master/src/scheduler/placement-wait.test.ts",
+   "packages/master/src/scheduler/service.test.ts"
   ],
   "fail": "The item: AssertionError: expected { status: 'resolved', context: 'Recovered after 17 min: the work no longer waits for a node.' } to deeply equal { status: 'open', context: null } (another project's run took the last slot; the task is still ready and fits no node), and expected [] to deeply equal [ 'Dev runs wait for a node in heavy' ] (80 minutes with a short run of the other project every ten: never raised)\nThe status, three hours after the node is ready again: expected 'dev run waits for a free slot (max_parallel_runs)', received 'dev run cannot start: no node can take the run: pi: cordoned' (the same for the lane of the project)\nControls pass: passes that find every slot taken before they start leave the item open; a project that was never refused shows the free slot as its reason.",
   "reach": "The item: the waiting project is tried after another one, because it has a lower priority (all projects have the same one until the owner changes it), because its last run is newer, or as a later lane of the same project. A run of the other one takes the last slot (`cluster.max_parallel_runs`, default 2) and the pass ends there. The status: any refused start (node cordoned, offline or full, usage limit) whose cause goes away while other runs fill the cluster; this needs no priority. Both repros run the real scheduler and placement.",

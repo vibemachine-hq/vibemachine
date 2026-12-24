@@ -246,14 +246,21 @@ export class Scheduler {
   private running: Promise<SchedulerPass> | undefined;
   private again = false;
   private lastPassAt = 0;
-  /** Last refusal reported per project, so a stuck project is logged once per reason. */
+  /**
+   * Last refusal reported per project (and per side mode), so a stuck project is logged once per reason. For a project
+   * it is only the log's memory: the status shows {@link passRefused}.
+   */
   private readonly reported = new Map<string, string>();
   /** The distinct refusals of each project's last pass (VM-2301): one that stays is not logged again. */
   private readonly lastRefusals = new Map<string, ReadonlySet<string>>();
   /** Owner-fixable refusals per project (task VM-117): since when, and whether the inbox item was raised. */
   private readonly stuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
+  /** Per project the last work pass refused (VM-2309): why, shown in the status; empty after a pass without a free slot. */
+  private passRefused = new Map<string, string>();
   /** Per project: the last pass's refusal per dev stream (lane ULID or `main`), shown in the status (VM-184). */
-  private readonly streamRefused = new Map<string, Map<string, string>>();
+  private streamRefused = new Map<string, Map<string, string>>();
+  /** Streams the current work pass did not get to (no slot left, VM-2309), by item key: their episodes go on. */
+  private untried = new Set<string>();
   /** Side modes refused for an owner-fixable reason (VM-770), per `<project id>:<mode>`, like {@link stuckSince}. */
   private readonly sideStuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
   /** `<project id>:<mode>` checked once since start for a stale side item (raised before a restart, VM-770). */
@@ -354,6 +361,10 @@ export class Scheduler {
     const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) => isWorkRun(r));
     let free = global.cluster.max_parallel_runs - active.length;
     const now = this.now;
+    // The status shows only what this pass refuses: an older reason may be gone by now (VM-2309).
+    this.passRefused = new Map();
+    this.streamRefused = new Map();
+    this.untried = new Set();
     if (free <= 0) {
       // Slots are taken: projects running past their slice yield (they finish the current run; their next run waits
       // behind the waiting projects, see the ordering below).
@@ -556,8 +567,6 @@ export class Scheduler {
         (result.resumed ??= []).push({ project: c.project.slug, run: c.kept.id, mode: c.mode });
         continue;
       }
-      // Refusals per stream (VM-184) are the last pass's: a candidate's are re-recorded below.
-      this.streamRefused.delete(c.project.id);
       const waiting = new Set<string>();
       const refusedStarts = new Set<PlannedStart>();
       const reasons = new Set<string>();
@@ -584,8 +593,10 @@ export class Scheduler {
         if (at >= 0) c.starts.push(...c.spares.splice(at, 1));
       };
       // Replacements are appended while the loop runs (VM-1961, VM-2301): the array iterator visits them too.
+      const tried = new Set<PlannedStart>();
       for (const st of c.starts) {
         if (free <= 0) break;
+        tried.add(st);
         const stream = streamOf(c.mode, st);
         const laneStream = st.lane !== undefined && (st.body.mode ?? 'dev') === 'dev';
         const same = refusedFor.get(placementOf(c.mode, st));
@@ -623,7 +634,10 @@ export class Scheduler {
               ownerStuck = true;
               this.noteStuck(c.project, reason);
             }
-            if (reasons.size === 0) this.reported.set(c.project.id, reason);
+            if (reasons.size === 0) {
+              this.reported.set(c.project.id, reason);
+              this.passRefused.set(c.project.id, reason);
+            }
             if (!this.lastRefusals.get(c.project.id)?.has(reason)) {
               this.opts.log?.('scheduler could not start a run', { project: c.project.slug, reason });
             }
@@ -654,9 +668,17 @@ export class Scheduler {
           useSpare(st);
         }
       }
+      // No slot left, or the turn ended early: what was not tried may still wait for a node (VM-2309). With slots left, a
+      // spare waits for one of the project's dev runs instead.
+      for (const st of free <= 0 ? [...c.starts, ...c.spares] : c.starts) {
+        if (!tried.has(st)) this.untried.add(placementWaitKey(c.project.id, streamOf(c.mode, st)));
+      }
       // The owner's item stays while a stream is refused for a reason only they can fix, also beside started runs.
       if (!ownerStuck && (started || reasons.size)) this.unstuck(c.project, started);
-      if (started && !reasons.size) this.reported.delete(c.project.id);
+      if (started && !reasons.size) {
+        this.reported.delete(c.project.id);
+        this.passRefused.delete(c.project.id);
+      }
       if (reasons.size) this.lastRefusals.set(c.project.id, reasons);
       else this.lastRefusals.delete(c.project.id);
     }
@@ -708,7 +730,8 @@ export class Scheduler {
 
   /**
    * End of a pass (VM-948): episodes of the pass's slot (work or side modes) that were not refused in it end — their
-   * work is gone, it waits for something else than a node now, or a run of it is active; a raised item resolves.
+   * work is gone, it waits for something else than a node now, or a run of it is active; a raised item resolves. Those
+   * of streams the pass did not try because the slots ran out go on (VM-2309).
    */
   private settleWaits(side: boolean): void {
     for (const [key, w] of this.waits) {
@@ -717,6 +740,7 @@ export class Scheduler {
         w.touched = false;
         continue;
       }
+      if (!side && this.untried.has(key)) continue;
       this.waits.delete(key);
       if (w.raised) this.waitEnded(w.project, w.stream, 'the work no longer waits for a node');
     }
@@ -724,10 +748,11 @@ export class Scheduler {
 
   /**
    * Once after start, after a full pass of both slots (VM-948, VM-2041): items whose episode ended while the master was
-   * down resolve; those of every stream still waiting (work and side) stay.
+   * down resolve; those of every stream still waiting (work and side) stay. A pass that left streams untried cannot tell
+   * (VM-2309): a later one sweeps.
    */
   private sweepWaits(): void {
-    if (this.waitsSwept || !this.opts.placementWait?.sweep) return;
+    if (this.waitsSwept || this.untried.size > 0 || !this.opts.placementWait?.sweep) return;
     this.waitsSwept = true;
     try {
       this.opts.placementWait.sweep(new Set(this.waits.keys()));
@@ -1028,9 +1053,11 @@ export class Scheduler {
         this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
         continue;
       }
-      const refused = this.reported.get(project.id);
+      // The free slot first: while the cluster is full no pass tries the project, so a refusal may be out of date.
+      const refused = this.passRefused.get(project.id);
       const stuck = this.stuckSince.get(project.id);
-      if (refused) {
+      if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)`);
+      else if (refused) {
         entry('waiting', `${choice.mode} run cannot start: ${refused}`);
         if (stuck) {
           projects[projects.length - 1]!.cannot_start = {
@@ -1038,8 +1065,7 @@ export class Scheduler {
             since: new Date(stuck.since).toISOString(),
           };
         }
-      } else if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)`);
-      else {
+      } else {
         const waits = this.waitsOf(project, config, choice, []);
         if (waits.some((w) => w.startsWith(`${choice.mode} waits:`))) entry('waiting', waits.join('; '));
         else entry('ready', `${choice.mode} run starts on the next pass (${choice.reason})`);
@@ -1144,7 +1170,7 @@ export class Scheduler {
       }
       const why = refused?.get(id ?? 'main');
       if (gate) push('waiting', gate);
-      else if (why) push('waiting', `cannot start: ${why}`);
+      else if (why && !full) push('waiting', `cannot start: ${why}`);
       else if (choice.phase && choice.mode !== 'dev') push('waiting', choice.reason);
       else if (!concurrent && testing) push('waiting', 'a test session runs alone (workflow.mode direct)');
       else if (choice.mode === 'test' && !concurrent) {
@@ -1240,6 +1266,7 @@ export class Scheduler {
     result.refused.push({ project: project.slug, reason });
     if (ownerFixable(reason)) this.noteStuck(project, reason);
     else this.unstuck(project, false);
+    this.passRefused.set(project.id, reason);
     if (this.reported.get(project.id) !== reason) {
       this.reported.set(project.id, reason);
       this.opts.log?.('scheduler could not start a run', { project: project.slug, reason });
