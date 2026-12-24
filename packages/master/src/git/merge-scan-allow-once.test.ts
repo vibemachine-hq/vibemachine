@@ -77,7 +77,7 @@ it('control: without gitleaks on the master, "Allow this once" merges', async ()
   };
   const h = harness(
     'https://git.example.com/o/code.git',
-    { version: () => Promise.resolve(null), scan: () => Promise.resolve('') },
+    { version: () => Promise.resolve(null), scan: () => Promise.resolve(''), scanDir: () => Promise.resolve('') },
     git,
   );
   expect(await h.check()).toMatchObject({ merge: false });
@@ -89,6 +89,7 @@ it('an SSH remote: the owner allows the merge once and it is merged, without a s
   const h = harness('ssh://git@git.example.com/o/code.git', {
     version: () => Promise.resolve('gitleaks fake'),
     scan: () => Promise.resolve('[]'),
+    scanDir: () => Promise.resolve('[]'),
   });
   expect(await h.check()).toMatchObject({ merge: false });
   const verdict = await h.ownerAllowsOnce();
@@ -116,7 +117,11 @@ function service(mode: 'block' | 'warn') {
     repos: mdb.repos,
     git: {},
     cacheDir: join(tmp, 'cache'),
-    gitleaks: { version: () => Promise.resolve('gitleaks fake'), scan: () => Promise.resolve('[]') },
+    gitleaks: {
+      version: () => Promise.resolve('gitleaks fake'),
+      scan: () => Promise.resolve('[]'),
+      scanDir: () => Promise.resolve('[]'),
+    },
     block: (i, raised) => {
       const id = `card-${cards.length + 1}`;
       cards.push({ id, ...i });

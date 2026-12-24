@@ -115,6 +115,20 @@ describe('GET /activity (task 27)', () => {
     });
   });
 
+  it('leaves types and prefixes out before it counts the page (VM-2505)', async () => {
+    seed();
+    for (let i = 0; i < 50; i++) bus.publish({ type: 'config.changed', actor: 'owner', summary: `setting ${i}` });
+    expect(types((await get('?without=config,node&limit=3')).items)).toEqual([
+      'tasks.imported',
+      'run.failed',
+      'milestone.done',
+    ]);
+    // `task` is task.* and not tasks.*; it combines with the other filters.
+    expect(types((await get('?without=config,task')).items)).toContain('tasks.imported');
+    expect(types((await get('?project=alpha&without=task')).items)).toEqual(['milestone.done']);
+    expect((await get('?without=Config')).status).toBe(400);
+  });
+
   it('pages with limit and before_seq', async () => {
     seed();
     const p1 = await get('?limit=2');

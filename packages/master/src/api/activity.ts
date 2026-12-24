@@ -38,6 +38,7 @@ export function registerActivityRoutes(
     const filter = {
       ...(projectId ? { project_id: projectId } : {}),
       ...(query.type ? { types: query.type } : {}),
+      ...(query.without ? { without_types: query.without } : {}),
       ...(query.since ? { since: query.since } : {}),
       ...(query.until ? { until: query.until } : {}),
       ...(query.actor ? { actor: query.actor } : {}),

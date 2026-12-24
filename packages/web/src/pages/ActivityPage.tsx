@@ -275,6 +275,8 @@ export interface ActivityFilter {
   projectId?: string | undefined;
   /** Type prefixes (`task`, `run`, …); empty = every type. */
   types?: readonly string[] | undefined;
+  /** Type prefixes left out. */
+  without?: readonly string[] | undefined;
   /** Actor or actor kind (`owner`, `controller`, `run:<id>`, …; task 385). */
   actor?: string | undefined;
   /** Only events at or after this time (ISO). */
@@ -318,6 +320,7 @@ export function activityKey(f: ActivityFilter) {
     {
       project: f.projectId ?? null,
       type: f.types?.join(',') ?? '',
+      ...(f.without?.length ? { without: f.without.join(',') } : {}),
       actor: f.actor ?? '',
       since: f.since ?? '',
       limit: f.limit,
@@ -336,6 +339,7 @@ function useActivity(f: ActivityFilter, paged: boolean) {
       const query: Record<string, string | number> = { limit: f.limit };
       if (f.projectId) query['project'] = f.projectId;
       if (f.types?.length) query['type'] = f.types.join(',');
+      if (f.without?.length) query['without'] = f.without.join(',');
       if (f.actor) query['actor'] = f.actor;
       if (f.since) query['since'] = f.since;
       if (pageParam) query['cursor'] = pageParam;
@@ -432,12 +436,6 @@ export const SIMPLE_HIDDEN_DOMAINS = [
   'auth',
   'preferences',
 ] as const;
-
-/** Whether simple mode shows an event in Recent activity: not of a system domain. */
-export function shownInSimple(ev: Pick<ActivityEvent, 'type'>): boolean {
-  const domain = ev.type.split('.')[0] ?? '';
-  return !(SIMPLE_HIDDEN_DOMAINS as readonly string[]).includes(domain);
-}
 
 export function ActivityRow({
   ev,
@@ -558,8 +556,8 @@ export interface ActivityFeedProps {
   /** Set when a filter is active: an empty result then says so and offers this "Clear filters" action (task 401). */
   onClearFilters?: (() => void) | undefined;
   /**
-   * Simple mode's Dashboard feed (VM-2204): system-domain events left out ({@link shownInSimple}), rows without type
-   * chip and actor. It reads a longer page so the filtered feed still fills its `limit`.
+   * Simple mode's Dashboard feed (VM-2204): rows without type chip and actor, system-domain events left out
+   * ({@link SIMPLE_HIDDEN_DOMAINS}) by the master, so any number of them in a row never empties the feed (VM-2505).
    */
   simple?: boolean | undefined;
 }
@@ -576,7 +574,8 @@ export function ActivityFeed({
   simple = false,
 }: ActivityFeedProps) {
   const shown = limit ?? (compact ? 8 : 100);
-  const filter: ActivityFilter = { projectId, types, actor, since, limit: simple ? Math.max(shown * 4, 40) : shown };
+  const without = simple ? SIMPLE_HIDDEN_DOMAINS : undefined;
+  const filter: ActivityFilter = { projectId, types, without, actor, since, limit: shown };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
   const nodeList = useNodeList();
@@ -592,7 +591,7 @@ export function ActivityFeed({
   if (!q.data) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
   // A failed refresh keeps the rows (VM-2914); a failed "Load older" says so at its button.
   const failed = compact || q.isFetchNextPageError ? null : <QueryRefreshError what="the activity" q={q} />;
-  const events = simple ? live.items.filter(shownInSimple).slice(0, compact ? shown : undefined) : live.items;
+  const events = live.items;
   if (events.length === 0) {
     return compact ? (
       <Note>No activity yet.</Note>

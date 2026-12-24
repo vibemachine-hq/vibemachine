@@ -12,7 +12,7 @@ import {
   ActivityFeed,
   ActivityPage,
   ActivityRow,
-  shownInSimple,
+  SIMPLE_HIDDEN_DOMAINS,
   activityDomain,
   activityKey,
   activityLink,
@@ -373,12 +373,17 @@ describe('entity values link (VM-2161)', () => {
 });
 
 describe('Recent activity in simple mode (VM-2204)', () => {
-  it('drops system-domain events, keeps work events', () => {
-    for (const type of ['probe.session', 'config.changed', 'node.status', 'integration.health', 'doctor.completed'])
-      expect(shownInSimple({ type }), type).toBe(false);
-    for (const type of ['auth.login', 'preferences.changed']) expect(shownInSimple({ type }), type).toBe(false);
-    for (const type of ['task.created', 'run.ended', 'inbox.created', 'milestone.done'])
-      expect(shownInSimple({ type }), type).toBe(true);
+  it('asks the master for its rows without the system domains; the expert feed asks for all (VM-2505)', () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      activityKey({ limit: 8, without: SIMPLE_HIDDEN_DOMAINS }),
+      pages([ev({ type: 'milestone.done', summary: 'M1 finished' })]),
+    );
+    client.setQueryData(activityKey({ limit: 8 }), pages([ev({ type: 'config.changed', summary: 'mode switched' })]));
+    const simple = render(<ActivityFeed compact simple />, client);
+    expect(simple).toContain('M1 finished');
+    expect(simple).not.toContain('mode switched');
+    expect(render(<ActivityFeed compact />, client)).toContain('mode switched');
   });
 
   it('a row: no type chip and no actor in simple mode; the sentence and its link stay', () => {

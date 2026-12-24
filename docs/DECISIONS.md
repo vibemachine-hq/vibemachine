@@ -7209,6 +7209,12 @@ the push, by file name, as the runs' proxy does. Contents the source itself lack
 `.lfsconfig` names another server has a complete mirror, since the clone reads the same file, and contents lost long ago
 would otherwise block the mirror for good. The job's log names them.
 
+### 2026-12-24 — The mirror scan reads Git LFS contents, large ones pass unread (VM-2973)
+
+Contents up to `mirrors.max_blob_mb` go through gitleaks before a mirror gets them. Larger files are what LFS is for, so
+they are no finding; blocking them would block every such mirror. The approval card and the job say how many were not
+scanned. The files are downloaded once for the scan and again for the copy, at most 256 MiB on the master's disk at a time.
+
 ### 2026-12-24 — A LaunchAgent install without a login session gets Background jobs (VM-2951)
 
 Checked on GitHub's Intel macOS 15 runner as a user that never logged in, over SSH: `launchctl bootstrap user/<uid>`

@@ -25,6 +25,7 @@ const FORGED = `x (fingerprint \`${PLANTED}\`)`;
 /** gitleaks stand-in: every new file of the range holds one finding. */
 const gitleaks: GitleaksRunner = {
   version: async () => 'gitleaks v8.30.1',
+  scanDir: async () => '[]',
   scan: async (dir, range) => {
     const out: unknown[] = [];
     let commit = '';
