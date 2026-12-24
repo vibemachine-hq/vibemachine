@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkSummary,
   createBody,
+  draftProblem,
   formProblems,
   mcpForm,
   mcpKind,
@@ -14,6 +15,7 @@ import {
   toggled,
   tokensShort,
   tokenTone,
+  withDraft,
 } from './model.js';
 
 const server = (o: Partial<McpServer> = {}): McpServer =>
@@ -178,6 +180,30 @@ describe('mcp model (task 138)', () => {
       API_KEY: { value: 'pasted' },
       OTHER: { secret: 'SHARED' },
     });
+  });
+
+  it('a typed secret counts without its own Add button; a half-filled one says what is missing (VM-2587)', () => {
+    const s = server({ transport: 'stdio', command: 'x', url: null, headers: {}, env: {} });
+    const form = mcpForm(s);
+    const env = (key: string, value: { value: string } | { secret: string } | null) => ({
+      field: 'env' as const,
+      key,
+      value,
+    });
+    const typed = env('API_KEY', { value: 'pasted' });
+    expect(patchBody(withDraft(form, typed), s)).toEqual({ env: { API_KEY: { value: 'pasted' } } });
+    expect(draftProblem(typed)).toBeNull();
+    // It replaces one added before under the same name.
+    const again = withDraft(withDraft(form, typed), env('API_KEY', { secret: 'SHARED' }));
+    expect(again.pending).toEqual([{ field: 'env', key: 'API_KEY', input: { secret: 'SHARED' } }]);
+    for (const empty of [null, env('', null)]) {
+      expect(withDraft(form, empty)).toBe(form);
+      expect(draftProblem(empty)).toBeNull();
+    }
+    expect(withDraft(form, env('API_KEY', null))).toBe(form);
+    expect(draftProblem(env('API_KEY', null))).toMatch(/API_KEY: paste or pick its value/);
+    expect(draftProblem(env('', { value: 'x' }))).toMatch(/give it a name/);
+    expect(draftProblem(env('1 x', { value: 'x' }))).toMatch(/letters, digits/);
   });
 
   it('mode lists toggle; projects see global and their own servers', () => {

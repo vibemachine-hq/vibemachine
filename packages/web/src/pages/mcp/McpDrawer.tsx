@@ -6,7 +6,7 @@
  */
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { McpCheck, McpCheckList, McpServer, Secret, SecretInput } from '@vibem/shared';
+import type { McpCheck, McpCheckList, McpServer, Secret } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../../ui/useModal.js';
@@ -38,7 +38,12 @@ import {
   TRANSPORTS,
   WORK_MODES,
   type McpForm,
+  addPending,
+  draftProblem,
+  draftSecret,
   type PendingSecret,
+  type SecretDraft,
+  withDraft,
 } from './model.js';
 
 /** Disabled fields (built-in servers) get a muted surface and text: opacity alone looked editable in dark (VM-422). */
@@ -72,6 +77,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
   const qc = useQueryClient();
   const creating = server === null;
   const [form, setForm] = useState<McpForm>(() => mcpForm(server ?? undefined));
+  const [draft, setDraft] = useState<SecretDraft | null>(null);
   const [removing, setRemoving] = useState(false);
   const set = <K extends keyof McpForm>(k: K, v: McpForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const projects = useProjects();
@@ -91,10 +97,17 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
   useModal(modalRoot, { onBack: () => requestClose() });
   const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY });
-  const patch = server ? patchBody(form, server) : {};
+  // The secret being typed counts too (VM-2587); one for the other transport's field is not on screen.
+  const shownDraft = draft?.field === (form.transport === 'stdio' ? 'env' : 'headers') ? draft : null;
+  const unfinished = draftProblem(shownDraft);
+  const full = withDraft(form, shownDraft);
+  const patch = server ? patchBody(full, server) : {};
   // Saved, or saved with a failed check (`afterSave`): nothing is lost by closing (VM-2585).
   const { requestClose, question } = useDiscardGuard({
-    dirty: !afterSave && (server ? Object.keys(patch).length > 0 : JSON.stringify(form) !== JSON.stringify(mcpForm())),
+    dirty:
+      !afterSave &&
+      (unfinished !== null ||
+        (server ? Object.keys(patch).length > 0 : JSON.stringify(full) !== JSON.stringify(mcpForm()))),
     what: server ? `changes to ${server.name}` : 'the new MCP server',
     onClose,
   });
@@ -114,7 +127,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
               { params: { name: server.name }, body: patch as never },
               { ifVersion: server.version },
             )
-          : await api.ops.createMcp({ body: createBody(form) as never })
+          : await api.ops.createMcp({ body: createBody(full) as never })
       ) as McpServer;
       if (noNode || !saved.enabled) return { name: saved.name, test: null };
       const test = await api.ops
@@ -174,7 +187,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
       onClose();
     },
   });
-  const problems = formProblems(form, creating);
+  const problems = [...formProblems(form, creating), ...(unfinished ? [unfinished] : [])];
   const dirty = creating || Object.keys(patch).length > 0;
   const locked = !!server?.builtin;
   const stdio = form.transport === 'stdio';
@@ -419,6 +432,8 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     server={form.name || server?.name || ''}
                     pending={form.pending}
                     onChange={(p) => set('pending', p)}
+                    draft={shownDraft}
+                    onDraft={setDraft}
                   />
                 </>
               ) : (
@@ -446,6 +461,8 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     server={form.name || server?.name || ''}
                     pending={form.pending}
                     onChange={(p) => set('pending', p)}
+                    draft={shownDraft}
+                    onDraft={setDraft}
                   />
                 </>
               )}
@@ -669,31 +686,30 @@ export function ownedSecrets(name: string, secrets: readonly Secret[] | undefine
 /**
  * "Add a secret" for env vars / headers (inline secrets, task VM-67): a name plus the shared SecretField — paste the
  * value (stored in the vault as `MCP_<SERVER>_<KEY>` on save) or pick an existing secret. Pending entries are listed
- * until the drawer is saved; for a header, paste e.g. `Bearer <token>` (the scheme stays in the header).
+ * until the drawer is saved, and a complete draft is saved with them (VM-2587); for a header, paste e.g. `Bearer <token>` (the scheme stays in the header).
  */
 function PasteSecret({
   field,
   server,
   pending,
   onChange,
+  draft,
+  onDraft,
 }: {
   field: 'env' | 'headers';
   server: string;
   pending: readonly PendingSecret[];
   onChange: (p: PendingSecret[]) => void;
+  /** The secret being typed; null = closed. */
+  draft: SecretDraft | null;
+  onDraft: (d: SecretDraft | null) => void;
 }) {
-  const [key, setKey] = useState('');
-  const [value, setValue] = useState<SecretInput | null>(null);
-  const [open, setOpen] = useState(false);
   const mine = pending.filter((p) => p.field === field);
-  const validKey = field === 'env' ? /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key) : /^[A-Za-z0-9-]{1,128}$/.test(key);
+  const ready = draftSecret(draft);
   const add = () => {
-    if (!validKey || !value) return;
-    const input = typeof value === 'string' ? { secret: value } : value;
-    onChange([...pending.filter((p) => !(p.field === field && p.key === key)), { field, key, input }]);
-    setKey('');
-    setValue(null);
-    setOpen(false);
+    if (!ready) return;
+    onChange(addPending(pending, ready));
+    onDraft(null);
   };
   const label = field === 'env' ? 'environment variable' : 'header';
   const autoName = (k: string) =>
@@ -731,14 +747,14 @@ function PasteSecret({
           ))}
         </ul>
       ) : null}
-      {open ? (
+      {draft ? (
         <div className="flex min-w-0 flex-col gap-2 rounded-md border border-bd p-2">
           <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx3">
             {field === 'env' ? 'Variable name' : 'Header name'}
             <input
               aria-label={`Secret ${label} name`}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
+              value={draft.key}
+              onChange={(e) => onDraft({ ...draft, key: e.target.value })}
               placeholder={field === 'env' ? 'API_KEY' : 'Authorization'}
               spellCheck={false}
               className={`${input} font-mono`}
@@ -746,20 +762,20 @@ function PasteSecret({
           </label>
           <SecretField
             label="Secret"
-            value={value}
-            onChange={setValue}
+            value={draft.value}
+            onChange={(value) => onDraft({ ...draft, value })}
             placeholder={field === 'env' ? 'Paste the value' : 'Paste e.g. Bearer <token>'}
           />
           <span className="flex justify-end gap-1.5">
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
-            <Button kind="primary" disabled={!validKey || !value} onClick={add}>
+            <Button onClick={() => onDraft(null)}>Cancel</Button>
+            <Button kind="primary" disabled={!ready} onClick={add}>
               {`Add ${label}`}
             </Button>
           </span>
         </div>
       ) : (
         <span>
-          <Button onClick={() => setOpen(true)}>
+          <Button onClick={() => onDraft({ field, key: '', value: null })}>
             <KeyRound size={13} aria-hidden="true" />
             {field === 'env' ? 'Add a secret variable' : 'Add a secret header'}
           </Button>
