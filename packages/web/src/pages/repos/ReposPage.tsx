@@ -916,7 +916,9 @@ export function RepoDialog({
 
 function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolean }) {
   const qc = useQueryClient();
-  const [show, setShow] = useState(usesSsh);
+  // Not the initial state: the repos may still be loading then (VM-2625).
+  const [opened, setOpened] = useState(false);
+  const show = usesSsh || opened;
   const [rotating, setRotating] = useState(false);
   const [copied, copy, resetCopied] = useCopied();
   const key = useQuery({
@@ -948,7 +950,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
             <p className="min-w-0 flex-1 text-[13px] text-tx2">
               For ssh remotes: add this project&apos;s public key to the remote (write access for pushes).
             </p>
-            <Button onClick={() => setShow(true)}>Show key</Button>
+            <Button onClick={() => setOpened(true)}>Show key</Button>
           </div>
         ) : key.error ? (
           <ErrorLine className="text-[13px]">{errorMessage(key.error)}</ErrorLine>
