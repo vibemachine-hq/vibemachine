@@ -5094,7 +5094,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   salvaged); a node that died leaves `<node-data>/terminals/<id>.json` (spec + checkout, no secrets), and the next node
   process commits the leftovers in a fresh network-less run-image container on the kept checkout, asks the master for
   the terminal's git credentials (`secrets.request`; a master that restarted re-issues the terminal's tokens when the
-  audit log shows it opened on that node and not closed) and pushes, retrying while the master is unreachable.
+  audit log shows it was requested on that node and not closed) and pushes, retrying while the master is unreachable
+  (hourly in the end; that time does not count as a failure).
+  **An opening nobody heard of (VM-2482):** the master writes `terminal.opening` before it asks the node. When the answer
+  gets lost (connection, time limit, master restart) the terminal may still open: the owner's request fails, but the
+  terminal keeps its tokens for the 15 min above, is audited as opened when the node lists it, and its work is saved and
+  merged like any other's. A master that refuses the credentials counts as a failed push: the checkout stays.
   Stale git locks are removed before the commit. When the commit or a push fails, in a salvage (**VM-2274**) or when the
   terminal ends (**VM-2300**), the checkout stays and the node tries again (a minute later, then hourly, and on its next
   start) for 7 days from the first failure. The terminal is not reported as ended but as `kept` (in the answer to

@@ -3916,7 +3916,7 @@ describe('workspace terminals left by a dead node process (task 498)', () => {
     expect((await rt.list()).find((i) => i.runId === TERM)?.state).toBe('exited');
   });
 
-  it('a master that no longer knows the terminal: no push, the checkout goes, the end carries the reason', async () => {
+  it('a master that does not know the terminal: no push, the checkout stays, the reason is reported (VM-2482)', async () => {
     const order: string[] = [];
     const before = new FakeRuntime();
     before.script({ hang: true });
@@ -3931,14 +3931,14 @@ describe('workspace terminals left by a dead node process (task 498)', () => {
       requestSecrets: () =>
         Promise.reject(Object.assign(new Error('run is not assigned to this node'), { code: 'not_found' })),
     });
-    const ended: { errors: string[] }[] = [];
+    const ended: { kept?: boolean; errors: string[] }[] = [];
     next.onTerminalSalvaged((e) => ended.push(e));
     await next.reapOrphans();
     await until(() => ended.length > 0);
     expect(order.some((o) => o.startsWith('push'))).toBe(false);
-    expect(order).toContain(`release ${TERM}`);
-    expect(ended[0]!.errors).toEqual([expect.stringContaining('not assigned')]);
-    expect(existsSync(stateFile())).toBe(false);
+    expect(order).not.toContain(`release ${TERM}`);
+    expect(ended[0]).toMatchObject({ kept: true, errors: [expect.stringContaining('not assigned')] });
+    expect(existsSync(stateFile())).toBe(true);
   });
 
   it.each(['commit', 'push'])(

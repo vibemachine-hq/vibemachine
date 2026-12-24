@@ -1139,7 +1139,8 @@ closes when its run ends. Session shells use the project's dev network policy (`
 workspace terminals get full egress unless `terminal.network` is `project` (owner-only, default `full`, task 513). A `container` terminal is a shell in a container VibeMachine
 manages on the node (unmanaged ones only with the node label `vibem.allow-unmanaged-control=true`). A terminal ends when
 its shell exits, when it is closed, or after `idle_minutes` without an attached client; opening and closing are audited
-(`terminal.opened` / `terminal.closed` activity).
+(`terminal.opened` / `terminal.closed` activity; a workspace terminal also as `terminal.opening` before the node is asked,
+VM-2482).
 **Attach**: WebSocket `GET /api/v1/terminals/:id/attach` (owner auth like the API; 4404 close = unknown terminal). The
 server sends the scrollback (last 256 KiB) and then live output as binary frames; the client sends text frames with JSON
 `{"t":"i","d":"<input>"}` (keystrokes) and `{"t":"r","cols":n,"rows":n}` (resize, 10–500 × 4–200). Several clients may

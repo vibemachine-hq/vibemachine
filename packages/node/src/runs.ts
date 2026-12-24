@@ -1795,7 +1795,8 @@ export class RunExecutor {
    * work becomes the usual WIP commit — in a fresh network-less container on the kept checkout, never on the node —
    * then, once the master answers with fresh git credentials for it, its branch is pushed like on a close, the checkout
    * removed and the end reported (`terminal.closed`, merge per `terminal.merge`). While the master is unreachable the
-   * push is retried; a node stopped meanwhile tries again on its next start. When the commit or a push fails (VM-2274)
+   * push is retried, every hour in the end (VM-2482), and that time is no failure; a node stopped meanwhile tries again
+   * on its next start. When the commit or a push fails (VM-2274) or the master refuses the credentials (VM-2482)
    * the checkout stays too, for {@link SALVAGE_KEEP_MS} after the first failure, and is tried again every hour and on
    * the next node start: the terminal is reported as `kept`, not as ended, so the master still answers the next try. A
    * close whose commit or push failed comes here the same way (VM-2300).
@@ -1805,6 +1806,15 @@ export class RunExecutor {
     this.salvaging.add(spec.id);
     const errors: string[] = [];
     let finished = false;
+    /** The try is over: the checkout stays for another one when something failed, else it goes. */
+    const settle = async (pushed: WorkspaceShellEnd['pushed']) => {
+      if (errors.length && (await this.keepTerminal(state, errors))) {
+        this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed, errors, kept: true });
+        return;
+      }
+      finished = true;
+      await this.finishSalvage(spec, pushed, errors);
+    };
     try {
       let handle: RuntimeHandle | undefined;
       try {
@@ -1836,9 +1846,8 @@ export class RunExecutor {
       for (let attempt = 0; ; attempt++) {
         const delay = attempt === 0 ? 0 : delays[Math.min(attempt - 1, delays.length - 1)]!;
         if (attempt > 0 && attempt > delays.length * 3) {
-          this.opts.log?.(
-            `terminal ${spec.id}: the master gave no credentials to push; trying again on the next start`,
-          );
+          this.opts.log?.(`terminal ${spec.id}: the master gave no credentials to push; trying again later`);
+          this.retryTerminal(state, true);
           return;
         }
         if (delay > 0 && !(await abortableDelay(delay, this.closing.signal))) return;
@@ -1850,27 +1859,26 @@ export class RunExecutor {
         } catch (err) {
           const code = (err as { code?: string }).code;
           if (code === 'disconnected' || code === 'timeout') continue;
-          // The master no longer knows the terminal as open (or delivers no secrets): nothing can be pushed.
+          // The master does not know the terminal as open (or delivers no secrets): nothing can be pushed now.
           errors.push(`push: ${(err as Error).message}`.slice(0, 2000));
-          break;
+          await settle([]);
+          return;
         }
         const credentials = gitCredentials(secrets);
         const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`terminal ${spec.id}: ${msg}`));
         const ssh = await this.sshProxy(secrets);
         const end = await this.pushTerminal(spec, ws, credentials, remoteCreds, ssh);
         errors.push(...end.errors);
-        if (errors.length && (await this.keepTerminal(state, errors))) {
-          this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed: end.pushed, errors, kept: true });
-          return;
-        }
-        await this.finishSalvage(spec, end.pushed, errors);
-        finished = true;
+        await settle(end.pushed);
         return;
       }
-      await this.finishSalvage(spec, [], errors);
-      finished = true;
     } catch (err) {
-      this.opts.log?.(`terminal ${spec.id}: salvaging failed: ${(err as Error).message}`);
+      const why = `salvaging failed: ${(err as Error).message}`.slice(0, 2000);
+      this.opts.log?.(`terminal ${spec.id}: ${why}`);
+      if (!finished && !this.closing.signal.aborted) {
+        errors.push(why);
+        await settle([]);
+      }
     } finally {
       if (!finished) this.salvaging.delete(spec.id);
     }
@@ -1888,15 +1896,21 @@ export class RunExecutor {
     if (!state.salvage_failed_at)
       await this.saveTerminalState(next).catch((err: Error) => this.opts.log?.(`terminal ${spec.id}: ${err.message}`));
     for (const e of errors) this.opts.log?.(`terminal ${spec.id}: ${e}; its checkout is kept for another try`);
-    const [first, later] = this.opts.keptTerminalRetryMs ?? KEPT_TERMINAL_RETRY_MS;
+    this.retryTerminal(next, state.salvage_failed_at !== undefined);
+    return true;
+  }
+
+  /** Plans the next try of a terminal whose work is not saved yet: in a minute, or `later` in an hour. */
+  private retryTerminal(state: TerminalState, later: boolean): void {
+    const { id } = state.spec;
+    const delays = this.opts.keptTerminalRetryMs ?? KEPT_TERMINAL_RETRY_MS;
     const timer = setTimeout(
       () => {
-        if (!this.closing.signal.aborted && !this.salvaging.has(spec.id)) void this.salvageTerminal(next);
+        if (!this.closing.signal.aborted && !this.salvaging.has(id)) void this.salvageTerminal(state);
       },
-      state.salvage_failed_at ? later : first,
+      delays[later ? 1 : 0],
     );
     timer.unref?.();
-    return true;
   }
 
   private async finishSalvage(spec: WorkspaceShellSpec, pushed: WorkspaceShellEnd['pushed'], errors: string[]) {
