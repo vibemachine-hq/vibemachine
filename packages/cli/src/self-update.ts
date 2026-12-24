@@ -12,14 +12,15 @@
  *      `previous`, rewrites units and commands and restarts the units;
  *   5. waits until the services are healthy (master `GET /api/v1/health`; node: its health file written by an agent
  *      started after the restart and connected to the master);
- *   6. on a failure after the switch: points `current` back at the old release, removes the failed one, restores the
+ *   6. on a failure after the switch: points `current` back at the old release, removes the failed one, puts the unit
+ *      files from before the update back (they name the release's run image, VM-2380), restores the
  *      master backup of step 3 (VM-1485), restarts the units and waits for health again. install.sh keeps two releases and would prune the one `previous` named before
  *      the update, so it is parked in the work directory first and put back as `previous` on a rollback or a failed
  *      install (task VM-669): after a rollback a second step back still works.
  *
  * macOS installs (task VM-2168, `VIBEM_INSTALL_OS=darwin`): the services are launchd jobs `com.vibemachine.master|node`
  * — LaunchDaemons (domain `system`, run as root) or LaunchAgents of one user (`~/Library/LaunchAgents`, domain
- * `gui/<uid>`, run as that user without sudo). A restart is `launchctl kickstart -k`, the services' user is entered with
+ * `gui/<uid>`, or `user/<uid>` without a login session; run as that user without sudo). A restart is `launchctl kickstart -k`, the services' user is entered with
  * `sudo -H -u`, and the bundle must say `darwin` in its OS file. The master serves Linux bundles only, so a Mac gives
  * `--to` (install.sh --update downloads the darwin bundle).
  *
@@ -207,8 +208,22 @@ const isAgent = (c: InstallConf) => c.os === 'darwin' && /\/LaunchAgents\/?$/.te
 /** The launchd label of a unit (images/native/install.sh's mac_label). */
 export const launchdLabel = (unit: string) =>
   unit === 'vibemachine-master' ? 'com.vibemachine.master' : 'com.vibemachine.node';
-/** The launchd domain of the install's jobs: `system` for LaunchDaemons, else the user's GUI session. */
-const launchdDomain = (c: InstallConf, sys: SelfUpdateSystem) => (isAgent(c) ? `gui/${sys.uid()}` : 'system');
+/** The file of a unit: the systemd unit or the launchd plist install.sh writes. */
+const unitFile = (c: InstallConf, unit: string) =>
+  `${c.unitdir}/${c.os === 'darwin' ? `${launchdLabel(unit)}.plist` : `${unit}.service`}`;
+
+/**
+ * The launchd domain of a unit's job: `system` for LaunchDaemons; for LaunchAgents the one that has the job, else the
+ * one install.sh picks (mac_domain): the user's GUI session, `user/<uid>` without one (a Mac reached over SSH, VM-2380).
+ */
+async function launchdDomain(conf: InstallConf, sys: SelfUpdateSystem, unit: string): Promise<string> {
+  if (!isAgent(conf)) return 'system';
+  const has = async (target: string) => (await sys.exec('launchctl', ['print', target], { capture: true })).code === 0;
+  const gui = `gui/${sys.uid()}`;
+  const user = `user/${sys.uid()}`;
+  for (const domain of [gui, user]) if (await has(`${domain}/${launchdLabel(unit)}`)) return domain;
+  return (await has(gui)) ? gui : user;
+}
 
 /** Runs a command of the install as its services' user: directly when that is us, else runuser (Linux) or sudo (macOS). */
 function execAs(conf: InstallConf, sys: SelfUpdateSystem, cmd: string, args: string[], opts?: ExecOptions) {
@@ -219,6 +234,8 @@ function execAs(conf: InstallConf, sys: SelfUpdateSystem, cmd: string, args: str
 
 /** How long a stop waits for launchd to let go of a booted-out job (VM-2173). */
 const LAUNCHD_STOP_WAIT_S = 30;
+/** Tries to load a job, 2 s apart: launchd can refuse it for a moment after a bootout (as install.sh, VM-2380). */
+const LAUNCHD_BOOTSTRAP_TRIES = 5;
 
 /**
  * Stops a service (the rollback's restore): systemctl stop, or launchctl bootout (KeepAlive would restart it). bootout
@@ -227,7 +244,7 @@ const LAUNCHD_STOP_WAIT_S = 30;
  */
 async function stopService(conf: InstallConf, sys: SelfUpdateSystem, unit: string) {
   if (conf.os === 'darwin') {
-    const target = `${launchdDomain(conf, sys)}/${launchdLabel(unit)}`;
+    const target = `${await launchdDomain(conf, sys, unit)}/${launchdLabel(unit)}`;
     const r = await sys.exec('launchctl', ['bootout', target]);
     for (let i = 0; i < LAUNCHD_STOP_WAIT_S; i++) {
       if ((await sys.exec('launchctl', ['print', target], { capture: true })).code !== 0) break;
@@ -241,10 +258,13 @@ async function stopService(conf: InstallConf, sys: SelfUpdateSystem, unit: strin
 /** Restarts a service: systemctl restart, or launchctl kickstart -k (bootstrap from its plist when it is not loaded). */
 async function restartService(conf: InstallConf, sys: SelfUpdateSystem, unit: string, log: Log) {
   if (conf.os === 'darwin') {
-    const domain = launchdDomain(conf, sys);
+    const domain = await launchdDomain(conf, sys, unit);
     const label = launchdLabel(unit);
     let r = await sys.exec('launchctl', ['kickstart', '-k', `${domain}/${label}`]);
-    if (r.code !== 0) r = await sys.exec('launchctl', ['bootstrap', domain, `${conf.unitdir}/${label}.plist`]);
+    for (let i = 0; r.code !== 0 && i < LAUNCHD_BOOTSTRAP_TRIES; i++) {
+      if (i > 0) await sys.sleep(2000);
+      r = await sys.exec('launchctl', ['bootstrap', domain, unitFile(conf, unit)]);
+    }
     if (r.code !== 0) log(`launchctl could not restart ${label} (exit ${r.code})`);
     return;
   }
@@ -462,6 +482,12 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
         parked = { target, at };
       }
     }
+    // install.sh writes the unit files anew, with its own release's run image: a rollback puts these back (VM-2380).
+    const unitTexts = new Map<string, string>();
+    for (const u of unitsOf(conf)) {
+      const text = await sys.readText(unitFile(conf, u));
+      if (text !== null) unitTexts.set(unitFile(conf, u), text);
+    }
     log(`installing ${to} (was ${from})`);
     const since = sys.now();
     const args = [
@@ -479,12 +505,14 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     }
     if (!restart) {
       if (inst.code !== 0) throw new SelfUpdateError(`install.sh of ${to} failed (exit ${inst.code})`);
-      const how =
-        conf.os === 'darwin'
-          ? unitsOf(conf)
-              .map((u) => `launchctl kickstart -k ${launchdDomain(conf, sys)}/${launchdLabel(u)}`)
-              .join('; ')
-          : `systemctl restart ${unitsOf(conf).join(' ')}`;
+      let how = `systemctl restart ${unitsOf(conf).join(' ')}`;
+      if (conf.os === 'darwin') {
+        const cmds: string[] = [];
+        for (const u of unitsOf(conf)) {
+          cmds.push(`launchctl kickstart -k ${await launchdDomain(conf, sys, u)}/${launchdLabel(u)}`);
+        }
+        how = cmds.join('; ');
+      }
       log(`${to} installed; restart the services to use it: ${how}`);
       return { status: 'installed', from, to, backup };
     }
@@ -510,11 +538,21 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     }
     // The failed release's install.sh rewrote install.conf (its version among it): back to this install's own (VM-668).
     await sys.writeText(opts.confPath, restoredConf(confText, from));
+    let unitsChanged = false;
+    for (const [file, text] of unitTexts) {
+      if ((await sys.readText(file)) === text) continue;
+      await sys.writeText(file, text);
+      unitsChanged = true;
+    }
+    if (unitsChanged && conf.os === 'linux') await sys.exec('systemctl', ['daemon-reload']);
+    // launchd keeps the definition of a loaded job: it is unloaded here and loaded from the restored plist below.
+    if (backup || (unitsChanged && conf.os === 'darwin')) {
+      for (const u of unitsOf(conf)) await stopService(conf, sys, u);
+    }
     // The new release may have migrated the database, which the old one does not read: the backup from before the
     // update goes back first (VM-1485; `restore --force` keeps the replaced state in <data>/pre-restore-<time>/).
     if (backup) {
       log(`restoring the backup ${backup}`);
-      await stopService(conf, sys, 'vibemachine-master');
       const r = await execAs(conf, sys, `${conf.bin}/vibem-master`, ['restore', backup, '--force']);
       if (r.code !== 0) log(`restoring ${backup} failed (exit ${r.code}): ${from} starts on the data as ${to} left it`);
     }

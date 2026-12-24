@@ -4,6 +4,7 @@ export {
   automationCaused,
   automationFailureItems,
   failureCount,
+  failureKey,
   contextOf,
   fillTemplate,
   whenMatches,

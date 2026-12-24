@@ -54,6 +54,8 @@ import {
   type Account,
   effectiveRunProfile,
   runProfileKey,
+  healthEpisode,
+  withHealthEpisode,
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
 import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
@@ -271,6 +273,7 @@ import {
   AutomationService,
   automationFailureItems,
   failureCount,
+  failureKey,
   type AutomationActions,
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
@@ -5184,7 +5187,7 @@ export async function buildApp({
             const open = automationFailureItems(db.repos, actor)[0];
             if (!open) {
               const { item } = health.raise({
-                key: `failure:${actor}`,
+                key: failureKey(actor),
                 ...(projectId ? { project_id: projectId } : {}),
                 title: `${input.label ?? 'Automation'} ${input.name} failed`,
                 context: input.context,
@@ -5195,7 +5198,8 @@ export async function buildApp({
             const count = failureCount(open.title) + 1;
             db.repos.inbox.update(open.id, {
               title: `${input.label ?? 'Automation'} ${input.name} failed (${count} times)`,
-              context: input.context,
+              // The episode (how often it came back, since when) stays with the item (VM-2401).
+              context: open.dedup_key ? withHealthEpisode(input.context, healthEpisode(open)) : input.context,
             });
             const fresh = db.repos.inbox.get(open.id) ?? open;
             inbox.message(fresh, `Failed again (${count} times):\n\n${input.context}`, actor);
@@ -5203,14 +5207,12 @@ export async function buildApp({
           },
           resolveFailure: (actor) => {
             const health = new HealthItems({ repos: db.repos, events: bus, now });
-            let n = 0;
+            // Without an open item it ends the quiet time after "Got it" (VM-2372).
+            let n = health.resolve(failureKey(actor), 'it succeeded again') ? 1 : 0;
             for (const item of automationFailureItems(db.repos, actor)) {
-              if (item.type === 'health' && item.dedup_key) health.resolve(item.dedup_key, 'it succeeded again');
-              else inbox.resolve(item, { kind: 'owner', actor }); // items from before VM-166
+              inbox.resolve(item, { kind: 'owner', actor }); // items from before VM-166
               n++;
             }
-            // Without an open item it ends the quiet time after "Got it" (VM-2372).
-            health.resolve(`failure:${actor}`);
             return n;
           },
           startRun: async (projectId, input, actor) => {

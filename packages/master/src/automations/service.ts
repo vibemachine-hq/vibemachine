@@ -140,16 +140,25 @@ export function fillTemplate(text: string, ctx: AutomationContext): string {
   });
 }
 
-/** Title of a rule's failure item: `Automation <name> failed`, later `… failed (N times)` (task 362). */
-/** Failure items of automation rules and schedules (task 104): `Automation x failed (3 times)`. */
-const FAILURE_TITLE = /^(?:Automation|Schedule) .+ failed(?: \((\d+) times\))?$/;
+/**
+ * Title of the failure item of a rule or schedule (tasks 362, 104): `Automation <name> failed`, later
+ * `… failed (N times)`; `… failed (N×)` when it came back after a success (VM-1619).
+ */
+const FAILURE_TITLE = /^(?:Automation|Schedule) .+ failed(?: \((\d+)(?: times|×)\))?$/;
 
-/** The open failure items a rule (`automation:<id>`) reported. */
+/** The health key of the failure item of a rule or schedule (`automation:<id>`, `schedule:<id>`). */
+export const failureKey = (actor: string) => `failure:${actor}`;
+
+/** The open failure items a rule (`automation:<id>`) reported: by key, by title only for items from before VM-166. */
 export function automationFailureItems(
   repos: Pick<Repositories, 'inbox'>,
   actor: string,
 ): ReturnType<Repositories['inbox']['list']> {
-  return repos.inbox.list({ status: 'open' }).filter((i) => i.created_by === actor && FAILURE_TITLE.test(i.title));
+  return repos.inbox
+    .list({ status: 'open' })
+    .filter((i) =>
+      i.dedup_key ? i.dedup_key === failureKey(actor) : i.created_by === actor && FAILURE_TITLE.test(i.title),
+    );
 }
 
 /** How many failures a failure item's title counts (1 for the first one). */

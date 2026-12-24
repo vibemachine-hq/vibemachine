@@ -1,4 +1,4 @@
-// A native install to test on (from the core bug hunt VM-2222; its open rel-* repros use it too). Runs the real images/native/install.sh from stub bundles
+// A native install to test on (from the core bug hunt VM-2222). Runs the real images/native/install.sh from stub bundles
 // in a temp dir, as this user, with stand-ins for the commands that would touch the machine, and `vibem self-update` with
 // its real processSystem(). Time is a file: the stand-in `sleep`, and now()/sleep() of self-update, move it.
 import { spawnSync } from 'node:child_process';
