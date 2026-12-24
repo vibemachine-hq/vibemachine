@@ -161,3 +161,79 @@ describe('owner-check builds (VM-276)', () => {
     expect(pushes()).toBe(0);
   });
 });
+
+describe('owner-check builds of a run with two repos (VM-2462)', () => {
+  const branch = () => `vibem/run-${run.id}`;
+  const web = () => ({ repo: 'web', branch: branch(), status: 'pushed', sha: 'a'.repeat(40), commits: 2, error: null });
+  const api = () => ({ repo: 'api', branch: branch(), status: 'pushed', sha: 'b'.repeat(40), commits: 1, error: null });
+  const refused = () => ({ ...api(), status: 'error', sha: null, commits: 0, error: 'push refused:\n big.bin' });
+  const start = async (...repos: object[]) => {
+    const made = builds(() => Promise.resolve({ run_id: run.id, at: AT, repos } as RunPushResult));
+    await made.b.afterWaitOwner(task, item.id, run.id);
+    return made;
+  };
+  const event = (repo: string, result: object, over: object = {}) => ({
+    run_id: run.id,
+    data: { repo, branch: branch(), base: 'main', result, ...over },
+  });
+  const lines = () =>
+    context()
+      .split('\n')
+      .filter((l) => l.startsWith('- `'));
+
+  it('the merge of one repo changes its line; the other keeps its branch and commands', async () => {
+    const { b } = await start(web(), api());
+    expect(lines()).toEqual([
+      `- \`web\`: branch \`${branch()}\` at \`aaaaaaaaaaaa\` (2 commits)`,
+      `- \`api\`: branch \`${branch()}\` at \`bbbbbbbbbbbb\` (1 commit)`,
+    ]);
+    b.onMerged(event('web', { status: 'merged', sha: 'c'.repeat(40) }));
+    expect(lines()).toEqual([
+      '- `web`: now in `main` at `cccccccccccc`',
+      `- \`api\`: branch \`${branch()}\` at \`bbbbbbbbbbbb\` (1 commit)`,
+    ]);
+    const c = context();
+    expect(c).toContain(
+      'Partly merged: a plain `main` is not the whole build yet, the rest is on the run branch, pushed 2026-12-01 18:20 UTC.',
+    );
+    const dir = `/tmp/${task.key.toLowerCase()}`;
+    expect(c).toContain(`git worktree add --detach ${dir}-api FETCH_HEAD`);
+    expect(c).not.toContain(`${dir}-web`);
+    expect(c.trimEnd().endsWith('with what you saw.')).toBe(true);
+
+    b.onMerged(event('api', { status: 'fast_forward', sha: 'd'.repeat(40) }));
+    expect(lines()).toEqual(['- `web`: now in `main` at `cccccccccccc`', '- `api`: now in `main` at `dddddddddddd`']);
+    expect(context()).toContain("Now in `main` (the run's branches were merged)");
+    expect(context()).not.toContain('git fetch');
+  });
+
+  it('a repo whose push failed is named with the reason, before and after the merge of the other; the run is told', async () => {
+    const { b, steered } = await start(web(), refused());
+    const line = `- \`api\`: branch \`${branch()}\` not pushed, the work is only in the run: push refused: big.bin`;
+    expect(lines()).toEqual([expect.stringContaining('- `web`: branch'), line]);
+    expect(steered).toEqual([expect.stringContaining('lacks the work of api (push failed)')]);
+    b.onMerged(event('web', { status: 'merged', sha: 'c'.repeat(40) }));
+    expect(lines()).toEqual(['- `web`: now in `main` at `cccccccccccc`', line]);
+    expect(context()).toContain('the rest is only in the run.');
+  });
+
+  it('events without a new commit leave a merged repo alone', async () => {
+    const { b } = await start(web());
+    b.onMerged(event('web', { status: 'merged', sha: 'c'.repeat(40) }));
+    const c = context();
+    expect(c).toContain('Now in `main` at `cccccccccccc` (`web`');
+    // The clean-up of an older merged branch (runs/merge.ts cleanupConflictBranches), and a merge with nothing new.
+    b.onMerged(event('web', { status: 'branch_deleted' }, { branch: 'vibem/run-older' }));
+    b.onMerged(event('web', { status: 'up_to_date' }));
+    b.onMerged(event('api', { status: 'up_to_date' }));
+    expect(context()).toBe(c);
+  });
+
+  it('a conflicting branch that a later merge run merged is in the base branch: no commands for a deleted branch', async () => {
+    const { b } = await start(web(), api());
+    b.onMerged(event('web', { status: 'merged', sha: 'c'.repeat(40) }));
+    b.onMerged({ ...event('api', { status: 'branch_deleted' }), run_id: 'MERGERUN' });
+    expect(lines()).toEqual(['- `web`: now in `main` at `cccccccccccc`', '- `api`: now in `main`']);
+    expect(context()).not.toContain('git fetch');
+  });
+});

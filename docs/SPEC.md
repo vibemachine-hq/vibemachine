@@ -1286,7 +1286,9 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   (`git fetch origin <branch> && git worktree add --detach /tmp/<key>-<repo> FETCH_HEAD`, …, `git worktree remove`)
   without touching the owner's checkout; no commits on the branch → "test `<merge_to>` as it is"; a failed push says
   so (the item is still created) and the run is steered to commit and `vibem run push`. When the run's branch is
-  merged (`run.merged`), the section becomes "Now in `<base>` at `<sha>`" (event `inbox.updated`). The inbox shows it
+  merged (`run.merged`), the section becomes "Now in `<base>` at `<sha>`" (event `inbox.updated`). With several repos
+  each keeps its own line — on its branch, not pushed (with the reason), or now in `<base>` — and only the branches not
+  merged yet keep their commands (VM-2462). The inbox shows it
   as its own block with a **Copy** button for the commands. Run prompts: commit before `wait-owner`; steps refer to
   that build, not to "a main that includes …".
 - **Live answers** (task VM-141): when the owner answers an item, running work runs (dev, test, merge) that hold a
