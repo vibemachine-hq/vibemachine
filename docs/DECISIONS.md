@@ -7201,3 +7201,10 @@ hardly ever edited, and nobody asked for it. The CLI used to send `--if-version`
 sends it to marked routes only, refuses it before the first write otherwise, and commands without a versioned write no
 longer have the option. An older CLI with `--if-version` on such a command gets the 400. A chat proposal with `if_match`
 for such a call is refused when it is made; one stored before fails with the 400 when the owner applies it.
+
+### 2026-12-24 — A mirror push copies Git LFS contents before the refs (VM-2967)
+
+The master streams each file from the source's LFS server to the mirror's and keeps no copy. A mirror without LFS refuses
+the push, by file name, as the runs' proxy does. Contents the source itself lacks do not hold a push back: a project whose
+`.lfsconfig` names another server has a complete mirror, since the clone reads the same file, and contents lost long ago
+would otherwise block the mirror for good. The job's log names them.

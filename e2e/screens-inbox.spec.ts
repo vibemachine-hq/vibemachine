@@ -2786,6 +2786,15 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
               await main.getByRole('button', { name: 'Filter and sort' }).click();
               await expect(sort).toBeVisible();
               await expect(main.getByRole('combobox', { name: 'Status' })).toBeVisible();
+              // Expert mode with the row open: its own toolbar, not the phones' sheet (VM-2504).
+              await page.getByRole('button', { name: / menu$/ }).click();
+              await page.getByTestId('ui-mode-switch').click();
+              await expect(main.getByRole('group', { name: 'Types' })).toBeVisible();
+              await expect(sheet).toHaveCount(0);
+              await page.getByTestId('ui-mode-switch').click();
+              await expect(main.getByRole('group', { name: 'Types' })).toHaveCount(0);
+              await page.keyboard.press('Escape');
+              await expect(page.getByTestId('ui-mode-switch')).toHaveCount(0);
             } else {
               await expect(sort).toBeVisible();
             }
