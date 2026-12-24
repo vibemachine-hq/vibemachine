@@ -341,6 +341,42 @@ describe('secret scan before the merge (VM-1133)', () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
+  it('the item names what failed on an SSH remote: a changed host key, or the last line of a long error (VM-2877)', async () => {
+    setMode('block');
+    const sshProgram = join(tmp, 'failing-ssh');
+    const s = scanner(fakeGitleaks, undefined, {
+      sshSource: (r) => ({ remote: r.remote, key: generateDeployKey(), knownHosts: 'pinned-line\n' }),
+      ssh: { dir: join(tmp, 'ssh-merge'), sshProgram },
+    });
+    const ssh = { ...repo, remote: 'ssh://git@ssh.example.invalid:2222/o/code.git' };
+    const reason = async (stderr: string[]) => {
+      await writeFile(sshProgram, `#!/bin/sh\ncat >&2 <<'END'\n${stderr.join('\n')}\nEND\nexit 255\n`, { mode: 0o755 });
+      expect(await s.check(run, ssh, CLEAN)).toMatchObject({ merge: false });
+      return /was stopped: \*\*(.*)\*\*\. `security/.exec(blocks.at(-1)!.context)?.[1];
+    };
+    const bar = '@'.repeat(59);
+    const banner = [
+      bar,
+      '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @',
+      bar,
+      'IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!',
+      'Someone could be eavesdropping on you right now (man-in-the-middle attack)!',
+      'It is also possible that a host key has just been changed.',
+      'The fingerprint for the ED25519 key sent by the remote host is',
+      `SHA256:${'x'.repeat(43)}.`,
+      'Please contact your system administrator.',
+      'Host key for [ssh.example.invalid]:2222 has changed and you have requested strict checking.',
+      'Host key verification failed.',
+    ];
+    expect(await reason(banner)).toBe(
+      'secret scan could not run: git fetch failed: Host key verification failed for [ssh.example.invalid]:2222',
+    );
+    const long = await reason([...Array.from({ length: 30 }, (_, i) => `remote: notice ${i}`), 'remote: disk is full']);
+    expect(long).toMatch(/^secret scan could not run: git fetch failed: remote: notice 0 /);
+    expect(long).toContain('remote: disk is full');
+    expect(long!.length).toBeLessThanOrEqual(500);
+  });
+
   it.runIf(hasGitleaks)('block with the real gitleaks: a planted fake AWS key stops the merge', async () => {
     setMode('block');
     const verdict = await scanner(hostGitleaks()).check(run, repo, REAL);

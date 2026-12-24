@@ -42,6 +42,7 @@ import {
   type Repo,
   type RepoMirror,
 } from '@vibem/shared';
+import { gitFailure } from '@vibem/node';
 import { envCredentialHelper } from '@vibem/shared/node';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -110,26 +111,17 @@ export const hostGitExec: GitExec = (args, env = {}, signal) =>
         ...(signal ? { signal } : {}),
       },
       (err, stdout, stderr) => {
-        if (err)
-          reject(
-            new Error(
-              `git ${gitCommand(args)} failed: ${String(stderr || err.message)
-                .trim()
-                .slice(0, 2000)}`,
-            ),
-          );
+        if (err) reject(new Error(cutMiddle(gitFailure(args, String(stderr || err.message)), 2000)));
         else resolve(stdout);
       },
     );
   });
 
-/** The git subcommand of an argv (skips `-c k=v` / `-C dir` pairs and flags). */
-function gitCommand(args: readonly string[]): string {
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '-c' || args[i] === '-C') i++;
-    else if (!args[i]!.startsWith('-')) return args[i]!;
-  }
-  return '';
+/** `text` in at most `max` characters: a long one loses its middle, as git and ssh say last what failed (VM-2877). */
+export function cutMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max / 4);
+  return `${text.slice(0, head)} … ${text.slice(text.length - (max - head - 3))}`;
 }
 
 /**
