@@ -4,6 +4,7 @@
  * period lives in the URL: `range` (`today`, `24h`, `7d` default, `30d`, `custom`) and for custom `from`/`to`
  * (`YYYY-MM-DD`, local days, `to` included).
  */
+import { createContext, useContext } from 'react';
 import { toneVar } from '../../ui/kit.js';
 
 export const USAGE_PERIODS = ['today', '24h', '7d', '30d', 'custom'] as const;
@@ -186,8 +187,16 @@ export function changeLabel(cur: number, prev: number): string | null {
 }
 
 /**
+ * Whether the previous period has anything to compare with (VM-2777). Without usage in it every change would read
+ * "new": the page says so once at its top and shows no changes.
+ */
+export const ComparableContext = createContext(true);
+export const useComparable = () => useContext(ComparableContext);
+
+/**
  * The change vs the previous period: an arrow, the percent and — when `good` says which way is better — green or
- * red; the previous value in the tooltip. Nothing while the previous period is loading.
+ * red; "new" is neither. The previous value is in the tooltip. Nothing while the previous period is loading or when it
+ * has no data at all.
  */
 export function Delta({
   cur,
@@ -204,7 +213,8 @@ export function Delta({
   /** "the previous 7 days". */
   vs: string;
 }) {
-  if (cur === null || cur === undefined || prev === null || prev === undefined) return null;
+  const comparable = useComparable();
+  if (!comparable || cur === null || cur === undefined || prev === null || prev === undefined) return null;
   const label = changeLabel(cur, prev);
   const title = `${format(prev)} in ${vs}`;
   if (label === null)
@@ -215,16 +225,17 @@ export function Delta({
     );
   const up = cur > prev;
   const flat = cur === prev || label === '±0%';
-  const tone = flat || !good ? 'tx3' : (good === 'up') === up ? 'green' : 'red';
+  const fresh = label === 'new';
+  const tone = flat || fresh || !good ? 'tx3' : (good === 'up') === up ? 'green' : 'red';
   return (
     <span
       className="font-mono text-[12px] font-normal whitespace-nowrap"
       style={{ color: toneVar(tone) }}
       title={title}
-      aria-label={`${label === 'new' ? 'new' : flat ? 'unchanged' : `${up ? 'up' : 'down'} ${label.slice(1)}`} vs ${vs} (${format(prev)})`}
+      aria-label={`${fresh ? 'new' : flat ? 'unchanged' : `${up ? 'up' : 'down'} ${label.slice(1)}`} vs ${vs} (${format(prev)})`}
       data-delta=""
     >
-      {`${flat ? '' : up ? '▲ ' : '▼ '}${label === 'new' ? 'new' : flat ? label : label.slice(1)}`}
+      {fresh || flat ? label : `${up ? '▲' : '▼'} ${label.slice(1)}`}
     </span>
   );
 }

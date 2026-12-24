@@ -918,13 +918,7 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
         const heading = (name: string) => main.getByRole('heading', { name, exact: true }).filter({ visible: true });
         // Card headings expert Usage has and simple Usage hides; the KPI tiles (Average run, Cache reads) are labels, not
         // headings, so they are checked by their text.
-        const USAGE_EXPERT = [
-          'Most expensive runs',
-          'Where the money goes',
-          'Top runs by cost in the range',
-          'Run ends',
-          'Nodes',
-        ];
+        const USAGE_EXPERT = ['Most expensive runs', 'Where the money goes', 'Run ends', 'Nodes'];
         const USAGE_TILES = ['Average run', 'Cache reads'];
         const accounts = await api<{ items: { nodes: string[]; node_states: Record<string, { state: string }> }[] }>(
           page,
@@ -945,8 +939,9 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
               await page.goto(`${base()}/usage`);
               await settle(page);
               await expect(page.getByTestId('usage-kpis')).toBeVisible();
-              await expect(heading('Breakdown')).toBeVisible();
-              await expect(heading('Most expensive tasks')).toBeVisible();
+              // Simple mode's two short lists; expert has one spending table for them (VM-2777).
+              for (const t of ['Breakdown', 'Most expensive tasks'])
+                await expect(heading(t)).toHaveCount(simple ? 1 : 0);
               await expect(heading('Accounts')).toBeVisible();
               if (simple) {
                 for (const t of USAGE_EXPERT) await expect(heading(t), `simple Usage: ${t}`).toHaveCount(0);

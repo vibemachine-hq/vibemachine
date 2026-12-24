@@ -335,7 +335,7 @@ export function RunsPanel({ title, onHide, children }: { title: string; onHide: 
   );
 }
 
-function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
+function NodeBlock({ n, report, alone }: { n: NodeUsage; report: NodeUsageReport; alone: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const stepS = report.step_s;
   const slots = slotsOf(n.samples, report.since, report.until, stepS);
@@ -399,7 +399,9 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
         <p className="text-[12px] text-tx3">No heartbeats or runs in this range.</p>
       ) : (
         <>
-          <div className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 max-sm:grid-cols-1">
+          <div
+            className={`grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 max-sm:grid-cols-1 ${alone ? 'min-[1600px]:grid-cols-4' : ''}`}
+          >
             <Chart
               label="CPU"
               value={cpuText}
@@ -528,9 +530,11 @@ export function NodesSection({ query, slug = '' }: { query: NodeUsageQuery; slug
       ) : q.data.nodes.length === 0 ? (
         <Note>No nodes yet.</Note>
       ) : (
-        <div className="grid min-w-0 gap-3 p-4 max-md:p-3 min-[1100px]:grid-cols-2">
+        <div
+          className={`grid min-w-0 gap-3 p-4 max-md:p-3 ${q.data.nodes.length > 1 ? 'min-[1100px]:grid-cols-2' : ''}`}
+        >
           {q.data.nodes.map((n) => (
-            <NodeBlock key={n.id} n={n} report={q.data} />
+            <NodeBlock key={n.id} n={n} report={q.data} alone={q.data.nodes.length === 1} />
           ))}
         </div>
       )}

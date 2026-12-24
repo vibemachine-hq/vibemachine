@@ -1,7 +1,7 @@
 /**
  * Pipelines page (task VM-990, SPEC §17.45.7), per project (`/projects/<slug>/pipelines`) and global (`/pipelines`):
- * the list; a pipeline's editor with Save, Test (the dry-run's plan), Run (variables, a step to start from) and
- * Delete; its runs; one run with per-step status and logs, Rerun from here and Cancel (`PipelineRuns.tsx`). The global
+ * the list; a pipeline's editor with Test (the dry-run's plan), Run (variables, a step to start from), Delete and the
+ * shared save bar while something is changed (VM-2783); its runs; one run with per-step status and logs, Rerun from here and Cancel (`PipelineRuns.tsx`). The global
  * page lists every pipeline and edits the global ones; a project's open on its project page.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,6 +13,7 @@ import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
+import { SaveBar } from '../../ui/ConfigEditor.js';
 import { EmptyState, ErrorLine, LoadError, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
 import { useAllProjects, useProjects } from '../../ui/projects.js';
 import { EntityLink } from '../../ui/EntityLink.js';
@@ -24,6 +25,7 @@ import { PipelineRunView, PipelineRunsList, RunStatus } from './PipelineRuns.js'
 import {
   NEW_SEGMENT,
   blankDraft,
+  changedCount,
   draftJson,
   draftOf,
   lineProblems,
@@ -430,6 +432,17 @@ function PipelineScreen({
     });
     return () => cancelAnimationFrame(id);
   }, [invalid]);
+  const onRuns = tab === 'runs' && pipeline !== null;
+  // The Form | YAML switch of the editor stands at the end of the row of views (VM-2783).
+  const [switchSlot, setSwitchSlot] = useState<HTMLElement | null>(null);
+  // In the bar, on screen wherever the form is scrolled to; the lists at the top have every problem.
+  const barError = yamlInvalid
+    ? 'The YAML does not parse'
+    : unread.length
+      ? `Fix first: ${unread[0]}`
+      : save.error
+        ? `Not saved: ${problems?.length ? problems[0]!.text : saveErrorText(save.error)}`
+        : null;
   const disabledWhy = !pipeline ? 'Save it first' : dirty ? 'Save the changes first' : undefined;
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={`Pipeline ${title}`}>
@@ -441,25 +454,16 @@ function PipelineScreen({
         {pipeline ? <span className="text-[12px] text-tx3">v{pipeline.version}</span> : null}
         {pipeline && !pipeline.enabled ? <Pill tone="gray">disabled</Pill> : null}
         <NeedsSecrets names={pipeline?.missing_secrets} />
-        {dirty ? <Pill tone="yellow">unsaved</Pill> : null}
-        <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0 max-md:w-full">
-          <Button
-            kind="primary"
-            disabled={!dirty || save.isPending || yamlInvalid || unread.length > 0}
-            onClick={() => save.mutate()}
-            title={yamlInvalid ? 'The YAML does not parse' : unread.length ? 'Fix the marked lines first' : undefined}
-          >
-            {save.isPending ? 'Saving…' : pipeline ? 'Save' : 'Create'}
-          </Button>
-          <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('test')}>
-            <FlaskConical size={13} aria-hidden="true" /> Test
-          </Button>
+        <span className="ml-auto flex flex-wrap gap-2">
+          {onRuns ? null : (
+            <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('test')}>
+              <FlaskConical size={13} aria-hidden="true" /> Test
+            </Button>
+          )}
           <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('run')}>
             <Play size={13} aria-hidden="true" /> Run
           </Button>
-          {/* A copy: the YAML view writes its text again for a draft it did not make, also when only its text differs. */}
-          {dirty ? <Button onClick={() => setDraft({ ...saved })}>Discard</Button> : null}
-          {pipeline ? (
+          {pipeline && !onRuns ? (
             <Button square label={`Delete ${pipeline.name}`} onClick={() => setDialog('delete')}>
               <Trash2 size={13} aria-hidden="true" />
             </Button>
@@ -505,19 +509,22 @@ function PipelineScreen({
           )}
         </div>
       ) : null}
-      {pipeline ? (
-        <Segmented
-          label="Pipeline view"
-          value={tab}
-          options={['editor', 'runs'] as const}
-          labels={{ editor: 'Definition', runs: 'Runs' }}
-          onChange={(v) => navigate(`${base}/${pipeline.name}${v === 'runs' ? '/runs' : ''}`)}
-        />
-      ) : null}
-      {tab === 'runs' && pipeline ? <PipelineRunsList pipeline={pipeline} base={base} /> : null}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {pipeline ? (
+          <Segmented
+            label="Pipeline view"
+            value={tab}
+            options={['editor', 'runs'] as const}
+            labels={{ editor: 'Definition', runs: 'Runs' }}
+            onChange={(v) => navigate(`${base}/${pipeline.name}${v === 'runs' ? '/runs' : ''}`)}
+          />
+        ) : null}
+        <div ref={setSwitchSlot} className={onRuns ? 'hidden' : 'ml-auto'} />
+      </div>
+      {onRuns ? <PipelineRunsList pipeline={pipeline} base={base} /> : null}
       {/* Behind the Runs tab the editor stays only for YAML that does not parse: the draft does not have its text. */}
-      {tab === 'runs' && pipeline && !yamlInvalid ? null : (
-        <div data-pipeline-editor data-edit-tracked className={tab === 'runs' && pipeline ? 'hidden' : 'contents'}>
+      {onRuns && !yamlInvalid ? null : (
+        <div data-pipeline-editor data-edit-tracked className={onRuns ? 'hidden' : 'contents'}>
           <PipelineEditor
             draft={draft}
             onChange={setDraft}
@@ -525,9 +532,24 @@ function PipelineScreen({
             onInvalid={setBadYaml}
             initialYaml={badYaml}
             invalid={invalid}
+            switchSlot={switchSlot}
           />
         </div>
       )}
+      <SaveBar
+        count={dirty ? Math.max(1, changedCount(draft, saved)) : 0}
+        saving={save.isPending}
+        error={dirty ? barError : null}
+        blocked={yamlInvalid || unread.length > 0}
+        saveLabel={pipeline ? 'Save' : 'Create'}
+        onSave={() => save.mutate()}
+        onDiscard={() => {
+          // A copy: the YAML view writes its text again for a draft it did not make, also when only its text differs.
+          setDraft({ ...saved });
+          setProblems(null);
+          save.reset();
+        }}
+      />
       {dialog === 'test' && pipeline ? <TestDialog pipeline={pipeline} onClose={() => setDialog(null)} /> : null}
       {dialog === 'run' && pipeline ? (
         <RunDialog pipeline={pipeline} base={base} onClose={() => setDialog(null)} />

@@ -432,6 +432,7 @@ export function SaveBar({
   onSave,
   onForce,
   blocked = false,
+  saveLabel = 'Save',
 }: {
   /** Staged edits are invalid (task VM-282): Save stays disabled, `error` names them. */
   blocked?: boolean;
@@ -442,6 +443,8 @@ export function SaveBar({
   onSave: () => void;
   /** Offered when the server refused run limits no online node fits (task VM-117): save them anyway. */
   onForce?: (() => void) | undefined;
+  /** `Create` for something that does not exist yet (VM-2783). */
+  saveLabel?: string;
 }) {
   if (count === 0 && !error) return null;
   // Right on the phone tab bar (fixed over #main below 768 px), like the Prompt builder bar (tasks VM-100, VM-407).
@@ -469,7 +472,7 @@ export function SaveBar({
         </Button>
       ) : null}
       <Button kind="primary" onClick={onSave} disabled={saving || blocked || count === 0}>
-        {saving ? 'Saving…' : 'Save'}
+        {saving ? 'Saving…' : saveLabel}
       </Button>
     </div>
   );

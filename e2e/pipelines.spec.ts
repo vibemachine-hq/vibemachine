@@ -133,7 +133,9 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
 
     // A window that is closed now: a run waits for it; Cancel ends it.
     await page.goto(`${base()}/projects/shop/automation/pipelines/${pipeline}`);
-    await page.getByRole('region', { name: 'Rules' }).getByRole('button', { name: 'Add window' }).click();
+    const rules = page.getByRole('region', { name: 'Rules' });
+    await rules.getByRole('button', { name: /^Rules: queue/ }).click(); // folded to one line (VM-2783)
+    await rules.getByRole('button', { name: 'Add window' }).click();
     await page.getByLabel('Window 1 days').fill(closedDay());
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('v3', { exact: true })).toBeVisible();
@@ -160,6 +162,7 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
   await test.step('the agent check is the exception, with its form and expected token cost (VM-1192)', async () => {
     await page.goto(`${base()}/projects/shop/automation/pipelines/_new`);
     await page.getByLabel('Name', { exact: true }).fill(`e2e-agent-${info.project.name}`);
+    await page.getByRole('button', { name: /^Variables and secrets: none/ }).click();
     await page.getByLabel('Variables', { exact: true }).fill('APP_URL=https://app.example.com');
     // The first step is a command step; the second becomes the agent check.
     const steps = page.getByRole('list', { name: 'Steps', exact: true });

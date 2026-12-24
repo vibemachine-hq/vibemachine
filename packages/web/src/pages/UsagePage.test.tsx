@@ -1,6 +1,6 @@
 // Usage page (task VM-309 of VM-8): helpers (buckets, durations, success, sums) and the rendered page with data.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Project, Run, RunGroup, RunStats, UsageEfficiency, UsageReport } from '@vibem/shared';
+import type { Project, RunGroup, RunStats, UsageEfficiency, UsageReport } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import {
   axisBuckets,
   bucketLabel,
   chartStart,
+  chartWindows,
   shortDuration,
   rangeStart,
   sinceFor,
@@ -203,7 +204,7 @@ describe('usage CSV and chart windows (VM-1012)', () => {
 
 describe('UsagePage', () => {
   const project = { id: '01PROJ00000000000000000001', slug: 'shop', name: 'Shop', internal: false } as Project;
-  function render(path: string, { withReport = true, listed = true } = {}) {
+  function render(path: string, { withReport = true, listed = true, before = true } = {}) {
     const c = new QueryClient();
     if (listed) c.setQueryData(PROJECTS_KEY, [project]);
     const now = Date.now();
@@ -214,7 +215,7 @@ describe('UsagePage', () => {
     // The previous period cost $10 (VM-1012): the Cost tile shows +25 %.
     c.setQueryData(
       ['runs', 'stats', 'usage-page', 'project', prev.since, prev.until, null],
-      stats([group({ key: { project_id: project.id }, cost_usd: 10 })]),
+      stats(before ? [group({ key: { project_id: project.id }, cost_usd: 10 })] : []),
     );
     c.setQueryData(
       ['runs', 'stats', 'usage-page', 'project', since, null, null],
@@ -238,21 +239,11 @@ describe('UsagePage', () => {
       totals: { ...usagePoint('', 12.5, 2_000_000), unpriced: 2 } as never,
     };
     if (withReport) c.setQueryData(['usage', 'page', chartStart(period, now), null, 'day', null, false], report);
-    c.setQueryData(
-      ['runs', 'usage-page', since, null, null],
-      [
-        {
-          id: '01RUN000000000000000000001',
-          project_id: project.id,
-          mode: 'dev',
-          model: 'opus',
-          status: 'succeeded',
-          started_at: new Date(now - 700_000).toISOString(),
-          ended_at: new Date(now - 100_000).toISOString(),
-          usage: { input: 1000, output: 200, cache_read: 0, cache_write: 0, cost_usd: 3.21 },
-        } as unknown as Run,
-      ],
-    );
+    if (!before) {
+      const w = chartWindows(period, now).prev;
+      const none = { ...report, series: [], totals: { ...usagePoint('', 0, 0) } as never };
+      c.setQueryData(['usage', 'page', w.since, w.until, period.by, null, false], none);
+    }
     return renderToString(
       <QueryClientProvider client={c}>
         <StaticRouter location={path}>
@@ -262,7 +253,7 @@ describe('UsagePage', () => {
     );
   }
 
-  it('shows KPIs, the chart, the project breakdown and the most expensive runs', () => {
+  it('shows KPIs, the chart, one spending table and one list of runs', () => {
     const html = render('/usage');
     expect(html).toContain('$12.50');
     expect(html).toContain('title="100 in · 50 out"');
@@ -276,13 +267,20 @@ describe('UsagePage', () => {
     expect(html).toContain('▲ 25%');
     expect(html).toContain('title="$10.00 in the previous 7 days"');
     expect(html).toContain('data-csv="cost per day"');
-    expect(html).toContain('data-csv="the breakdown by project"');
-    expect(html).toContain('href="/projects/shop"');
-    expect(html).toContain('$3.21');
-    // The older list says how it differs from Where the money goes › Top runs by cost in the range (VM-1242).
-    expect(html).toContain('Runs of the range by their whole cost, also what they spent outside it.');
-    expect(html).toContain('href="/projects/shop/runs/01RUN000000000000000000001"');
+    expect(html).toContain('data-csv="the cost by project"');
+    // Each table stands on the page once (VM-2777).
+    for (const t of ['Where the money goes', 'Most expensive runs'])
+      expect(html.match(new RegExp(`>${t}<`, 'g')), t).toHaveLength(1);
+    for (const t of ['>Breakdown<', '>Most expensive tasks<', '>Top runs by cost in the range<'])
+      expect(html, t).not.toContain(t);
     expect(html).not.toContain('undefined');
+  });
+
+  it('says once that the previous period has no data and shows no changes (VM-2777)', () => {
+    const html = render('/usage', { before: false });
+    expect(html).toContain('Last 7 days · no data for the previous 7 days');
+    expect(html).not.toContain('data-delta');
+    expect(html).not.toContain('>Change<');
   });
 
   it('a slug that is no project: one note, no tiles, chart or sections; the list loading: one line (VM-2085)', () => {
@@ -430,7 +428,6 @@ describe('UsagePage in simple mode (VM-2205)', () => {
       '>Cache reads<',
       '>Most expensive runs<',
       '>Where the money goes<',
-      '>Top runs by cost in the range<',
       '>Run ends<',
       'data-csv=',
     ])
@@ -452,10 +449,8 @@ describe('UsagePage in simple mode (VM-2205)', () => {
       'By account',
       '>Nodes<',
       '>Models<',
-      '>Succeeded<',
       '>Most expensive runs<',
       '>Where the money goes<',
-      '>Top runs by cost in the range<',
       '>Cache reads<',
       '>Wasted spend<',
       '>Run ends<',
