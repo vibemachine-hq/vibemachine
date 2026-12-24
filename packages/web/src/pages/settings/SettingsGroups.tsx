@@ -28,7 +28,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
-import { Card, CardHeader } from '../../ui/kit.js';
+import { Card, CardHeader, SCROLL_FADE } from '../../ui/kit.js';
 import { GlossaryText } from '../../ui/Glossary.js';
 import { holdInView } from '../../ui/scroll.js';
 import { Button, Segmented } from '../controls.js';
@@ -36,6 +36,7 @@ import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { settingHome } from '../../ui/settingHomes.js';
 import { useSimple } from '../../ui/uiMode.js';
+import { ContextLimitsTable } from './ContextLimits.js';
 import { RunAccessLadder } from './RunAccessLadder.js';
 import { useStorageUseHints } from './StorageUse.js';
 import { runLengthHint } from './WorkCycle.js';
@@ -197,6 +198,7 @@ export function SettingsGroups({
   replaced = [],
   hints,
   subgroupNotes = {},
+  subgroupLeads = {},
   advancedByDefault = false,
   layer = 'global',
   sectionHref = (section: string) => `/settings/${section}`,
@@ -221,6 +223,8 @@ export function SettingsGroups({
   replaced?: readonly string[];
   /** A line under a subgroup's title, by subgroup id (VM-1646: the live cycle line, the parallelism note). */
   subgroupNotes?: Readonly<Record<string, ReactNode>>;
+  /** Advanced: an editor at the top of a subgroup, by subgroup id (VM-2780: the model table). */
+  subgroupLeads?: Readonly<Record<string, ReactNode>>;
 }) {
   const [params, setParams] = useLiveSearchParams();
   // The key whose provenance is open under its row (VM-405).
@@ -253,6 +257,8 @@ export function SettingsGroups({
   const [collapsedOpen, setCollapsedOpen] = useState(targetCollapsed);
   // `?group=<id>` (a Basic card's "All … settings" link, VM-1758): the group's section in the Advanced view.
   const groupTarget = params.get('group');
+  // A second click on the same link of the group list jumps again.
+  const [jumps, setJumps] = useState(0);
   // Simple mode (VM-1779): the Basic keys only, no Basic/Advanced switch and no Advanced section; a link that opens
   // Advanced (`?advanced=1`, a hidden key) or a key of the Advanced section still shows it.
   const simple = useSimple() && !advanced && !targetCollapsed;
@@ -272,9 +278,11 @@ export function SettingsGroups({
   }, [target, rows.length, collapsedOpen]);
   useEffect(() => {
     if (!groupTarget || target || rows.length === 0) return;
+    // The closed section opens on the way (VM-2780).
+    if (groupTarget === COLLAPSED_GROUP) setCollapsedOpen(true);
     const el = document.getElementById(`group-${groupTarget}`);
     return el ? holdInView(el, { block: 'start' }) : undefined;
-  }, [groupTarget, target, rows.length]);
+  }, [groupTarget, target, rows.length, jumps]);
   const setAdvanced = (on: boolean) => {
     setParams(
       (prev) => {
@@ -423,6 +431,26 @@ export function SettingsGroups({
           </span>
         </div>
       )}
+      {advanced ? (
+        <nav
+          aria-label="Groups of settings"
+          className={`flex min-w-0 gap-1.5 md:flex-wrap max-md:overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}
+        >
+          {groups
+            .filter((g) => g.shown.length > 0 || extraFor(g.group) || (g.group === 'safety' && ladder))
+            .map((g) => (
+              <Link
+                key={g.group}
+                to={fullHref(g.group)}
+                replace
+                onClick={() => setJumps((n) => n + 1)}
+                className="inline-flex h-7 shrink-0 items-center rounded-full border border-bd bg-s1 px-3 text-[12px] whitespace-nowrap text-tx2 hover:bg-s2 hover:text-tx max-md:h-11"
+              >
+                {SETTING_GROUPS.find((x) => x.id === g.group)!.title}
+              </Link>
+            ))}
+        </nav>
+      ) : null}
       {targetHome ? (
         <p role="status" className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2">
           {`${targetMeta?.label ?? target} is edited `}
@@ -582,7 +610,10 @@ export function SettingsGroups({
                   list={list}
                   subgroupOf={(path) => metaByPath(path)?.subgroup}
                   notes={subgroupNotes}
-                  table={table}
+                  leads={advanced ? subgroupLeads : {}}
+                  table={(id, part) =>
+                    id === 'context' ? <ContextLimitsTable rows={rows} editing={editing} layer={layer} /> : table(part)
+                  }
                   plain={simple}
                 />
               ) : list.length ? (
@@ -617,6 +648,8 @@ export function splitBySubgroup<R extends { path: string }>(
   subgroups: readonly { id: string; title: string; first?: readonly string[]; note?: string }[],
   list: readonly R[],
   subgroupOf: (path: string) => string | undefined,
+  /** Subgroups kept without a row: they have an editor of their own. */
+  keep: readonly string[] = [],
 ): { id: string | null; title: string | null; note?: string; rows: R[] }[] {
   const known = new Set(subgroups.map((g) => g.id));
   const parts = subgroups.map((g) => ({
@@ -643,7 +676,9 @@ export function splitBySubgroup<R extends { path: string }>(
       .sort((a, b) => rank(a.r.path) - rank(b.r.path) || a.n - b.n)
       .map((x) => x.r);
   });
-  return [...parts, { id: null, title: null, rows: rest }].filter((p) => p.rows.length > 0);
+  return [...parts, { id: null, title: null, rows: rest }].filter(
+    (p) => p.rows.length > 0 || (p.id !== null && keep.includes(p.id)),
+  );
 }
 
 /**
@@ -657,6 +692,7 @@ function Subgroups({
   list,
   subgroupOf,
   notes,
+  leads,
   table,
   plain = false,
 }: {
@@ -664,13 +700,15 @@ function Subgroups({
   list: ConfigRow[];
   subgroupOf: (path: string) => string | undefined;
   notes: Readonly<Record<string, ReactNode>>;
-  table: (rows: ConfigRow[]) => ReactNode;
+  /** Editors at the top of a subgroup; one without rows shows for its editor. */
+  leads: Readonly<Record<string, ReactNode>>;
+  table: (id: string | null, rows: ConfigRow[]) => ReactNode;
   /** Simple mode's Basic view (VM-2206): no subgroup titles or notes (each holds one or two rows there). */
   plain?: boolean;
 }) {
   return (
     <>
-      {splitBySubgroup(subgroups, list, subgroupOf).map((p) => (
+      {splitBySubgroup(subgroups, list, subgroupOf, Object.keys(leads)).map((p) => (
         <div
           key={p.id ?? 'other'}
           data-subgroup={p.id ?? 'other'}
@@ -689,7 +727,8 @@ function Subgroups({
               ) : null}
             </div>
           ) : null}
-          {table(p.rows)}
+          {p.id ? leads[p.id] : null}
+          {p.rows.length ? table(p.id, p.rows) : null}
         </div>
       ))}
     </>

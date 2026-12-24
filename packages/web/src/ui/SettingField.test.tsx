@@ -26,6 +26,9 @@ import {
   labelKey,
   resolveSetting,
   SettingField,
+  contextLimitText,
+  parseContextLimit,
+  ruleConditionText,
   SettingInput,
   splitDuration,
   triStateValue,
@@ -85,8 +88,8 @@ describe('SettingInput over the metadata registry', () => {
         <SettingInput path={e.path} meta={e.meta} value={value} onChange={() => undefined} ctx={ctx} />,
       );
       expect(html, e.path).toContain(`data-control="${e.meta.control.kind}"`);
-      // Policy rules carry a free-text reason per rule (VM-100).
-      if (e.meta.control.kind !== 'text' && e.meta.control.kind !== 'policy_rules') {
+      // Policy rules carry a free-text reason per rule (VM-100); a context limit reads 300k and 40% (VM-2780).
+      if (!['text', 'policy_rules', 'context'].includes(e.meta.control.kind)) {
         expect(rawTextInputs(html), e.path).toEqual([]);
       }
       // JSON never shows as an open text area by default: only behind "Edit as JSON".
@@ -108,7 +111,7 @@ describe('SettingInput over the metadata registry', () => {
     expect(at('require_test_verification')).toContain('role="switch"');
     expect(at('limits.on_limit')).toMatch(/role="radiogroup"|<select/);
     expect(at('context.code_search_tokens')).toContain('type="range"');
-    expect(at('context_limits.dev.warn')).toContain('type="number"');
+    expect(at('context_limits.dev.warn')).toContain('value="300,000"');
     expect(at('modes.dev.max_run_minutes')).toMatch(/aria-label="Max run length \(dev runs\) unit"|unit"/);
     expect(at('notifications.digest')).toContain('type="time"');
     expect(at('schedule.quiet_hours')).toContain('type="time"');
@@ -426,19 +429,34 @@ describe('nullable switches (VM-406)', () => {
   });
 });
 
-describe('context thresholds (VM-1730)', () => {
-  const meta = resolveSetting('context_limits.dev.warn', 300_000);
-  it('shows the number with its unit: tokens, or % of the window', () => {
-    const tokens = wrap(
-      <SettingInput path="context_limits.dev.warn" meta={meta} value={300_000} onChange={() => undefined} />,
+describe('context thresholds (VM-1730, VM-2780)', () => {
+  it('shows tokens with separators or a share, and reads both back', () => {
+    expect(contextLimitText(300_000)).toBe('300,000');
+    expect(contextLimitText('40%')).toBe('40%');
+    expect(contextLimitText(null)).toBe('');
+    expect(['300,000', '300000', '300k', '0.3m', '40 %', '92.5%'].map(parseContextLimit)).toEqual([
+      300_000,
+      300_000,
+      300_000,
+      300_000,
+      '40%',
+      '92.5%',
+    ]);
+    expect(['', 'abc', '30,0', '-5', '40%%'].map(parseContextLimit)).toEqual(Array(5).fill(undefined));
+  });
+});
+
+describe('model rule conditions in words (VM-2780)', () => {
+  it('says each condition; an unknown one keeps its JSON', () => {
+    expect(ruleConditionText({ modes: ['dev'], min_attempts: 2 })).toBe('dev runs, from the 3rd attempt');
+    expect(ruleConditionText({ modes: ['dev', 'test'], providers: ['claude'], sizes: ['S'] })).toBe(
+      'dev or test runs, on Claude, size S',
     );
-    expect(tokens).toContain('value="300000"');
-    expect(tokens).toMatch(/<option value="tokens" selected="">tokens<\/option>/);
-    const share = wrap(
-      <SettingInput path="context_limits.dev.warn" meta={meta} value="40%" onChange={() => undefined} />,
+    expect(ruleConditionText({ types: ['bug'], labels: ['ui', 'api'], min_budget_pct: 80 })).toBe(
+      'every run, bug tasks, label ui or api, once 80% of the daily budget is spent',
     );
-    expect(share).toContain('value="40"');
-    expect(share).toMatch(/<option value="share" selected="">% of the window<\/option>/);
+    expect(ruleConditionText({ modes: ['dev'], min_attempts: 10 })).toContain('11th');
+    expect(ruleConditionText({ other: 1 })).toBe('every run, other 1');
   });
 });
 

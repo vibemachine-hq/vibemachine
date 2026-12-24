@@ -2540,7 +2540,7 @@ the same layer wins. Runs recorded as `research`/`design` read the dev settings 
   `side` lists `design` only while variants run or wait).
 - Runs recorded with mode `research` / `design` keep their mode in history and its rules while they run.
 - **Settings, start and CLI (VM-1841).** No screen offers research or design as a mode. Settings › General › How
-  agents work is split into blocks (Models, Model policy, Context limits, **Task types**); the Task types block edits
+  agents work is split into blocks (Models and effort, Model rules, Context limits, **Task types**); the Task types block edits
   `task_types.research|design` (write paths, tasks per run, design approval, variants; a note says the guards are
   under Safety and isolation and the variant runs' concurrency under Work cycle). The prompt builder keeps the
   research and design harnesses, named "research tasks" / "design tasks", with no options of their own. Run now ▾

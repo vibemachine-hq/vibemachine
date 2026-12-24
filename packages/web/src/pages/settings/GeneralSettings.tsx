@@ -158,6 +158,9 @@ export function GeneralSettings({
   /** Old "All keys" links open the Advanced view. */
   advancedByDefault?: boolean;
 }) {
+  const modelTable = (embedded: boolean) => (
+    <ModelTable rows={rows} editing={editing} rulesHref="/settings?setting=model_policy.rules" embedded={embedded} />
+  );
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <SettingsGroups
@@ -169,9 +172,10 @@ export function GeneralSettings({
           // The work cycle's switch and numbers lead the Cycle subgroup (VM-1724): lanes and the cluster cap with them.
           cycle: <ParallelismNote clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')} />,
         }}
+        subgroupLeads={{ models: modelTable(true) }}
         extras={{
           // The model table (VM-1676) is the one editor of models.* (its rows are left out below).
-          agents: <ModelTable rows={rows} editing={editing} rulesHref="/settings?setting=model_policy.rules" />,
+          agents: (advanced) => (advanced ? null : modelTable(false)),
           limits: (advanced) => (
             <>
               {/* A fallback provider that can run on too few nodes (VM-1655). */}

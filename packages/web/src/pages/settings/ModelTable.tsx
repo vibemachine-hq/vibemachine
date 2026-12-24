@@ -171,12 +171,15 @@ export function ModelTable({
   editing,
   layer = 'global',
   rulesHref,
+  embedded = false,
 }: {
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
   layer?: 'global' | 'project';
   /** Where the model rules (the exceptions of single runs) are edited. */
   rulesHref: string;
+  /** Inside the How agents work card (Advanced, VM-2780), whose subgroup has the title: no card of its own. */
+  embedded?: boolean;
 }) {
   const rules = configValue(rows, editing, 'model_policy.rules');
   const ruleCount = Array.isArray(rules) ? rules.length : 0;
@@ -229,53 +232,57 @@ export function ModelTable({
       provider&apos;s cell applies. Dev runs of research and design tasks use their own rows.
     </p>
   );
+  const body = (
+    <div className="@container px-4 py-3">
+      <div data-testid="model-table" className="flex min-w-0 flex-col gap-2">
+        {plain ? <OnDemand label="How the columns work">{description}</OnDemand> : description}
+        {/* Column headers: the table on wide screens; a narrow one names the provider on every line. */}
+        <div
+          aria-hidden
+          className="grid grid-cols-[130px_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 text-[12px] font-medium text-tx3 @max-[740px]:hidden"
+        >
+          <span>Mode</span>
+          {PROVIDERS.map((p) => (
+            <span key={p}>{providerName(p)}</span>
+          ))}
+        </div>
+        {plain ? (
+          <>
+            <ul aria-label="Models per mode" className="min-w-0 divide-y divide-bd">
+              {MODEL_TABLE_ROWS.filter((r) => MODEL_TABLE_PLAIN_ROWS.includes(r.row)).map(item)}
+            </ul>
+            <OnDemand label="More kinds of work" open={moreSetHere}>
+              <ul aria-label="More kinds of work" className="min-w-0 divide-y divide-bd">
+                {more.map(item)}
+              </ul>
+            </OnDemand>
+          </>
+        ) : (
+          <ul aria-label="Models per mode" className="min-w-0 divide-y divide-bd">
+            {MODEL_TABLE_ROWS.map(item)}
+          </ul>
+        )}
+        <ExpertOnly>
+          <p className="text-[12px] text-tx3">
+            {ruleCount
+              ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts; on the research and design rows only rules naming the type change the model); a task's model override wins over them. `
+              : "No model rules: every run uses its cell; a task's model override still wins. "}
+            <Link to={rulesHref} className="text-ac hover:underline">
+              Model rules
+            </Link>
+          </p>
+        </ExpertOnly>
+      </div>
+    </div>
+  );
+  if (embedded) return body;
   return (
     <Card>
       <CardHeader
         title={`Models and ${plainTerm('effort', plain ? 'simple' : 'expert')}`}
         right={plain ? undefined : <span className="font-mono max-md:hidden">models</span>}
       />
-      <div className="@container px-4 py-3">
-        <div data-testid="model-table" className="flex min-w-0 flex-col gap-2">
-          {plain ? <OnDemand label="How the columns work">{description}</OnDemand> : description}
-          {/* Column headers: the table on wide screens; a narrow one names the provider on every line. */}
-          <div
-            aria-hidden
-            className="grid grid-cols-[130px_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 text-[12px] font-medium text-tx3 @max-[740px]:hidden"
-          >
-            <span>Mode</span>
-            {PROVIDERS.map((p) => (
-              <span key={p}>{providerName(p)}</span>
-            ))}
-          </div>
-          {plain ? (
-            <>
-              <ul aria-label="Models per mode" className="min-w-0 divide-y divide-bd">
-                {MODEL_TABLE_ROWS.filter((r) => MODEL_TABLE_PLAIN_ROWS.includes(r.row)).map(item)}
-              </ul>
-              <OnDemand label="More kinds of work" open={moreSetHere}>
-                <ul aria-label="More kinds of work" className="min-w-0 divide-y divide-bd">
-                  {more.map(item)}
-                </ul>
-              </OnDemand>
-            </>
-          ) : (
-            <ul aria-label="Models per mode" className="min-w-0 divide-y divide-bd">
-              {MODEL_TABLE_ROWS.map(item)}
-            </ul>
-          )}
-          <ExpertOnly>
-            <p className="text-[12px] text-tx3">
-              {ruleCount
-                ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts; on the research and design rows only rules naming the type change the model); a task's model override wins over them. `
-                : "No model rules: every run uses its cell; a task's model override still wins. "}
-              <Link to={rulesHref} className="text-ac hover:underline">
-                Model rules
-              </Link>
-            </p>
-          </ExpertOnly>
-        </div>
-      </div>
+      {body}
     </Card>
   );
 }
