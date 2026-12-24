@@ -196,8 +196,11 @@ describe('per-run maxima after the machine got smaller (VM-2471)', () => {
 
 describe('values sent in their own fields are checked like settings (VM-2471)', () => {
   it.each([
-    [{ taints: ['dedicated=ci:noschedule'] }, 'taints: dedicated=ci:noschedule — expected key=value:NoSchedule'],
-    [{ taints: ['dedicated=ci'] }, 'taints: dedicated=ci — expected key=value:NoSchedule'],
+    [
+      { taints: ['dedicated=ci:noschedule'] },
+      'taints: dedicated=ci:noschedule — expected key=value:NoSchedule|PreferNoSchedule|NoExecute',
+    ],
+    [{ taints: ['dedicated=ci'] }, 'taints: dedicated=ci — expected key=value:NoSchedule|PreferNoSchedule|NoExecute'],
     [{ capacity: { max_runs: 1001 } }, 'max_runs must be at most 1000'],
   ])('%j → 400', async (body, message) => {
     const node = db.repos.nodes.create({ name: 'board', arch: 'arm64' });

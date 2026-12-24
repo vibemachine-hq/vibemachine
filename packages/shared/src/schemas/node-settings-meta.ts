@@ -535,7 +535,7 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     description: 'key=value:NoSchedule|PreferNoSchedule|NoExecute: only runs requiring key=value come here.',
     type: 'string_list',
     pattern: /^[^=:\s]+(=[^:\s]*)?:(NoSchedule|PreferNoSchedule|NoExecute)$/,
-    patternHint: 'key=value:NoSchedule',
+    patternHint: 'key=value:NoSchedule|PreferNoSchedule|NoExecute',
     maxItems: 50,
     default: [],
     storage: 'node',
