@@ -3932,8 +3932,9 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       await page.getByLabel('From', { exact: true }).fill(from);
       await page.getByLabel('To', { exact: true }).fill(to);
       await settle(page);
-      expect(page.url()).toContain(`from=${from}`);
-      expect(page.url()).toContain(`to=${to}`);
+      // The period follows a moment after the last change of a focused field (VM-2549).
+      await expect.poll(() => page.url()).toContain(`from=${from}`);
+      await expect.poll(() => page.url()).toContain(`to=${to}`);
       await expect(line).toContainText('the previous 3 days');
       for (const k of ['usage/accounts', 'usage/nodes', 'usage/breakdown', 'usage/efficiency', 'runs/stats']) {
         await expect.poll(() => param(k, 'until'), k).toBeTruthy();

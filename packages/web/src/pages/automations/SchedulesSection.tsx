@@ -342,6 +342,7 @@ function ScheduleDialog({
   const [text, setText] = useState(
     a?.kind === 'create_task' ? (a.description ?? '') : a?.kind === 'inbox' ? (a.context ?? '') : '',
   );
+  const [priority, setPriority] = useState(a?.kind === 'create_task' ? (a.priority?.toString() ?? '') : '');
   const [mode, setMode] = useState(a?.kind === 'start_run' ? (a.mode ?? '') : 'test');
   const [runbookId, setRunbookId] = useState(a?.kind === 'runbook' ? a.runbook_id : '');
   const [values, setValues] = useState<Record<string, string>>(a?.kind === 'runbook' ? { ...(a.inputs ?? {}) } : {});
@@ -352,9 +353,7 @@ function ScheduleDialog({
   const preview = cronError ? [] : nextCronTimes(cron, Date.now(), tz, 3);
   const action: ScheduleAction | null =
     kind === 'create_task'
-      ? title.trim()
-        ? { kind, title: title.trim(), ...(text.trim() ? { description: text.trim() } : {}) }
-        : null
+      ? createTaskAction(title, text, priority)
       : kind === 'inbox'
         ? title.trim()
           ? { kind, title: title.trim(), ...(text.trim() ? { context: text.trim() } : {}) }
@@ -460,6 +459,17 @@ function ScheduleDialog({
               {kind === 'inbox' ? 'Context (optional)' : 'Description (optional)'}
               <textarea value={text} rows={2} onChange={(e) => setText(e.target.value)} className={AREA} />
             </label>
+            {kind === 'create_task' ? (
+              <label className="flex max-w-[220px] flex-col gap-1">
+                Priority
+                <select value={priority} onChange={(e) => setPriority(e.target.value)} className={INPUT}>
+                  <option value="">default</option>
+                  {['0', '1', '2', '3'].map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
           </>
         ) : kind === 'start_run' ? (
           <label className="flex max-w-[320px] flex-col gap-1">
@@ -542,6 +552,17 @@ function ScheduleDialog({
       </div>
     </Dialog>
   );
+}
+
+/** The dialog's fields as a "create a task" action; `priority` '' = the default (VM-2577); null without a title. */
+export function createTaskAction(title: string, description: string, priority: string): ScheduleAction | null {
+  if (!title.trim()) return null;
+  return {
+    kind: 'create_task',
+    title: title.trim(),
+    ...(description.trim() ? { description: description.trim() } : {}),
+    ...(priority ? { priority: Number(priority) } : {}),
+  };
 }
 
 /**
