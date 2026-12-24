@@ -6949,3 +6949,12 @@ failure, so `ci.logs` takes `first_error` and answers the lines around the first
 (`##[error]`, `FAIL`, `error TS…`) goes before a line that only starts like an error, because passing tests print such
 lines, and GitHub's "exit code" line comes last. The download holds the shown lines; the whole log is at the provider.
 "Run workflow…" takes a file name with suggestions from the listed runs: no operation lists a repo's workflows.
+
+### 2026-12-24 — Which settings a project may override follows what the code reads (VM-2840)
+
+A key is marked `master` only when no code resolves it with a project's layer. The audit VM-2225 took more keys for
+whole-master ones (`placement.memory_*`, `git.push_max_*`, `mirrors.*`, `terminal.merge`, `config_sync.*`,
+`vibem_mcp.tools.<mode>`); they do work per project and keep their rows. The notification table and the approval flags do
+not: the project page showed them, but notifications are sent by the global table only, so they left that page and a
+project's `notify` role no longer writes a table nobody reads. Stored values are not migrated away: the owner removes
+them from the note.

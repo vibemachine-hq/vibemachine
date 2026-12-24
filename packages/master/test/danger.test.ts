@@ -155,7 +155,9 @@ describe('danger switches (task 319)', () => {
   it('allow_security_changes opens every security key to controllers of that layer only', async () => {
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, project: 'shop' });
     for (const [key, patch] of Object.entries(SECURITY_PATCH)) {
-      expect([key, (await call('PATCH', '/projects/shop/config', patch, ctl)).status]).toEqual([key, 200]);
+      // The approval links' address is the whole master's (VM-2840): open to the preset, refused for a project.
+      const status = key === 'notifications' ? 400 : 200;
+      expect([key, (await call('PATCH', '/projects/shop/config', patch, ctl)).status]).toEqual([key, status]);
     }
     // The project switch does not open the global layer.
     for (const key of GLOBAL_KEPT) {

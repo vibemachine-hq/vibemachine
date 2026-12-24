@@ -10,10 +10,12 @@ import {
   BUILTIN_TEMPLATES,
   DEFAULT_TEMPLATE,
   LEGACY_DEFAULT_TEMPLATE,
+  MASTER_ONLY_REASON,
   ProjectTemplateBundle,
   TEMPLATE_WORKSPACE_FILES,
   migrateConfigLayer,
   storedAsPatch,
+  withoutMasterOnly,
   type JsonObject,
   type Project,
   type ProjectTemplate,
@@ -229,6 +231,7 @@ export class TemplateService {
       unknown
     >;
     for (const key of NOT_COPIED) delete config[key];
+    const kept = withoutMasterOnly(config).layer;
     const files = body.files ?? (await this.workspaceFiles(project));
     const bundle = ProjectTemplateBundle.parse({
       files,
@@ -240,7 +243,7 @@ export class TemplateService {
           role: r.role === 'reference' ? 'reference' : 'code',
           ...(r.path ? { path: r.path } : {}),
         })),
-      config,
+      config: kept,
       ...projectSections(repos, project.id),
       milestones: repos.milestones
         .list(project.id)
@@ -335,7 +338,10 @@ export class TemplateService {
     // A template saved before VM-2026 may carry a danger preset: never applied, the rest of its config is (SPEC §17.14).
     const stripped = withoutDangerKeys((split.layer ?? b.config) as JsonObject);
     // The bundle is a stored layer: read as its current form, its nulls ("off", "no limit") kept (VM-2246).
-    const config = storedAsPatch(migrateConfigLayer(stripped.doc).doc) as Record<string, unknown>;
+    // Whole-master settings of an older template (VM-2840): a project cannot hold them, the rest applies.
+    const own = withoutMasterOnly(migrateConfigLayer(stripped.doc).doc as Record<string, unknown>);
+    const config = storedAsPatch(own.layer) as Record<string, unknown>;
+    if (own.dropped.length) notes.push(`config: ${own.dropped.join(', ')} skipped (${MASTER_ONLY_REASON})`);
     const dangerNote = dangerDroppedNote(stripped.dropped, 'applied from a template');
     if (dangerNote) notes.push(dangerNote);
     const prompts = [

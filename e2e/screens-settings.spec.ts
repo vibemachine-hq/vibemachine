@@ -1725,6 +1725,36 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     await page.setViewportSize({ width: 1280, height: 860 });
   });
 
+  await step(page, 'project settings: the repository map size of one project (VM-2840)', async () => {
+    const w = watch(page);
+    const config = `${base()}/api/v1/projects/shop/config`;
+    const stored = async () =>
+      ((await (await page.request.get(config)).json()) as { data: { context?: { repo_map_tokens?: number } } }).data
+        .context?.repo_map_tokens;
+    for (const [width, tokens] of [
+      [1280, 4000],
+      [390, 3000],
+    ] as const) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/projects/shop/settings`);
+      await settle(page);
+      const section = page.getByRole('region', { name: 'Advanced' });
+      await section.getByRole('button', { name: /internal tuning/ }).click();
+      // Only the keys that work per project have a row.
+      await expect(section.locator('[data-setting="preview.ports"]')).toHaveCount(1);
+      await expect(section.locator('[data-setting="db_health.wal_mb"]')).toHaveCount(0);
+      const row = section.locator('[data-setting="context.repo_map_tokens"]');
+      await row.getByRole('spinbutton').fill(String(tokens));
+      await row.getByRole('spinbutton').press('Tab');
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click();
+      await expect.poll(stored).toBe(tokens);
+      await expect(row.getByText('overridden here')).toBeVisible();
+      await check(page, w, info, `vm2840-repo-map-${width}`);
+    }
+    await page.request.patch(config, { data: { context: { repo_map_tokens: null } } });
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+
   await step(
     page,
     'settings: roles and issue intake on the Integrations page, scans under Safety (VM-1757)',
@@ -2138,9 +2168,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(row).toHaveClass(/vm-flash/);
       // A platform-only section is not found in a project; the link takes the query to the platform's search.
       await page.getByLabel('Search settings').fill('telegram');
-      // The project's notification keys are found (the approve-from-here flags name Telegram, VM-1734); the platform's
-      // Notifications section is not.
-      await expect(results).toContainText('notifications.approvals');
+      // Nor are the notification keys: they work only for the whole master (VM-2840).
+      await expect(results.getByText(/^notifications\.(approvals|routes)/)).toHaveCount(0);
       await expect(results.getByText('Settings section')).toHaveCount(0);
       await page.getByTestId('settings-search-platform').first().click();
       await expect(page).toHaveURL(/\/settings\?q=telegram$/);

@@ -36,7 +36,9 @@ import {
   resolveConfig,
   retiredModelNotices,
   RUNTIME_MAPPED_FORBID,
+  MASTER_ONLY_REASON,
   SECRET_VALUE_MAX,
+  settingScope,
   validateConfigOverrides,
   valueAtPath,
   WORK_MODES,
@@ -102,7 +104,7 @@ export interface ConfigServiceOptions {
   checkIntegrationRoles?: (before: JsonObject | null | undefined, next: JsonObject, projectId?: string) => void;
   /**
    * Settings a role switches (task VM-1354): the patch extended with what a changed `integrations.roles.*` implies
-   * on the same layer (the notify role → `notifications.channels`). `effective` = the layer's effective config before
+   * on the global layer (the notify role → `notifications.routes`, which only the global layer holds). `effective` = the layer's effective config before
    * the patch (null when it does not resolve).
    */
   rolePatch?: (patch: JsonObject, effective: Config | null) => JsonObject;
@@ -483,6 +485,23 @@ function checkDangerPatch(before: JsonObject, next: JsonObject, what = 'a config
       { paths: raised },
     );
   }
+}
+
+/**
+ * A project patch may not set a key that only works for the whole master (VM-2840): it would be stored without any
+ * effect. Values stored before stay until they are removed.
+ */
+function checkMasterOnly(paths: readonly string[], next: JsonObject): void {
+  const set = new Set(changedConfigPaths({}, next));
+  const refused = paths.filter((p) => set.has(p) && settingScope(p) === 'master');
+  if (refused.length === 0) return;
+  throw new HttpError(
+    400,
+    'validation_failed',
+    `${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ', …' : ''}: ${MASTER_ONLY_REASON} ` +
+      '(vibem config set --global)',
+    refused.map((p) => ({ path: `body.${p}`, message: MASTER_ONLY_REASON })),
+  );
 }
 
 export class ConfigService {
@@ -958,12 +977,6 @@ export class ConfigService {
       );
       patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, `project:${current.slug}`, actor, writer);
-      if (this.opts.rolePatch) {
-        patch = this.opts.rolePatch(
-          patch,
-          effectiveOf({ global: global as ConfigOverrides, project: before as ConfigOverrides }),
-        );
-      }
       const merged = withPresets(
         before,
         opts.restore ? patch : (applyMergePatch(before, patch) as JsonObject),
@@ -980,6 +993,9 @@ export class ConfigService {
         { global: global as ConfigOverrides, project: next as ConfigOverrides },
       ]);
       if (!danger) checkDangerPatch(before, next, opts.restore ? 'a revert' : undefined);
+      // The internal project is the Controller's own (its layer holds e.g. `context_limits.global_controller`); a revert
+      // brings a layer back as it was.
+      if (!current.internal && !opts.restore) checkMasterOnly(paths, next);
       const permissionAudit = this.permissionsCheck(
         paths,
         [

@@ -1192,6 +1192,11 @@ else
 fi
 say "Manage it with: cd $dir && docker compose ps | logs -f master | pull && docker compose up -d"
 mac_notes
+# The repair commands for when the web UI is out of reach (VM-2880), as on its "Cannot reach the master" page.
+say ""
+say "If the master does not answer:"
+say "  read its log:         cd $dir && docker compose logs --tail 100 master"
+say "  check and repair it:  cd $dir && docker compose run --rm --no-deps master vibem-master doctor --fix"
 }
 
 # Nothing here asks on stdin (sudo asks on the terminal), so no command gets it.

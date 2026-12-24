@@ -70,7 +70,8 @@ describe('project settings search (VM-1020)', () => {
       'controllers.danger_mode',
     );
     expect(platformOnlyKey('controllers.danger_mode_until')).toBe(true);
-    expect(platformOnlyKey('controllers.allow_all')).toBe(false);
+    expect(platformOnlyKey('db_health.wal_mb')).toBe(true);
+    expect(platformOnlyKey('context.repo_map_tokens')).toBe(false);
     const listed = searchSettings('longest dev phase', undefined, 20, {
       project: true,
       listed: (p) => p !== 'cycle.max_hours',

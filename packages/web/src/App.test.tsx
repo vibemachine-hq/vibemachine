@@ -353,7 +353,7 @@ describe('live events (task 60, 179)', () => {
     // The 'Needs me' queue follows chat requests too, not every run event (VM-1752).
     expect(domainsOf('run.chat_request')).toEqual(['runs', 'tasks', 'needs-me', 'activity']);
     // A run's start and end move the header's Running line, phase and cycle chip (VM-2050); its end changes costs and
-    // usage (VM-2049); its transcript lines do neither.
+    // usage (VM-2049) and may count a known failure (VM-2828); its transcript lines do neither.
     expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'lanes', 'activity']);
     expect(domainsOf('run.ended')).toEqual([
       'runs',
@@ -361,6 +361,7 @@ describe('live events (task 60, 179)', () => {
       'usage',
       'accounts',
       'cycle',
+      'diagnoses',
       'scheduler',
       'next-mode',
       'lanes',

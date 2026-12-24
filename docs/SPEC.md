@@ -2052,6 +2052,10 @@ select, slider, duration, chips, model, secret, json, …) live in `packages/sha
 It is the single source for the settings UI, its search and CLI help. `meta.test.ts` enforces it: every leaf of
 `ConfigSchema` has metadata, no pattern is stale, controls match the schema types, keys `danger.ts` treats as
 dangerous are `risk: dangerous` (security-gated keys at least `careful`), and the Basic set stays small.
+Every key says where it works (`scope`, VM-2840; read with `settingScope(path)`): `project` = globally and in a project,
+`master` = only the whole master's value is read. A project's settings refuse a `master` key (400, API and CLI), its page
+and search leave it out, and a value stored before is kept and listed with "No effect in this project" and "Remove".
+Reverts, imports and the internal project (the Controller's own) are not refused; templates leave such keys out.
 
 **Setting controls (task 547).** The web UI renders every key with one `SettingField` (`packages/web/src/ui/
 SettingField.tsx`) driven by that metadata: switch; ≤ 4 options segmented, more a dropdown; slider + number with unit;
@@ -4442,6 +4446,8 @@ routing stays in Settings.
   (a schema that does not match the binary is refused) and are recorded in the activity log as actor `admin:local`
   (`auth.password_reset`, `token.created`). An operator can use this to install a
   `vibem` wrapper for the host terminal (`docker exec` into the master container with a saved owner token; task 265).
+  The sign-in card has both commands folded under "Forgot the password?", and "Cannot reach the master" the log and
+  `vibem-master doctor --fix` (VM-2880): static text for Docker and standalone, as the page is public.
   **Password change and sessions in the UI** (task 370, Settings › Security): `POST /auth/password {current_password,
   new_password}` (owner; the current password is checked under the login rate limit — 401 wrong, 429 locked out; the
   new one must differ) signs out every other session and is audited as `auth.password_changed`; `GET /auth/sessions`
@@ -8635,7 +8641,8 @@ like `notifications.*`: a controller that could re-point a role could route code
   Until the Settings routing table lists integrations (VM-1353) such a row is marked "not used yet" on its card and in
   the Add dialog, and its name shows as an "unknown to this page" chip.
 - The `notify` role switches delivery (VM-1354; the notification table since VM-1734): a config patch that sets
-  `integrations.roles.notify` on a layer rewrites that layer's table rows in the same write to what the role names — a
+  `integrations.roles.notify` on the global layer rewrites its table rows (a project's role leaves them: the table works
+  only for the whole master, VM-2840) in the same write to what the role names — a
   built-in or migrated row by its channel name (`webpush`, `ntfy`, …), an added notify integration by its own name.
   Each row keeps the named targets it routes; a target no row names yet joins every event already routed somewhere
   (with none routed at all, the events routed by default), so switching it on delivers at once; a target left out of
