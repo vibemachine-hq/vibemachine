@@ -48,7 +48,12 @@ interface Subscription {
   readsEntry: ((entry: ReadableEntry) => boolean) | undefined;
   /** Throws the 403 of `GET /activity` while a config layer denies the caller `activity.read`. */
   assertReads: () => void;
+  /** `alive=1`: a message with every ping, for browsers, which cannot see ping frames (VM-2728). */
+  alive: boolean;
 }
+
+/** Says only that the connection works: no event, no `seq`. */
+const ALIVE_MESSAGE = JSON.stringify({ type: 'alive' });
 
 /** Events that carry another run's transcript or system log: subject to `runs.read` (VM-1284). */
 const RUN_CONTENT_EVENTS: ReadonlySet<string> = new Set(['run.event', 'run.log']);
@@ -129,6 +134,7 @@ function subscriptionFor(
     readsRun: runReadFilter(permissions, grant),
     readsEntry: entryReadFilter({ repos, permissions }, grant),
     assertReads,
+    alive: first(query.alive) === '1',
   };
 }
 
@@ -137,7 +143,8 @@ function subscriptionFor(
  * tokens only see their project's events, and run tokens only the transcripts, system logs and inbox items they may
  * read (`read-rights.ts`). A denied `activity.read` refuses the stream, and ends an open one. With `since_seq`,
  * durable events after it are replayed first, then live events follow; ephemeral events (`run.event`,
- * `node.heartbeat`) are live only and repeat the last durable seq.
+ * `node.heartbeat`) are live only and repeat the last durable seq. With `alive=1` the caller also gets `{type: 'alive'}`
+ * when the stream starts and with every ping, so it can tell a quiet stream from a dead connection.
  * Requires `@fastify/websocket` on the root instance (see `buildApp`).
  */
 export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): void {
@@ -192,6 +199,11 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
         if (allowed(event, sub) && authenticated()) send(event);
       });
 
+      const sayAlive = (): void => {
+        if (sub.alive && socket.readyState === socket.OPEN) socket.send(ALIVE_MESSAGE);
+      };
+      sayAlive();
+
       let alive = true;
       socket.on('pong', () => {
         alive = true;
@@ -204,6 +216,7 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
         if (!authenticated()) return;
         alive = false;
         socket.ping();
+        sayAlive();
       }, pingMs);
       ping.unref();
 

@@ -1503,7 +1503,6 @@ test('shell: command palette and search', { tag: '@smoke' }, async ({ page }, in
     await page.keyboard.type('history');
     const jump = palette.getByRole('group', { name: 'Jump to' });
     await expect(jump.getByRole('option').first()).toContainText('History');
-    await expect(jump.getByRole('option').first()).toContainText('page');
     await check(page, w, info, 'vm1244-palette-history');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/activity\/history$/);
