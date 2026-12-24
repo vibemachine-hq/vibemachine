@@ -1026,7 +1026,8 @@ export class Scheduler {
         continue;
       }
       if (takenOver.has(project.id)) {
-        entry('waiting', TAKEN_OVER_REASON);
+        // Its kept runs wait for the release too, whatever their limit says (VM-2952).
+        entry('waiting', TAKEN_OVER_REASON + keptNote);
         continue;
       }
       if (off) {
