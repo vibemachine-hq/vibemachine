@@ -1,14 +1,13 @@
-// VM-2222: RunSalvage keeps a lost run's git credentials in `pending` until the node reports `run.salvaged`. A failed
-// push is not reported (the node keeps the dir for its next start), so every later try gets the first answer again: the
-// empty env of an issue that failed, or tokens long expired. The kept work can never be pushed and is removed 7 days on.
-// Expected: SPEC 3.3 (VM-155): "with fresh read + push tokens"; "a failed push ... is retried on the next start".
+// VM-2467 (found by VM-2222, fixed with VM-2283): every try of a node to save a lost run's work gets newly issued git
+// credentials (SPEC 3.3). The master used to remember the first answer until the node reported `run.salvaged`, which it
+// does not after a failed push: the empty answer of a git server that was down came back until the master restarted.
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { RunSalvage } from '../../../../packages/master/src/runs/salvage.js';
-import { SessionSecrets } from '../../../../packages/master/src/secrets/session.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { RunSalvage } from './salvage.js';
+import { SessionSecrets } from '../secrets/session.js';
+import { SecretVault } from '../secrets/vault.js';
+import { memoryDb } from '../../test/db.js';
 
 const T0 = Date.parse('2026-12-01T08:00:00.000Z');
 let db: MasterDatabase;
