@@ -48,6 +48,8 @@ export interface ChecklistInput {
   running: boolean;
   /** The first run reached review: a succeeded work run, or a task of the project in review or done. */
   firstRun: boolean | null;
+  /** Why the last step cannot start although there are tasks ({@link noReadyTask}); null = it can, or runs. */
+  notReady?: string | null;
   /** Why a read failed, shown on its unknown step. */
   failed?: string;
 }
@@ -93,7 +95,7 @@ export function checklistSteps(i: ChecklistInput): ChecklistStep[] {
           key: 'run',
           label: 'Ready check and first run',
           done: i.firstRun,
-          note: i.running ? 'running…' : 'An agent works on the task and hands it over for review.',
+          note: i.running ? 'running…' : (i.notReady ?? 'An agent works on the task and hands it over for review.'),
         },
   ];
 }
@@ -102,6 +104,29 @@ export function checklistSteps(i: ChecklistInput): ChecklistStep[] {
 export function progressText(steps: readonly ChecklistStep[]): string {
   const unknown = steps.filter((s) => s.unknown).length;
   return `${steps.filter((s) => s.done).length} of ${steps.length} done${unknown ? ` · ${unknown} unknown` : ''}`;
+}
+
+const HELD: Partial<Record<Task['status'], string>> = {
+  backlog: 'is in the backlog. Reopen it (⋯) to make it ready.',
+  blocked: 'is blocked. Its page says why.',
+  waiting: 'is waiting. Its page says for what.',
+  in_progress: 'is in progress, but no run works on it. Reopen it (⋯) to make it ready.',
+};
+
+/**
+ * There are tasks but none is ready (VM-2691): what holds the one closest to a run, and that task to open. Without one
+ * that can still run (all cancelled) the board is the place to add one. null = a task is ready, or there is none at all.
+ */
+export function noReadyTask<T extends Pick<Task, 'key' | 'status'>>(
+  tasks: readonly T[],
+): { note: string; task: T | null } | null {
+  if (tasks.length === 0 || tasks.some((t) => t.status === 'ready')) return null;
+  const order: Task['status'][] = ['in_progress', 'backlog', 'blocked', 'waiting'];
+  const task = order.map((s) => tasks.find((t) => t.status === s)).find((t) => t !== undefined) ?? null;
+  return {
+    note: `No task is ready: ${task ? `${task.key} ${HELD[task.status]}` : 'add one on the board.'}`,
+    task,
+  };
 }
 
 /** How many product projects the checklist reads tasks of (the newest ones): onboarding masters have a handful. */
@@ -186,12 +211,14 @@ function Checklist() {
   const firstRunSeen =
     (runs.data ?? []).some((r) => r.status === 'succeeded' && r.mode !== 'controller' && r.mode !== 'chat') ||
     taskList.some((t) => t.status === 'review' || t.status === 'done');
+  const notReady = active ? null : noReadyTask(taskList);
   const steps = checklistSteps({
     accounts: accounts.data ? confirmed.length : null,
     pending: pending?.name ?? null,
     project: projects.data ? project : undefined,
     tasks: project === null || tasks.data ? taskList.length : null,
     running: active !== undefined,
+    notReady: notReady?.note ?? null,
     // `/auth/me` is cached for a minute: a succeeded run or a task in review already counts. Either read alone can
     // say yes; "no" needs both.
     firstRun: firstRunSeen ? true : project === null || (tasks.data && runs.data) ? false : null,
@@ -252,7 +279,11 @@ function Checklist() {
                   {s.done ? <span className="sr-only"> (done)</span> : null}
                   {s.unknown ? <span className="sr-only"> (unknown)</span> : null}
                 </span>
-                <span className={`truncate text-[12px] ${s.unknown ? 'text-red' : 'text-tx3'}`} title={s.note}>
+                {/* What holds the first run back is read in full, also on a phone. */}
+                <span
+                  className={`text-[12px] ${s.key === 'run' && notReady ? '[overflow-wrap:anywhere]' : 'truncate'} ${s.unknown ? 'text-red' : 'text-tx3'}`}
+                  title={s.note}
+                >
                   {s.note}
                 </span>
               </span>
@@ -275,6 +306,13 @@ function Checklist() {
                   className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2"
                 >
                   Open the run
+                </Link>
+              ) : s === next && s.key === 'run' && notReady && project ? (
+                <Link
+                  to={`/projects/${encodeURIComponent(project.slug)}/board${notReady.task ? `?task=${encodeURIComponent(notReady.task.key)}` : ''}`}
+                  className="inline-flex h-8 shrink-0 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2 max-md:h-11"
+                >
+                  {notReady.task ? 'Open the task' : 'Open the board'}
                 </Link>
               ) : null}
             </li>
