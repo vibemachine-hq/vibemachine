@@ -57,7 +57,9 @@ import {
   type PruneResult,
 } from './model.js';
 import { useBackCloses } from '../../ui/backClose.js';
+import { useFollowEnd } from '../../ui/useFollowEnd.js';
 import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
+import { appendTail, EMPTY_TAIL, tailLines, type LogTail } from './logTail.js';
 import { runTaskRef } from '../runs/model.js';
 import { useProjectTaskNames } from '../runs/taskNames.js';
 
@@ -915,20 +917,37 @@ function confirmText(
 
 function LogsDialog({ container: c, onClose }: { container: CContainer; onClose: () => void }) {
   const [follow, setFollow] = useState(false);
-  const [streamed, setStreamed] = useState('');
+  // The followed lines; they stay after the stream ended, until Refresh or Follow. null = the last lines are shown.
+  const [streamed, setStreamed] = useState<LogTail | null>(null);
+  const [ended, setEnded] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
-  const pre = useRef<HTMLPreElement>(null);
+  // Counts the owner's own switches (Follow, Refresh): each shows the end again.
+  const [source, setSource] = useState(0);
   const tail = useQuery({
     queryKey: ['containers', 'logs', c.node_id, c.id],
     queryFn: () =>
       api.ops.getContainerLogs({ params: { id: c.node_id, container: c.id }, query: { tail: 200 } as never }),
-    enabled: !follow,
+    enabled: !follow && !streamed,
   });
+  const onFollow = (on: boolean) => {
+    setStreamed(on ? EMPTY_TAIL : null);
+    setEnded(false);
+    setStreamError(null);
+    setSource((n) => n + 1);
+    setFollow(on);
+  };
+  const refresh = async () => {
+    const res = await tail.refetch();
+    if (res.error) return;
+    // Follow switched on meanwhile has lines of its own.
+    setStreamed((s) => (s === streamed ? null : s));
+    setEnded(false);
+    setStreamError(null);
+    setSource((n) => n + 1);
+  };
   useEffect(() => {
     if (!follow) return;
     const ctl = new AbortController();
-    setStreamed('');
-    setStreamError(null);
     void (async () => {
       try {
         const res = await fetch(
@@ -944,19 +963,24 @@ function LogsDialog({ container: c, onClose }: { container: CContainer; onClose:
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          // Keep the last ~200 KB so a chatty container cannot grow the page without bound.
-          setStreamed((s) => (s + dec.decode(value, { stream: true })).slice(-200_000));
+          const chunk = dec.decode(value, { stream: true });
+          setStreamed((s) => appendTail(s ?? EMPTY_TAIL, chunk));
         }
+        if (ctl.signal.aborted) return;
+        setEnded(true);
       } catch (err) {
-        if (!ctl.signal.aborted) setStreamError(errorMessage(err));
+        if (ctl.signal.aborted) return;
+        setStreamError(errorMessage(err));
+        // Nothing came: the last lines say more than an empty box.
+        setStreamed((s) => (s?.text ? s : null));
       }
+      setFollow(false);
     })();
     return () => ctl.abort();
   }, [follow, c.node_id, c.id]);
-  const text = follow ? streamed : String((tail.data?.result as { logs?: unknown } | undefined)?.logs ?? '');
-  useEffect(() => {
-    if (pre.current) pre.current.scrollTop = pre.current.scrollHeight;
-  }, [text]);
+  const text = streamed ? streamed.text : String((tail.data?.result as { logs?: unknown } | undefined)?.logs ?? '');
+  const first = streamed?.first ?? 0;
+  const box = useFollowEnd<HTMLPreElement>(text, source);
   return (
     <Dialog
       wide
@@ -965,11 +989,11 @@ function LogsDialog({ container: c, onClose }: { container: CContainer; onClose:
       actions={
         <>
           <span className="mr-auto flex items-center gap-2 text-[12px] text-tx2">
-            <Toggle on={follow} label="Follow" onChange={setFollow} />
+            <Toggle on={follow} label="Follow" onChange={onFollow} />
             Follow
           </span>
           {!follow ? (
-            <Button onClick={() => void tail.refetch()} disabled={tail.isFetching}>
+            <Button onClick={() => void refresh()} disabled={tail.isFetching}>
               Refresh
             </Button>
           ) : null}
@@ -979,12 +1003,22 @@ function LogsDialog({ container: c, onClose }: { container: CContainer; onClose:
     >
       {tail.error && !follow ? <ErrorLine className="mb-2">{errorMessage(tail.error)}</ErrorLine> : null}
       {streamError ? <ErrorLine className="mb-2">{streamError}</ErrorLine> : null}
+      {ended ? (
+        <p role="status" className="mb-2 text-[13px] text-yellow">
+          The log ended: the container stopped.
+        </p>
+      ) : null}
       <pre
-        ref={pre}
+        {...box}
         aria-label="Container log"
         className="max-h-[60vh] min-h-[160px] overflow-auto rounded-md border border-bd bg-bg p-2 font-mono text-[11px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap text-tx"
       >
-        {text || (tail.isFetching || follow ? 'Loading…' : 'No output.')}
+        {text
+          ? // A block per line, stable while old lines fall away: the browser keeps the place of a reader who scrolled up.
+            tailLines(text).map((l, i) => <div key={first + i}>{`${l}\n`}</div>)
+          : tail.isFetching || follow
+            ? 'Loading…'
+            : 'No output.'}
       </pre>
     </Dialog>
   );

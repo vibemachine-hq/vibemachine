@@ -21,6 +21,7 @@ import { useProjectConfig } from '../settings/ProjectSettings.js';
 import {
   credentialOf,
   hasCredential,
+  jobWaits,
   mirrorForm,
   mirrorFormError,
   mirrorsBody,
@@ -82,7 +83,8 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
   const [pushing, setPushing] = useState<RepoMirror | null>(null);
   // The divergence as it was shown: a newer one does not slip under an open question (VM-2831).
   const [resetting, setResetting] = useState<{ mirror: RepoMirror; diverged: MirrorDivergence } | null>(null);
-  const [queued, setQueued] = useState<string | null>(null);
+  // Said until that push has ended; then the mirror's own line has the result (VM-2644).
+  const [queued, setQueued] = useState<{ jobId: string; text: string } | null>(null);
   if (!owner && r.mirrors.length === 0) return null;
   // Only auto pushes to public mirrors wait for the push_public approval (VM-1365).
   const autoOn = r.mirrors.some((m) => m.auto && m.public !== false);
@@ -134,7 +136,9 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
           </Link>
         </p>
       ) : null}
-      {queued ? <p className="mt-1 text-[12px] text-green">{queued}</p> : null}
+      {queued && jobWaits(jobs.data ?? [], queued.jobId) ? (
+        <p className="mt-1 text-[12px] text-green">{queued.text}</p>
+      ) : null}
       {save.error && !editing && !removing ? (
         <ErrorLine className="mt-1 text-[12px]">{saveError(save.error)}</ErrorLine>
       ) : null}
@@ -155,9 +159,9 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
           project={project}
           repo={r}
           mirror={pushing}
-          onClose={(branch) => {
+          onClose={(done) => {
             setPushing(null);
-            if (branch) setQueued(`Push of ${branch} to ${pushing.name} queued.`);
+            if (done) setQueued({ jobId: done.jobId, text: `Push of ${done.branch} to ${pushing.name} queued.` });
           }}
         />
       ) : null}
@@ -167,9 +171,10 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
           repo={r}
           mirror={resetting.mirror}
           diverged={resetting.diverged}
-          onClose={(done) => {
+          onClose={(jobId) => {
             setResetting(null);
-            if (done) setQueued(`Reset of ${resetting.diverged.branch} on ${resetting.mirror.name} queued.`);
+            if (jobId)
+              setQueued({ jobId, text: `Reset of ${resetting.diverged.branch} on ${resetting.mirror.name} queued.` });
           }}
         />
       ) : null}
@@ -475,7 +480,7 @@ function PushDialog({
   project: Project;
   repo: Repo;
   mirror: RepoMirror;
-  onClose: (branch?: string) => void;
+  onClose: (queued?: { jobId: string; branch: string }) => void;
 }) {
   const qc = useQueryClient();
   const [branch, setBranch] = useState(r.merge_to);
@@ -483,9 +488,9 @@ function PushDialog({
   const push = useMutation({
     mutationFn: (b: string) =>
       api.ops.pushRepoMirror({ params: { id: project.id, repo: r.id, mirror: mirror.name }, body: { branch: b } }),
-    onSuccess: (_res, b) => {
+    onSuccess: (res, b) => {
       void qc.invalidateQueries({ queryKey: ['mirror-jobs', project.id] });
-      onClose(b);
+      onClose({ jobId: res.job_id, branch: b });
     },
   });
   const b = branch.trim();
@@ -545,7 +550,8 @@ export function ResetMirrorDialog({
   repo: Pick<Repo, 'id' | 'name'>;
   mirror: Pick<RepoMirror, 'name' | 'url'>;
   diverged: MirrorDivergence;
-  onClose: (queued?: boolean) => void;
+  /** With the id of the queued push. */
+  onClose: (jobId?: string) => void;
   /** For tests: a failed request. */
   initialError?: unknown;
 }) {
@@ -556,9 +562,9 @@ export function ResetMirrorDialog({
         params: { id: project.id, repo: r.id, mirror: mirror.name },
         body: { branch: d.branch, reset_from: d.mirror_sha },
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['mirror-jobs', project.id] });
-      onClose(true);
+      onClose(res.job_id);
     },
   });
   const more = d.dropped_count - d.dropped.length;

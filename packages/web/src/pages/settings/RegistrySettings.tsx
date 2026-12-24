@@ -350,27 +350,65 @@ function BuiltinInfo({ row }: { row?: Integration | undefined }) {
   );
 }
 
+/** What is typed into a field and the stored value it was typed over; null = not edited, the field shows the stored one. */
+export type FieldEdit = { value: string; over: string } | null;
+
+/** The edit after typing `value`: it keeps the stored value it started from. */
+export const typed = (edit: FieldEdit, value: string, stored: string): FieldEdit => ({
+  value,
+  over: edit?.over ?? stored,
+});
+
+/** What a field shows, whether saving changes the entry, and whether the entry changed under the edit (VM-2646). */
+export function fieldState(edit: FieldEdit, stored: string): { value: string; changed: boolean; newer: boolean } {
+  const changed = edit !== null && edit.value.trim() !== stored;
+  return { value: edit?.value ?? stored, changed, newer: changed && edit.over !== stored };
+}
+
+/** The edit once `sent` is stored: gone, or what was typed since. */
+export const afterSave = (edit: FieldEdit, sent: string): FieldEdit =>
+  !edit || edit.value === sent ? null : { value: edit.value, over: sent.trim() };
+
+function NewerNote({ stored }: { stored: string }) {
+  return (
+    <span role="status" className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+      {`Changed elsewhere to: ${stored || '(empty)'}`}
+    </span>
+  );
+}
+
 /** The built-in row's registry address (empty = the master URL nodes use) and namespace (empty = vibemachine). */
 function BuiltinEditor({ row }: { row: Integration }) {
   const qc = useQueryClient();
   const ns = typeof row.settings.namespace === 'string' ? row.settings.namespace : '';
-  const [url, setUrl] = useState(row.url ?? '');
-  const [namespace, setNamespace] = useState(ns);
+  // Fields without an edit follow the entry: a save never puts back a value nobody touched here (VM-2646).
+  const [urlEdit, setUrlEdit] = useState<FieldEdit>(null);
+  const [nsEdit, setNsEdit] = useState<FieldEdit>(null);
+  const url = fieldState(urlEdit, row.url ?? '');
+  const namespace = fieldState(nsEdit, ns);
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (sent: { url: string; namespace: string }) =>
       api.ops.patchIntegration(
         {
           params: { ref: row.id },
-          body: { url: url.trim() || null, settings: namespace.trim() ? { namespace: namespace.trim() } : {} },
+          body: {
+            url: sent.url.trim() || null,
+            settings: sent.namespace.trim() ? { namespace: sent.namespace.trim() } : {},
+          },
         },
         { ifVersion: row.version },
       ),
-    onSettled: async () => {
+    // After a refusal too: the entry as it is now is loaded, so the fields show it and Save works again.
+    onSettled: async (_res, err, sent) => {
       await qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
       await qc.invalidateQueries({ queryKey: REGISTRY_USAGE_KEY });
+      if (err) return;
+      setUrlEdit((e) => afterSave(e, sent.url));
+      setNsEdit((e) => afterSave(e, sent.namespace));
     },
   });
-  const changed = url.trim() !== (row.url ?? '') || namespace.trim() !== ns;
+  const changed = url.changed || namespace.changed;
+  const conflict = save.error instanceof ApiError && save.error.code === 'version_conflict';
   useHoldReload(changed);
   const field = 'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx max-md:h-11';
   return (
@@ -379,29 +417,36 @@ function BuiltinEditor({ row }: { row: Integration }) {
         <span className="text-[12px] text-tx2 md:w-40 md:shrink-0">Address nodes use</span>
         <input
           className={field}
-          value={url}
+          value={url.value}
           placeholder="the master URL nodes use"
           aria-label="Built-in registry address"
-          onChange={(e) => setUrl(e.target.value)}
+          onChange={(e) => setUrlEdit(typed(urlEdit, e.target.value, row.url ?? ''))}
         />
       </label>
+      {url.newer ? <NewerNote stored={row.url ?? ''} /> : null}
       <label className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3">
         <span className="text-[12px] text-tx2 md:w-40 md:shrink-0">Namespace</span>
         <input
           className={field}
-          value={namespace}
+          value={namespace.value}
           placeholder="vibemachine"
           aria-label="Built-in registry namespace"
-          onChange={(e) => setNamespace(e.target.value)}
+          onChange={(e) => setNsEdit(typed(nsEdit, e.target.value, ns))}
         />
       </label>
+      {namespace.newer ? <NewerNote stored={ns} /> : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={!changed || save.isPending} onClick={() => save.mutate()}>
+        <Button
+          disabled={!changed || save.isPending}
+          onClick={() => save.mutate({ url: url.value, namespace: namespace.value })}
+        >
           {save.isPending ? 'Saving…' : 'Save address'}
         </Button>
         {save.error ? (
           <span className="text-[12px] text-red" role="alert">
-            {errorMessage(save.error)}
+            {conflict
+              ? 'Not saved: the registry was changed elsewhere. The fields show it as it is now; check them and save again.'
+              : errorMessage(save.error)}
           </span>
         ) : null}
       </div>
