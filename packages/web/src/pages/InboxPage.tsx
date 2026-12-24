@@ -60,7 +60,7 @@ import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, toneVar, type Tone } from '../ui/kit.js';
 import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
-import { ENTITY_HIT, EntityLink, type EntityRef } from '../ui/EntityLink.js';
+import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink, type EntityRef } from '../ui/EntityLink.js';
 import { useAllProjects, useProjects } from '../ui/projects.js';
 import { useComposerKeys } from '../ui/composerKeys.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
@@ -1983,14 +1983,17 @@ export function Pills({
         {project ? (
           <>
             {projectLink ? (
-              <EntityLink
-                to={{ kind: 'project', slug: projectLink.slug, internal: projectLink.internal }}
-                exists={projectLink.exists}
-                className={`min-w-0 break-words [overflow-wrap:anywhere] ${ENTITY_HIT}`}
-                title={project}
-              >
-                {project}
-              </EntityLink>
+              // One line (VM-2534): beside the pills on a phone a long name would wrap into a narrow column.
+              <span className={ENTITY_TRUNCATE}>
+                <EntityLink
+                  to={{ kind: 'project', slug: projectLink.slug, internal: projectLink.internal }}
+                  exists={projectLink.exists}
+                  className={ENTITY_HIT}
+                  title={project}
+                >
+                  {project}
+                </EntityLink>
+              </span>
             ) : (
               <span className="min-w-0 truncate" title={project}>
                 {project}
