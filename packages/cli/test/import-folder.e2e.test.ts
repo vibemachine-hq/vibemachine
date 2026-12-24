@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { secretLooking } from '@vibem/shared/import-folder';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../master/src/app.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
@@ -14,7 +15,6 @@ import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { memoryDb } from '../../master/test/db.js';
 import { listenOnTestPort } from '../../master/test/ports.js';
-import { secretLooking } from '../src/import-folder.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 

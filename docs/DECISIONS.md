@@ -6915,3 +6915,14 @@ and only `origin` has an effect. A branch typed there would look protected and c
 says "Allowed remotes" and "Denied remotes" and refuses what cannot be a remote's name. Branches need no rule: a run
 pushes only its own branch (owner decision 2026-12-06, VM-806), and the example branch shows that. The branch name of
 runs is editable on the workspace repo only, because that pattern names the branch in every repo of the project.
+
+### 2026-12-24 — A folder is imported by upload with the CLI's checks (VM-2833)
+
+The checks and the commit of `vibem project import-folder` moved to `@vibem/shared/import-folder`; the master unpacks the
+archive to its data dir and runs them there, because `.gitignore` is git's to read. A dry run therefore unpacks too, but
+removes it with the request and creates nothing; the real import uploads the archive again instead of keeping it staged.
+The zip and tar readers are our own: the master image has no `unzip`, and both tools write before the paths, links and
+size can be checked. The limits are fixed values, not settings. A link to the outside refuses the archive (the CLI only
+leaves links out), because in an upload it is either an attack or a file the owner would miss. The files go straight to
+the seeded branch before it is protected, so a failed push undoes the project; the CLI needs its import branch only
+because it pushes later.
