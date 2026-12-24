@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { InboxItem, Repo, Run } from '@vibem/shared';
+import { preGateDecision, type InboxItem, type Repo, type Run } from '@vibem/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startHttpGit, type HttpGitServer } from '../../../node/test/http-git.js';
 import { memoryDb } from '../../test/db.js';
@@ -76,6 +76,8 @@ const hasGitleaks = (() => {
 })();
 const CLEAN = 'vibem/run-clean';
 const NAMES = 'vibem/run-names';
+const MOVED = 'vibem/run-moved';
+const MANY = 'vibem/run-many';
 
 beforeAll(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-merge-scan-'));
@@ -105,6 +107,17 @@ beforeAll(async () => {
   git('-C', work, 'checkout', '--quiet', '-b', NAMES, 'main');
   commit(work, 'grüße "neu".txt', 'x', 'names git would quote');
   git('-C', work, 'push', '--quiet', join(root, 'code.git'), NAMES);
+  git('-C', work, 'checkout', '--quiet', '-b', MOVED, 'main');
+  await mkdir(join(work, 'web'));
+  git('-C', work, 'mv', 'README.md', 'web/README.md');
+  git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'a move');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), MOVED);
+  git('-C', work, 'checkout', '--quiet', '-b', MANY, 'main');
+  await mkdir(join(work, 'many'));
+  await Promise.all(Array.from({ length: 2100 }, (_, i) => writeFile(join(work, 'many', `${i}.txt`), '')));
+  git('-C', work, 'add', 'many');
+  commit(work, 'shared.txt', 'x', 'sorted after 2100 others');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), MANY);
   await listenOnTestPort(async (port) => {
     server = await startHttpGit(root, port, { username: 'u', password: 'pw' });
   });
@@ -209,6 +222,19 @@ describe('secret scan before the merge (VM-1133)', () => {
     expect(await scanner().branchPaths(repo, NAMES)).toEqual(['grüße "neu".txt']);
     expect(await scanner().changedPaths(repo, NAMES, sha)).toEqual(['grüße "neu".txt']);
     expect(await scanner().branchPaths({ ...repo, remote: 'ssh://git@gitea.example.com/x.git' }, CLEAN)).toBeNull();
+  });
+
+  it.each([
+    ['a file moved out of the shared area', MOVED, 'README.md'],
+    ['a shared file after thousands of others', MANY, 'shared.txt'],
+    ['a shared file whose name git would quote', NAMES, 'grüße "neu".txt'],
+  ])('the pre-merge gate sees %s, on review and at run end (VM-2470)', async (_what, branch, shared) => {
+    const gate = { shared_paths: [shared], max_packages: null, max_tasks: null, commands: ['pnpm test'] };
+    const s = scanner();
+    const sha = git('-C', join(tmp, 'w'), 'rev-parse', branch);
+    for (const paths of [await s.branchPaths(repo, branch), await s.changedPaths(repo, branch, sha)]) {
+      expect(preGateDecision(gate, { paths: paths!, tasks: 1 }).reasons).toEqual([`shared area ${shared} (1 file)`]);
+    }
   });
 
   it('off: merges without scanning', async () => {

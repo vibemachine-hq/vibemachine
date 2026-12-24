@@ -235,17 +235,7 @@ export class MergeSecretScan {
     if (!/^[0-9a-f]{7,64}$/.test(sha)) return null;
     try {
       const cache = await this.fetchPair(repo, branch);
-      // A renamed file counts at its old path too (VM-2736), and names stay as they are (`-z`: git quotes none).
-      const out = await this.exec([
-        '-C',
-        cache,
-        'diff',
-        '-z',
-        '--name-only',
-        '--no-renames',
-        `refs/heads/${repo.merge_to}...${sha}`,
-      ]);
-      return out.split('\0').filter(Boolean).slice(0, 500);
+      return await this.diffPaths(cache, `refs/heads/${repo.merge_to}...${sha}`);
     } catch (err) {
       this.opts.log?.(
         `${repo.name} ${branch}: changed paths failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -261,21 +251,22 @@ export class MergeSecretScan {
   async branchPaths(repo: Repo, branch: string): Promise<string[] | null> {
     try {
       const cache = await this.fetchPair(repo, branch);
-      const out = await this.exec([
-        '-C',
-        cache,
-        'diff',
-        '-z',
-        '--name-only',
-        `refs/heads/${repo.merge_to}...refs/heads/${branch}`,
-      ]);
-      return out.split('\0').filter(Boolean).slice(0, 2000);
+      return await this.diffPaths(cache, `refs/heads/${repo.merge_to}...refs/heads/${branch}`);
     } catch (err) {
       this.opts.log?.(
         `${repo.name} ${branch}: branch paths failed: ${err instanceof Error ? err.message : String(err)}`,
       );
       return null;
     }
+  }
+
+  /**
+   * Every path of a diff: a renamed file counts at its old path too (VM-2736, VM-2470), names stay as they are (`-z`:
+   * git quotes none). Never cut here: the pre-merge gate judges the whole list, who stores one shortens it.
+   */
+  private async diffPaths(cache: string, range: string): Promise<string[]> {
+    const out = await this.exec(['-C', cache, 'diff', '-z', '--name-only', '--no-renames', range]);
+    return out.split('\0').filter(Boolean);
   }
 
   /**
