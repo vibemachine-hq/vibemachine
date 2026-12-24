@@ -164,7 +164,7 @@ export function usageInsightsRepository({ db }: RepoContext) {
 
     /**
      * Status changes of tasks: every task version whose status differs from the version before it (a created task
-     * has `from` null). `taskIds` narrows to those tasks; `since`/`until` to changes in `[since, until)`.
+     * has `from` null). The oldest version left after the retention clean-up is no change (VM-2468). `taskIds` narrows to those tasks; `since`/`until` to changes in `[since, until)`.
      */
     taskTransitions(q: {
       since?: string;
@@ -182,13 +182,13 @@ export function usageInsightsRepository({ db }: RepoContext) {
             sql`, `,
           )})`,
         );
-      const outer = [sql`(prev IS NULL OR prev != status)`];
+      const outer = [sql`(prev != status OR (prev IS NULL AND op = 'create'))`];
       if (q.since) outer.push(sql`at >= ${q.since}`);
       if (q.until) outer.push(sql`at < ${q.until}`);
       return db.all<TaskTransition>(sql`
         SELECT task_id, project_id, prev AS "from", status AS "to", at, attempts, prev_attempts,
           (SELECT json_extract(e.data, '$.action') FROM events e WHERE e.seq = event_seq) AS action FROM (
-          SELECT entity_id AS task_id, project_id, at, event_seq, json_extract(data, '$.status') AS status,
+          SELECT entity_id AS task_id, project_id, op, at, event_seq, json_extract(data, '$.status') AS status,
             lag(json_extract(data, '$.status')) OVER (PARTITION BY entity_id ORDER BY seq) AS prev,
             json_extract(data, '$.attempts') AS attempts,
             lag(json_extract(data, '$.attempts')) OVER (PARTITION BY entity_id ORDER BY seq) AS prev_attempts

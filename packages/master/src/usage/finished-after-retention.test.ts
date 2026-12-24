@@ -1,15 +1,15 @@
 /**
- * VM-2222: `GET /usage/efficiency` takes a task's status changes from its stored versions (`taskTransitions`, a `lag`
- * over `entity_history`). The daily `gc` job deletes task versions older than `history.retention_days.task` (90 by
- * default), so the oldest version left has no version before it and reads as "changed to done". A task finished more
- * than 90 days ago whose priority or label is edited today counts as finished today.
+ * VM-2468 (found by VM-2222): `GET /usage/efficiency` takes a task's status changes from its stored versions (`taskTransitions`, a `lag`
+ * over `entity_history`). The daily `gc` job deleted all task versions older than `history.retention_days.task` (90 by
+ * default), so the oldest version left had no version before it and read as "changed to done". A task finished more
+ * than 90 days ago whose priority or label is edited today counted as finished today.
  * Expected: SPEC §17.8.1: tasks that reached done in the period.
  */
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { createMasterDatabase, type MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { gcRunner } from '../../../../packages/master/src/jobs/gc.js';
-import { UsageInsights } from '../../../../packages/master/src/usage/insights.js';
-import { UsageService } from '../../../../packages/master/src/usage/service.js';
+import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
+import { gcRunner } from '../jobs/gc.js';
+import { UsageInsights } from './insights.js';
+import { UsageService } from './service.js';
 
 const DAY = 86_400_000;
 const START = Date.parse('2026-07-01T08:00:00Z');
@@ -25,7 +25,12 @@ afterEach(() => db.close());
 async function finishedLastWeek(gc: boolean): Promise<{ done: number; count: number }> {
   const r = db.repos;
   const project = r.projects.create({ slug: 'demo', name: 'Demo' });
-  const task = r.tasks.create({ project_id: project.id, title: 'old', type: 'feature', status: 'in_progress' } as never);
+  const task = r.tasks.create({
+    project_id: project.id,
+    title: 'old',
+    type: 'feature',
+    status: 'in_progress',
+  } as never);
   const run = r.runs.create({
     project_id: project.id,
     mode: 'dev',
@@ -55,7 +60,10 @@ async function finishedLastWeek(gc: boolean): Promise<{ done: number; count: num
   r.tasks.update(task.id, { priority: 3 } as never);
   t += DAY;
   if (gc) {
-    await gcRunner(r, () => t)({
+    await gcRunner(
+      r,
+      () => t,
+    )({
       progress: () => undefined,
       log: () => undefined,
       signal: new AbortController().signal,
@@ -71,4 +79,21 @@ it('control: an old finished task that is edited does not count while its versio
 });
 it('it does not count after the daily cleanup either', async () => {
   expect(await finishedLastWeek(true)).toEqual({ done: 0, count: 0 });
+});
+
+it('a task created before the retention window and finished in it counts, before and after the cleanup', async () => {
+  const r = db.repos;
+  const project = r.projects.create({ slug: 'demo', name: 'Demo' });
+  const task = r.tasks.create({ project_id: project.id, title: 'slow', status: 'review' } as never);
+  t = START + 100 * DAY;
+  r.tasks.update(task.id, { status: 'done' });
+  t += DAY;
+  const done = () => {
+    const usage = new UsageService({ repos: r, now: () => t });
+    const e = new UsageInsights({ repos: r, period: (q) => usage.period(q) }).efficiency({ since: '7d' } as never);
+    return e.finished_tasks.count;
+  };
+  expect(done()).toBe(1);
+  r.history.purge('task', new Date(t - 90 * DAY).toISOString());
+  expect(done()).toBe(1);
 });
