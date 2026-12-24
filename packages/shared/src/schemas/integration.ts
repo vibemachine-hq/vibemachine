@@ -109,6 +109,12 @@ export const INTEGRATION_EXTRA_SECRET_FIELDS: Readonly<Record<string, readonly I
   oci: [PULL_SECRET],
   ghcr: [PULL_SECRET],
   dockerhub: [PULL_SECRET],
+  harbor: [
+    {
+      ...PULL_SECRET,
+      help: 'Secret of the pull robot (read-only) that nodes and deploys pull with; empty = anonymous pulls (public projects). The sign-in secret never leaves the master for a pull.',
+    },
+  ],
   // What pipeline steps read of a deploy target besides its secret (VM-849, VM-851, VM-1157).
   docker: [
     {

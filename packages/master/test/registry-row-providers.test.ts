@@ -201,7 +201,12 @@ describe('registry role on the registry providers of SPEC §17.44.5', () => {
       kinds: ['registry'],
       provider: 'harbor',
       url: 'https://registry.example.com',
-      auth: { method: 'basic', username: 'robot$team+ci', secret: { value: TOKEN } },
+      auth: {
+        method: 'basic',
+        username: 'robot$team+ci',
+        secret: { value: TOKEN },
+        extra: { pull_secret: { value: 'pull-robot-not-real' } }, // secret-scan: allow (fake)
+      },
       settings: { project: 'team', pull_robot: 'robot$team+pull' },
     });
     expect(created.statusCode, created.body).toBe(201);
@@ -213,5 +218,8 @@ describe('registry role on the registry providers of SPEC §17.44.5', () => {
     const facet = svc.facet();
     await facet.repositories('team/');
     expect(seen).toEqual(['/api/v2.0/projects/team/repositories']);
+    // A pull uses the read-only robot with the secret the dialog stores for it (VM-2883).
+    expect(facet.login({ pullOnly: true })).toEqual({ username: 'robot$team+pull', password: 'pull-robot-not-real' });
+    expect(facet.login({})).toEqual({ username: 'robot$team+ci', password: TOKEN });
   });
 });

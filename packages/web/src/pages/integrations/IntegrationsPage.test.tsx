@@ -847,6 +847,10 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
       expect.objectContaining({ key: 'project', label: 'Project', required: true }),
       expect.objectContaining({ key: 'pull_robot', required: false }),
     ]);
+    // The secret of that robot (VM-2883).
+    expect(registry.find((c) => c.provider === 'harbor')?.extraSecrets).toEqual([
+      expect.objectContaining({ key: 'pull_secret', label: 'Registry pull token' }),
+    ]);
     expect(registry.find((c) => c.provider === 'oci')?.settings.map((f) => f.key)).toEqual(['namespace']);
     const git = providerChoices('git');
     expect(git.find((c) => c.id === 'codeberg')?.settings.map((f) => f.label)).toEqual(['Owner']);
