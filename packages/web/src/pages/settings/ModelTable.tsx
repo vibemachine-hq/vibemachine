@@ -3,8 +3,9 @@
  * its runs use, edited as one table in Settings › General (global and project). Rows = dev (with the dev task types
  * research and design under it, VM-1957: their cells show where the value comes from), test, merge, controller,
  * chat; columns = Claude and Codex, each cell a model picker and an effort picker. No column is marked as in use: a
- * run's provider is the provider of the account it gets (VM-1906), not a setting of the row. On a phone every mode is a
- * card with its two provider cells. On the project layer a cell the
+ * run's provider is the provider of the account it gets (VM-1906), not a setting of the row. A cell is one line (VM-2775:
+ * no box, the model's description only in the opened picker and the hover title); a table under 740 px wide, as on a
+ * phone, shows the mode as a small heading over a Claude and a Codex line. On the project layer a cell the
  * project sets shows "overridden here" with Reset; a cell set in the global layer says so on the global page.
  */
 import { PROVIDERS, providerName, type Provider } from '@vibem/shared';
@@ -79,8 +80,6 @@ export function cellSource(
   return order[best]!;
 }
 
-const SOURCE_LABEL = { default: 'built-in', global: 'global', project: 'project' } as const;
-
 function Cell({
   rows,
   editing,
@@ -94,61 +93,66 @@ function Cell({
   layer: 'global' | 'project';
   row: string;
   provider: Provider;
-  /** Show where the value comes from (the dev task type rows, VM-1957). */
+  /** Say which layer sets the value (the dev task type rows, VM-1957); a built-in one says nothing (VM-2775). */
   showSource?: boolean;
 }) {
   const here = cellSetHere(rows, editing, layer, row, provider);
   const source = showSource ? cellSource(rows, editing, layer, row, provider) : null;
   const ctx = { valueOf: (path: string) => configValue(rows, editing, path) };
+  // One line: model and effort side by side; a second one only for a cell set here or inherited from a set layer.
   return (
     <div
       data-cell={`${row}.${provider}`}
-      className="flex min-w-0 flex-col gap-1.5 rounded-md border border-bd px-2.5 py-2"
+      data-source={source ?? undefined}
+      className="flex min-w-0 flex-wrap items-start gap-x-1.5 gap-y-1"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px]">
-        {/* The provider label only where there is no column header (phone cards). */}
-        <span className="font-medium text-tx md:hidden">{providerName(provider)}</span>
-        {here ? (
-          <Pill tone={layer === 'project' ? 'blue' : 'gray'}>
-            {layer === 'project' ? 'overridden here' : 'set here'}
-          </Pill>
-        ) : source ? (
-          <span data-source={source} className="text-tx3">
-            {`from ${SOURCE_LABEL[source]}`}
-          </span>
-        ) : null}
-        {here && layer === 'project' ? (
-          <button
-            type="button"
-            className="text-[12px] text-tx2 underline-offset-2 hover:text-tx hover:underline"
-            title="Reset to inherited"
-            onClick={() => {
-              for (const f of FIELDS) {
-                const path = `models.${row}.${provider}.${f}`;
-                if (rows.find((r) => r.path === path)?.source === 'project') editing.edit(path, { kind: 'reset' });
-                else editing.undo(path);
-              }
-            }}
-          >
-            Reset
-          </button>
-        ) : null}
-      </div>
+      {/* The provider label only where there is no column header (the narrow layout). */}
+      <span className="w-11 shrink-0 pt-1.5 text-[12px] text-tx2 max-md:pt-3 @min-[740px]:hidden">
+        {providerName(provider)}
+      </span>
       {FIELDS.map((f) => {
         const path = `models.${row}.${provider}.${f}`;
         const value = configValue(rows, editing, path);
         return (
-          <div key={f} data-setting={path} className="min-w-0">
+          <div key={f} data-setting={path} className={f === 'model' ? 'min-w-0 flex-1' : 'flex w-[96px] shrink-0'}>
             <SettingInput
               path={path}
               meta={resolveSetting(path, value)}
               value={value}
               ctx={ctx}
               onChange={(v) => stageValue(rows, editing, path, v)}
+              compact
             />
           </div>
         );
       })}
+      {here || (source && source !== 'default') ? (
+        <div className="flex min-w-0 basis-full items-center gap-1.5 text-[12px] @max-[740px]:pl-[50px]">
+          {here ? (
+            <Pill tone={layer === 'project' ? 'blue' : 'gray'}>
+              {layer === 'project' ? 'overridden here' : 'set here'}
+            </Pill>
+          ) : (
+            <span className="text-tx3">{`from ${source}`}</span>
+          )}
+          {here && layer === 'project' ? (
+            <button
+              type="button"
+              className="text-[12px] text-tx2 underline-offset-2 hover:text-tx hover:underline max-md:min-h-11 max-md:px-2"
+              title="Reset to inherited"
+              onClick={() => {
+                for (const f of FIELDS) {
+                  const path = `models.${row}.${provider}.${f}`;
+                  if (rows.find((r) => r.path === path)?.source === 'project') editing.edit(path, { kind: 'reset' });
+                  else editing.undo(path);
+                }
+              }}
+            >
+              Reset
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -185,10 +189,10 @@ export function ModelTable({
       <li
         key={row}
         data-row={row}
-        className="grid min-w-0 gap-2 md:grid-cols-[minmax(110px,160px)_minmax(0,1fr)_minmax(0,1fr)] max-md:rounded-md max-md:border max-md:border-bd max-md:p-2"
+        className="grid min-w-0 gap-x-3 gap-y-1.5 py-2 @min-[740px]:grid-cols-[130px_minmax(0,1fr)_minmax(0,1fr)] @min-[740px]:py-1.5"
       >
         {taskType ? (
-          <span className="flex min-w-0 flex-col pt-2 md:pl-3 max-md:pt-0">
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 @min-[740px]:pl-3">
             <span className="text-[13px] font-medium text-tx">{label}</span>
             <span className="text-[12px] text-tx3">
               dev task type
@@ -198,7 +202,7 @@ export function ModelTable({
             </span>
           </span>
         ) : (
-          <span className="min-w-0 pt-2 text-[13px] font-medium text-tx max-md:pt-0">{label}</span>
+          <span className="min-w-0 text-[13px] font-medium text-tx @min-[740px]:pt-1.5">{label}</span>
         )}
         {PROVIDERS.map((p) => (
           <Cell
@@ -231,44 +235,46 @@ export function ModelTable({
         title={`Models and ${plainTerm('effort', plain ? 'simple' : 'expert')}`}
         right={plain ? undefined : <span className="font-mono max-md:hidden">models</span>}
       />
-      <div data-testid="model-table" className="flex min-w-0 flex-col gap-2 px-4 py-3">
-        {plain ? <OnDemand label="How the columns work">{description}</OnDemand> : description}
-        {/* Column headers: the table on wide screens; a phone shows one card per mode instead. */}
-        <div
-          aria-hidden
-          className="grid grid-cols-[minmax(110px,160px)_minmax(0,1fr)_minmax(0,1fr)] gap-2 text-[12px] font-medium text-tx3 max-md:hidden"
-        >
-          <span>Mode</span>
-          {PROVIDERS.map((p) => (
-            <span key={p}>{providerName(p)}</span>
-          ))}
-        </div>
-        {plain ? (
-          <>
-            <ul aria-label="Models per mode" className="flex min-w-0 flex-col gap-2">
-              {MODEL_TABLE_ROWS.filter((r) => MODEL_TABLE_PLAIN_ROWS.includes(r.row)).map(item)}
-            </ul>
-            <OnDemand label="More kinds of work" open={moreSetHere}>
-              <ul aria-label="More kinds of work" className="flex min-w-0 flex-col gap-2">
-                {more.map(item)}
+      <div className="@container px-4 py-3">
+        <div data-testid="model-table" className="flex min-w-0 flex-col gap-2">
+          {plain ? <OnDemand label="How the columns work">{description}</OnDemand> : description}
+          {/* Column headers: the table on wide screens; a narrow one names the provider on every line. */}
+          <div
+            aria-hidden
+            className="grid grid-cols-[130px_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 text-[12px] font-medium text-tx3 @max-[740px]:hidden"
+          >
+            <span>Mode</span>
+            {PROVIDERS.map((p) => (
+              <span key={p}>{providerName(p)}</span>
+            ))}
+          </div>
+          {plain ? (
+            <>
+              <ul aria-label="Models per mode" className="min-w-0 divide-y divide-bd">
+                {MODEL_TABLE_ROWS.filter((r) => MODEL_TABLE_PLAIN_ROWS.includes(r.row)).map(item)}
               </ul>
-            </OnDemand>
-          </>
-        ) : (
-          <ul aria-label="Models per mode" className="flex min-w-0 flex-col gap-2">
-            {MODEL_TABLE_ROWS.map(item)}
-          </ul>
-        )}
-        <ExpertOnly>
-          <p className="text-[12px] text-tx3">
-            {ruleCount
-              ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts; on the research and design rows only rules naming the type change the model); a task's model override wins over them. `
-              : "No model rules: every run uses its cell; a task's model override still wins. "}
-            <Link to={rulesHref} className="text-ac hover:underline">
-              Model rules
-            </Link>
-          </p>
-        </ExpertOnly>
+              <OnDemand label="More kinds of work" open={moreSetHere}>
+                <ul aria-label="More kinds of work" className="min-w-0 divide-y divide-bd">
+                  {more.map(item)}
+                </ul>
+              </OnDemand>
+            </>
+          ) : (
+            <ul aria-label="Models per mode" className="min-w-0 divide-y divide-bd">
+              {MODEL_TABLE_ROWS.map(item)}
+            </ul>
+          )}
+          <ExpertOnly>
+            <p className="text-[12px] text-tx3">
+              {ruleCount
+                ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts; on the research and design rows only rules naming the type change the model); a task's model override wins over them. `
+                : "No model rules: every run uses its cell; a task's model override still wins. "}
+              <Link to={rulesHref} className="text-ac hover:underline">
+                Model rules
+              </Link>
+            </p>
+          </ExpertOnly>
+        </div>
       </div>
     </Card>
   );

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { boardKey } from '../board/model.js';
 import { RUN_LIST_COLUMNS, runHoverText, runListColumns, runListParts, runsListKey, runTaskRef } from './model.js';
-import { RunsPage } from './RunsPage.js';
+import { RunsPage, tableFit } from './RunsPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = {
@@ -133,5 +133,19 @@ describe('RunsPage in both modes (VM-2200)', () => {
     expect(expert).toMatch(/>dev<\/span>/);
     expect(simple).toMatch(/>Build<\/span>/);
     expect(simple).not.toMatch(/>dev<\/span>/);
+  });
+});
+
+describe('runs table fit (VM-2757)', () => {
+  const full = { narrow: false, need: 0 };
+  it('leaves columns out when the table is wider than its card, not when it fits exactly', () => {
+    expect(tableFit(full, 953, 982)).toEqual({ narrow: true, need: 982 });
+    expect(tableFit(full, 982, 982)).toBe(full);
+  });
+  it('brings them back only with room to spare, so a page scrollbar does not toggle them', () => {
+    const narrow = { narrow: true, need: 982 };
+    expect(tableFit(narrow, 953, 953)).toBe(narrow);
+    expect(tableFit(narrow, 990, 990)).toBe(narrow);
+    expect(tableFit(narrow, 1002, 1002)).toEqual(full);
   });
 });

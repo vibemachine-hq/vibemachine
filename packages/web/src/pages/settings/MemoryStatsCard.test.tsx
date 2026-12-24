@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ConfigDocument, Project, ProjectMemoryStats } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { currentMemory, MemoryStatsCard, memorySetBy, overrideText } from './MemoryStatsCard.js';
+import { currentMemory, MemoryStats, memorySetBy, overrideText } from './MemoryStatsCard.js';
 
 const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
 const doc = (request: number | null, limit: number | null) =>
@@ -25,12 +25,12 @@ function render(stats: ProjectMemoryStats, d: ConfigDocument) {
   c.setQueryData(['memory-stats', 'P1'], stats);
   return renderToString(
     <QueryClientProvider client={c}>
-      <MemoryStatsCard project={project} doc={d} />
+      <MemoryStats project={project} doc={d} />
     </QueryClientProvider>,
   );
 }
 
-describe('MemoryStatsCard (task VM-442)', () => {
+describe('MemoryStats (task VM-442)', () => {
   it('shows peaks per mode, now vs suggested, and Apply', () => {
     expect(currentMemory(doc(2048, null))).toEqual({ request: 2048, limit: null });
     const html = render(STATS, doc(2048, null));
@@ -44,12 +44,9 @@ describe('MemoryStatsCard (task VM-442)', () => {
     expect(render(STATS, doc(1408, 3712))).toContain('>Applied<');
   });
 
-  it('without measurements or with too few runs it says why', () => {
-    // One sentence for the empty case, no 'last 50 runs' header and no '0 of the last 0' reason (VM-427).
+  it('stays away without measurements (VM-2778); with too few runs it says why', () => {
     const none = render({ ...STATS, modes: [], overall: null, suggestion: null, reason: 'x' }, doc(2048, null));
-    expect(none).toContain('No run of this project has measured its peak memory yet; a suggestion needs 5 such runs.');
-    expect(none).not.toContain('last 50 runs');
-    expect(none).not.toContain('>x<');
+    expect(none).toBe('');
     const few = render(
       { ...STATS, suggestion: null, reason: '2 of the last 2 ended runs measured …' },
       doc(2048, null),

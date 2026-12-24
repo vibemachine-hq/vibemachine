@@ -8,7 +8,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { ControllerPage } from './Pages.js';
-import { chatState, globalChatsKey, isUnread, newChatBlocked, swapSeen } from './controller/GlobalChats.js';
+import { GlobalChats, globalChatsKey, isUnread, newChatBlocked, swapSeen } from './controller/GlobalChats.js';
 
 const INTERNAL = 'P-INTERNAL';
 const ended = (id: string, started_at: string, chat_id: string | null = null): Run =>
@@ -91,24 +91,49 @@ describe('global controller chats (VM-2117)', () => {
     expect(html).toContain('aria-label="Controller chats"');
     expect(html).toContain('Releases');
     expect(html).toContain('Node pi is slow');
-    expect(html).toContain('working');
-    expect(html).toContain('sleeping');
-    expect(html).toContain('Main · inbox and notices');
+    // One word per state, the one of the open chat's bar (VM-2766): a turn in progress is still "running".
+    expect(html).toContain('>running<');
+    expect(html).toContain('>sleeping<');
+    expect(html).toContain('★ Releases · running');
+    expect(html).not.toMatch(/>(working|active)</);
+    // The star alone marks the main chat, in the list and in the title row.
+    expect(html.match(/aria-label="Main chat"/g)).toHaveLength(2);
+    expect(html).not.toContain('Main · inbox and notices');
     expect(html).toContain('2 of 5');
-    // The main chat is open: its bar has Rename but neither Close nor Make main.
-    expect(html).toContain('aria-label="Rename chat"');
-    expect(html).not.toContain('aria-label="Close chat"');
-    expect(html).not.toContain('aria-label="Make main chat"');
+    // Long titles get two lines; phones have the select, so no title row.
+    expect(html).toMatch(/class="line-clamp-2[^"]*"[^>]*>Releases</);
+    expect(html).toMatch(/data-testid="chat-title" class="[^"]*max-md:hidden/);
   });
 
-  it('another chat shows only its own earlier sessions and can be closed or made main', () => {
+  it('another chat shows only its own earlier sessions', () => {
     const earlier = [ended('A', '2026-12-17T08:00:00Z'), ended('B', '2026-12-17T09:00:00Z', 'C1')];
     const html = render(earlier, two, '/controller?chat=C1');
     expect(html).toContain('Show earlier session (1 more)');
-    expect(html).toContain('aria-label="Close chat"');
-    expect(html).toContain('aria-label="Make main chat"');
     // The main chat's history stays its own.
     expect(render(earlier, two)).toContain('Show earlier session (1 more)');
+  });
+
+  it('hands the open chat its menu actions: rename; make main and close unless it is the main chat (VM-2766)', () => {
+    const labels = (chatId: string) => {
+      const c = new QueryClient();
+      c.setQueryData(globalChatsKey, two);
+      let got: string[] = [];
+      renderToString(
+        <QueryClientProvider client={c}>
+          <MemoryRouter>
+            <GlobalChats chatId={chatId}>
+              {(_chat, _title, actions) => {
+                got = actions.map((a) => a.label);
+                return null;
+              }}
+            </GlobalChats>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      return got;
+    };
+    expect(labels('main')).toEqual(['Rename chat']);
+    expect(labels('C1')).toEqual(['Rename chat', 'Make main chat', 'Close chat']);
   });
 
   it('New chat is disabled with the reason at 5 open chats', () => {
@@ -128,7 +153,7 @@ describe('global controller chats (VM-2117)', () => {
     expect(html).toContain('Back to the main chat');
   });
 
-  it('marks unread chats, states and swaps the seen marks with the main chat', () => {
+  it('marks unread chats and swaps the seen marks with the main chat', () => {
     const c1 = two.items[1]!;
     expect(isUnread(c1, {}, 'main')).toBe(true);
     expect(isUnread(c1, { C1: '2026-12-17T11:00:00Z' }, 'main')).toBe(false);
@@ -137,9 +162,5 @@ describe('global controller chats (VM-2117)', () => {
     expect(isUnread(chat('C2', 'empty'), {}, 'main')).toBe(false);
     expect(swapSeen({ main: 'a', C1: 'b', C2: 'c' }, 'C1')).toEqual({ main: 'b', C1: 'a', C2: 'c' });
     expect(swapSeen({ C1: 'b' }, 'C1')).toEqual({ main: 'b' });
-    expect(chatState({ status: 'running', working: false }).label).toBe('active');
-    expect(chatState({ status: 'running', working: true }).label).toBe('working');
-    expect(chatState({ status: 'idle' }).label).toBe('sleeping');
-    expect(chatState({ status: null }).label).toBe('no session');
   });
 });

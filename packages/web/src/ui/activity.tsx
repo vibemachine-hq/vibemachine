@@ -258,7 +258,14 @@ export function ActivityButton({ activity }: { activity: RunActivityView | undef
  * The waiting state in a status bar (one short chip): "wakes 18:05" or "waiting"; the whole line with the reason is
  * its tooltip and accessible name. Nothing while the session works.
  */
-export function WaitingChip({ activity }: { activity: RunActivityView | undefined }) {
+export function WaitingChip({
+  activity,
+  short = false,
+}: {
+  activity: RunActivityView | undefined;
+  /** Without "(in 23 min)" at any width (table cells, VM-2757). */
+  short?: boolean;
+}) {
   const now = useNow();
   const text = waitingText(activity, now);
   if (!text || !activity) return null;
@@ -272,7 +279,7 @@ export function WaitingChip({ activity }: { activity: RunActivityView | undefine
     >
       <AlarmClock size={13} aria-hidden="true" />
       <span className="font-mono text-[11px]">{activity.wake ? `wakes ${clock(activity.wake.at)}` : 'waiting'}</span>
-      {activity.wake ? (
+      {activity.wake && !short ? (
         <span className="hidden text-[11px] text-tx3 @xl:inline">{`(${inText(activity.wake.at, now)})`}</span>
       ) : null}
     </span>

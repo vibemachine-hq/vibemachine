@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { errorField, errorMessage } from '../lib/api.js';
+import type { UiMode } from '@vibem/shared';
 import { plainTerm, useKitMode } from './simple.js';
 
 export type Tone = 'gray' | 'tx2' | 'tx3' | 'blue' | 'yellow' | 'teal' | 'green' | 'red' | 'ac';
@@ -165,11 +166,14 @@ export function StatusPill({ status }: { status: string }) {
  */
 export function RunStatusPill({ status }: { status: string }) {
   const mode = useKitMode();
-  if (status === 'idle') return <Pill tone="gray">{plainTerm('sleeping', mode)}</Pill>;
-  if (status === 'stopped' && mode === 'simple') {
-    return <Pill tone={statusTone(status)}>{plainTerm('stopped', mode)}</Pill>;
-  }
-  return <StatusPill status={status} />;
+  return <Pill tone={status === 'idle' ? 'gray' : statusTone(status)}>{runStatusWord(status, mode)}</Pill>;
+}
+
+/** The word {@link RunStatusPill} shows, for places that take text only (an `<option>`). */
+export function runStatusWord(status: string, mode: UiMode): string {
+  if (status === 'idle') return plainTerm('sleeping', mode);
+  if (status === 'stopped') return plainTerm('stopped', mode);
+  return status.replace(/_/g, ' ');
 }
 
 /** Node state (task 383): `ready` is green here — a task's `ready` stays neutral in `StatusPill`. */
@@ -196,6 +200,32 @@ export function Card({ children, className = '', id }: { children: ReactNode; cl
     <section id={id} className={`min-w-0 rounded-lg border border-bd bg-s1 ${className}`}>
       {children}
     </section>
+  );
+}
+
+/**
+ * One line of a card of occasional actions (VM-2778): what it does and its button; `children` hold the open dialog.
+ */
+export function ActionRow({
+  title,
+  text,
+  action,
+  children,
+}: {
+  title: string;
+  text: ReactNode;
+  action: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-[13px]">
+      <div className="min-w-0 flex-1 basis-[220px]">
+        <p className="font-[600] text-tx">{title}</p>
+        <p className="text-tx2">{text}</p>
+      </div>
+      {action}
+      {children}
+    </div>
   );
 }
 
