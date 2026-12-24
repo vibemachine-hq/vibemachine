@@ -123,7 +123,7 @@ export interface ControllerChatProps {
   titleOnPhone?: boolean;
   /** Actions on the chat itself (rename, make main, close), after the session's in the ⋯ menu. */
   chatActions?: SessionMenuItem[] | undefined;
-  /** Token scope of the session, shown in the header (`controller:<slug>`, `controller:global`). */
+  /** Token scope of the session, shown in the header in expert mode (`controller:<slug>`, `controller:global`). */
   scope: string;
   /**
    * Actor of the controller (`controller:<project id>` / `controller:global`): its open confirmations of destructive
@@ -661,12 +661,15 @@ export function ControllerChat({
             controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
             filters and actions out, and a running step comes right after the state so it stays in view. */}
               <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
-                {/* Without a session the hint is the only explanation: the scope gives way on narrow cards (VM-708). */}
-                <span
-                  className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : 'hidden @xl:inline'}`}
-                >
-                  {scope}
-                </span>
+                {/* Without a session the hint is the only explanation: the scope gives way on narrow cards (VM-708).
+                    Simple mode never shows this internal name (VM-2528). */}
+                {simple ? null : (
+                  <span
+                    className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : 'hidden @xl:inline'}`}
+                  >
+                    {scope}
+                  </span>
+                )}
                 {run ? (
                   <>
                     {/* While the session waits, its activity control says more than "running": the pill gives way on

@@ -17,7 +17,7 @@ const run = (over: Partial<Run>): Run =>
     ...over,
   }) as Run;
 
-const chat = (mode: 'simple' | 'expert', r: Run) =>
+const chat = (mode: 'simple' | 'expert', r: Run | null) =>
   renderInMode(
     <ControllerChat
       queryKey={['controller', 'p']}
@@ -34,7 +34,7 @@ const chat = (mode: 'simple' | 'expert', r: Run) =>
     {
       seed: (c) => {
         c.setQueryData(['controller', 'p'], r);
-        c.setQueryData(['runs', r.id, 'inputs'], []);
+        if (r) c.setQueryData(['runs', r.id, 'inputs'], []);
       },
     },
   );
@@ -62,6 +62,14 @@ describe('controller chat per mode (VM-2203)', () => {
     expect(html).not.toContain('claude-sonnet-5-5');
     expect(html).toContain('aria-label="Session actions"');
     expect(chat('expert', run({}))).toMatch(/Current context of this session/);
+  });
+
+  it('the internal name controller:<project> shows in expert mode only, with and without a session (VM-2528)', () => {
+    for (const r of [null, run({}), run({ status: 'stopped' })]) {
+      expect(chat('simple', r)).not.toContain('controller:shop');
+      expect(chat('expert', r)).toContain('>controller:shop<');
+    }
+    expect(chat('simple', null)).toContain('Your first message starts the session.');
   });
 
   it('plain words in simple mode: idle, ended, earlier conversation; expert keeps sleeping and session', () => {
