@@ -3788,11 +3788,6 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
         await expect(block.getByLabel('Active runs').or(block.getByText(/^No runs on /))).toBeVisible();
         await check(page, w, info, 'usage-nodes');
         // The mouse reaches the list: it stays open under it, and Hide closes it (VM-2669).
-        // The screenshot above can take the pointer off the chart (resize, scroll): point at it again.
-        await page.mouse.move(0, 0);
-        await block.scrollIntoViewIfNeeded();
-        const again = (await chart.boundingBox())!;
-        await page.mouse.move(again.x + again.width - 2, again.y + again.height / 2);
         const hide = block.getByRole('button', { name: 'Hide' });
         await hide.hover();
         await expect(block.getByText(/^Runs active /)).toBeVisible();
