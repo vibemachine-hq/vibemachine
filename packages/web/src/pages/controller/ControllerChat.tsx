@@ -64,12 +64,13 @@ import { Confirmations } from './Confirmations.js';
 import { DangerModeStrip } from './DangerModeStrip.js';
 import { SessionMenu, type SessionMenuItem } from './SessionMenu.js';
 import { LimitStatus } from './LimitStatus.js';
+import { currentEdit, editDraft, type MessageEdit } from './messageEdit.js';
 import { EarlierSessions, useEarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { ComposerNoteProvider } from '../../transcript/composerNote.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
-import { draftSent, type SentMessage, useDraft } from '../../ui/drafts.js';
+import { afterSend, draftSent, type SentMessage, useDraft, writeDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
 import { useModelCatalog } from '../../ui/modelCatalog.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
@@ -270,9 +271,9 @@ export function ControllerChat({
   const [text, setText] = useDraft(draftKey ?? null);
   const att = useComposerAttachments(draftKey ?? null);
   // The server took it: gone from the composer, also when this page was left meanwhile (VM-2637).
-  const sent = (message: SentMessage, next = '') => {
-    if (draftKey) return void draftSent(draftKey, message, next);
-    setText(next);
+  const sent = (message: SentMessage) => {
+    if (draftKey) return void draftSent(draftKey, message);
+    setText('');
     att.clear();
   };
   // Messages waiting for the agent's turn (task VM-173): the composer says how many.
@@ -313,18 +314,28 @@ export function ControllerChat({
     },
   });
   // Edit of the owner's last sent message (task VM-1415): its text goes into the composer; sending re-runs the turn.
-  const [editing, setEditing] = useState<{ inputId: string; draft: string } | null>(null);
+  // It has a draft of its own (VM-2618), `text` stays the unsent message.
+  const [editing, setEditing] = useState<MessageEdit | null>(null);
+  const edit = useCallback((inputId: string, value: string) => {
+    setEditing({ inputId, text: value });
+    writeDraft(editDraft(inputId), value);
+  }, []);
   const editable = run && (run.status === 'running' || run.status === 'idle') ? editableInput(delivery?.items) : null;
+  const editableId = editable?.id ?? null;
+  useEffect(() => setEditing((e) => currentEdit(e, editableId)), [editableId]);
   const doRerun = useMutation({
     mutationFn: async (m: { runId: string; inputId: string; text: string }) => {
       const r = (await api.ops.rerunRunInput({
         params: { id: m.runId, input_id: m.inputId },
         body: { text: m.text },
       })) as RunInputRecord;
-      sent({ text: m.text, files: [] }, editing?.draft);
+      writeDraft(editDraft(m.inputId), '');
       return r;
     },
-    onSuccess: (r) => {
+    onSuccess: (r, m) => {
+      // Typed on behind the edit while it was sent: goes to the unsent message.
+      const rest = editing ? afterSend(editing.text, m.text) : '';
+      if (rest.trim()) setText(text.trim() ? `${text}\n\n${rest}` : rest);
       setEditing(null);
       void qc.invalidateQueries({ queryKey });
       void qc.invalidateQueries({ queryKey: inputsKey(r.run_id) });
@@ -332,21 +343,20 @@ export function ControllerChat({
     },
   });
   const cancelEdit = () => {
-    setText(editing?.draft ?? '');
+    if (editing) writeDraft(editDraft(editing.inputId), '');
     setEditing(null);
     doRerun.reset();
   };
   const ownerEdit = useMemo<OwnerEdit>(
     () => ({
-      inputId: editable?.id ?? null,
+      inputId: editableId,
       editing: editing?.inputId ?? null,
       start: (inputId, original) => {
-        setEditing((e) => ({ inputId, draft: e ? e.draft : text }));
-        setText(original);
+        edit(inputId, original);
         doRerun.reset();
       },
     }),
-    [editable?.id, editing?.inputId, text, setText],
+    [editableId, editing?.inputId, edit],
   );
   const [confirmRefresh, setConfirmRefresh] = useState(false);
   const [refreshed, setRefreshed] = useState(false);
@@ -483,7 +493,7 @@ export function ControllerChat({
   const doCompact = useMutation({
     mutationFn: (instructions: string) => compact!(instructions || undefined),
     onSuccess: (r) => {
-      setText('');
+      if (!editing) setText('');
       setCompactOpen(false);
       qc.setQueryData(queryKey, r);
       void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
@@ -608,11 +618,11 @@ export function ControllerChat({
   // The composer checks text, attachments and busy state before it calls this (task VM-70). A built-in command runs
   // here (task VM-80); anything else — also an unknown `/something` — goes to the agent unchanged.
   const submit = () => {
-    const t = text.trim();
     if (editing && run) {
-      doRerun.mutate({ runId: run.id, inputId: editing.inputId, text: t });
+      doRerun.mutate({ runId: run.id, inputId: editing.inputId, text: editing.text.trim() });
       return;
     }
+    const t = text.trim();
     const builtin = builtinOf(commands, t);
     if (builtin) {
       setText('');
@@ -623,10 +633,14 @@ export function ControllerChat({
   };
 
   const fill = useFillMain<HTMLElement>();
-  // Text in the composer goes with a widget answer as the owner's note (task VM-1417).
+  // Text in the composer goes with a widget answer as the owner's note (task VM-1417); an edit is none.
+  const noteText = editing ? '' : text;
   const composerNote = useMemo(
-    () => ({ text, clear: () => (draftKey ? void draftSent(draftKey, { text, files: [] }) : setText('')) }),
-    [text, setText, draftKey],
+    () => ({
+      text: noteText,
+      clear: () => (draftKey ? void draftSent(draftKey, { text: noteText, files: [] }) : setText('')),
+    }),
+    [noteText, setText, draftKey],
   );
 
   return (
@@ -968,8 +982,8 @@ export function ControllerChat({
             {run ? <QueuedInputs run={run} /> : null}
             <Composer
               className="px-4 pt-3 pb-2 max-md:px-2 max-md:pt-1.5 max-md:pb-1.5"
-              value={text}
-              onChange={setText}
+              value={editing ? editing.text : text}
+              onChange={editing ? (v) => edit(editing.inputId, v) : setText}
               onSend={submit}
               att={att}
               commands={commands}
