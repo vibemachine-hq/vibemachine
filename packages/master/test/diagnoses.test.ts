@@ -243,10 +243,15 @@ describe('outcome and grouping', () => {
     endRun('vitest: 1 failed', { tasks: [t] });
     const [d] = await list();
     const bug = await task('checkout.spec is flaky');
+    // An unknown key is refused and records nothing (VM-2930); a known one is stored as the task spells it.
+    const wrong = await report(d!.id, { outcome: 'bug', note: 'filed', ref: 'NOPE-999' });
+    expect(wrong.status).toBe(400);
+    expect(wrong.body.error).toMatchObject({ message: expect.stringContaining('NOPE-999'), details: { field: 'ref' } });
+    expect((await list())[0]).toMatchObject({ status: d!.status, outcome: null, ref: null });
     const res = await report(d!.id, {
       outcome: 'bug',
       note: 'checkout.spec times out under load; filed',
-      ref: bug.key,
+      ref: bug.key.toLowerCase(),
     });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
