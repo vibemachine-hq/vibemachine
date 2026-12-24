@@ -1183,11 +1183,16 @@ export async function buildApp({
       done();
     });
     if (bus) {
-      const off = bus.subscribe((event) => {
+      const off = bus.subscribe((envelope) => {
+        // Most of these types travel as `activity`.
+        const event = eventOf(envelope);
+        const moved = event.type === 'project.updated' && (event.data.fields as string[] | undefined);
         if (
           /^account\.(created|updated|deleted|renamed)$|^accounts\.wipe$|^config\.changed$|^git_provider\./.test(
             event.type,
-          )
+          ) ||
+          // A project on another git provider: its `repo_host` role follows (VM-2327).
+          (moved && moved.includes('git_provider'))
         ) {
           mirror();
         }
@@ -4801,7 +4806,8 @@ export async function buildApp({
           if (bus) {
             const off = bus.subscribe((event) => {
               try {
-                pausePoints.onEvent(eventOf(event));
+                const actor = event.type === 'activity' ? (event.data as { actor?: string }).actor : undefined;
+                pausePoints.onEvent({ ...eventOf(event), ...(actor ? { actor } : {}) });
               } catch (err) {
                 app.log.error({ err }, 'pause point check failed');
               }
