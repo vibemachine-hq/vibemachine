@@ -2718,11 +2718,15 @@ test('shell: sortable tables and lists', async ({ page }, info) => {
       await settle(page);
       expect(await jobStatuses('tbody tr[data-status]')).toEqual(asc);
 
-      // Memory: a sort row above the entries; Title sorts A→Z, a second click Z→A; Created brings the default back.
+      // Memory: a sort row in the More menu (VM-2764); Title sorts A→Z, a second click Z→A; Created brings the default back.
       await page.goto(`${base()}/projects/shop/memory`);
       await settle(page);
       const entries = page.getByRole('region', { name: 'Entries' });
       const bar = entries.getByRole('group', { name: 'Sort by' });
+      const openSort = async () => {
+        if (!(await bar.isVisible())) await entries.getByRole('button', { name: 'More memory actions' }).click();
+      };
+      await openSort();
       await expect(bar.locator('[data-sort="desc"]', { hasText: 'Created' })).toBeVisible();
       const titles = async () =>
         (await entries.locator('li button span.flex-1.font-semibold').allInnerTexts())
@@ -2739,9 +2743,11 @@ test('shell: sortable tables and lists', async ({ page }, info) => {
         .toBe(true);
       const az = await titles();
       await check(page, w, info, 'vm1129-memory-by-title');
+      await openSort();
       await bar.getByRole('button', { name: /^Title/ }).click();
       await expect(page).toHaveURL(/[?&]sort=-title(&|$)/);
       await expect.poll(titles).toEqual([...az].reverse());
+      await openSort();
       await bar.getByRole('button', { name: 'Created', exact: true }).click();
       await expect(page).not.toHaveURL(/sort=/);
     },
