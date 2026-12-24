@@ -70,6 +70,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   addFollowup: 'followup.create',
   listDiagnoses: 'diagnosis.read',
   reportDiagnosis: 'diagnosis.report',
+  sendDiagnosis: 'diagnosis.send',
   // Runs and jobs
   getRun: 'runs.read_own',
   getRunGit: 'runs.read_own',

@@ -1990,12 +1990,23 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/diagnoses/:id/outcome',
     summary:
-      "Record a failure diagnosis' outcome (retry, bug, reopen, fix, none) with one line for the owner, who gets it as " +
-      'a notice (task VM-1022)',
+      "Record a failure diagnosis' outcome (retry, reopen, fix, report, none, bug) with one line for the owner, who gets " +
+      "it as a notice (task VM-1022); the owner's own outcome closes the open notice instead (VM-2828)",
     tags: ['runs'],
     scopes: [O, C, CG],
     params: IdParams,
     body: DiagnosisOutcomeRequest,
+    response: Diagnosis,
+  },
+  sendDiagnosis: {
+    method: 'POST',
+    path: '/diagnoses/:id/send',
+    summary:
+      'Send a held failure diagnosis to its controller now (task VM-2828): status `sent`, its open notice closes; ' +
+      '409 `conflict` (reason `not_held`, `no_controller` or `controller_failed`)',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
     response: Diagnosis,
   },
   requestController: {

@@ -14,6 +14,7 @@ import { GlossaryTerm } from '../../ui/Glossary.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   InboxItem,
+  LaneView,
   MilestoneView,
   Project,
   Run,
@@ -48,6 +49,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -158,6 +160,12 @@ import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { useDismiss } from '../../ui/useDismiss.js';
+import { useLongPress } from '../../ui/longPress.js';
+import { useMe } from '../../auth/AuthGate.js';
+import { SelectBox } from '../inbox/BulkBar.js';
+import { checkState } from '../inbox/bulk.js';
+import { bulkRefusal, rangeIds, stillShown, type Outcome } from './bulkTasks.js';
+import { TaskBulkBar, useBulkStep } from './TaskBulkBar.js';
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 
@@ -503,11 +511,8 @@ export function BoardPage({
                       />
                     ) : tasks.isPending ? (
                       <Note>Loading tasks…</Note>
-                    ) : all.length === 0 ? (
-                      <EmptyState title="No tasks yet">
-                        Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to
-                        plan the work.
-                      </EmptyState>
+                    ) : all.length === 0 && view !== 'list' ? (
+                      <NoTasksYet />
                     ) : view === 'lanes' ? (
                       <>
                         {shown.length === 0 ? (
@@ -552,14 +557,23 @@ export function BoardPage({
                         onOpen={(t) => set('task', t.key)}
                         onDrop={drop}
                       />
-                    ) : shown.length === 0 ? (
-                      <EmptyState title="No task matches">Try other filters.</EmptyState>
                     ) : (
                       <TaskList
+                        project={project}
                         tasks={shown}
+                        milestones={ms}
+                        labels={allLabels(all)}
+                        lanes={openLanes}
                         msKey={msKey}
                         projectName={projectName}
                         onOpen={(t) => set('task', t.key)}
+                        empty={
+                          all.length ? (
+                            <EmptyState title="No task matches">Try other filters.</EmptyState>
+                          ) : (
+                            <NoTasksYet />
+                          )
+                        }
                       />
                     )}
                     {openKey ? (
@@ -2414,16 +2428,93 @@ function MoveSheet({
   );
 }
 
+function NoTasksYet() {
+  return (
+    <EmptyState title="No tasks yet">
+      Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the work.
+    </EmptyState>
+  );
+}
+
+/** The selected rows of the list, what a changed filter took out of them, and the last step's result (VM-2825). */
+function useTaskSelection(shown: readonly string[]) {
+  const [state, setState] = useState<{ selected: ReadonlySet<string>; hidden: number; outcome: Outcome | null }>({
+    selected: new Set(),
+    hidden: 0,
+    outcome: null,
+  });
+  /** The last ticked row: where a Shift range starts. */
+  const anchor = useRef<string | null>(null);
+  const key = shown.join(',');
+  useEffect(() => {
+    setState((s) => {
+      const { kept, hidden } = stillShown(s.selected, shown);
+      return hidden ? { ...s, selected: kept, hidden } : s;
+    });
+  }, [key]);
+  const clear = () => {
+    anchor.current = null;
+    setState({ selected: new Set(), hidden: 0, outcome: null });
+  };
+  const live = useRef(clear);
+  live.current = clear;
+  const active = state.selected.size > 0;
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // What is open on top closes first; Escape in the search field empties that.
+      if (document.querySelector('[role="dialog"],[role="menu"],[aria-label="Task details"]')) return;
+      if ((e.target as Element | null)?.matches?.('input:not([type="checkbox"]),textarea,select')) return;
+      live.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active]);
+  return {
+    ...state,
+    clear,
+    all: (on: boolean) => setState({ selected: new Set(on ? shown : []), hidden: 0, outcome: null }),
+    toggle: (id: string, shift: boolean) => {
+      const range = shift ? rangeIds(shown, anchor.current, id) : [id];
+      anchor.current = id;
+      setState((s) => {
+        const selected = new Set(s.selected);
+        const on = !selected.has(id);
+        for (const x of range) {
+          if (on) selected.add(x);
+          else selected.delete(x);
+        }
+        return { selected, hidden: 0, outcome: null };
+      });
+    },
+    /** A step ended: only what it refused stays selected. */
+    done: (outcome: Outcome) => setState({ selected: new Set(outcome.refused.map((r) => r.id)), hidden: 0, outcome }),
+  };
+}
+
+/** The list view: sortable rows, each with a check box for changing several tasks at once (VM-2825). */
 function TaskList({
+  project,
   tasks,
+  milestones,
+  labels,
+  lanes,
   msKey,
   projectName,
   onOpen,
+  empty,
 }: {
+  project: Project;
   tasks: Task[];
+  milestones: MilestoneView[];
+  labels: string[];
+  lanes: LaneView[];
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
   onOpen: (t: Task) => void;
+  /** In place of the rows when there are none; the bar stays (the result of a delete). */
+  empty: ReactNode;
 }) {
   // The milestone column only when a listed task has one (VM-424: a column of '—' said nothing).
   const withMs = tasks.some((t) => t.milestone_id && msKey.has(t.milestone_id));
@@ -2445,93 +2536,173 @@ function TaskList({
     time: { value: (t) => t.updated_at, first: 'desc' },
   });
   const sortProps = { sort: table.sort, onSort: table.toggle };
+  const rows = table.sorted(tasks);
+  const ids = rows.map((t) => t.id);
+  const pick = useTaskSelection(ids);
+  const step = useBulkStep(project, pick.done);
+  const refusal = bulkRefusal(useMe().data?.scope);
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const selecting = pick.selected.size > 0;
+  const press = useLongPress<string>((id) => {
+    navigator.vibrate?.(20);
+    // The click of this press goes to whatever is under the finger by then, also to the bar that just opened.
+    const eat = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('click', eat, { capture: true, once: true });
+    window.addEventListener('pointerdown', () => window.removeEventListener('click', eat, true), {
+      capture: true,
+      once: true,
+    });
+    pick.toggle(id, false);
+  });
+  /** Phones: a long press starts the selection; from then on a tap on a row ticks it instead of opening the task. */
+  const onRowClick = (e: ReactMouseEvent<HTMLElement>, id: string) => {
+    if (!isPhone || !selecting) return;
+    if ((e.target as Element).closest('[data-testid="bulk-check"],[aria-haspopup],[role="menu"]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pick.toggle(id, false);
+  };
+  const bar = (
+    <TaskBulkBar
+      selected={rows.filter((t) => pick.selected.has(t.id))}
+      shown={rows.length}
+      hidden={pick.hidden}
+      outcome={pick.outcome}
+      busy={step.isPending}
+      refusal={refusal}
+      milestones={milestones}
+      labels={labels}
+      lanes={lanes}
+      onStep={(s) => step.mutate({ step: s, tasks: rows.filter((t) => pick.selected.has(t.id)), lanes })}
+      onUndo={() => pick.outcome?.undo && step.mutate({ undo: pick.outcome })}
+      onAll={() => pick.all(true)}
+      onClose={pick.clear}
+    />
+  );
+  if (!rows.length) {
+    return (
+      <>
+        {empty}
+        {bar}
+      </>
+    );
+  }
   return (
-    <Card>
-      <div
-        className={`${grid} border-b border-bd py-2 pr-12 pl-4 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
-      >
-        <SortCell label="Key" k="key" {...sortProps} />
-        <SortCell label="Title" k="title" {...sortProps} />
-        <SortCell label="Status" k="status" {...sortProps} />
-        <SortCell label="Prio" k="prio" {...sortProps} />
-        {withMs ? <SortCell label="Milestone" k="milestone" {...sortProps} /> : null}
-        <SortCell label="Source" k="source" {...sortProps} />
-        <SortCell className="text-right" label="Updated" k="time" right {...sortProps} />
-      </div>
-      <ul className="divide-y divide-bd">
-        {table.sorted(tasks).map((t) => {
-          const flags = taskFlags(t).filter((f) => f.label !== t.status);
-          const lane = laneOf.get(t.id);
-          const wait = waits.get(t.id);
-          const live = lives.get(t.id);
-          return (
-            <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
-              {/* The row pattern (task 534, VM-2158): the key opens the task, a click on the row's plain text forwards to
+    <>
+      <Card className={pick.outcome ? 'max-md:mb-64' : selecting ? 'max-md:mb-44' : ''}>
+        <div className="flex items-center border-b border-bd pl-1 max-lg:hidden">
+          <SelectBox
+            state={checkState(ids, pick.selected)}
+            label={`Select all ${rows.length} shown tasks`}
+            onChange={(on) => pick.all(on)}
+          />
+          <div
+            className={`${grid} min-w-0 flex-1 py-2 pr-12 pl-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase`}
+          >
+            <SortCell label="Key" k="key" {...sortProps} />
+            <SortCell label="Title" k="title" {...sortProps} />
+            <SortCell label="Status" k="status" {...sortProps} />
+            <SortCell label="Prio" k="prio" {...sortProps} />
+            {withMs ? <SortCell label="Milestone" k="milestone" {...sortProps} /> : null}
+            <SortCell label="Source" k="source" {...sortProps} />
+            <SortCell className="text-right" label="Updated" k="time" right {...sortProps} />
+          </div>
+        </div>
+        <ul className="divide-y divide-bd">
+          {rows.map((t) => {
+            const flags = taskFlags(t).filter((f) => f.label !== t.status);
+            const lane = laneOf.get(t.id);
+            const wait = waits.get(t.id);
+            const live = lives.get(t.id);
+            return (
+              <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
+                {/* The row pattern (task 534, VM-2158): the key opens the task, a click on the row's plain text forwards to
                   it, and the milestone, source and live run inside are links of their own. */}
-              <div {...rowProps()} className={`${ROW} flex min-w-0 items-center`}>
                 <div
-                  className={`${grid} min-w-0 flex-1 py-2.5 pl-4 text-start text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
+                  {...rowProps()}
+                  {...press.bind(t.id)}
+                  onClickCapture={(e) => onRowClick(e, t.id)}
+                  // The phone's own long-press menu would cover the selection.
+                  onContextMenu={(e) => press.fired() && e.preventDefault()}
+                  className={`${ROW} flex min-w-0 items-center max-md:select-none max-md:[-webkit-touch-callout:none] md:pl-1 ${
+                    pick.selected.has(t.id) ? 'bg-s2' : ''
+                  }`}
                 >
-                  <RowButton
-                    onClick={() => onOpen(t)}
-                    aria-label={`${t.key} ${t.title}`}
-                    className="justify-self-start text-start font-mono text-[12px] text-tx3 max-lg:order-1"
+                  <span className={selecting ? '' : 'max-md:hidden'}>
+                    <SelectBox
+                      state={pick.selected.has(t.id) ? 'all' : 'none'}
+                      label={`Select ${t.key}`}
+                      onChange={(_, shift) => pick.toggle(t.id, shift)}
+                    />
+                  </span>
+                  <div
+                    className={`${grid} min-w-0 flex-1 py-2.5 pl-2 ${selecting ? '' : 'max-md:pl-4'} text-start text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
                   >
-                    {t.key}
-                  </RowButton>
-                  <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
-                    <span className="line-clamp-2 break-words">{t.title}</span>
-                    {flags.length || lane || live ? (
-                      <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                        {lane ? <LaneBadge lane={lane} /> : null}
-                        {live ? <LiveMark live={live} /> : null}
-                        {flags.map((f) => (
-                          <Pill key={f.label} tone={f.tone}>
-                            {f.label}
-                          </Pill>
-                        ))}
+                    <RowButton
+                      onClick={() => onOpen(t)}
+                      aria-label={`${t.key} ${t.title}`}
+                      className="justify-self-start text-start font-mono text-[12px] text-tx3 max-lg:order-1"
+                    >
+                      {t.key}
+                    </RowButton>
+                    <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
+                      <span className="line-clamp-2 break-words">{t.title}</span>
+                      {flags.length || lane || live ? (
+                        <span className="mt-0.5 flex flex-wrap items-center gap-1">
+                          {lane ? <LaneBadge lane={lane} /> : null}
+                          {live ? <LiveMark live={live} /> : null}
+                          {flags.map((f) => (
+                            <Pill key={f.label} tone={f.tone}>
+                              {f.label}
+                            </Pill>
+                          ))}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="max-lg:order-2 max-lg:justify-self-end">
+                      <StatusPill status={t.status} />
+                    </span>
+                    <span className="max-lg:order-4">
+                      <Pill tone={priorityTone(t.priority)} mono>
+                        {`P${t.priority}`}
+                      </Pill>
+                    </span>
+                    {withMs ? (
+                      <span className="truncate font-mono text-[12px] text-tx3 max-lg:hidden">
+                        {t.milestone_id && msKey.get(t.milestone_id) ? (
+                          <EntityLink to={slug ? { kind: 'milestone', project: slug, id: t.milestone_id } : null}>
+                            {msKey.get(t.milestone_id)}
+                          </EntityLink>
+                        ) : (
+                          '—'
+                        )}
                       </span>
                     ) : null}
-                  </span>
-                  <span className="max-lg:order-2 max-lg:justify-self-end">
-                    <StatusPill status={t.status} />
-                  </span>
-                  <span className="max-lg:order-4">
-                    <Pill tone={priorityTone(t.priority)} mono>
-                      {`P${t.priority}`}
-                    </Pill>
-                  </span>
-                  {withMs ? (
-                    <span className="truncate font-mono text-[12px] text-tx3 max-lg:hidden">
-                      {t.milestone_id && msKey.get(t.milestone_id) ? (
-                        <EntityLink to={slug ? { kind: 'milestone', project: slug, id: t.milestone_id } : null}>
-                          {msKey.get(t.milestone_id)}
-                        </EntityLink>
-                      ) : (
-                        '—'
-                      )}
+                    <span className="min-w-0 truncate max-lg:hidden">
+                      <SourceTag source={t.source} projectName={projectName} />
                     </span>
-                  ) : null}
-                  <span className="min-w-0 truncate max-lg:hidden">
-                    <SourceTag source={t.source} projectName={projectName} />
-                  </span>
-                  <span className="text-right text-[12px] text-tx3 max-lg:order-5 max-lg:text-right">
-                    {ago(t.updated_at)}
+                    <span className="text-right text-[12px] text-tx3 max-lg:order-5 max-lg:text-right">
+                      {ago(t.updated_at)}
+                    </span>
+                  </div>
+                  <span className="flex w-12 shrink-0 justify-center">
+                    <MoveMenu task={t} className="" />
                   </span>
                 </div>
-                <span className="flex w-12 shrink-0 justify-center">
-                  <MoveMenu task={t} className="" />
-                </span>
-              </div>
-              {wait ? (
-                <div className="px-4 pb-2.5 -mt-1">
-                  <OwnerWaitNote wait={wait} />
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </Card>
+                {wait ? (
+                  <div className="px-4 pb-2.5 -mt-1">
+                    <OwnerWaitNote wait={wait} />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+      {bar}
+    </>
   );
 }

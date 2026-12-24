@@ -1,4 +1,4 @@
-// vibem diagnosis ls/done against a real test master (task VM-1022): the controller lists the failure diagnoses of its
+// vibem diagnosis ls/send/done against a real test master (task VM-1022): the controller lists the failure diagnoses of its
 // project and reports an outcome, which the owner gets as a notice.
 import type { Diagnosis } from '@vibem/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -57,16 +57,17 @@ describe('vibem diagnosis (VM-1022)', () => {
     expect((await vibem(['diagnosis', 'done', d.id, '--outcome', 'later', '-m', 'flaky'])).code).toBe(2);
     expect((await vibem(['diagnosis', 'done', d.id, '--outcome', 'retry'])).code).toBe(2);
 
-    const done = await vibem([
-      'diagnosis',
-      'done',
-      d.id,
-      '--outcome',
-      'retry',
-      '-m',
-      'flaky under load, retried',
-      '--json',
-    ]);
+    // Not held: nothing to send.
+    const send = await vibem(['diagnosis', 'send', d.id]);
+    expect(send.code).not.toBe(0);
+    expect(send.err).toContain('not held');
+
+    // As the controller: the owner's own outcome makes no notice.
+    const controller = m.tokens.create({ scope: `controller:${project.id}` }).secret;
+    const done = await vibem(
+      ['diagnosis', 'done', d.id, '--outcome', 'retry', '-m', 'flaky under load, retried', '--json'],
+      controller,
+    );
     expect(done.code, done.err).toBe(0);
     const body = JSON.parse(done.out) as Diagnosis;
     expect(body).toMatchObject({ status: 'done', outcome: 'retry', note: 'flaky under load, retried' });

@@ -1827,7 +1827,8 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     for (const name of [short, long]) {
       const row = page.locator('tbody tr[data-status]').filter({ hasText: name });
       await expect(row).toHaveCount(1);
-      await expect(row).toContainText(shortId(runs[name]!.job_id!));
+      // The short id is in the name's hover title only (VM-2774).
+      await expect(row.getByTitle(`${name} · ${shortId(runs[name]!.job_id!)}`)).toBeVisible();
       await expect(row.getByRole('link', { name: `Open pipeline run of ${name}` })).toHaveAttribute(
         'href',
         runPath(name),
@@ -1867,7 +1868,8 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
           const card = page.locator('li[data-status]').filter({ hasText: name });
           await expect(card).toHaveCount(1);
           await expect(card).toContainText('pipeline_run');
-          await expect(card).toContainText(shortId(runs[name]!.job_id!));
+          // The short id is in the name's hover title only (VM-2774).
+          await expect(card.getByTitle(`${name} · ${shortId(runs[name]!.job_id!)}`)).toBeVisible();
           await expect(card.getByRole('link', { name: 'Pipeline run' })).toHaveAttribute('href', runPath(name));
         }
         // One small Sort row: all fields on a single 44 px line.
@@ -2716,11 +2718,15 @@ test('shell: sortable tables and lists', async ({ page }, info) => {
       await settle(page);
       expect(await jobStatuses('tbody tr[data-status]')).toEqual(asc);
 
-      // Memory: a sort row above the entries; Title sorts A→Z, a second click Z→A; Created brings the default back.
+      // Memory: a sort row in the More menu (VM-2764); Title sorts A→Z, a second click Z→A; Created brings the default back.
       await page.goto(`${base()}/projects/shop/memory`);
       await settle(page);
       const entries = page.getByRole('region', { name: 'Entries' });
       const bar = entries.getByRole('group', { name: 'Sort by' });
+      const openSort = async () => {
+        if (!(await bar.isVisible())) await entries.getByRole('button', { name: 'More memory actions' }).click();
+      };
+      await openSort();
       await expect(bar.locator('[data-sort="desc"]', { hasText: 'Created' })).toBeVisible();
       const titles = async () =>
         (await entries.locator('li button span.flex-1.font-semibold').allInnerTexts())
@@ -2737,9 +2743,11 @@ test('shell: sortable tables and lists', async ({ page }, info) => {
         .toBe(true);
       const az = await titles();
       await check(page, w, info, 'vm1129-memory-by-title');
+      await openSort();
       await bar.getByRole('button', { name: /^Title/ }).click();
       await expect(page).toHaveURL(/[?&]sort=-title(&|$)/);
       await expect.poll(titles).toEqual([...az].reverse());
+      await openSort();
       await bar.getByRole('button', { name: 'Created', exact: true }).click();
       await expect(page).not.toHaveURL(/sort=/);
     },

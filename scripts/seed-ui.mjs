@@ -1630,6 +1630,57 @@ for (const [name, w, h, cards] of [
   );
 }
 
+// Failure diagnoses of Shop (VM-2828): one held after three repeats, one with the controller, one done. Without inbox
+// notices, so the inbox screens keep their items.
+{
+  const failure = (minAgo, title, over, facts = {}) => {
+    const d = r.diagnoses.create({
+      at: iso(minAgo),
+      project_id: shop.id,
+      kind: 'run_failed',
+      cause: `seed:${title}`,
+      title,
+      facts: {
+        run_id: null,
+        mode: 'dev',
+        status: 'failed',
+        reason: title,
+        task_keys: [t1.key],
+        node: 'pi5-master',
+        log: [],
+        merge: null,
+        ...facts,
+      },
+      target: 'project',
+      status: 'held',
+      count: 1,
+      run_ids: [shopRun.id],
+      outcome: null,
+      note: null,
+      ref: null,
+      notice_id: null,
+      ...over,
+    });
+    r.diagnoses.update(d.id, {
+      last_seen_at: iso(Math.round(minAgo / 3)),
+      ...(over.outcome ? { done_at: iso(5) } : {}),
+    });
+  };
+  failure(300, 'dev run failed: agent exited with code 1 after the registry refused the connection', { count: 3 });
+  failure(
+    180,
+    'merge of run: vibem/run-checkout could not be merged into main: push refused',
+    { kind: 'merge_failed', status: 'sent' },
+    { merge: { branch: 'vibem/run-checkout', repo: 'workspace', base: 'main', task: null } },
+  );
+  failure(900, 'test run failed: 2 tests failed in checkout.spec', {
+    status: 'done',
+    count: 2,
+    outcome: 'retry',
+    note: 'Flaky under load; started again once and passed.',
+  });
+}
+
 // Runs with a transcript point at it, as ingestion would have done (transcript search backfill and retention, VM-9).
 for (const run of r.runs.list()) {
   if (transcripts.lastSeq(run.id) > 0) r.runs.update(run.id, { transcript_ref: transcripts.ref(run.id) });
