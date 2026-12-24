@@ -312,6 +312,9 @@ export async function registerPreviewRoutes(
  * Preview origins (task 253): routes for `<run>-<port>.<suffix>` hosts on the root instance, and a guard that keeps
  * preview hosts away from every other route. Call at the root level (outside the `/api/v1` scope).
  */
+/** The host of a run's preview, whatever the suffix: `<run>-<port>.<something>`. */
+export const PREVIEW_HOST = /^[0-9a-zA-Z]{26}-\d{1,5}\..+$/i;
+
 export async function registerPreviewHosts(
   root: FastifyInstance,
   deps: PreviewDeps,
@@ -322,7 +325,7 @@ export async function registerPreviewHosts(
   const { targets, http, ws } = previewProxy(deps.logins);
   // Any `<run>-<port>.<something>` host reaches the preview routes; the suffix is checked per request (it can change
   // with config `preview.host`, task 271).
-  const hostRe = /^[0-9a-zA-Z]{26}-\d{1,5}\..+$/i;
+  const hostRe = PREVIEW_HOST;
   const parse = (host: string | undefined) => {
     const suffix = suffixOf();
     return suffix ? parsePreviewHost(host, suffix) : undefined;

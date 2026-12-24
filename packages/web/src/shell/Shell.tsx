@@ -76,6 +76,7 @@ import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
 import { ErrorBoundary } from '../ui/ErrorBoundary.js';
 import { PreferenceError } from '../ui/PreferenceError.js';
+import { projectSlugOf } from './projectSlug.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
 export { sidebarLimit, sidebarMetaLabel, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
@@ -85,17 +86,6 @@ const RAIL_KEY = 'vm-rail';
 const NAV_ICON = 18;
 
 /** Open inbox items (the orange counter); live events invalidate `['inbox', …]`. */
-/** The `:slug` of a project page path (`/projects/<slug>/…`), decoded; null for anything else (VM-707). */
-export function projectSlugOf(pathname: string): string | null {
-  const m = /^\/projects\/([^/]+)/.exec(pathname);
-  if (!m) return null;
-  try {
-    return decodeURIComponent(m[1]!);
-  } catch {
-    return m[1]!;
-  }
-}
-
 /** `undefined` while loading, `null` when the read failed without an earlier answer (VM-2086: not "nothing open"). */
 export function useOpenInboxCount(enabled = true): number | null | undefined {
   const q = useQuery({

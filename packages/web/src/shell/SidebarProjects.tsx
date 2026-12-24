@@ -34,6 +34,7 @@ import { LATEST_RUNS_KEY, latestRunPerProject, useProjects } from '../ui/project
 import { SHORT_QUERY, useMediaQuery } from '../ui/media.js';
 import { useKitMode } from '../ui/simple.js';
 import { badgeText } from './nav.js';
+import { projectSlugOf } from './projectSlug.js';
 import { useBackCloses } from '../ui/backClose.js';
 
 /** Sidebar projects (DESIGN §3 Shell, task 378): at most this many unpinned ones, by recency and priority. */
@@ -302,8 +303,7 @@ export function SidebarProjects({
   const inboxReady = inbox.data !== undefined || inbox.isError;
   if (!projects.data || !runs.data || !prefsReady || !inboxReady) return null;
   const counts = inbox.data ?? {};
-  const currentMatch = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
-  const open = currentMatch ? decodeURIComponent(currentMatch) : null;
+  const open = projectSlugOf(pathname);
   const opts = { pinned: pins.pinned, recent };
   const first = sidebarProjects(projects.data, runs.data, SIDEBAR_PROJECTS, open, opts);
   const pinned = first.pinned;

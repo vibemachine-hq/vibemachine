@@ -40,6 +40,7 @@ import { ErrorLine, Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { useChangePins, usePins } from '../ui/pins.js';
 import { NAV_TARGETS } from './nav.js';
+import { projectSlugOf } from './projectSlug.js';
 import { platformHref, projectHref, searchSettings } from '../ui/settingsSearchModel.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -379,18 +380,10 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   const hits = search.data ?? [];
 
   const { pathname } = useLocation();
-  const currentSlug = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
-  const jumps = [
-    ...rankJumps(jumpTargets(projects.data ?? []), text),
-    ...settingJumps(text, currentSlug ? decodeURIComponent(currentSlug) : null),
-  ];
+  const currentSlug = projectSlugOf(pathname);
+  const jumps = [...rankJumps(jumpTargets(projects.data ?? []), text), ...settingJumps(text, currentSlug)];
   const pins = usePins();
-  const actions = paletteActions(
-    projects.data ?? [],
-    text,
-    currentSlug ? decodeURIComponent(currentSlug) : null,
-    pins.pinned,
-  );
+  const actions = paletteActions(projects.data ?? [], text, currentSlug, pins.pinned);
   const options = paletteOptions(jumps, debounced && text.trim() ? hits : [], text, slugOf, actions);
   const current = active >= 0 && active < options.length ? active : options.length ? 0 : -1;
 

@@ -64,6 +64,17 @@ function codeForStatus(status: number): ErrorCode {
   }
 }
 
+/**
+ * The answer to an address the router refuses before any route, hook or error handler (Fastify `frameworkErrors`,
+ * VM-2566): the API error format, without the address (it may carry a token).
+ */
+export function routerErrorBody(err: FastifyError): { status: number; body: ReturnType<typeof errorBody> } {
+  const status = err.statusCode ?? 500;
+  if (status >= 500) return { status, body: errorBody('internal', 'internal server error') };
+  const message = err.code === 'FST_ERR_BAD_URL' ? 'malformed address' : 'the address is too long';
+  return { status, body: errorBody(codeForStatus(status), message) };
+}
+
 /** Installs the error and not-found handlers so every failure uses the API error format. */
 export function installErrorHandlers(app: FastifyInstance): void {
   app.setErrorHandler((err: FastifyError | HttpError | Error, request, reply) => {

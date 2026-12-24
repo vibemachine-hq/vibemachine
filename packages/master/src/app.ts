@@ -125,6 +125,7 @@ import { registerNativeBundleRoutes } from './api/native-bundles.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import { UploadStore } from './runs/uploads.js';
 import {
+  PREVIEW_HOST,
   PreviewSessions,
   registerPreviewHosts,
   registerPreviewRoutes,
@@ -324,7 +325,7 @@ import { AuthService, BrowserGuard, LiveLogins, registerAuth, TokenService } fro
 import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
-import { HttpError, installErrorHandlers } from './errors.js';
+import { HttpError, installErrorHandlers, routerErrorBody } from './errors.js';
 import type {
   Config,
   ExtensionRegistry,
@@ -507,7 +508,7 @@ import {
   type TranscriptStore,
 } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
-import { registerWebUi, webBuildReader } from './web.js';
+import { isPagePath, registerWebUi, sendWebEntry, webBuildReader } from './web.js';
 import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
 import { noNodeFits, runResources } from './runs/resources.js';
@@ -533,6 +534,18 @@ const GC_FIRST_MS = 3600_000;
 const GC_INTERVAL_MS = 24 * 3600_000;
 const BACKUP_FIRST_MS = 10 * 60_000;
 const BACKUP_CHECK_MS = 3600_000;
+/** The headers of every answer: its ids (SPEC §17.9) and the browser hardening. */
+function commonHeaders(reply: FastifyReply, ctx: Correlation): void {
+  reply.header('x-request-id', ctx.request_id);
+  reply.header('traceparent', formatTraceparent(ctx));
+  // Browser hardening (task 241): never framed (clickjacking of an auto-login address), no MIME sniffing, no
+  // cross-origin referrers. The full CSP comes with the web UI (M4).
+  reply.header('x-frame-options', 'DENY');
+  reply.header('content-security-policy', "frame-ancestors 'none'");
+  reply.header('x-content-type-options', 'nosniff');
+  reply.header('referrer-policy', 'same-origin');
+}
+
 /** How often a closing server ends connections that went idle after closing started (VM-331). */
 const CLOSE_REAP_MS = 50;
 /** How long a stop waits for approved calls the master is executing (VM-2297). */
@@ -778,6 +791,24 @@ export async function buildApp({
     // first untrusted hop, never a client-supplied value from an untrusted peer.
     trustProxy: env.trustedProxies.length > 0 ? env.trustedProxies : false,
     bodyLimit: 5 * 1024 * 1024,
+    // An address the router cannot read (`/nodes/%E0%A4%A`) ends here, before routes and hooks (VM-2566): a page address
+    // gets the app, which shows its not-found page; anything else the API error format.
+    frameworkErrors: (err, request, rawReply) => {
+      const reply = rawReply as unknown as FastifyReply; // typed for the route generics otherwise
+      commonHeaders(reply, correlationOf.get(request.raw) ?? correlationFromHeaders(request.headers));
+      const refuse = () => {
+        const { status, body } = routerErrorBody(err);
+        void reply.code(status).send(body);
+      };
+      const page =
+        webRoot !== null &&
+        err.code === 'FST_ERR_BAD_URL' &&
+        request.method === 'GET' &&
+        !PREVIEW_HOST.test(request.headers.host ?? '') &&
+        isPagePath(request.url.split('?')[0]!, API_PREFIX);
+      if (page) sendWebEntry(webRoot, reply).catch(refuse);
+      else refuse();
+    },
     // Bracket nesting for list filters (`filter[status][ne]=done`, SPEC §17.21).
     routerOptions: { querystringParser: parseQueryString },
     // Fastify's built-in request log writes `req.url` verbatim; ours redacts query secrets (task 116).
@@ -820,14 +851,7 @@ export async function buildApp({
   });
   app.addHook('onRequest', (request, reply, done) => {
     const ctx = correlationOf.get(request.raw) ?? correlationFromHeaders(request.headers);
-    reply.header('x-request-id', ctx.request_id);
-    reply.header('traceparent', formatTraceparent(ctx));
-    // Browser hardening (task 241): never framed (clickjacking of an auto-login address), no MIME sniffing, no
-    // cross-origin referrers. The full CSP comes with the web UI (M4).
-    reply.header('x-frame-options', 'DENY');
-    reply.header('content-security-policy', "frame-ancestors 'none'");
-    reply.header('x-content-type-options', 'nosniff');
-    reply.header('referrer-policy', 'same-origin');
+    commonHeaders(reply, ctx);
     withCorrelation(ctx, done);
   });
   app.addHook('onResponse', (request, reply, done) => {
