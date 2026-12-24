@@ -213,7 +213,7 @@ function balanced(s: string): number {
  * `<…>`.
  */
 function inlineLink(s: string): { label: string; target: string; length: number } | null {
-  const label = /^\[((?:!\[[^\]\n]*\]\([^()\n]*\)|[^\]\n])*)\]\(/.exec(s);
+  const label = /^\[((?:!\[[^[\]\n]*\]\([^()\n]*\)|[^\]\n])*)\]\(/.exec(s);
   if (!label) return null;
   const rest = s.slice(label[0].length);
   // Spaces only: browsers drop a tab inside an address, which could turn a path of this app into another host.

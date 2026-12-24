@@ -152,6 +152,11 @@ describe('markdown emphasis, images and entities (task VM-2718)', () => {
     expect(show(parseInline(src))).toBe(want);
   });
 
+  it('many unclosed images do not hang the page', () => {
+    const src = '![a'.repeat(2000); // hangs when the label pattern rescans the text at every image
+    expect(parseInline(src)).toEqual([{ t: 'text', text: src }]);
+  });
+
   it('escapes decoded entities and strikes text on the page', () => {
     expect(html('~~a~~ &lt;b&gt;')).toContain('<del>a</del> &lt;b&gt;');
   });
