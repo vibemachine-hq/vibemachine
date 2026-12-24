@@ -14,7 +14,7 @@ import { FakeGitProvider } from '../../master/src/git/index.js';
 import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { memoryDb } from '../../master/test/db.js';
-import { freeTestPort } from '../../master/test/ports.js';
+import { freeTestPort, listenAgain } from '../../master/test/ports.js';
 import { putConfig } from '../../master/test/notify-rows.js';
 import { nodeMain, type NodeAgent } from '../src/index.js';
 import { masterRefusesToken } from '../src/join.js';
@@ -34,17 +34,9 @@ async function startMaster(db: MasterDatabase, tokens: TokenService, port: numbe
     tokens,
     git: new FakeGitProvider(),
   });
-  // The restart must come back on the same port; another vitest worker may hold it for a moment.
-  const until = Date.now() + 15_000;
-  for (;;) {
-    try {
-      await app.listen({ port, host: '127.0.0.1' });
-      return app;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() > until) throw err;
-      await new Promise((r) => setTimeout(r, 250));
-    }
-  }
+  // The restart must come back on the same port.
+  await listenAgain(app, port);
+  return app;
 }
 
 async function waitFor(cond: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> {

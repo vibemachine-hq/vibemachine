@@ -8,6 +8,7 @@ import {
   INTEGRATION_EXTRA_SECRET_FIELDS,
   mcpSessionModes,
   INTEGRATION_PROVIDER_KINDS,
+  INTEGRATION_ROLE_NAMES,
   INTEGRATION_ROLES,
   INTEGRATION_SETTING_FIELDS,
   notifyRouted,
@@ -20,6 +21,7 @@ import {
   type IntegrationKind,
   type IntegrationRateLimit,
   type IntegrationProviderInfo,
+  type IntegrationRole,
   type ProjectIntegrations,
   type RunMode,
   type Secret,
@@ -809,6 +811,29 @@ export function usedBy(id: string, projects: readonly { slug: string; roles?: Pr
     });
   }
   return out;
+}
+
+/**
+ * The roles the master refuses to remove an integration under (409 `in_use`, VM-2560): the global default and the
+ * projects' own choices that name it. A project that only inherits the default is not a user of its own; a name left
+ * out of the effective roles (disabled) still counts.
+ */
+export function removalBlockers(
+  i: Pick<Integration, 'id' | 'name'>,
+  projects: readonly { slug: string; name: string; roles?: ProjectIntegrations | undefined }[],
+  roles: Readonly<Record<string, unknown>> | undefined,
+): { global: IntegrationRole[]; projects: { slug: string; name: string; roles: IntegrationRole[] }[] } {
+  const names = (v: unknown) => (Array.isArray(v) ? v.includes(i.name) : v === i.name);
+  const uses = (r: ProjectIntegrations['roles'][number]) => names(r.value) || r.effective.some((e) => e.id === i.id);
+  const set = (p: { roles?: ProjectIntegrations | undefined }, source: 'project' | 'global') =>
+    (p.roles?.roles ?? []).filter((r) => r.source === source && uses(r)).map((r) => r.role);
+  const inherited = new Set(projects.flatMap((p) => set(p, 'global')));
+  return {
+    global: INTEGRATION_ROLE_NAMES.filter((r) => names(roles?.[r]) || inherited.has(r)),
+    projects: projects
+      .map((p) => ({ slug: p.slug, name: p.name, roles: set(p, 'project') }))
+      .filter((p) => p.roles.length > 0),
+  };
 }
 
 /** Global roles (`integrations.roles.*` of the effective config) that name this integration. */
