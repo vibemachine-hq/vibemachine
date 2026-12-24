@@ -27,7 +27,9 @@ import {
 
 const GIT_BASE = ['-c', 'safe.directory=*', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 /** Every diff: only git's own output, never a helper program; submodules by their commit, without looking inside. */
-const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=dirty'];
+/** Names as they are, not `"b/\320\264…"` (VM-2810); only quotes, backslashes and control characters stay escaped. */
+const RAW_NAMES = ['-c', 'core.quotePath=false'];
+const DIFF = [...RAW_NAMES, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=dirty'];
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
 /** Runs git and returns stdout as bytes; `okCodes` are exit codes that are not errors (git grep: 1 = no match). */
@@ -385,7 +387,7 @@ export class FileBrowser {
     const names = tree.entries
       .filter((e) => e.type === 'file' && e.path.toLowerCase().split('/').pop()!.includes(q))
       .map((e) => e.path);
-    const args = ['grep', '-n', '-I', '-i', '-F', '--no-color', '--full-name', '-e', query];
+    const args = [...RAW_NAMES, 'grep', '-n', '-I', '-i', '-F', '--no-color', '--full-name', '-e', query];
     if (at.commit) args.push(at.commit);
     else args.push('--untracked');
     args.push('--');

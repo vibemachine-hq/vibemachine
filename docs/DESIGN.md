@@ -412,7 +412,9 @@ palette still jumps to Activity, Jobs and History by name.
   outline of the agent's target element (CDP does not say which element an agent acts on), no "Pop out beside run",
   no Quick links (they listed environment URLs, removed with environments by VM-991).
 - **Workbench · Files** (`WbFiles`): repo + ref selects (worktree of a live run with "n uncommitted" pill, branches,
-  commits), Diff vs main; `FileTree` with search; `CodeViewer`; below it the image state: `ImageCompare` of two
+  commits), Diff vs main (a pressed switch; one block per changed file with Open, over 300 lines closed behind "Show
+  30,000 lines"; the tree beside it marks the diff's files, deleted ones too, and jumps to their blocks, below 1024 px
+  a select does; VM-2810); `FileTree` with search; `CodeViewer`; below it the image state: `ImageCompare` of two
   screenshots side by side (before/after). Markdown, PDF and binary files use the same header pattern.
 - **Workbench · Terminal** (`WbTerminal`): `TerminalTabs` (workspace · node · runtime, run read-only, node shell with
   `root` pill), terminal in the **reconnecting** state (banner keeps the scrollback promise), right card "New

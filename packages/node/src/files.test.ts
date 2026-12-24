@@ -202,6 +202,19 @@ describe('FileBrowser in a live worktree', () => {
     expect(s.matches).toEqual([{ path: 'notes.txt', line: 1, text: 'scratch tax notes' }]);
   });
 
+  it('names outside ASCII come as they are in the patch and the search hits (VM-2810, VM-2484)', async () => {
+    const name = 'довга папка/файл № 1.md';
+    mkdirSync(join(ws, 'довга папка'));
+    writeFileSync(join(ws, name), 'cyrillic needle\n');
+    git(ws, 'add', '-N', '--', name);
+    const d = (await browser().handle(live({ op: 'diff' }))) as FilesDiff;
+    expect(d.files).toContainEqual({ path: name, status: 'A', additions: 1, deletions: 0 });
+    expect(d.patch).toContain(`diff --git a/${name} b/${name}\n`);
+    const s = (await browser().handle(live({ op: 'search', query: 'cyrillic needle' }))) as FilesSearch;
+    expect(s.matches).toEqual([{ path: name, line: 1, text: 'cyrillic needle' }]);
+    git(ws, 'rm', '-q', '-r', '-f', '--', 'довга папка');
+  });
+
   it('diff vs the session base includes uncommitted and untracked changes', async () => {
     const d = (await browser().handle(live({ op: 'diff' }))) as FilesDiff;
     expect(d).toMatchObject({ base: mainSha, head: 'worktree' });

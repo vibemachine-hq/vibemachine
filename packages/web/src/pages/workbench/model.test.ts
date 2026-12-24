@@ -1,7 +1,10 @@
+import type { FilesDiff } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   ancestors,
   changedDirs,
+  diffBlocks,
+  withDiff,
   childrenOf,
   contentBytes,
   filesParams,
@@ -108,6 +111,29 @@ describe('workbench files model (task 168)', () => {
     expect(nextZoom('fit', 1)).toBe(0.5);
     expect(nextZoom('fit', -1)).toBe('fit');
     expect(nextZoom(4, 1)).toBe(4);
+  });
+});
+
+describe('the tree and blocks of a diff (VM-2810)', () => {
+  it('statuses come from the diff, deleted files are added, files without a patch keep a block', () => {
+    const files: FilesDiff['files'] = [
+      { path: 'a.ts', status: 'M', additions: 1, deletions: 0 },
+      { path: 'd/gone.ts', status: 'D', additions: 0, deletions: 4 },
+    ];
+    const tree: TreeEntry[] = [
+      { path: 'a.ts', type: 'file', size: 1 },
+      { path: 'b.ts', type: 'file', size: 1, status: 'M' },
+    ];
+    expect(withDiff(tree, files).map((e) => [e.path, e.status])).toEqual([
+      ['a.ts', 'M'],
+      ['b.ts', undefined],
+      ['d/gone.ts', 'D'],
+    ]);
+    const patch = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+x\n';
+    expect(diffBlocks({ files, patch }).map((f) => [f.path, f.status, f.lines.length, f.del])).toEqual([
+      ['a.ts', 'M', 2, 0],
+      ['d/gone.ts', 'D', 0, 4],
+    ]);
   });
 });
 

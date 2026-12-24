@@ -1630,20 +1630,22 @@ const DIFF_PREVIEW = 300;
 /**
  * `wrap`: long lines wrap instead of scrolling sideways (prose such as skills, task 451). `binary`: the body of a binary
  * change (e.g. the before/after images of Workbench · Files, VM-693); null or absent → "Binary file changed."
+ * For a whole branch's diff (VM-2810): `foldLong` closes files over 300 lines behind "Show 30,000 lines", `anchor` gives
+ * each file an element id to jump to, `onOpen` adds an Open button (not on deleted files), `empty` says why a file has
+ * no lines.
  */
 export function DiffBlocks({
   files,
   wrap = false,
-  binary,
+  ...rest
 }: {
   files: readonly DiffFile[];
   wrap?: boolean;
-  binary?: (file: DiffFile) => ReactNode;
-}) {
+} & DiffFileOptions) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {files.map((f, k) => (
-        <DiffFileView key={`${f.path}-${k}`} file={f} wrap={wrap} binary={binary} />
+        <DiffFileView key={`${f.path}-${k}`} file={f} wrap={wrap} {...rest} />
       ))}
     </div>
   );
@@ -1651,51 +1653,79 @@ export function DiffBlocks({
 
 const STATUS_TONE = { A: 'green', M: 'teal', D: 'red' } as const;
 
+interface DiffFileOptions {
+  binary?: (file: DiffFile) => ReactNode;
+  foldLong?: boolean;
+  anchor?: (path: string) => string;
+  /** The file jumped to: its block has a stronger frame. */
+  current?: string | null;
+  onOpen?: (path: string) => void;
+  empty?: (file: DiffFile) => string | null;
+}
+
 function DiffFileView({
   file,
   wrap,
   binary,
-}: {
-  file: DiffFile;
-  wrap: boolean;
-  binary: ((file: DiffFile) => ReactNode) | undefined;
-}) {
-  const [open, setOpen] = useState(true);
+  foldLong = false,
+  anchor,
+  current,
+  onOpen,
+  empty,
+}: { file: DiffFile; wrap: boolean } & DiffFileOptions) {
+  const count = file.lines.filter((l) => l.k !== 'hunk').length;
+  const long = foldLong && count > DIFF_PREVIEW;
+  const [open, setOpen] = useState(!long);
   const [all, setAll] = useState(false);
   const lang = langOf(file.path);
   const lines = all ? file.lines : file.lines.slice(0, DIFF_PREVIEW);
   return (
-    <div className="min-w-0 overflow-hidden rounded-md border border-bd bg-s1">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="flex min-h-8 w-full min-w-0 items-center gap-2 border-b border-bd px-2 py-1 text-start hover:bg-s2 max-md:min-h-10"
-      >
-        <ChevronRight
-          size={13}
-          aria-hidden="true"
-          className={`shrink-0 text-tx3 transition-transform ${open ? 'rotate-90' : ''}`}
-        />
-        <Pill tone={STATUS_TONE[file.status]} mono>
-          {file.status}
-        </Pill>
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={file.path}>
-          {file.path || '(unnamed)'}
-        </span>
-        {file.binary ? (
-          <span className="shrink-0 text-[11px] text-tx3">binary</span>
-        ) : (
-          <span className="shrink-0 font-mono text-[11px]">
-            <span className="text-green">{`+${file.add}`}</span> <span className="text-red">{`−${file.del}`}</span>
+    <div
+      id={anchor?.(file.path)}
+      className={`min-w-0 scroll-mt-3 overflow-hidden rounded-md border bg-s1 ${current && current === file.path ? 'border-tx2' : 'border-bd'}`}
+    >
+      <div className="flex min-w-0 items-stretch border-b border-bd">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start hover:bg-s2 max-md:min-h-10"
+        >
+          <ChevronRight
+            size={13}
+            aria-hidden="true"
+            className={`shrink-0 text-tx3 transition-transform ${open ? 'rotate-90' : ''}`}
+          />
+          <Pill tone={STATUS_TONE[file.status]} mono>
+            {file.status}
+          </Pill>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={file.path}>
+            {file.path || '(unnamed)'}
           </span>
-        )}
-      </button>
+          {file.binary ? (
+            <span className="shrink-0 text-[11px] text-tx3">binary</span>
+          ) : (
+            <span className="shrink-0 font-mono text-[11px]">
+              <span className="text-green">{`+${file.add}`}</span> <span className="text-red">{`−${file.del}`}</span>
+            </span>
+          )}
+        </button>
+        {onOpen && file.status !== 'D' ? (
+          <button
+            type="button"
+            aria-label={`Open ${file.path}`}
+            onClick={() => onOpen(file.path)}
+            className="shrink-0 px-2.5 text-[12px] text-blue hover:bg-s2 hover:underline"
+          >
+            Open
+          </button>
+        ) : null}
+      </div>
       {open ? (
         file.binary ? (
           (binary?.(file) ?? <p className="px-2.5 py-1.5 text-[12px] text-tx3">Binary file changed.</p>)
         ) : file.lines.length === 0 ? (
-          <p className="px-2.5 py-1.5 text-[12px] text-tx3">No line changes recorded.</p>
+          <p className="px-2.5 py-1.5 text-[12px] text-tx3">{empty?.(file) ?? 'No line changes recorded.'}</p>
         ) : (
           <div className="max-h-[520px] overflow-auto">
             <pre
@@ -1734,6 +1764,17 @@ function DiffFileView({
             ) : null}
           </div>
         )
+      ) : long ? (
+        <button
+          type="button"
+          onClick={() => {
+            setAll(true);
+            setOpen(true);
+          }}
+          className="px-2.5 py-1.5 text-[12px] text-blue hover:underline max-md:min-h-11"
+        >
+          {`Show ${count.toLocaleString('en-US')} lines`}
+        </button>
       ) : null}
     </div>
   );

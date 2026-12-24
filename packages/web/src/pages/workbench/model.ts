@@ -2,7 +2,8 @@
  * Workbench · Files (task 168, SPEC §14.1, DESIGN `WbFiles`): URL state, the `/files/*` queries, the tree built from
  * the flat `FilesTree` entries, and which viewer a `FilesRead` gets. Pure helpers, tested without a DOM.
  */
-import type { FilesRead, FilesTree, Repo } from '@vibem/shared';
+import type { FilesDiff, FilesRead, FilesTree, Repo } from '@vibem/shared';
+import { parseUnified, type DiffFile } from '../../transcript/diff.js';
 
 /** What the Files pane shows; every field lives in the URL so views can be linked. */
 export interface FilesState {
@@ -153,6 +154,40 @@ export function filterFiles(entries: readonly TreeEntry[], filter: string, max =
 /** Uncommitted changes of a live worktree (entries with a status). */
 export function uncommitted(entries: readonly TreeEntry[]): number {
   return entries.filter((e) => e.status !== undefined).length;
+}
+
+/**
+ * The tree while the diff shows (VM-2810): each file's status is the one against the diff's base, and deleted files are
+ * in it too, so every changed file can be reached from the tree.
+ */
+export function withDiff(entries: readonly TreeEntry[], files: FilesDiff['files']): TreeEntry[] {
+  const status = new Map(files.map((f) => [f.path, f.status]));
+  const out = entries.map((e): TreeEntry => {
+    const { status: _worktree, ...bare } = e;
+    const s = status.get(e.path);
+    status.delete(e.path);
+    return s ? { ...bare, status: s } : bare;
+  });
+  for (const [path, s] of status) out.push({ path, type: 'file', size: null, status: s });
+  return out;
+}
+
+/** Element id of a changed file's block in the diff. */
+export const diffAnchor = (path: string): string => `diff-${encodeURIComponent(path)}`;
+
+/** One block per changed file, in the node's order (VM-2810): a file the patch does not hold still has its heading. */
+export function diffBlocks(d: Pick<FilesDiff, 'files' | 'patch'>): DiffFile[] {
+  const parsed = new Map(parseUnified(d.patch).map((f) => [f.path, f]));
+  const blocks = d.files.map((f): DiffFile => {
+    // The node's status wins over the patch's guess (VM-693: binary records carry no ---/+++ lines).
+    const status = f.status === 'A' || f.status === '?' ? 'A' : f.status === 'D' ? 'D' : 'M';
+    const block = parsed.get(f.path);
+    parsed.delete(f.path);
+    return block
+      ? { ...block, status }
+      : { path: f.path, status, lines: [], add: f.additions ?? 0, del: f.deletions ?? 0 };
+  });
+  return [...blocks, ...parsed.values()];
 }
 
 /** Directories holding at least one changed entry (any depth), so a collapsed folder can show it has changes. */

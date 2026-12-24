@@ -208,10 +208,51 @@ describe('workbench files (task 168)', () => {
     const html = render('/projects/shop/workbench/files?diff=1', (c) =>
       c.setQueryData(filesKey(P, 'diff', { repo: 'workspace' }), diff),
     );
-    expect(html).toContain('aria-label="Changed files"');
+    // The pressed look of the other switches, not the main button (VM-2810).
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*class="[^"]*bg-s3[^"]*"[^>]*>.*?Diff vs main/);
+    expect(html).not.toContain('aria-label="Changed files"');
+    expect(html).toContain('aria-label="Open src/app.ts"');
+    expect(html).toContain('1 file ');
     expect(html).toContain('+1');
     expect(html).toContain('−1');
     expect(html).toContain('src/app.ts');
+  });
+
+  it('diff: one block per file, long files closed, the tree marks the diff (VM-2810)', () => {
+    const diff: FilesDiff = {
+      base: 'main',
+      head: 'worktree',
+      truncated: false,
+      files: [
+        { path: 'big.txt', status: 'A', additions: 1200, deletions: 0 },
+        { path: 'gone/old.ts', status: 'D', additions: 0, deletions: 1 },
+        { path: 'notes.md', status: '?', additions: null, deletions: null },
+      ],
+      patch: [
+        'diff --git a/big.txt b/big.txt',
+        'new file mode 100644',
+        '--- /dev/null',
+        '+++ b/big.txt',
+        '@@ -0,0 +1,1200 @@',
+        ...Array.from({ length: 1200 }, (_, i) => `+row${i}`),
+        'diff --git a/gone/old.ts b/gone/old.ts',
+        'deleted file mode 100644',
+        '--- a/gone/old.ts',
+        '+++ /dev/null',
+        '@@ -1 +0,0 @@',
+        '-bye',
+      ].join('\n'),
+    };
+    const html = render('/projects/shop/workbench/files?diff=1', (c) =>
+      c.setQueryData(filesKey(P, 'diff', { repo: 'workspace' }), diff),
+    );
+    expect(html).toContain('>Show 1,200 lines<');
+    expect(html).not.toContain('row0');
+    expect(html).toContain('id="diff-gone%2Fold.ts"');
+    expect(html).not.toContain('aria-label="Open gone/old.ts"');
+    expect(html).toContain('New file, not added to git yet');
+    // The deleted file is in the tree, its folder open, and leads to its block.
+    expect(html).toMatch(/<button type="button" title="gone\/old.ts"[^>]*line-through/);
   });
 
   it('binary changes: A/M/D from the API, images before/after, other binaries "Binary file changed" (VM-693)', () => {

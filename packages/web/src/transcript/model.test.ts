@@ -320,6 +320,33 @@ describe('diffs', () => {
   });
 });
 
+describe('unified diff names (VM-2810)', () => {
+  const add = (header: string, plus: string, line: string) =>
+    [header, 'new file mode 100644', '--- /dev/null', `+++ ${plus}`, '@@ -0,0 +1 @@', `+${line}`].join('\n');
+
+  it('names git quotes are read, and never end up in the file before', () => {
+    const text = [
+      add('diff --git a/long.txt b/long.txt', 'b/long.txt', 'one'),
+      add(
+        String.raw`diff --git "a/\320\264 1/\360\237\230\200.md" "b/\320\264 1/\360\237\230\200.md"`,
+        String.raw`"b/\320\264 1/\360\237\230\200.md"`,
+        'two',
+      ),
+      add(String.raw`diff --git "a/say \"hi\"\t.md" "b/say \"hi\"\t.md"`, String.raw`"b/say \"hi\"\t.md"`, 'three'),
+      // A quoted binary has only its header line.
+      String.raw`diff --git "a/\303\234.png" "b/\303\234.png"` + '\nBinary files differ',
+      add('diff --git a/файл № 1.md b/файл № 1.md', 'b/файл № 1.md\t', 'four'),
+    ].join('\n');
+    expect(parseUnified(text).map((f) => [f.path, f.add])).toEqual([
+      ['long.txt', 1],
+      ['д 1/😀.md', 1],
+      ['say "hi"\t.md', 1],
+      ['Ü.png', 0],
+      ['файл № 1.md', 1],
+    ]);
+  });
+});
+
 describe('highlighting and markdown', () => {
   it('colours keywords, strings, comments, numbers and calls', () => {
     const toks = highlightLine('const x = load("a", 42); // note', 'ts');
