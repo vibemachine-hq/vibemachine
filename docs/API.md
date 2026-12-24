@@ -145,8 +145,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   per invocation and reuse it on their retries.
 - Owner-only routes (task VM-1419): a route whose scopes include **O** but not the caller's answers a controller or
   run token with 403 `forbidden` ("… not available to controller tokens (owner only)") and `details {reason:
-  "owner_only", operation, method, path (relative to /api/v1, with the query), body? (secrets redacted), owner_action,
-  why?, owner_page?, actor}`. `owner_action: false` when a chat request cannot carry the call — a read, an operation on
+  "owner_only", operation, method, path (relative to /api/v1, with the query), body? (secrets redacted), if_match? (the call's `If-Match`),
+  owner_action, why?, owner_page?, actor}`. `owner_action: false` when a chat request cannot carry the call — a read, an operation on
   the refused list of "Apply as owner" (sign-in, tokens, secret values, account logins, danger switches, shells, chat
   requests) or a body with a redacted secret — with `why` and `owner_page`, where the owner does it. In a controller or
   chat session (`$VIBEM_RUN_ID`) the CLI turns an offerable one into a `POST /runs/:id/chat-requests` `owner_action`
@@ -163,8 +163,9 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   token, or the controller token the master gave the session) an offerable refusal becomes an `owner_action` chat
   request in that session's chat — the exact call, the session's why and a diff (a config patch: each key's stored →
   proposed value) — and the 403 names it: `details.owner_action_request = <chat request id>`, message `…; the owner was
-  asked in the chat (owner_action <id>) …`. The same call (method, path, body) while its card is pending names that
-  card again. What the card shows comes from the request header **`X-Vibem-Call-Context`** (URI-encoded JSON `{why?,
+  asked in the chat (owner_action <id>) …`. The same call (method, path, body, `If-Match`) while its card is
+  pending names that card again. The card keeps the call's `If-Match` (`spec.if_match`, e.g. `"3"`; VM-2297): Apply
+  sends it, so a newer version answers 409 `version_conflict` and is not overwritten. What the card shows comes from the request header **`X-Vibem-Call-Context`** (URI-encoded JSON `{why?,
   command?, title?}`, 2000 characters each): the CLI sends `--why`, its command line and its name in sessions;
   vibem-mcp's write tools take a `why` argument and send it with the tool's name. The CLI then waits on that card
   instead of posting its own; MCP sessions get the answer as a message. Callers without a session (an owner-made
@@ -186,15 +187,19 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   `Allow once: …` and names the caller, its role, the capability and the layer and key that set `ask`. The approved
   repeat runs once. This holds for route capabilities and for those a service resolves (task actions and fields,
   config security keys). An `ask` on a visibility capability (`inbox.read_project`) acts as `deny`.
-  **Executed on approval** (task VM-1035): the item stores the exact request (method, URL, params, query, body, the
-  caller, `expires_at` = made + 30 min). The card shows the full call, for `execNode` the command and its target (node
+  **Executed on approval** (task VM-1035): the item stores the exact request (method, URL, params, query, body,
+  `If-Match` and `X-Vibem-Call-Context` when sent, the caller, `expires_at` = made + 30 min). The execution sends both
+  headers again: a call for version N ends `failed` with 409 `version_conflict` when the entity changed meanwhile, and a
+  repeat needs the same `If-Match` (VM-2297). The card shows the full call, for `execNode` the command and its target (node
   user or root on the host of a node), the request hash and the expiry; the 409's `details` add `actor` and
   `executes_on_approval: true`. When the owner approves, **the master executes it** in-process as the caller (same
   role and audit actor, the confirmation attached) — once, unchanged (the stored request must still match its
   fingerprint) and before `expires_at`; otherwise it is not executed (`expired` / `invalid`) and the card says why. A
   request nobody answered expires on time (a sweep every minute and on read: the card closes with the note), and a card
   closed without an answer (Resolve, bulk resolve, Clear stale, a project archive) ends it `rejected` (VM-1270); either
-  way a waiting caller returns at once and the outcome is delivered like any other. The result goes on the card (a
+  way a waiting caller returns at once and the outcome is delivered like any other. A master stop waits up to 3 s for
+  running calls; one it still interrupts (or a crash) ends `failed` at the next start, with `result: null` and the
+  `reason`, its approval used up: it may have run partly, so the same call asks the owner again (VM-2297). The result goes on the card (a
   Result section and a thread line: HTTP status and body; a started job's exit code and output tail when it ends) and into **`GET /confirmations/:id`** `?wait=<s ≤ 60>` → `Confirmation {id, actor,
   operation, method, path, hash, state: pending|running|done|failed|rejected|expired|invalid, created_at, expires_at,
   finished_at, result {status, body, job_id?, job_status?, exit_code?, output_tail?}, reason}` (O; C/R: their own;

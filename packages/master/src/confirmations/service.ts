@@ -24,6 +24,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   capability as capabilityOf,
+  decodeCallContext,
   CONFIRMATION_FINAL,
   CONFIRMATION_TTL_MS,
   isDestructive,
@@ -84,6 +85,16 @@ export interface CallFacts {
   tokenId: string | null;
   /** The session run that made the call (`sessionRunId`). */
   runId?: string | undefined;
+  /** Its `X-Vibem-Call-Context` header. */
+  callContext?: string | undefined;
+}
+
+/** What a call asks for; with `if_match` (canonical, e.g. `"3"`) only while the entity is at that version. */
+export interface RawCall {
+  params: unknown;
+  query: unknown;
+  body: unknown;
+  if_match?: string | undefined;
 }
 
 /** JSON with sorted object keys (equal requests fingerprint equally regardless of key order). */
@@ -101,13 +112,19 @@ function stableJson(value: unknown): string {
 const isEmpty = (v: unknown) =>
   v === undefined || v === null || (typeof v === 'object' && Object.keys(v as object).length === 0);
 
-export function confirmFingerprint(
-  operationId: string,
-  raw: { params: unknown; query: unknown; body: unknown },
-): string {
+export function confirmFingerprint(operationId: string, raw: RawCall): string {
   const norm = (v: unknown) => (isEmpty(v) ? null : v);
   return createHash('sha256')
-    .update(stableJson({ op: operationId, params: norm(raw.params), query: norm(raw.query), body: norm(raw.body) }))
+    .update(
+      stableJson({
+        op: operationId,
+        params: norm(raw.params),
+        query: norm(raw.query),
+        body: norm(raw.body),
+        // Left out when absent: fingerprints of calls without a condition stay as they were.
+        ...(raw.if_match ? { if_match: raw.if_match } : {}),
+      }),
+    )
     .digest('hex');
 }
 
@@ -142,10 +159,7 @@ export class ConfirmationService {
        * Extra lines for an operation's confirmation item (task VM-461: a SQL write's dry run and row count); null or
        * undefined adds nothing.
        */
-      preview?: (
-        operationId: string,
-        raw: { params: unknown; query: unknown; body: unknown },
-      ) => string | null | undefined;
+      preview?: (operationId: string, raw: RawCall) => string | null | undefined;
     },
   ) {
     this.now = opts.now ?? Date.now;
@@ -159,7 +173,7 @@ export class ConfirmationService {
   check(
     grant: Grant | null | undefined,
     route: RouteDef,
-    raw: { params: unknown; query: unknown; body: unknown },
+    raw: RawCall,
     header: string | string[] | undefined,
     targetProject: string | null,
     opts: {
@@ -199,7 +213,7 @@ export class ConfirmationService {
   approved(
     grant: Grant | null | undefined,
     route: RouteDef,
-    raw: { params: unknown; query: unknown; body: unknown },
+    raw: RawCall,
     header: string | string[] | undefined,
   ): ConfirmationCheck | undefined {
     const subject = subjectOf(grant);
@@ -216,7 +230,7 @@ export class ConfirmationService {
   askRequired(
     grant: Grant | null | undefined,
     route: RouteDef,
-    raw: { params: unknown; query: unknown; body: unknown },
+    raw: RawCall,
     entry: PermissionEntry,
     targetProject: string | null,
     facts?: CallFacts,
@@ -309,7 +323,7 @@ export class ConfirmationService {
   /** 409 with the (new or still open) approval item for this exact call. */
   private required(
     route: RouteDef,
-    raw: { params: unknown; query: unknown; body: unknown },
+    raw: RawCall,
     actor: string,
     fingerprint: string,
     projectId: string | null,
@@ -333,6 +347,8 @@ export class ConfirmationService {
           params: raw.params ?? null,
           query: raw.query ?? null,
           body: raw.body ?? null,
+          ...(raw.if_match ? { if_match: raw.if_match } : {}),
+          ...(facts.callContext ? { call_context: facts.callContext } : {}),
           token_id: facts.tokenId,
           ...(facts.runId ? { run_id: facts.runId } : {}),
           expires_at: expiresAt,
@@ -392,7 +408,7 @@ export class ConfirmationService {
 
   private context(
     route: RouteDef,
-    raw: { params: unknown; query: unknown; body: unknown },
+    raw: RawCall,
     actor: string,
     projectName: string | undefined,
     ask?: PermissionEntry,
@@ -417,6 +433,11 @@ export class ConfirmationService {
         `- Expires: ${stored.expiresAt} (not executed after that)`,
       );
     }
+    if (raw.if_match) {
+      lines.push(`- Only if still at version ${raw.if_match.replace(/"/g, '')}: a newer version is not overwritten`);
+    }
+    const why = decodeCallContext(stored?.request.call_context).why;
+    if (why) lines.push(`- Why: ${why.replace(/\s+/g, ' ').slice(0, 500)}`);
     if (ask) {
       const label = capabilityOf(ask.capability)?.label ?? ask.capability;
       lines.push(
@@ -498,6 +519,41 @@ export class ConfirmationService {
   }
 
   /**
+   * At the master's start (VM-2297): an execution the last stop or crash interrupted never comes back. It ends `failed`
+   * and its approval is used up — the call may have run partly, so the owner is asked again before it runs once more.
+   * Returns how many were interrupted.
+   */
+  settleInterrupted(): number {
+    let n = 0;
+    for (const row of this.opts.repos.confirmations.runningRequests()) {
+      const id = row.inbox_item_id;
+      if (this.inflight.has(id)) continue;
+      const ended = this.opts.repos.confirmations.transition(id, 'running', {
+        state: 'failed',
+        reason: 'interrupted by a master restart; it may have run partly — check what it did before asking again',
+        finished_at: this.iso(),
+      });
+      if (!ended) continue;
+      this.opts.repos.confirmations.consume(id);
+      this.cardResult(ended);
+      this.wake(id);
+      n += 1;
+    }
+    return n;
+  }
+
+  /** Waits for the executions in flight, at most `ms` (the master's stop). */
+  async drain(ms: number): Promise<void> {
+    if (!this.inflight.size) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled([...this.inflight.values()]),
+      new Promise<void>((resolve) => (timer = setTimeout(resolve, ms))),
+    ]);
+    clearTimeout(timer);
+  }
+
+  /**
    * Executes an approved confirmation's stored request once and returns the row afterwards; a second call (another
    * approve, a repeat, the event and the answer route both) waits for the same execution or finds it done.
    */
@@ -548,13 +604,13 @@ export class ConfirmationService {
       body: capBody(res.body),
       ...(jobId ? { job_id: jobId } : {}),
     };
-    const done =
-      repos.confirmations.update(id, {
-        state: ok ? 'done' : 'failed',
-        result,
-        job_id: jobId,
-        finished_at: this.iso(),
-      }) ?? row;
+    const done = repos.confirmations.transition(id, 'running', {
+      state: ok ? 'done' : 'failed',
+      result,
+      job_id: jobId,
+      finished_at: this.iso(),
+    });
+    if (!done) return repos.confirmations.get(id);
     // A failed call leaves its approval unused (as before VM-1035): the caller may repeat it within the approval's
     // validity; the card says so.
     this.cardResult(done);
@@ -788,12 +844,16 @@ function errorOf(body: unknown): string {
   return e ? `${String(e.code ?? 'error')}: ${String(e.message ?? '')}`.slice(0, 500) : '';
 }
 
+const isVersionConflict = (body: unknown): boolean =>
+  (body as { error?: { code?: unknown } } | null)?.error?.code === 'version_conflict';
+
 /** The Result section of the card. */
 function resultSection(row: ConfirmationRow): string {
   if (row.state === 'expired' || row.state === 'invalid' || row.state === 'rejected') {
     return `: **not executed** (${row.state}) — ${row.reason ?? ''}`;
   }
   const r = row.result;
+  if (row.state === 'failed' && !r) return `: **failed** — ${row.reason ?? 'no answer'}`;
   if (!r) return ': running…';
   const lines = [
     `: ${row.state === 'done' ? 'executed' : '**failed**'} at ${row.finished_at ?? ''} — HTTP ${r.status}`,
@@ -803,7 +863,9 @@ function resultSection(row: ConfirmationRow): string {
       '',
       errorOf(r.body) || shown(r.body),
       '',
-      `The approval stays usable for ${CONFIRM_TTL_MS / 3_600_000} h: the caller may repeat exactly this call once it can succeed.`,
+      isVersionConflict(r.body)
+        ? 'It changed since the call was made, and nothing was overwritten: the caller reads the new version and asks again.'
+        : `The approval stays usable for ${CONFIRM_TTL_MS / 3_600_000} h: the caller may repeat exactly this call once it can succeed.`,
     );
   } else if (r.job_id) {
     lines.push(
@@ -820,7 +882,7 @@ function resultSection(row: ConfirmationRow): string {
 /** One line for the thread. */
 function outcomeLine(row: ConfirmationRow): string {
   const r = row.result;
-  if (!r) return `Not executed (${row.state}): ${row.reason ?? ''}`;
+  if (!r) return `${row.state === 'failed' ? 'Failed' : `Not executed (${row.state})`}: ${row.reason ?? ''}`;
   if (r.job_status)
     return `Job ${r.job_id} ${r.job_status}${typeof r.exit_code === 'number' ? `, exit code ${r.exit_code}` : ''}.`;
   return row.state === 'done'
@@ -840,6 +902,7 @@ function noteLine(row: ConfirmationRow): string {
     return `${head}: approved and executed, HTTP ${r.status}${job}. Details: vibem inbox show ${row.inbox_item_id}`;
   }
   if (row.state === 'failed' && r) return `${head}: approved, executed and failed: HTTP ${r.status} ${errorOf(r.body)}`;
+  if (row.state === 'failed') return `${head}: approved, but it failed: ${row.reason ?? 'no answer'}`;
   return `${head}: not executed (${row.state}): ${row.reason ?? ''}`;
 }
 

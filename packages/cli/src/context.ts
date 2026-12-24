@@ -64,6 +64,8 @@ export interface OwnerOnlyDetails {
   method: string;
   path: string;
   body?: unknown;
+  /** The call's `If-Match` (VM-2297): the owner's Apply keeps the condition. */
+  if_match?: string;
   owner_action: boolean;
   why?: string;
   owner_page?: string;
@@ -369,10 +371,12 @@ export class Context {
           return r.body;
         }
         const e = (r?.body as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+        // No answer (a master restart cut the call off) or a stale version: repeating the approved call cannot help.
+        const usable = r && e?.code !== 'version_conflict';
         throw new ApiError(
           r?.status ?? 500,
           e?.code ?? 'internal',
-          `approved, but the call failed: ${e?.message ?? 'no answer'} (inbox item ${id}; the approval stays usable: repeat with --confirm ${id})`,
+          `approved, but the call failed: ${e?.message ?? c.reason ?? 'no answer'} (inbox item ${id}${usable ? `; the approval stays usable: repeat with --confirm ${id}` : ''})`,
           e?.details,
         );
       }
@@ -442,6 +446,7 @@ export class Context {
               method: d.method,
               path: d.path,
               ...(d.body !== undefined ? { body: d.body } : {}),
+              ...(d.if_match ? { if_match: d.if_match } : {}),
               what: `\`${line.slice(0, 2000)}\` (${d.operation}, owner only)`,
               why: this.str('why') ?? `My session's token may not make this owner-only call (${d.operation}).`,
             },

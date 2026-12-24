@@ -34,6 +34,10 @@ export interface ConfirmationRequest {
   params: unknown;
   query: unknown;
   body: unknown;
+  /** The call's `If-Match` (e.g. `"3"`), sent again when it runs: a stale version then answers 409 (VM-2297). */
+  if_match?: string;
+  /** What the caller said about the call (`X-Vibem-Call-Context`), sent again when it runs. */
+  call_context?: string;
   /** The caller's API token when the call was made (audit; the call runs as the caller's role, not this token). */
   token_id: string | null;
   /** The session run that made the call (its token is replaced with every turn); absent for a token of no run. */
@@ -72,7 +76,7 @@ export const Confirmation = named(
     expires_at: Timestamp,
     finished_at: Timestamp.nullable(),
     result: ConfirmationResult.nullable(),
-    /** Why it did not run (expired, changed, declined with the owner's reason). */
+    /** Why it did not run (expired, changed, declined with the owner's reason) or has no result (a master restart). */
     reason: z.string().nullable(),
   }),
 );

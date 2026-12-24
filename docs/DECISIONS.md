@@ -7012,3 +7012,11 @@ tests for long. This also covers a node that restarts by itself. The other repos
 `run.integrated` waits, so "deploy after merges" still fires once per run. If the node finished the merge while the master
 went down, the run branch is gone; the master then asks for the run's newest commit, and a merge branch that has it means
 merged.
+
+### 2026-12-24 — An approved call keeps its condition and does not survive a restart (VM-2297)
+
+A call the owner decides later is stored with its `If-Match`: the condition is part of the fingerprint and the card, and
+the execution (or Apply of an `owner_action` card) sends it, so a newer version answers 409 and is not overwritten. An
+execution that a master stop or crash cuts off is not repeated by itself: nobody knows how far it got. It ends `failed`
+at the next start with its approval used up, and the same call asks the owner again. A normal stop first waits up to
+3 seconds for running calls.

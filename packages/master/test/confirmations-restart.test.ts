@@ -1,17 +1,14 @@
-// VM-2222: an approved call whose execution a master restart interrupts blocks that call for ever. The row stays
-// `running`: nothing settles it at startup, and `ConfirmationService.required()` reuses a running row without any
-// expiry, so every later repeat of the call answers "the owner already approved this call: the master executes it" —
-// it is never executed and the owner is never asked again. A normal stop does not wait for the execution either.
-// Expected: after a restart an interrupted execution is settled (failed: interrupted) and the same call asks the
-// owner anew (docs/API.md "Executed on approval": a confirmation ends as done/failed/expired; one use, 10 min TTL).
+// An approved call whose execution a master stop or crash interrupts (task VM-2297): at the next start it ends `failed`
+// with the reason on its card, the controller learns it, its approval is used up, and the same call asks the owner anew.
 import { afterEach, describe, expect, it } from 'vitest';
-import { ExtensionRegistry, type Confirmation, type InboxItem, type Project } from '../../../../packages/shared/src/index.js';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { CONFIRM_HEADER, ExtensionRegistry, type Confirmation, type InboxItem, type Project } from '@vibem/shared';
+import { pino } from 'pino';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { ConfirmationService } from '../src/confirmations/service.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -82,12 +79,24 @@ describe('a master restart while an approved call is being executed', () => {
     const id = asked.body.error!.details!.inbox_item_id!;
     void call(first, 'POST', `/inbox/${id}/answer`, owner, { option: 'approve' });
     await until(() => mdb.repos.confirmations.get(id)?.state === 'running');
-    await first.close(); // a normal stop: it does not wait for the call
+    await first.close(); // a normal stop: it waits a few seconds for the call, not for ever
 
     // Second master on the same database; the provider answers now.
     const second = await build(false);
     cleanups.push(() => second.close());
     await second.ready();
+    // The controller hears of it with the owner's next message, and the card says it.
+    const service = (second as unknown as { confirmations: ConfirmationService }).confirmations;
+    expect(service.takeNotes('controller:global')).toContain('interrupted by a master restart');
+    expect(mdb.repos.inbox.get(id)?.context).toContain('interrupted by a master restart');
+    // The old approval cannot run the call a second time.
+    const repeat = await second.inject({
+      method: 'POST',
+      url: `/api/v1/projects/${shop.body.id}/git-provider`,
+      headers: { authorization: `Bearer ${ctl}`, [CONFIRM_HEADER]: id },
+      payload: { provider: 'mirror' },
+    });
+    expect([repeat.statusCode, (repeat.json() as Err).error?.code]).toEqual([409, 'confirmation_invalid']);
     const again = await call(second, ...move);
     const item = again.body.error?.details?.inbox_item_id;
     expect(again.body.error?.code, JSON.stringify(again.body)).toBe('confirmation_required');
@@ -95,7 +104,7 @@ describe('a master restart while an approved call is being executed', () => {
     // A new card the owner can answer, not the one that was already approved and died with the first master.
     expect({
       sameCard: item === id,
-      status: (item && (mdb.repos.inbox.get(item) as InboxItem))?.status,
+      status: item ? (mdb.repos.inbox.get(item) as InboxItem).status : null,
       ended: left.state !== 'running',
     }).toEqual({ sameCard: false, status: 'open', ended: true });
   });

@@ -3978,7 +3978,7 @@ event's `data.placement`.
   "diff": "…"}'` (path relative to `/api/v1`; the prefix is accepted). The proposal must name a real API call
   (method + path); calls about sign-in, API/join/push tokens, secret values, account logins, the danger switches,
   shells and command execution, and chat requests themselves are refused (400 `invalid_spec`) and keep their own
-  flows. The window shows the title, the risk, what and why (markdown), the diff preview (a unified diff, or `+`/`-`
+  flows. An optional `if_match` (`"3"`) applies it only while the entity is at that version (VM-2297). The window shows the title, the risk, what and why (markdown), the diff preview (a unified diff, or `+`/`-`
   lines) and the exact call with its body. **Apply** makes the call through the API itself with the applying owner's
   own credentials (their session cookie or token, like `vibem-mcp` over HTTP), so it gets exactly the owner's rights
   and the API's guards, confirmations and audit apply; every event it causes carries the request id

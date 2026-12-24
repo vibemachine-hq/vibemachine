@@ -36,6 +36,12 @@ export const ChatRequestOwnerActionSpec = named(
     path: ApiPath,
     /** The JSON body of the call. */
     body: z.unknown().optional(),
+    /** The call's `If-Match`, e.g. `"3"`: applied only while the entity is at that version, else 409 (VM-2297). */
+    if_match: z
+      .string()
+      .max(200)
+      .regex(/^"\d{1,15}"(, "\d{1,15}")*$/, 'entity versions like "3"')
+      .optional(),
     /** What it changes (markdown). */
     what: BodyText.pipe(z.string().trim().min(1)),
     /** Why (markdown). */

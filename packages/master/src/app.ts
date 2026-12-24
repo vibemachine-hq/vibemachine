@@ -28,6 +28,7 @@ import {
   type InboxItem,
   type Job,
   type MasterUpdate,
+  CALL_CONTEXT_HEADER,
   CONFIRM_HEADER,
   type OpenApiDocument,
   type Node,
@@ -528,6 +529,8 @@ const BACKUP_FIRST_MS = 10 * 60_000;
 const BACKUP_CHECK_MS = 3600_000;
 /** How often a closing server ends connections that went idle after closing started (VM-331). */
 const CLOSE_REAP_MS = 50;
+/** How long a stop waits for approved calls the master is executing (VM-2297). */
+const CONFIRMATION_DRAIN_MS = 3000;
 
 export interface AppDeps {
   env: MasterEnv;
@@ -4929,6 +4932,8 @@ export async function buildApp({
             headers: {
               [REPLAY_HEADER]: replay.nonce,
               [CONFIRM_HEADER]: replay.confirm,
+              ...(request.if_match ? { 'if-match': request.if_match } : {}),
+              ...(request.call_context ? { [CALL_CONTEXT_HEADER]: request.call_context } : {}),
               ...(request.body !== null && request.body !== undefined ? { 'content-type': 'application/json' } : {}),
             },
             ...(request.body !== null && request.body !== undefined ? { payload: JSON.stringify(request.body) } : {}),
@@ -4942,6 +4947,12 @@ export async function buildApp({
           return { status: res.statusCode, body };
         };
         app.decorate('confirmations', confirmations);
+        // A stop gives running calls a moment to end; what it still cuts off is settled at the next start (VM-2297).
+        app.addHook('preClose', () => confirmations.drain(CONFIRMATION_DRAIN_MS));
+        app.addHook('onReady', async () => {
+          const interrupted = confirmations.settleInterrupted();
+          if (interrupted) app.log.warn({ interrupted }, 'approved calls interrupted by the last stop ended as failed');
+        });
         if (bus) {
           const off = bus.subscribe((event) => {
             if (event.type === 'inbox.answered') {

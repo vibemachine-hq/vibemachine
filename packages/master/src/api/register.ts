@@ -4,6 +4,7 @@ import {
   CONFIRM_HEADER,
   decodeCallContext,
   deprecationHeaders,
+  encodeCallContext,
   sentToInbox,
   type PermissionEntry,
   type RouteDef,
@@ -113,6 +114,11 @@ export function parseIfMatch(header: string | string[] | undefined): number[] | 
     throw new HttpError(400, 'bad_request', 'If-Match must be an entity version ETag, e.g. "3"');
   }
   return versions.map(Number);
+}
+
+/** `If-Match` as it is stored with a call the owner decides later (`"3"`, `"3", "4"`); undefined without a condition. */
+function ifMatchOf(request: FastifyRequest): string | undefined {
+  return parseIfMatch(request.headers['if-match'])?.map(etagOf).join(', ');
 }
 
 /** Strong entity tag of a versioned entity (`"3"`). */
@@ -283,14 +289,16 @@ export function registerRoute<R extends RouteDef>(
       // VM-290/VM-1928; under danger mode with allow_approvals). A capability set to `ask` (VM-899) always does.
       const confirmations = request.server.confirmations;
       const confirmHeader = request.headers[CONFIRM_HEADER];
+      // The condition belongs to the call the owner approves (VM-2297).
+      const asked = { ...raw, if_match: ifMatchOf(request) };
       const confirmation =
-        confirmations?.check(grant, route, raw, confirmHeader, t.kind === 'project' ? t.id : null, {
+        confirmations?.check(grant, route, asked, confirmHeader, t.kind === 'project' ? t.id : null, {
           ask: askEntry,
           skipDestructive: skipsConfirmation(),
           facts: callFacts(request),
         }) ??
         // An approval a service-level `ask` asked for (the guard cannot know before the handler runs).
-        confirmations?.approved(grant, route, raw, confirmHeader);
+        confirmations?.approved(grant, route, asked, confirmHeader);
       // Danger mode (task VM-472): every write of the global controller and every owner-only call it makes is
       // audited with `danger: true`, failed ones too.
       const danger = grant && allowAll?.dangerMode(grant) && (route.method !== 'GET' || viaAllowAll) ? grant : null;
@@ -316,7 +324,7 @@ export function registerRoute<R extends RouteDef>(
             ? (confirmations?.askRequired(
                 grant,
                 route,
-                raw,
+                asked,
                 caught.entry,
                 t.kind === 'project' ? t.id : null,
                 callFacts(request),
@@ -373,13 +381,18 @@ function ownerOnlyCard(caught: unknown, route: RouteDef, request: FastifyRequest
   if (!(err instanceof HttpError) || err.statusCode !== 403) return err;
   const details = err.details as (RefusedCall & { reason?: unknown }) | undefined;
   if (details?.reason !== 'owner_only') return err;
-  const withActor = { ...details, actor: details.actor ?? actorOf(request.principal) };
+  const ifMatch = ifMatchOf(request);
+  const withActor = {
+    ...details,
+    ...(ifMatch ? { if_match: ifMatch } : {}),
+    actor: details.actor ?? actorOf(request.principal),
+  };
   const card = request.server.ownerOnlyCards?.offer(
     request.principal,
     withActor,
     decodeCallContext(request.headers[CALL_CONTEXT_HEADER]),
   );
-  if (!card && details.actor) return err;
+  if (!card && details.actor && !ifMatch) return err;
   return new HttpError(
     403,
     err.code,
@@ -394,11 +407,13 @@ function ownerOnlyCard(caught: unknown, route: RouteDef, request: FastifyRequest
 /** The request a confirmation stores to execute it on approval (task VM-1035). */
 function callFacts(request: FastifyRequest): CallFacts {
   const p = request.principal;
+  const context = encodeCallContext(decodeCallContext(request.headers[CALL_CONTEXT_HEADER]));
   return {
     method: request.method,
     url: request.url,
     tokenId: p?.via === 'token' ? p.token.id : null,
     runId: sessionRunId(p),
+    ...(context ? { callContext: context } : {}),
   };
 }
 

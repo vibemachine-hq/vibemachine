@@ -19,7 +19,7 @@ import { HttpError } from '../errors.js';
 
 /** An API call made with the answering owner's credentials (`url` without the `/api/v1` prefix). */
 export type OwnerCall = (
-  call: { method: string; url: string; body?: unknown },
+  call: { method: string; url: string; body?: unknown; ifMatch?: string },
   requestId: string,
 ) => Promise<{ status: number; body: unknown }>;
 
@@ -88,7 +88,7 @@ export function operationOf(method: string, path: string): { operation: string; 
 }
 
 /** The call a proposal carries (an owner action's spec, a diff's prepared `apply`). */
-export type ProposedCall = Pick<ChatRequestOwnerActionSpec, 'method' | 'path' | 'body'>;
+export type ProposedCall = Pick<ChatRequestOwnerActionSpec, 'method' | 'path' | 'body' | 'if_match'>;
 
 /** The request id every event of an applied proposal carries. */
 export const ownerActionRequestId = (requestId: string): string => `chat-request.${requestId}`;
@@ -121,7 +121,12 @@ export class ChatOwnerActions {
   ): Promise<Pick<ChatRequestOwnerActionAnswer, 'status' | 'result' | 'error'> & { decision: 'applied' | 'failed' }> {
     this.checkSpec(spec); // the API may have changed since the proposal
     const res = await call(
-      { method: spec.method, url: spec.path, ...(spec.body !== undefined ? { body: spec.body } : {}) },
+      {
+        method: spec.method,
+        url: spec.path,
+        ...(spec.body !== undefined ? { body: spec.body } : {}),
+        ...(spec.if_match ? { ifMatch: spec.if_match } : {}),
+      },
       ownerActionRequestId(id),
     );
     if (res.status < 400) {
