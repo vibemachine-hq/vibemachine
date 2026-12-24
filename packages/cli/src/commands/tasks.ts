@@ -541,7 +541,7 @@ async function uiShotsReminder(ctx: Context, key: string, plan: Plan): Promise<v
       query: { task: key, fields: 'id,name', limit: 200 } as never,
     });
     if ((shots.items as { name: string }[]).some((a) => parseUiShot(a.name))) return;
-    ctx.io.err(
+    ctx.err(
       `${key}: the diff changes web UI files (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? `, +${ui.length - 3}` : ''}) ` +
         `but the task has no before/after screenshots: attach them with vibem artifact add <file> --task ${key} ` +
         `--shot before|after --width 1280|390 --screen <screen> (skip when no screen looks different)`,
@@ -578,8 +578,8 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
     key,
     attempts,
     noMerge: ctx.flag('no-merge'),
-    out: (l) => ctx.io.err(l),
-    err: (l) => ctx.io.err(l),
+    out: (l) => ctx.err(l),
+    err: (l) => ctx.err(l),
     review: async (integrate) => {
       try {
         const t = await ctx.call('reviewTask', {
@@ -600,7 +600,7 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
   if (last) {
     const t: Task & { required_checks?: RequiredChecksAnswer } = last;
     ctx.print(t, () => [taskLine(t)]);
-    for (const l of requiredChecksLines(t.required_checks)) ctx.io.err(l);
+    for (const l of requiredChecksLines(t.required_checks)) ctx.err(l);
   }
   return code;
 }

@@ -69,7 +69,7 @@ export const selfUpdateCommands: readonly Command[] = [
       const healthTimeoutS = ctx.int('health-timeout', { min: 5, max: 3600 });
       const sha256 = ctx.str('sha256');
       const sys = await (selfUpdateHooks.system ?? processSystem)();
-      const log = (l: string) => ctx.io.err(`self-update: ${l}`);
+      const log = (l: string) => ctx.err(`self-update: ${l}`);
       let result;
       try {
         result = await selfUpdate(
@@ -88,7 +88,7 @@ export const selfUpdateCommands: readonly Command[] = [
         );
       } catch (err) {
         if (err instanceof SelfUpdateError) {
-          ctx.io.err(`vibem: self-update: ${err.message}`);
+          ctx.err(`vibem: self-update: ${err.message}`);
           return 1;
         }
         throw err;

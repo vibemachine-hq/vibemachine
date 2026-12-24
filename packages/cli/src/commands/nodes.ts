@@ -32,7 +32,7 @@ import {
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { outlast } from '../outlast.js';
-import { detail, line, oneLine } from '../output.js';
+import { detail, json, line, oneLine } from '../output.js';
 import { execLines, parseStep } from './doctor.js';
 import { follow, followJob, nextPoll, WAIT_POLL_MS } from './ops.js';
 import { timeArg } from './tasks.js';
@@ -63,14 +63,14 @@ async function nodeLogs(ctx: Context): Promise<void> {
   };
   const stored = async () => {
     const r = (await ctx.call('getNodeLogs', { params: { id: node }, query: query as never })) as NodeLogs;
-    if (ctx.json) ctx.io.out(JSON.stringify(r, null, 2));
-    else for (const l of r.lines) ctx.io.out(formatNodeLogLine(l));
+    if (ctx.json) ctx.io.out(json(r));
+    else for (const l of r.lines) ctx.out(formatNodeLogLine(l));
     return r;
   };
   if (!ctx.flag('follow')) {
     const r = await stored();
     if (!ctx.json && r.lines.length === 0) {
-      ctx.io.err(r.received_at ? 'no lines of that level' : `no log lines from ${r.node_name} yet`);
+      ctx.err(r.received_at ? 'no lines of that level' : `no log lines from ${r.node_name} yet`);
     }
     return;
   }
@@ -83,7 +83,7 @@ async function nodeLogs(ctx: Context): Promise<void> {
     // Not connected or an older node: what it sent last, and why it is not live.
     if (!(err instanceof ApiError) || err.status !== 409) throw err;
     const r = await stored();
-    ctx.io.err(`not following: ${err.message}${r.received_at ? ` (last lines received ${r.received_at})` : ''}`);
+    ctx.err(`not following: ${err.message}${r.received_at ? ` (last lines received ${r.received_at})` : ''}`);
     return;
   }
   if (!res.body) return;
@@ -95,13 +95,13 @@ async function nodeLogs(ctx: Context): Promise<void> {
     for (const p of parts) {
       if (!p.trim()) continue;
       try {
-        ctx.io.out(formatNodeLogLine(JSON.parse(p) as NodeLogLine));
+        ctx.out(formatNodeLogLine(JSON.parse(p) as NodeLogLine));
       } catch {
-        ctx.io.out(p);
+        ctx.out(p);
       }
     }
   }
-  ctx.io.err('the follow ended (the node disconnected or the master restarted)');
+  ctx.err('the follow ended (the node disconnected or the master restarted)');
 }
 
 /** Prefixes of a node command's output lines in its job log (`NODE_EXEC_LOG_PREFIX`; the CLI keeps zod out). */
@@ -139,7 +139,7 @@ export async function streamExec(ctx: Context, jobId: string, timeoutS: number):
         if (l.line.startsWith(EXEC_PREFIX.stdout)) ctx.io.out(l.line.slice(EXEC_PREFIX.stdout.length));
         else if (l.line.startsWith(EXEC_PREFIX.stderr)) ctx.io.err(l.line.slice(EXEC_PREFIX.stderr.length));
         // Job bookkeeping ("attempt 1/1 started") is noise here; the command line and the outcome are not.
-        else if (!/^attempt \d+/.test(l.line)) ctx.io.err(`vibem: ${l.line}`);
+        else if (!/^attempt \d+/.test(l.line)) ctx.err(`vibem: ${l.line}`);
       }
       if (page.items.length === 0 || !page.next_cursor) return;
     }
@@ -149,12 +149,12 @@ export async function streamExec(ctx: Context, jobId: string, timeoutS: number):
     await drain();
     if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') {
       if (ctx.json) ctx.print(job, () => []);
-      else if (job.status !== 'succeeded') ctx.io.err(`vibem: ${job.status}: ${oneLine(job.error ?? '', 300)}`);
+      else if (job.status !== 'succeeded') ctx.err(`vibem: ${job.status}: ${oneLine(job.error ?? '', 300)}`);
       const code = (job.result as { exit_code?: number | null } | null)?.exit_code;
       return job.status === 'succeeded' ? 0 : typeof code === 'number' && code > 0 ? Math.min(code, 255) : 1;
     }
     if (now() >= deadline) {
-      ctx.io.err(`vibem: job ${jobId} is still ${job.status} (vibem job logs ${jobId}; vibem job cancel ${jobId})`);
+      ctx.err(`vibem: job ${jobId} is still ${job.status} (vibem job logs ${jobId}; vibem job cancel ${jobId})`);
       return 1;
     }
     // From 1 s up to 5 s (VM-1562): each round is two requests, and a long command must not burn a run's guard.
@@ -225,7 +225,7 @@ async function followPackageJobs(ctx: Context, ids: string[], timeoutS: number, 
     }
     if (!pending.size) break;
     if (now() >= deadline) {
-      ctx.io.err(`vibem: still running: ${[...pending].join(', ')} (vibem job show <id>)`);
+      ctx.err(`vibem: still running: ${[...pending].join(', ')} (vibem job show <id>)`);
       return 1;
     }
     await sleep(1000);
@@ -925,7 +925,7 @@ export const nodeCommands: Command[] = [
       ]),
     ),
     run(ctx) {
-      ctx.io.err(NODE_IMAGE_GONE);
+      ctx.err(NODE_IMAGE_GONE);
       return Promise.resolve(1);
     },
   },
