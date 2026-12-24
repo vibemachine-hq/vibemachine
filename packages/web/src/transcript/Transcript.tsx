@@ -14,7 +14,6 @@ import {
   CircleDot,
   Diamond,
   Layers,
-  ListChevronsUpDown,
   Loader2,
   Lock,
   Paperclip,
@@ -242,7 +241,7 @@ interface ToolbarProps {
   /** Live, but the node does not report (VM-1233): no pulsing dot. */
   offline?: boolean;
   stats: ReturnType<typeof statsOf>;
-  /** The chat status bar's form (task VM-76): a segmented control (a select on phones), icon toggle, stats popover. */
+  /** The chat status bar's form (task VM-76): a segmented control (a select on phones), stats popover; Expand all is in the chat's ⋯ menu. */
   compact?: boolean;
   /** Simple mode's chat (VM-2203): no filter, Expand all or stats (the chat's ⋯ menu has them); the not-live dot stays. */
   plain?: boolean;
@@ -354,18 +353,6 @@ function TranscriptToolbar({
             <option key={f.id} value={f.id}>{`${f.label} ${counts[f.id]}`}</option>
           ))}
         </select>
-        <button
-          type="button"
-          aria-label="Expand all tool calls"
-          aria-pressed={expandAll}
-          title={expandAll ? 'Tool calls expanded — collapse them' : 'Expand all tool calls'}
-          onClick={() => setExpandAll(!expandAll)}
-          className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md border max-md:size-11 ${
-            expandAll ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2 hover:bg-s2'
-          }`}
-        >
-          <ListChevronsUpDown size={14} aria-hidden="true" />
-        </button>
       </div>
     );
   }
@@ -447,6 +434,12 @@ function StatsPopover({ live, summary, children }: { live: boolean; summary: str
   );
 }
 
+/** Expand all tool calls, controlled from outside the transcript. */
+export interface ExpandAllControl {
+  on: boolean;
+  set: (on: boolean) => void;
+}
+
 export function TranscriptView({
   blocks: allBlocks,
   live = false,
@@ -462,6 +455,7 @@ export function TranscriptView({
   plain = false,
   lean = false,
   onStats,
+  onExpandAll,
 }: {
   blocks: readonly Block[];
   /**
@@ -476,6 +470,8 @@ export function TranscriptView({
   plain?: boolean;
   /** The session's stats whenever they change (the chat's ⋯ menu shows them in simple mode). */
   onStats?: (stats: TranscriptStats) => void;
+  /** Whether all tool calls are expanded and its switch, for the chat's ⋯ menu (VM-2766); null once unmounted. */
+  onExpandAll?: (control: ExpandAllControl | null) => void;
   live?: boolean;
   /** Live, but the run's node does not report (VM-1233): the toolbar shows no "live" dot. */
   offline?: boolean;
@@ -513,12 +509,16 @@ export function TranscriptView({
   const [expandAllState, setExpandAllState] = useState(readExpandAll);
   // Simple mode has no Expand all control: its remembered expert choice does not apply (VM-2203).
   const expandAll = expandAllState && !plain && !lean;
-  const setExpandAll = (on: boolean) => {
+  const [groupOpen, setGroupOpen] = useState(() => new Map<string, boolean>());
+  const setExpandAll = useCallback((on: boolean) => {
     setExpandAllState(on);
     setGroupOpen(new Map());
     writeExpandAll(on);
-  };
-  const [groupOpen, setGroupOpen] = useState(() => new Map<string, boolean>());
+  }, []);
+  useEffect(() => {
+    onExpandAll?.({ on: expandAll, set: setExpandAll });
+    return () => onExpandAll?.(null);
+  }, [onExpandAll, expandAll, setExpandAll]);
   const toggleGroup = useCallback((key: string, open: boolean) => setGroupOpen((m) => new Map(m).set(key, open)), []);
   const toggle = useCallback(
     (key: string) =>

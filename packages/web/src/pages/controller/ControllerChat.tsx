@@ -21,7 +21,7 @@ import {
   type Run,
   type RunInputRecord,
 } from '@vibem/shared';
-import { FoldVertical, Loader2, Moon, Pencil, RotateCcw, Square } from 'lucide-react';
+import { FoldVertical, ListChevronsUpDown, Loader2, Moon, Pencil, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
@@ -47,7 +47,13 @@ import {
 import { OwnerEditProvider, type OwnerEdit } from '../../transcript/ownerEdit.js';
 import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.js';
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
-import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
+import {
+  PendingDivider,
+  TranscriptView,
+  useElapsed,
+  useRunTranscript,
+  type ExpandAllControl,
+} from '../../transcript/Transcript.js';
 import { ErrorLine, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { useKitMode, usePlain } from '../../ui/simple.js';
 import { usd } from '../../ui/format.js';
@@ -56,7 +62,7 @@ import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
 import { DangerModeStrip } from './DangerModeStrip.js';
-import { SessionMenu } from './SessionMenu.js';
+import { SessionMenu, type SessionMenuItem } from './SessionMenu.js';
 import { LimitStatus } from './LimitStatus.js';
 import { EarlierSessions, useEarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
@@ -113,6 +119,10 @@ export interface ControllerChatProps {
   headerExtra?: ((run: Run) => ReactNode) | undefined;
   /** A title row above the status bar, inside the sticky block so it stays in view (a chat's title, VM-399). */
   title?: ReactNode;
+  /** Phones name the chat above the card already (the Controller's chat select, VM-2766): no title row there. */
+  titleOnPhone?: boolean;
+  /** Actions on the chat itself (rename, make main, close), after the session's in the ⋯ menu. */
+  chatActions?: SessionMenuItem[] | undefined;
   /** Token scope of the session, shown in the header (`controller:<slug>`, `controller:global`). */
   scope: string;
   /**
@@ -172,11 +182,6 @@ export function replacedSession(shown: string | null, next: string | null): stri
   return shown !== null && shown !== next ? shown : null;
 }
 
-const SLEEP_HINT =
-  'Sleep: after its current turn the session frees its node; your next message wakes it with its context';
-const FRESH_HINT = 'Fresh context: end this session and start the next one from a summary';
-const END_HINT = 'End the chat; its commits merge';
-
 export function ControllerChat({
   draftKey,
   queryKey,
@@ -190,6 +195,8 @@ export function ControllerChat({
   end,
   headerExtra,
   title,
+  titleOnPhone = true,
+  chatActions = [],
   scope,
   confirmActor,
   projectId,
@@ -472,6 +479,7 @@ export function ControllerChat({
   const simple = useKitMode() === 'simple';
   const plain = usePlain();
   const [stats, setStats] = useState<TranscriptStats | null>(null);
+  const [expandAll, setExpandAll] = useState<ExpandAllControl | null>(null);
   const doCompact = useMutation({
     mutationFn: (instructions: string) => compact!(instructions || undefined),
     onSuccess: (r) => {
@@ -638,7 +646,10 @@ export function ControllerChat({
           message does is its tooltip), context, the transcript's filters and stats, and the session actions. */}
           <div className="@container sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] rounded-t-lg bg-s1 max-md:top-[calc(var(--vm-head,0px)-12px)]">
             {title ? (
-              <div data-testid="chat-title" className="flex min-w-0 items-center gap-2 border-b border-bd px-3 py-2">
+              <div
+                data-testid="chat-title"
+                className={`flex min-w-0 items-center gap-2 border-b border-bd px-3 py-2 ${titleOnPhone ? '' : 'max-md:hidden'}`}
+              >
                 {title}
               </div>
             ) : null}
@@ -703,107 +714,91 @@ export function ControllerChat({
               {/* Armed follow-ups and open requests of the session (VM-1363): a count and a panel. */}
               {run ? <RequestsButton runId={run.id} /> : null}
               {compact && open ? (
-                <CompactButton
-                  hideTrigger={simple}
-                  enabled={canCompact}
+                <CompactPopover
                   running={run?.status === 'running'}
-                  provider={run?.provider ?? ''}
-                  open={compactOpen}
+                  open={compactOpen && canCompact}
                   setOpen={setCompactOpen}
                   pending={doCompact.isPending}
                   error={doCompact.error ? errorMessage(doCompact.error) : null}
                   onCompact={(instructions) => doCompact.mutate(instructions)}
                 />
               ) : null}
-              {/* Wide cards: the session actions as icon buttons. Narrow cards (phones) fold them into one "⋯" menu so
-              the state stays readable and Sleep is still reachable (tasks VM-957, VM-967). */}
-              {simple ? null : (
-                <div className="hidden shrink-0 items-center gap-2 max-md:gap-1.5 @md:flex">
-                  {sleepable ? (
-                    <Button
-                      square
-                      disabled={doSleep.isPending}
-                      onClick={() => doSleep.mutate(sleepable.id)}
-                      title={doSleep.error ? `Sleep failed: ${errorMessage(doSleep.error)}` : SLEEP_HINT}
-                      label="Sleep"
-                    >
-                      <Moon size={14} aria-hidden="true" />
-                    </Button>
-                  ) : null}
-                  {canRefresh ? (
-                    <Button square onClick={() => setConfirmRefresh(true)} title={FRESH_HINT} label="Fresh context">
-                      <RotateCcw size={14} aria-hidden="true" />
-                    </Button>
-                  ) : null}
-                  {canEnd ? (
-                    <Button square onClick={() => setConfirmEnd(true)} title={END_HINT} label="End chat">
-                      <Square size={13} aria-hidden="true" />
-                    </Button>
-                  ) : null}
-                </div>
-              )}
-              <div className={simple ? '' : '@md:hidden'}>
-                <SessionMenu
-                  dense={simple}
-                  footer={
-                    simple && run ? (
-                      <SessionFacts
-                        stats={stats}
-                        model={`${run.model}${run.effort ? ` · ${plain('effort')} ${run.effort}` : ''}`}
-                      />
-                    ) : null
-                  }
-                  items={[
-                    ...(sleepable
-                      ? [
-                          {
-                            label: plain('Sleep'),
-                            icon: <Moon size={14} />,
-                            hint: 'Frees its node after this turn; your next message wakes it with its context',
-                            disabled: doSleep.isPending,
-                            onSelect: () => doSleep.mutate(sleepable.id),
-                          },
-                        ]
-                      : []),
-                    // Compact folds in here too on narrow cards: its button cost the bar's status group the room the
-                    // activity control needs on a phone (VM-242, VM-1372). The popover is the same.
-                    ...(compact && open
-                      ? [
-                          {
-                            label: 'Compact',
-                            icon: <FoldVertical size={14} />,
-                            hint: canCompact
-                              ? 'Summarises its context in place; the same session goes on'
-                              : `${run?.provider || 'This'} sessions cannot compact in place — use Fresh context`,
-                            disabled: !canCompact,
-                            onSelect: () => setCompactOpen(true),
-                          },
-                        ]
-                      : []),
-                    ...(canRefresh
-                      ? [
-                          {
-                            label: plain('Fresh context'),
-                            icon: <RotateCcw size={14} />,
-                            hint: 'Ends this session; the next one starts from a summary',
-                            onSelect: () => setConfirmRefresh(true),
-                          },
-                        ]
-                      : []),
-                    ...(canEnd
-                      ? [
-                          {
-                            label: 'End chat',
-                            icon: <Square size={13} />,
-                            hint: 'Stops the session; its commits merge',
-                            danger: true,
-                            onSelect: () => setConfirmEnd(true),
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-              </div>
+              {/* Every session and chat action in words, in one menu at every width (VM-2766). */}
+              <SessionMenu
+                footer={
+                  run ? (
+                    <SessionFacts
+                      stats={stats}
+                      context={
+                        !simple && open && used > 0
+                          ? `context ${kTokens(used)}${(meter.window ?? meter.threshold) ? ` / ${kTokens((meter.window ?? meter.threshold)!)}` : ''}`
+                          : null
+                      }
+                      model={`${run.model}${run.effort ? ` · ${plain('effort')} ${run.effort}` : ''}`}
+                    />
+                  ) : null
+                }
+                items={[
+                  ...(sleepable
+                    ? [
+                        {
+                          label: plain('Sleep'),
+                          icon: <Moon size={14} />,
+                          hint: 'Frees its node after this turn; your next message wakes it with its context',
+                          disabled: doSleep.isPending,
+                          onSelect: () => doSleep.mutate(sleepable.id),
+                        },
+                      ]
+                    : []),
+                  ...(compact && open
+                    ? [
+                        {
+                          label: 'Compact',
+                          icon: <FoldVertical size={14} />,
+                          hint: canCompact
+                            ? 'Summarises its context in place; the same session goes on'
+                            : `${run?.provider || 'This'} sessions cannot compact in place — use Fresh context`,
+                          disabled: !canCompact,
+                          onSelect: () => setCompactOpen(true),
+                        },
+                      ]
+                    : []),
+                  ...(canRefresh
+                    ? [
+                        {
+                          label: plain('Fresh context'),
+                          icon: <RotateCcw size={14} />,
+                          hint: 'Ends this session; the next one starts from a summary',
+                          onSelect: () => setConfirmRefresh(true),
+                        },
+                      ]
+                    : []),
+                  ...(expandAll && !simple
+                    ? [
+                        {
+                          label: expandAll.on ? 'Collapse tool calls' : 'Expand all tool calls',
+                          icon: <ListChevronsUpDown size={14} />,
+                          hint: expandAll.on
+                            ? 'Folds them again; failed ones stay open'
+                            : 'Shows every call in the transcript; remembered in this browser',
+                          onSelect: () => expandAll.set(!expandAll.on),
+                        },
+                      ]
+                    : []),
+                  ...chatActions,
+                  ...(canEnd
+                    ? [
+                        {
+                          label: 'End chat',
+                          icon: <Square size={13} />,
+                          hint: 'Stops the session; its commits merge',
+                          danger: true,
+                          onSelect: () => setConfirmEnd(true),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
             </div>
             {/* Node offline on a narrow card (task VM-286): a line of its own instead of a pill the bar would clip. */}
             {run && nodeDown && !inStrip ? (
@@ -821,9 +816,9 @@ export function ControllerChat({
                 </span>
               </div>
             ) : null}
-            {/* A failed Sleep on a narrow card (task VM-967): the menu has no tooltip to carry it. */}
+            {/* A failed Sleep (task VM-967): the closed menu cannot carry it. */}
             {doSleep.error ? (
-              <div role="alert" className="border-b border-bd px-2 py-1.5 text-[12px] text-red @md:hidden">
+              <div role="alert" className="border-b border-bd px-3 py-1.5 text-[12px] text-red max-md:px-2">
                 {`Sleep failed: ${errorMessage(doSleep.error)}`}
               </div>
             ) : null}
@@ -933,6 +928,7 @@ export function ControllerChat({
                   toolbarIn={toolbarIn}
                   plain={simple}
                   onStats={setStats}
+                  onExpandAll={setExpandAll}
                 />
               ) : refreshedFrom && history ? null : (
                 // Short inline code (a CLI line) never breaks inside a flag (VM-708); a `data-wrap` code (a long slug)
@@ -1265,11 +1261,13 @@ function ChatTranscript({
   toolbarIn,
   plain = false,
   onStats,
+  onExpandAll,
 }: {
   run: Run;
   /** Simple mode (VM-2203): the conversation without session detail ({@link TranscriptView} `plain`). */
   plain?: boolean;
   onStats?: (stats: TranscriptStats) => void;
+  onExpandAll?: (control: ExpandAllControl | null) => void;
   onCount?: (n: number) => void;
   onCompaction?: (c: Compaction) => void;
   /** The session's own slash commands (task VM-80). */
@@ -1337,6 +1335,7 @@ function ChatTranscript({
           {...(toolbarIn !== undefined ? { toolbarIn } : {})}
           plain={plain}
           {...(onStats ? { onStats } : {})}
+          {...(onExpandAll ? { onExpandAll } : {})}
         />
       )}
     </div>
@@ -1348,12 +1347,22 @@ function PlainChatTranscript({ run }: { run: Run }) {
   return <ChatTranscript run={run} plain />;
 }
 
-/** Simple mode's ⋯ menu (VM-2203): the session's stats and model, which expert mode shows in the bar and composer. */
-function SessionFacts({ stats, model }: { stats: TranscriptStats | null; model: string }) {
+/** Under the ⋯ menu's actions (VM-2203): the session's model, stats and, in expert mode, its context. */
+function SessionFacts({
+  stats,
+  model,
+  context,
+}: {
+  stats: TranscriptStats | null;
+  model: string;
+  /** Phones show it in the bar only when it runs full (VM-2766). */
+  context: string | null;
+}) {
   return (
     <div data-testid="session-facts" className="flex flex-col gap-0.5 px-3 py-2 text-[12px] text-tx2">
       <p className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">This conversation</p>
       <p className="font-mono [overflow-wrap:anywhere]">{model}</p>
+      {context ? <p className="font-mono">{context}</p> : null}
       {stats ? (
         <p className="font-mono">
           {`${stats.messages} msg · ${stats.tools === 1 ? '1 step' : `${stats.tools} steps`}${stats.cost !== null ? ` · ${usd(stats.cost)}` : ''}`}
@@ -1367,7 +1376,8 @@ function SessionFacts({ stats, model }: { stats: TranscriptStats | null; model: 
  * The session's context in the status bar (tasks VM-76, VM-77, VM-78): `used / window` of its model with a tick at the
  * refresh threshold, yellow past the threshold, red from 95 % of the window. Without a known window it shows the
  * threshold as the limit; without either just the size. After a compaction it says how often, and `—` until the next
- * call reports the new size.
+ * call reports the new size. Narrow cards (phones) show it only from 80 % or past the threshold (VM-2766): below that
+ * the state and the filter need the room.
  */
 export function ContextMeter({
   used,
@@ -1400,6 +1410,7 @@ export function ContextMeter({
           : 'muted';
   const text = { muted: 'text-tx3', yellow: 'text-yellow', red: 'text-red' }[tone];
   const fill = { muted: 'bg-tx3', yellow: 'bg-yellow', red: 'bg-red' }[tone];
+  const full = tone !== 'muted' || (!reset && pct !== null && pct >= 80);
   const sourceText =
     source === 'share'
       ? 'a share of the window (context warning)'
@@ -1417,7 +1428,10 @@ export function ContextMeter({
     .filter(Boolean)
     .join(' · ');
   return (
-    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 font-mono whitespace-nowrap ${text}`}>
+    <span
+      title={title}
+      className={`${full ? 'inline-flex' : 'hidden @md:inline-flex'} shrink-0 items-center gap-1.5 font-mono whitespace-nowrap ${text}`}
+    >
       {pct !== null ? (
         <span aria-hidden="true" className="relative hidden h-1.5 w-12 rounded-full bg-s3 @xl:block">
           <span className={`block h-full rounded-full ${fill}`} style={{ width: `${reset ? 0 : pct}%` }} />
@@ -1437,25 +1451,18 @@ export function ContextMeter({
 }
 
 /**
- * Compact in place (task VM-79) in the status bar: an icon button opening a small popover with an optional "what to
- * keep" field. Disabled with the reason for providers that cannot compact in place (Codex: Fresh context instead).
+ * Compact in place (task VM-79): a small popover under the status bar with an optional "what to keep" field, opened
+ * from the ⋯ menu.
  */
-function CompactButton({
-  hideTrigger = false,
-  enabled,
+function CompactPopover({
   running,
-  provider,
   open,
   setOpen,
   pending,
   error,
   onCompact,
 }: {
-  /** Simple mode (VM-2203): the ⋯ menu opens the popover; no button in the bar. */
-  hideTrigger?: boolean;
-  enabled: boolean;
   running: boolean;
-  provider: string;
   open: boolean;
   setOpen: (open: boolean) => void;
   pending: boolean;
@@ -1464,7 +1471,7 @@ function CompactButton({
 }) {
   const [instructions, setInstructions] = useState('');
   const root = useRef<HTMLDivElement>(null);
-  useBackCloses(open && enabled, () => setOpen(false));
+  useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => {
@@ -1479,21 +1486,11 @@ function CompactButton({
       window.removeEventListener('keydown', close);
     };
   }, [open, setOpen]);
-  const title = enabled
-    ? `Compact: summarise this session's context in place and go on in the same session${running ? ' (after the current turn)' : ''}`
-    : `${provider || 'This'} sessions cannot compact in place — use Fresh context (a new session from a summary)`;
   return (
     // Not positioned itself: the popover anchors to the status bar block, so it fits the card on a phone. No box of its
-    // own either: on narrow cards the button is hidden (the session menu offers Compact) and leaves no gap in the bar.
+    // own either, so it leaves no gap in the bar.
     <div ref={root} className="contents">
-      {hideTrigger ? null : (
-        <span className="hidden shrink-0 @md:flex">
-          <Button square onClick={() => setOpen(!open)} title={title} label="Compact" disabled={!enabled}>
-            <FoldVertical size={14} aria-hidden="true" />
-          </Button>
-        </span>
-      )}
-      {open && enabled ? (
+      {open ? (
         <form
           role="dialog"
           aria-label="Compact context"

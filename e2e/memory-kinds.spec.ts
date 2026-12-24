@@ -65,7 +65,10 @@ test('project: memory', async ({ page }, info) => {
       await expect(entries).toContainText('Project state');
       await expect(entries).not.toContainText('Run summary of dev run');
       await expect(entries).not.toContainText('Ask about the logo');
-      await expect(page.getByTestId('memory-hidden-kinds')).toContainText('Run summaries and Notes are hidden');
+      // Nothing is open yet: the project state is on the right (VM-2764).
+      await expect(page.getByRole('region', { name: 'Entry', exact: true })).toContainText(
+        'goes into every run prompt',
+      );
       for (const k of ['State', 'Decisions', 'Facts']) await expect(chip(k)).toHaveAttribute('aria-pressed', 'true');
       for (const k of ['Summaries', 'Notes']) await expect(chip(k)).toHaveAttribute('aria-pressed', 'false');
       await shot(page, info, 'memory1018-default');
@@ -74,7 +77,6 @@ test('project: memory', async ({ page }, info) => {
       await chip('Summaries').click();
       await expect(page).toHaveURL(/kinds=state%2Cdecision%2Cfact%2Crun_summary/);
       await expect(entries).toContainText('Run summary of dev run');
-      await expect(page.getByTestId('memory-hidden-kinds')).toHaveCount(0);
       await page.reload();
       await expect(entries).toContainText('Run summary of dev run');
       await expect(chip('Summaries')).toHaveAttribute('aria-pressed', 'true');

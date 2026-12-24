@@ -8,7 +8,6 @@ import {
   allKinds,
   DEFAULT_KINDS,
   formOf,
-  hiddenKinds,
   listedKinds,
   memoryListKey,
   memoryListQuery,
@@ -64,7 +63,6 @@ describe('memory model (task 69)', () => {
     expect(plain).toMatchObject({ kinds: [...DEFAULT_KINDS], chosen: false });
     // The state is the pinned row: the list asks for decisions and facts.
     expect(memoryListQuery(plain)).toEqual({ limit: 50, filter: { kind: 'decision,fact' } });
-    expect(hiddenKinds(plain)).toEqual(['run_summary', 'note']);
     const search = parseMemoryFilter(new URLSearchParams('q=vat'));
     expect(search.kinds).toEqual([...ALL_KINDS]);
     expect(memoryListQuery(search)).toEqual({

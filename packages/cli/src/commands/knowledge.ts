@@ -111,7 +111,8 @@ const searchLine = (h: SearchHit) =>
     h.key ?? h.id,
     `${oneLine(h.title, 80)} (${clean(h.status)})`,
     wordsShared(h),
-    oneLine(snippetText(h.snippet), 160),
+    h.labels?.length ? oneLine(`labels: ${h.labels.join(', ')}`, 80) : null,
+    h.snippet ? oneLine(snippetText(h.snippet), 160) : null,
   );
 
 /** `--open`, `--status` and `--any` of `vibem search` (task VM-891) as `GET /search` query fields. */

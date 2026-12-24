@@ -48,7 +48,6 @@ export const PLAIN_TERMS = {
   effort: 'thinking depth',
   // Session and item states.
   sleeping: 'idle',
-  active: 'working',
   stopped: 'ended',
   review: 'waiting for review',
   // The option that applies when nobody answers; the asker's pick is 'Recommended' in both modes (VM-2759).

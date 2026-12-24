@@ -25,10 +25,15 @@ export interface SearchFilter {
  * Hits between private-use delimiters (task VM-359): `**` occurs in Markdown bodies, which made source bold look like
  * a hit. (Content that itself holds U+E000/U+E001 is not expected: private-use code points carry no text.)
  */
-const SNIPPET = (table: string) =>
-  sql.raw(
-    `snippet(${table}, -1, char(${SEARCH_MARK_START.charCodeAt(0)}), char(${SEARCH_MARK_END.charCodeAt(0)}), '…', 12)`,
-  );
+const MARKS = `char(${SEARCH_MARK_START.charCodeAt(0)}), char(${SEARCH_MARK_END.charCodeAt(0)})`;
+
+/** The text columns of a hit, joined by {@link COLUMN_SEP} in one value (title last), and its JSON column. */
+interface HitText {
+  texts: string;
+  json: string | null;
+}
+/** U+001F (unit separator) between the columns of {@link HitText.texts}. */
+const COLUMN_SEP = '\u001f';
 
 /**
  * Global search (task 28) over the FTS5 indexes of tasks, inbox items and memory (migrations 0011, 0012). The query
@@ -67,6 +72,11 @@ export function searchRepository({ db }: RepoContext) {
     run: ['text'],
     memory: ['title', 'body', 'tags'],
   };
+  /** The indexed columns stored as JSON: never shown as they are (VM-2765), see {@link jsonHits}. */
+  const jsonColumn: Partial<Record<SearchType, string>> = { task: 'labels', inbox: 'options', memory: 'tags' };
+  /** Position of each column in its FTS table (the id and, for tasks, the key come first; runs: run_id, seq). */
+  const columnIndex = (t: SearchType, column: string): number =>
+    columns[t].indexOf(column) + (t === 'task' || t === 'run' ? 2 : 1);
   /** All indexed text of a row, title first, one column per line; empty JSON lists (`[]`) left out of snippets. */
   const doc = (t: SearchType): SQL =>
     sql.raw(columns[t].map((c) => `coalesce(nullif(${fts[t].alias}.${c}, '[]'), '')`).join(` || char(10) || `));
@@ -89,10 +99,35 @@ export function searchRepository({ db }: RepoContext) {
   };
   const rank = (t: SearchType, q: SearchQuery, bm25: string): SQL =>
     q.match === null ? containsRank(t, q) : sql.raw(bm25);
-  /** The FTS snippet, or (substrings only) the row's text, cut around the first substring later ({@link cutSnippet}). */
-  const snippet = (t: SearchType, q: SearchQuery): SQL => (q.match === null ? doc(t) : SNIPPET(fts[t].table));
-  const finishSnippet = (text: string, q: SearchQuery): string =>
-    q.match === null ? cutSnippet(text, q.contains) : markTerms(text, q.contains);
+  /**
+   * What the snippet is made of ({@link finish}): per text column the FTS snippet, or (substrings only) the whole
+   * column, body columns before the title; and the JSON column with its hits marked.
+   */
+  const hitText = (t: SearchType, q: SearchQuery): SQL => {
+    const { table, alias } = fts[t];
+    const json = jsonColumn[t];
+    const [title, ...body] = columns[t].filter((c) => c !== json) as [string, ...string[]];
+    const text = (c: string) =>
+      `coalesce(${q.match === null ? `${alias}.${c}` : `snippet(${table}, ${columnIndex(t, c)}, ${MARKS}, '…', 12)`}, '')`;
+    const marked = !json
+      ? 'NULL'
+      : q.match === null
+        ? `${alias}.${json}`
+        : `highlight(${table}, ${columnIndex(t, json)}, ${MARKS})`;
+    return sql.raw(`${[...body, title].map(text).join(' || char(31) || ')} AS texts, ${marked} AS json`);
+  };
+  /** Snippet and matching labels of a hit: the body text with the most hits, else the title, else the options. */
+  const finish = (t: SearchType, { texts, json }: HitText, q: SearchQuery): Pick<SearchHit, 'snippet' | 'labels'> => {
+    const parts = texts
+      .split(COLUMN_SEP)
+      .map((text) => (q.match === null ? cutSnippet(text, q.contains) : markTerms(text, q.contains)));
+    const title = parts.pop() ?? '';
+    const best = parts.reduce((a, b) => (markCount(b) > markCount(a) ? b : a), '');
+    const inJson = jsonHits(json, q.contains);
+    const snippet = markCount(best) > 0 ? best : markCount(title) > 0 ? title : '';
+    if (t === 'inbox') return { snippet: snippet || inJson.join(' · ') };
+    return { snippet, ...(inJson.length > 0 ? { labels: inJson.map(unmark) } : {}) };
+  };
 
   /** How many of the any-words terms a row contains (0 without any-words mode). */
   const matched = (t: SearchType, any: Scope['any']): SQL => {
@@ -141,30 +176,30 @@ export function searchRepository({ db }: RepoContext) {
     search(q: SearchQuery, filter: SearchFilter): SearchHit[] {
       const limit = filter.limit;
       const any = filter.any;
-      const hits: SearchHit[] = [];
-      type Row = Omit<SearchHit, 'type' | 'matched' | 'words'> & { matched: number };
+      type Row = Omit<SearchHit, 'type' | 'matched' | 'words' | 'snippet' | 'labels'> & HitText & { matched: number };
+      const found: (Row & { type: SearchType })[] = [];
       if (filter.types.includes('task')) {
         const rows = db.all<Row>(sql`
-          SELECT t.id, t.project_id, t.key, t.title, t.status, ${snippet('task', q)} AS snippet,
+          SELECT t.id, t.project_id, t.key, t.title, t.status, ${hitText('task', q)},
                  ${rank('task', q, 'bm25(tasks_fts, 0.0, 10.0, 10.0, 1.0, 2.0, 5.0)')} AS rank,
                  ${matched('task', any)} AS matched
           FROM ${from.task} WHERE ${where.task(q, filter)}
           ORDER BY matched DESC, rank LIMIT ${limit}`);
-        hits.push(...rows.map((r) => ({ ...r, type: 'task' as const })));
+        found.push(...rows.map((r) => ({ ...r, type: 'task' as const })));
       }
       if (filter.types.includes('inbox')) {
         const rows = db.all<Row>(sql`
-          SELECT i.id, i.project_id, NULL AS key, i.title, i.status, ${snippet('inbox', q)} AS snippet,
+          SELECT i.id, i.project_id, NULL AS key, i.title, i.status, ${hitText('inbox', q)},
                  ${rank('inbox', q, 'bm25(inbox_fts, 0.0, 10.0, 1.0, 2.0)')} AS rank, ${matched('inbox', any)} AS matched
           FROM ${from.inbox} WHERE ${where.inbox(q, filter)}
           ORDER BY matched DESC, rank LIMIT ${limit}`);
-        hits.push(...rows.map((r) => ({ ...r, type: 'inbox' as const })));
+        found.push(...rows.map((r) => ({ ...r, type: 'inbox' as const })));
       }
       if (filter.types.includes('run')) {
         // One hit per run (its best entry); the run's mode, status and first task title come along.
         const rows = db.all<Row & { seq: number }>(sql`
           SELECT r.id, r.project_id, NULL AS key, r.mode AS title, r.status, f.seq AS seq,
-                 ${snippet('run', q)} AS snippet, ${rank('run', q, 'bm25(transcripts_fts)')} AS rank,
+                 ${hitText('run', q)}, ${rank('run', q, 'bm25(transcripts_fts)')} AS rank,
                  ${matched('run', any)} AS matched
           FROM ${from.run} WHERE ${where.run(q, filter)}
           ORDER BY matched DESC, rank LIMIT ${limit * 5}`);
@@ -172,23 +207,22 @@ export function searchRepository({ db }: RepoContext) {
         for (const r of rows) {
           if (seen.has(r.id)) continue;
           seen.add(r.id);
-          hits.push({ ...r, seq: Number(r.seq), type: 'run' as const });
+          found.push({ ...r, seq: Number(r.seq), type: 'run' as const });
           if (seen.size >= limit) break;
         }
       }
       if (filter.types.includes('memory')) {
         const rows = db.all<Row>(sql`
-          SELECT m.id, m.project_id, NULL AS key, m.title, m.kind AS status, ${snippet('memory', q)} AS snippet,
+          SELECT m.id, m.project_id, NULL AS key, m.title, m.kind AS status, ${hitText('memory', q)},
                  ${rank('memory', q, 'bm25(memories_fts, 0.0, 10.0, 1.0, 5.0)')} AS rank,
                  ${matched('memory', any)} AS matched
           FROM ${from.memory} WHERE ${where.memory(q, filter)}
           ORDER BY matched DESC, rank LIMIT ${limit}`);
-        hits.push(...rows.map((r) => ({ ...r, type: 'memory' as const })));
+        found.push(...rows.map((r) => ({ ...r, type: 'memory' as const })));
       }
       // Any-words mode: more shared words first, then bm25; `matched`/`words` only then.
-      const out = hits.map((h): SearchHit => {
-        const { matched: n, ...rest } = h as SearchHit & { matched: number };
-        const hit = { ...rest, snippet: finishSnippet(rest.snippet, q) };
+      const out = found.map(({ matched: n, texts, json, ...rest }): SearchHit => {
+        const hit = { ...rest, ...finish(rest.type, { texts, json }, q) };
         return any ? { ...hit, matched: Number(n), words: any.terms.length } : hit;
       });
       return out
@@ -224,6 +258,39 @@ export function searchRepository({ db }: RepoContext) {
 }
 
 export type SearchRepository = ReturnType<typeof searchRepository>;
+
+const markCount = (text: string): number => text.split(SEARCH_MARK_START).length - 1;
+const unmark = (text: string): string => text.replaceAll(SEARCH_MARK_START, '').replaceAll(SEARCH_MARK_END, '');
+
+/**
+ * The texts of a JSON column (labels and tags: strings; inbox options: their labels and descriptions) that hold a hit,
+ * hits marked (VM-2765). `json` may carry hit delimiters already (FTS5 `highlight`); a phrase over two entries starts
+ * in one and ends in the next, so both count. Hits only in a JSON key or an option's key give nothing.
+ */
+export function jsonHits(json: string | null, terms: readonly string[] = []): string[] {
+  if (!json) return [];
+  let values: unknown;
+  try {
+    values = JSON.parse(json);
+  } catch {
+    // A delimiter inside an escape sequence (`\\n`): read the text without the marks.
+    try {
+      values = JSON.parse(unmark(json));
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(values)) return [];
+  const texts = values.flatMap((v: unknown): unknown[] => {
+    if (typeof v !== 'object' || v === null) return [v];
+    const option = v as { label?: unknown; description?: unknown };
+    return [option.label, option.description];
+  });
+  return texts
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => markTerms(v, terms))
+    .filter((v) => v.includes(SEARCH_MARK_START) || v.includes(SEARCH_MARK_END));
+}
 
 /** Characters of context on each side of a substring hit in a snippet built without FTS (VM-2061). */
 const SNIPPET_CONTEXT = 32;
