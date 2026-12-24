@@ -5916,8 +5916,9 @@ like any archived prompt, VM-2294), retired keys their successors (`migrateConfi
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
 repo=url`), external remotes stay. Live state does not travel: in-progress tasks go back to ready, waiting ones to
-blocked, and an active project arrives paused. Stays on the source (task VM-1541, explicitly): inbox items, events,
-pipeline runs, usage, chat requests (they belong to live sessions), config-sync state (the first sync on the target
+blocked, an active project arrives paused, and schedules (here and in §17.16.1) arrive without their last fire and wait
+for their next time after the import, however old the archive is (VM-2414). Stays on the source
+(task VM-1541, explicitly): inbox items, events, pipeline runs, usage, chat requests (they belong to live sessions), config-sync state (the first sync on the target
 takes the database side), fired or cancelled follow-ups, `answered:` follow-ups (their inbox item stays) and pull
 request/issue links of repos provisioned anew or given another remote. Travels and is re-created (VM-1541): task notes
 (on their task, signed as before), project pipelines with the names of their secrets (values never; they arrive
