@@ -403,6 +403,7 @@ import {
   CREDENTIAL_BODY_ROUTES,
   OWNER_SNIPPET_FIELDS,
   secretRenamedTo,
+  vaultByFormerNames,
   SecretVault,
   SessionSecrets,
 } from './secrets/index.js';
@@ -1018,9 +1019,8 @@ export async function buildApp({
   }
   // Inline secrets (task VM-65): pasted values become auto-named vault secrets; users register as `used_by` sources.
   // A rename (task VM-105) moves every reference below in one transaction; former names resolve via the audit log.
-  const inlineSecrets = secretVault
-    ? new InlineSecrets(secretVault, bus, db ? secretRenamedTo(db.repos) : undefined)
-    : undefined;
+  const renamedSecret = db ? secretRenamedTo(db.repos) : undefined;
+  const inlineSecrets = secretVault ? new InlineSecrets(secretVault, bus, renamedSecret) : undefined;
   if (inlineSecrets && db) {
     inlineSecrets.addSource(
       function* () {
@@ -2449,7 +2449,7 @@ export async function buildApp({
     );
     // Pipelines (task VM-2190): step credentials, secret headers, `secrets` and webhook trigger keys.
     inlineSecrets.addSource(
-      () => pipelineSecretUses(db.repos.pipelines.list(), (id) => db.repos.projects.get(id)?.slug),
+      () => pipelineSecretUses(db.repos.pipelines.list(), (id) => db.repos.projects.get(id)?.slug, renamedSecret),
       (from, to) => {
         for (const p of db.repos.pipelines.list()) {
           const next = renamePipelineSecret(p, from, to);
@@ -5281,6 +5281,7 @@ export async function buildApp({
         // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
         // Step targets (VM-848): node (script.run on a node), ssh and http from the master; tests pass fakes.
         let stepTargets: PipelineTargets = {};
+        const pipelineVault = secretVault && renamedSecret ? vaultByFormerNames(secretVault, renamedSecret) : undefined;
         const pipelines = new PipelineService({
           repos: db.repos,
           targets: () => stepTargets,
@@ -5291,7 +5292,7 @@ export async function buildApp({
               resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.schedule
                 .timezone,
             ),
-          ...(secretVault ? { secrets: secretVault } : {}),
+          ...(pipelineVault ? { secrets: pipelineVault } : {}),
           ...(bus ? { events: bus } : {}),
           ...(nodeService
             ? {
@@ -5431,7 +5432,7 @@ export async function buildApp({
               pipelines,
               jobs: pipelineJobs,
               targets: stepTargets,
-              ...(secretVault ? { secrets: secretVault } : {}),
+              ...(pipelineVault ? { secrets: pipelineVault } : {}),
               ...(integrationService
                 ? {
                     integrationCredentials: (ref: string, projectId: string | null) => {
@@ -5494,7 +5495,7 @@ export async function buildApp({
           ? new PipelineTriggers({
               repos: db.repos,
               runs: pipelineRuns,
-              ...(secretVault ? { secrets: secretVault } : {}),
+              ...(pipelineVault ? { secrets: pipelineVault } : {}),
               ...(bus ? { events: bus } : {}),
               now,
               timeZone: () =>

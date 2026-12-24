@@ -1440,7 +1440,7 @@
   "size": "S",
   "where": "packages/master/src/pipelines/executor.ts:985 (reveal asks the vault for exactly the name in the definition); :788 and :918 a run uses the pipeline version it was created with; packages/master/src/app.ts (rename source of pipelines) rewrites only the current version",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/integ-secret-rename-pipeline-run.test.ts"
+   "packages/master/test/pipeline-secret-rename.test.ts"
   ],
   "fail": "Three tests: a run that waits for approval, a rerun, a pipeline put back to its first version. AssertionError: expected { status: 'failed', …(1) } to deeply equal { status: 'succeeded', error: null }, error \"secret WEB_TOKEN not found\". The control, a new run after the rename, passes.",
   "reach": "1. A pipeline uses the secret WEB_TOKEN. A run of it waits for an approval, for its time window or for another run, or an earlier run has ended. 2. The owner renames the secret. The pipeline gets a new version with the new name. 3. The waiting run starts, or the owner reruns the earlier run, or puts the pipeline back to an older version. All of these use the old version, which still says WEB_TOKEN, and the vault is asked for exactly that name.",
