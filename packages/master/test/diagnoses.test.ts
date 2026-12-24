@@ -246,7 +246,9 @@ describe('outcome and grouping', () => {
     // An unknown key is refused and records nothing (VM-2930); a known one is stored as the task spells it.
     const wrong = await report(d!.id, { outcome: 'bug', note: 'filed', ref: 'NOPE-999' });
     expect(wrong.status).toBe(400);
-    expect(wrong.body.error).toMatchObject({ message: expect.stringContaining('NOPE-999'), details: { field: 'ref' } });
+    expect(wrong.body).toMatchObject({
+      error: { message: expect.stringContaining('NOPE-999'), details: { field: 'ref' } },
+    });
     expect((await list())[0]).toMatchObject({ status: d!.status, outcome: null, ref: null });
     const res = await report(d!.id, {
       outcome: 'bug',
