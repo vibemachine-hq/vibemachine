@@ -3786,7 +3786,8 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
         await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
         await expect(block.getByText(/^Runs active /)).toBeVisible();
         await expect(block.getByLabel('Active runs').or(block.getByText(/^No runs on /))).toBeVisible();
-        await check(page, w, info, 'usage-nodes');
+        // keepLayout: growing #main moves the chart from under the mouse, which closes the list.
+        await check(page, w, info, 'usage-nodes', { keepLayout: true });
         // The mouse reaches the list: it stays open under it, and Hide closes it (VM-2669).
         const hide = block.getByRole('button', { name: 'Hide' });
         await hide.hover();
