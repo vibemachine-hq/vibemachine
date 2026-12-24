@@ -161,6 +161,31 @@ describe('scanRange (VM-869)', () => {
     ).toEqual(['big-old.bin', 'blob.bin']);
   });
 
+  it('names every blob over the limit; accepting those findings accepts nothing else', async () => {
+    const files = Array.from({ length: 60 }, (_, i) => `video-${i}.bin`);
+    const first = await commit(Object.fromEntries(files.map((f) => [f, `${f} `.repeat(20)])));
+    const tip = await commit({ 'video-7.bin': 'small', 'late.bin': 'late '.repeat(40) });
+    const scan = (allow: string[]) =>
+      scanRange({
+        ...base,
+        maxBlobBytes: 100,
+        gitleaks: fakeGitleaks().runner,
+        repoDir: work,
+        tip,
+        exclude: [],
+        allow,
+      });
+    const { findings } = await scan([]);
+    // Named with the newest commit that touches the blob, like a removal.
+    const at = (f: string) => (f === 'video-7.bin' || f === 'late.bin' ? tip : first);
+    expect(findings.map((f) => f.fingerprint).sort()).toEqual(
+      [...files, 'late.bin'].map((f) => `${at(f)}:${f}:${RULE_BLOB_SIZE}`).sort(),
+    );
+    const [open, ...accepted] = findings.map((f) => f.fingerprint);
+    expect((await scan(accepted)).findings.map((f) => f.fingerprint)).toEqual([open]);
+    expect((await scan([open!, ...accepted])).status).toBe('clean');
+  });
+
   it('allowlists (config, .gitleaksignore, once) drop findings; nothing new is clean', async () => {
     const first = await commit({ 'a.txt': 'a' });
     const tip = await commit({ 'key.pem': 'x', 'leak.txt': 'secret' });
