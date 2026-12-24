@@ -176,11 +176,14 @@ export class ChatFollowUps {
         if (!r.pipelineRuns || !r.pipelines) return null;
         // The project named (VM-1112; null: global pipelines), else the session's.
         const scope = w.project_id !== undefined ? w.project_id : projectId;
-        const pipelineId = w.pipeline ? r.pipelines.getByName(scope, w.pipeline)?.id : undefined;
-        if (w.pipeline && !pipelineId) return { met: false, note: `pipeline ${w.pipeline} is gone` };
+        // By id: a renamed pipeline is still the one named (VM-2376); ones registered before that have only the name.
+        const pipelineId = w.pipeline_id ?? (w.pipeline ? r.pipelines.getByName(scope, w.pipeline)?.id : undefined);
+        const gone: FollowUpOutcome = { met: false, note: `pipeline ${w.pipeline} is gone` };
+        if (w.pipeline && !pipelineId) return gone;
         // Ended after the registration (VM-1298): "tell me when the running deploy is done" counts that deploy.
         const run = r.pipelineRuns.succeededSince(scope, createdAt, pipelineId, 'ended');
-        return run ? { met: true, note: `pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
+        if (run) return { met: true, note: `pipeline ${run.pipeline_name} succeeded (run ${run.id})` };
+        return pipelineId && !r.pipelines.get(pipelineId) ? gone : null;
       }
       case 'ci_finished': {
         // VM-1421: the next run of the workflow (on the branch) that completed after the follow-up was set, also one
@@ -293,8 +296,15 @@ export class ChatFollowUps {
           scope = null;
           named = 'the global pipelines';
         }
-        if (w.pipeline && !r.pipelines.getByName(scope, w.pipeline)) throw bad(`no pipeline ${w.pipeline} in ${named}`);
-        return scope === session.project_id && !w.project ? w : { ...w, project_id: scope };
+        const pipeline = w.pipeline ? r.pipelines.getByName(scope, w.pipeline) : undefined;
+        if (w.pipeline && !pipeline) throw bad(`no pipeline ${w.pipeline} in ${named}`);
+        // What the master sets is never taken from the caller.
+        const { pipeline_id: _pipeline, project_id: _project, ...asked } = w;
+        return {
+          ...asked,
+          ...(pipeline ? { pipeline_id: pipeline.id } : {}),
+          ...(scope === session.project_id && !w.project ? {} : { project_id: scope }),
+        };
       }
       case 'ci_finished': {
         // VM-1421: a named project (the global controller: any; others: their own), else the session's; the global

@@ -3,7 +3,8 @@ import { and, asc, eq } from 'drizzle-orm';
 import { followups } from '../schema.js';
 import type { RepoContext } from './context.js';
 
-export type FollowupInput = Omit<Followup, 'id' | 'created_at' | 'fired_at' | 'status'>;
+export type FollowupInput = Omit<Followup, 'id' | 'created_at' | 'fired_at' | 'status' | 'pipeline_id'> &
+  Partial<Pick<Followup, 'pipeline_id'>>;
 
 /** Deferred follow-ups (task VM-887): a trigger per backlog task; they go with their task (FK cascade). */
 export function followupRepository({ db, newId, now }: RepoContext) {

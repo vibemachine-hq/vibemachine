@@ -184,3 +184,39 @@ it('0148 keeps pipeline runs and their logs, and later a deleted pipeline leaves
     sqlite.close();
   }
 });
+
+it('0163 gives waiting deployed follow-ups the pipeline of that name in their project (VM-2376)', () => {
+  const migrations = join(dir, 'drizzle');
+  cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+  const full = JSON.parse(readFileSync(join(migrations, 'meta', '_journal.json'), 'utf8')) as {
+    entries: { tag: string }[];
+  };
+  const { sqlite } = openDatabase({ path: join(dir, 'master.db'), migrate: false });
+  try {
+    journalUpTo(migrations, '0162_pipeline_run_replaced', full);
+    runMigrations(sqlite, migrations);
+    // Only the follow-ups and pipelines matter here, not the projects and tasks they belong to.
+    sqlite.pragma('foreign_keys = OFF');
+    const pipeline = sqlite.prepare(
+      "INSERT INTO pipelines (id, project_id, name, triggers, rules, vars, secrets, steps, rollback_steps, created_by, created_at, updated_at) VALUES (?, ?, 'prod', '[]', '{}', '{}', '[]', '[]', '[]', 'owner', 't', 't')",
+    );
+    pipeline.run('a', 'p1');
+    pipeline.run('b', 'p2');
+    const followup = sqlite.prepare(
+      "INSERT INTO followups (id, project_id, task_id, kind, ref_id, env, \"for\", status, \"when\", created_by, created_at) VALUES (?, 'p2', 't', 'deployed', 'r', ?, 'dev', 'waiting', 'w', 'owner', 't')",
+    );
+    followup.run('f1', 'prod');
+    followup.run('f2', 'renamed');
+    followup.run('f3', null);
+    // The SQL alone: a whole migration run checks foreign keys and would refuse the bare rows above.
+    const sql = readFileSync(join(migrations, '0163_followup_pipeline.sql'), 'utf8');
+    for (const part of sql.split('--> statement-breakpoint')) sqlite.exec(part);
+    expect(sqlite.prepare('SELECT id, pipeline_id FROM followups ORDER BY id').all()).toEqual([
+      { id: 'f1', pipeline_id: 'b' },
+      { id: 'f2', pipeline_id: null },
+      { id: 'f3', pipeline_id: null },
+    ]);
+  } finally {
+    sqlite.close();
+  }
+});

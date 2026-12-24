@@ -7060,3 +7060,10 @@ The master's `protocol_mismatch` cordon no longer replaces a cordon held while t
 waiting for its runs: after its update the node comes back `cordoned` with the old reason until it is uncordoned. While
 such a node keeps trying with its old protocol (last try at most 5 min ago) the sweep leaves it `cordoned`; otherwise it
 would switch between offline and cordoned with every try, each time with a new offline item.
+
+### 2026-12-24 — Follow-ups keep the pipeline, not its name (VM-2376)
+
+`deployed:<KEY>@<pipeline>` and a chat's `deployed:<pipeline>` store the pipeline's id (`followups.pipeline_id`,
+`when.pipeline_id`). A renamed pipeline is still the one named, also when another takes its old name. A deleted one
+cancels the follow-up with a note, unless it deployed the task before. Waiting rows from before get the id by name in
+migration 0163; one whose name no pipeline has any more is cancelled as gone. `@master` keeps its meaning.

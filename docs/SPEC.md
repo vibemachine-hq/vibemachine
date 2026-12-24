@@ -1012,7 +1012,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   node) — it is held the same way and goes in once a controller session runs (`run.started`), a node connects or at the
   queue's next retry (VM-2018; also a chat follow-up's instruction, VM-1002, and a progress card's outcome). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
-  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
+  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer, the named
+  pipeline was deleted (VM-2376; a renamed one is still the same: follow-ups, a chat's too, keep its id) (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill). `GET /projects/:id/followups` (VM-2827,
