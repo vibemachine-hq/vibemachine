@@ -1092,6 +1092,11 @@ describe('node-side merges (task 333)', () => {
     });
     expect(head(bare, 'main')).toBe(ff);
     expect(branches(bare)).toEqual(['main']);
+    // The same merge again, its first answer lost (VM-2265): the commit tells that it is done.
+    const lost = { head: 'vibem/run-1', base: 'main', title: 'Merge 1', deleteHead: true };
+    expect(await wm.mergeBranch('p', r, { ...lost, sha: ff })).toEqual({ status: 'up_to_date' });
+    expect(await wm.mergeBranch('p', r, { ...lost, sha: 'f'.repeat(40) })).toMatchObject({ status: 'missing' });
+    expect(await wm.mergeBranch('p', r, lost)).toMatchObject({ status: 'missing' });
 
     // Diverged without conflicts → merge commit by VibeMachine with both parents.
     const side = commitOn(bare, 'vibem/run-2', { 'b.txt': 'b2\n' }, 'main');

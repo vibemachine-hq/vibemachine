@@ -6993,3 +6993,14 @@ and hold credentials (the values are sealed with the master key). A rerun from a
 other run of the pipeline started since, because an old version is a worse rollback than none. A portainer or kubernetes
 rollback step that does not know the version the run replaced fails: deploying its own files put the bad version there
 again and reported success.
+
+### 2026-12-24 — A run merge waits for its node (VM-2265)
+
+VM-2012 kept the mark of a run merge over a master restart, but a merge that runs on the run's node (a remote with its own
+credential) failed at once, because a master that shuts down or has just started has no node connected. An unreachable
+node is now a reason to wait, not a failure: the mark stays with the repos that are left and the merge runs when the node
+connects. It waits 15 minutes and then fails visibly as before, so a node that is really gone does not hold the project's
+tests for long. This also covers a node that restarts by itself. The other repos of the run are merged at once;
+`run.integrated` waits, so "deploy after merges" still fires once per run. If the node finished the merge while the master
+went down, the run branch is gone; the master then asks for the run's newest commit, and a merge branch that has it means
+merged.

@@ -7031,7 +7031,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   merge **on the master** (task VM-963): the same steps in a throwaway bare repo under `<data>/ssh-merge/` with the
   deploy key (0600 in a 0700 dir, removed afterwards) and the bridge's locked-down ssh options; `git.merge` has no SSH
   field any more. A `merge_to` that moved between fetch and push is refused
-  by the remote (no force) and reported as `run.merge_failed`; an offline node too. Conflict-branch cleanup (task
+  by the remote (no force) and reported as `run.merge_failed`. A run merge whose node is offline or disconnects during it
+  (a master restart cuts off every node) waits: `stamps.merge_pending` stays on the run with the repos left, tests of the
+  project wait as for a running merge, and it runs when the node is back; after 15 minutes (counted anew by a restarted
+  master) it fails as `run.merge_failed` (VM-2265). A merge on review and a workspace terminal's do not wait.
+  A run branch that is gone while `merge_to` has the run's newest commit counts as merged. Conflict-branch cleanup (task
   300) stays provider-only — on generic remotes the old conflicting branch is kept. PR mode (§17.13) requires a provider with
   `pullRequests`.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.

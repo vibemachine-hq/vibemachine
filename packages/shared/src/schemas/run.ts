@@ -174,7 +174,8 @@ export const RunStamps = named(
     /**
      * Run merges queued and not finished yet (VM-2012): written before the merge is queued, removed when it ran; a
      * restarted master queues them again. `repos`/`allow`/`approved`: a held merge the owner approved or a secret-scan
-     * allowance (absent = the run-end merge of every repo).
+     * allowance (absent = the run-end merge of every repo). A merge whose node was away keeps its rest here
+     * (VM-2265): `settled` = the repos merged or failed before, `run_end` = it is the merge at the run's end.
      */
     merge_pending: z
       .array(
@@ -184,6 +185,8 @@ export const RunStamps = named(
           repos: z.array(z.string().max(200)).max(100).optional(),
           allow: z.array(z.string().max(500)).max(1000).optional(),
           approved: z.boolean().optional(),
+          settled: z.array(z.string().max(200)).max(100).optional(),
+          run_end: z.boolean().optional(),
         }),
       )
       .max(50)

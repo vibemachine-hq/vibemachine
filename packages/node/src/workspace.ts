@@ -1868,7 +1868,8 @@ export class WorkspaceManager {
    * remote into a throwaway bare repo, then merges `head` into `base` like the provider would — up to date, fast-forward, else a merge commit
    * built with `git merge-tree` (no worktree) — and pushes `base` without force (a `base` that moved meanwhile is
    * refused by the remote and reported as an error). A conflict changes nothing; `files` lists what `head` changes.
-   * With `deleteHead` the merged branch is deleted on the remote (best effort).
+   * With `deleteHead` the merged branch is deleted on the remote (best effort). A `head` that is gone is `missing`,
+   * unless `sha` names a commit `base` contains: `up_to_date`.
    */
   async mergeBranch(
     slug: string,
@@ -1938,7 +1939,16 @@ export class WorkspaceManager {
       );
     const tip = await resolve(input.head);
     const base = await resolve(input.base);
-    if (!tip) return { status: 'missing', message: `${repo.name}: branch ${input.head} does not exist` };
+    if (!tip) {
+      // The branch went with an earlier merge whose answer was lost (VM-2265): its commit is in `base` already.
+      if (
+        base &&
+        input.sha !== undefined &&
+        (await mergeHead((args) => this.run(['-C', dir, ...args]), base, input.sha))
+      )
+        return { status: 'up_to_date' };
+      return { status: 'missing', message: `${repo.name}: branch ${input.head} does not exist` };
+    }
     const head = await mergeHead((args) => this.run(['-C', dir, ...args]), tip, input.sha);
     if (!head)
       return { status: 'missing', message: `${repo.name}: commit ${input.sha} is not on branch ${input.head}` };
