@@ -51,6 +51,7 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   type ReadFileInput,
   type RepoFile,
@@ -120,8 +121,10 @@ interface GhPull {
   merged_at?: string | null;
   merged?: boolean;
   merge_commit_sha?: string | null;
+  body?: string | null;
+  user?: { login?: string } | null;
   /** `repo` is null once the source repo is gone. */
-  head?: { ref?: string; repo?: { full_name?: string } | null };
+  head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
   base?: { ref?: string; repo?: { full_name?: string } | null };
 }
 
@@ -628,7 +631,9 @@ export class GitHubProvider implements GitProvider {
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
     const repo = await this.repoPath(name);
     const r = await this.request<GhPull>('GET', `${repo}/pulls/${number}`, { allow: [404] });
-    return r.status === 404 || !r.body ? null : toPull(r.body);
+    return r.status === 404 || !r.body
+      ? null
+      : { ...toPull(r.body), body: r.body.body ?? '', ...(r.body.head?.sha ? { headSha: r.body.head.sha } : {}) };
   }
 
   /**
@@ -686,17 +691,23 @@ export class GitHubProvider implements GitProvider {
   async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
     const repo = await this.repoPath(name);
     const limit = pullListLimit(opts.limit);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
     const r = await this.request<GhPull[]>(
       'GET',
-      `${repo}/pulls?state=${opts.state ?? 'open'}&sort=created&direction=desc&per_page=${limit}&page=1`,
+      `${repo}/pulls?state=${opts.state ?? 'open'}&sort=created&direction=desc&per_page=${limit}&page=${page}`,
     );
     return (r.body ?? []).map(toPull).slice(0, limit);
   }
 
-  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+  async listIssues(name: string, opts: ListIssuesOptions = {}): Promise<ProviderIssue[]> {
     const repo = await this.repoPath(name);
     const since = opts.since ? `&since=${enc(opts.since)}` : '';
-    const issues = await this.pages<GhIssue>(`${repo}/issues?state=all&sort=updated&direction=desc${since}`);
+    const path = `${repo}/issues?state=${opts.state ?? 'all'}&sort=updated&direction=desc${since}`;
+    // Pull requests are among them and do not count.
+    const issues = await this.pages<GhIssue>(
+      path,
+      (found) => !!opts.max && found.filter((i) => !i.pull_request).length >= opts.max,
+    );
     return issues.filter((i) => !i.pull_request).map(toIssue);
   }
 
@@ -732,6 +743,11 @@ export class GitHubProvider implements GitProvider {
     const repo = await this.repoPath(name);
     if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
     if (opts.close) await this.request('PATCH', `${repo}/issues/${number}`, { body: { state: 'closed' } });
+  }
+
+  /** Pull requests are issues here: one number sequence, one comment endpoint. */
+  async commentPullRequest(name: string, number: number, body: string): Promise<void> {
+    await this.commentIssue(name, number, body);
   }
 
   /**
@@ -1335,15 +1351,15 @@ export class GitHubProvider implements GitProvider {
     return `/repos/${enc(owner.login)}/${enc(name)}`;
   }
 
-  /** A list endpoint read page by page (100 per page, at most 10 pages). */
-  private async pages<T>(path: string): Promise<T[]> {
+  /** A list endpoint read page by page (100 per page, at most 10 pages), until `enough` says so. */
+  private async pages<T>(path: string, enough?: (items: T[]) => boolean): Promise<T[]> {
     const out: T[] = [];
     const sep = path.includes('?') ? '&' : '?';
     for (let page = 1; page <= 10; page++) {
       const r = await this.request<T[]>('GET', `${path}${sep}per_page=100&page=${page}`);
       const items = r.body ?? [];
       out.push(...items);
-      if (items.length < 100) break;
+      if (items.length < 100 || enough?.(out)) break;
     }
     return out;
   }
@@ -1658,6 +1674,7 @@ function toPull(p: GhPull): PullRequestInfo {
     head: p.head?.ref ?? '',
     base: p.base?.ref ?? '',
     mergeSha: merged ? (p.merge_commit_sha ?? null) : null,
+    ...(p.user?.login ? { author: p.user.login } : {}),
   };
 }
 

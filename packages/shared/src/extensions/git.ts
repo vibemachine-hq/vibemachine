@@ -137,6 +137,12 @@ export interface PullRequestInfo {
   base: string;
   /** Merge commit (or the fast-forwarded head) once merged. */
   mergeSha: string | null;
+  /** Login of who opened it, where the host says. */
+  author?: string;
+  /** Its text (markdown); only `getPullRequest` reads it. */
+  body?: string;
+  /** Head commit, which names the checks of a fork's branch too; only `getPullRequest` reads it. */
+  headSha?: string;
 }
 
 /** `listPullRequests` (task VM-1056). */
@@ -145,6 +151,17 @@ export interface ListPullRequestsOptions {
   state?: 'open' | 'closed' | 'all';
   /** At most this many, newest first (default 30, capped at {@link PULL_LIST_MAX}). */
   limit?: number;
+  /** Older ones, `limit` per page (default 1). */
+  page?: number;
+}
+/** `listIssues`. */
+export interface ListIssuesOptions {
+  /** Changed since (ISO time). */
+  since?: string;
+  /** Default all. */
+  state?: 'open' | 'closed' | 'all';
+  /** Stop reading once this many are found (more may come back); default: everything the host pages through. */
+  max?: number;
 }
 export const PULL_LIST_DEFAULT = 30;
 export const PULL_LIST_MAX = 50;
@@ -626,13 +643,13 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   getPullRequest?(repo: string, number: number): Promise<PullRequestInfo | null>;
   /**
    * Pull requests of a repo, newest first (task VM-1056, op `pr.list`): `state` open (default), closed (merged ones
-   * included) or all; at most `limit` (default 30, at most 50).
+   * included) or all; at most `limit` (default 30, at most 50), older ones by `page`.
    */
   listPullRequests?(repo: string, opts?: ListPullRequestsOptions): Promise<PullRequestInfo[]>;
   /** Conversation comments and review comments of a pull request or issue, oldest first. */
   listComments?(repo: string, number: number, opts?: { pullRequest?: boolean }): Promise<ProviderComment[]>;
   /** Issues of a repo (no pull requests), open and closed, most recently updated first. */
-  listIssues?(repo: string, opts?: { since?: string }): Promise<ProviderIssue[]>;
+  listIssues?(repo: string, opts?: ListIssuesOptions): Promise<ProviderIssue[]>;
   /** One issue by number (task VM-1056, op `issue.get`); null when it does not exist or is a pull request. */
   getIssue?(repo: string, number: number): Promise<ProviderIssue | null>;
   /**
@@ -651,6 +668,8 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
       /** Trackers: the task status the closing reports (picks the tracker status). */ status?: TaskStatus;
     },
   ): Promise<void>;
+  /** Comments on a pull request (op `pr.comment`), also where an issue may have the same number (GitLab). */
+  commentPullRequest?(repo: string, number: number, body: string): Promise<void>;
   /**
    * Creates the repo's webhook to `url`, or updates the one already pointing there (secret and events); returns which
    * events the server accepted (older servers lack some, e.g. `workflow_job`).

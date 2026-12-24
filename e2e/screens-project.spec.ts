@@ -2,13 +2,54 @@
 import { expect, loadMs, test, type Page } from './fixtures.js';
 import { join } from 'node:path';
 import { zip } from '../packages/master/test/folder-archives.js';
-import { fakeCi, FakeIntegrationAdapter } from '../packages/shared/src/testing/index.js';
+import { fakeCi, FakeIntegrationAdapter, fakeReviews } from '../packages/shared/src/testing/index.js';
 import { watch, openProjectStatus, settle, check, api, SHOTS, base, type Item } from './helpers.js';
 
 /** A former test as one step of its flow; the routes it played back end with it (VM-1436). */
 async function step(page: Page, title: string, body: () => Promise<void>): Promise<void> {
   await test.step(title, body);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+}
+
+/** A repo `shop` on a host that answers its operations from `adapter`: the seeded shop has no repo and no such provider. */
+async function playHost(page: Page, adapter: FakeIntegrationAdapter): Promise<void> {
+  await page.route('**/api/v1/projects/*/repos?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+            version: 1,
+            project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+            name: 'shop',
+            role: 'workspace',
+            remote: 'https://hub.example.com/acme/shop.git',
+            path: '.',
+            default_branch: 'main',
+            merge_to: 'main',
+            readonly: false,
+            push_allow: ['origin'],
+            push_deny: [],
+            agent_branch_pattern: 'vibem/run-{run}',
+            integration: 'direct',
+            issue_sync: false,
+            credential: null,
+            mirrors: [],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/v1/integrations/repo_host/ops?*', (route) =>
+    route.fulfill({ json: { items: adapter.ops.map((o) => ({ ...o, allowed: true })) } }),
+  );
+  await page.route('**/api/v1/integrations/repo_host/ops/*', async (route) => {
+    const name = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const { args } = route.request().postDataJSON() as { args: Record<string, string | number | boolean> };
+    const op = adapter.ops.find((o) => o.name === name)!;
+    const result = await op.run({ auth: { secret: null } } as never, args, { repo: 'shop' });
+    await route.fulfill({ json: { integration: 'hub', op: name, untrusted: true, result, ms: 1 } });
+  });
 }
 
 test('repos: mirrors, remotes, pull requests and workbench files', async ({ page }, info) => {
@@ -273,45 +314,8 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
   });
   await step(page, 'repos: the CI card lists a failed run and opens its log at the first error (VM-2838)', async () => {
     const w = watch(page);
-    // Played back from the fake integration: the seeded shop has no repo and no provider with CI.
-    await page.route('**/api/v1/projects/*/repos?*', (route) =>
-      route.fulfill({
-        json: {
-          items: [
-            {
-              id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
-              version: 1,
-              project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
-              name: 'shop',
-              role: 'workspace',
-              remote: 'https://hub.example.com/acme/shop.git',
-              path: '.',
-              default_branch: 'main',
-              merge_to: 'main',
-              readonly: false,
-              push_allow: ['origin'],
-              push_deny: [],
-              agent_branch_pattern: 'vibem/run-{run}',
-              integration: 'direct',
-              issue_sync: false,
-              credential: null,
-              mirrors: [],
-            },
-          ],
-        },
-      }),
-    );
     const adapter = new FakeIntegrationAdapter().withCi(fakeCi());
-    await page.route('**/api/v1/integrations/repo_host/ops?*', (route) =>
-      route.fulfill({ json: { items: adapter.ops.map((o) => ({ ...o, allowed: true })) } }),
-    );
-    await page.route('**/api/v1/integrations/repo_host/ops/*', async (route) => {
-      const name = new URL(route.request().url()).pathname.split('/').at(-1)!;
-      const { args } = route.request().postDataJSON() as { args: Record<string, string | number | boolean> };
-      const op = adapter.ops.find((o) => o.name === name)!;
-      const result = await op.run({ auth: { secret: null } } as never, args, { repo: 'shop' });
-      await route.fulfill({ json: { integration: 'hub', op: name, untrusted: true, result, ms: 1 } });
-    });
+    await playHost(page, adapter);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 860 });
       await page.goto(`${base()}/projects/shop/settings?section=repos`);
@@ -323,6 +327,25 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       await expect(log.getByText('FAIL src/cart.test.ts > <b>total</b> adds the tax')).toBeInViewport();
       await expect(card.getByRole('button', { name: 'Download the log of test' })).toBeVisible();
       await check(page, w, info, `vm2838-ci-log-${width}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+  await step(page, 'repos: the reviews switch to All and open a pull request of the team (VM-2839)', async () => {
+    const w = watch(page);
+    const adapter = new FakeIntegrationAdapter().withReviews(fakeReviews());
+    await playHost(page, adapter);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects/shop/settings?section=repos&repo=shop`);
+      await settle(page);
+      await expect(page.getByTestId('blocking-rule')).toContainText('Reviewed main');
+      await page.getByRole('radiogroup', { name: 'Which pull requests and issues' }).getByText('All').click();
+      const list = page.getByRole('group', { name: 'All pull requests of shop' });
+      await list.getByRole('button', { name: /#72 Cart: <b>round<\/b> the tax per line/ }).click();
+      await expect(list.getByText('Does it cover <i>refunds</i>?')).toBeVisible();
+      await expect(list.getByRole('region', { name: 'Checks' }).getByText('1 failed')).toBeVisible();
+      await expect(list.getByRole('button', { name: 'Make a task of it…' })).toBeVisible();
+      await check(page, w, info, `vm2839-review-all-${width}`);
     }
     await page.setViewportSize({ width: 1280, height: 860 });
   });

@@ -3173,6 +3173,12 @@ dev|test|merge] [--global]`.
   repo through `ci.runs` (paged with `page`), `ci.jobs` and `ci.logs` (`first_error`: the lines around the first error
   when the last ones do not hold it) on the role `repo_host`, and starts a workflow with `ci.dispatch`; the rights are
   those of the operations. Task and run pages link to the runs of their branch.
+- **Pull requests, issues and branch rules in the web UI (task VM-2839):** Settings › Repos & Git (expert mode) lists every
+  pull request and issue of a repo through `pr.list` and `issue.list` (`state`, `limit`, `page`) on the role `repo_host`,
+  opens one with `pr.get`, the comments and the `ci.checks` of its head commit, and comments with `pr.comment` /
+  `issue.comment`; the rights are those of the operations. A task made of an entry is created in the backlog with
+  `untrusted` and the entry's address as `external_url`. For a repo with integration `direct` the active rules of
+  `merge_to` (`repo.rulesets`) that refuse a push are named on the opened repo.
 - **Trusted CI output (task VM-1538):** the CI ops `ci.runs`, `ci.run` and `ci.logs` judge each answer instead of
   being untrusted as a whole (`git/ci-trust.ts`). A CI run is trusted when it was started by `push`, `schedule` or
   `workflow_dispatch` (only the repo's writers or its own schedule start these), its code came from the repo itself

@@ -11,6 +11,7 @@ import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { inboxNeedsMe, nodeDockerState } from '@vibem/shared';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
+import { needsMeKey } from './needs-me/model.js';
 import { useNeedsMe } from './needs-me/query.js';
 import {
   CalendarRange,
@@ -33,6 +34,7 @@ import { ago, clock, tokens, usd } from '../ui/format.js';
 import {
   Card,
   CardHeader,
+  errorWithoutData,
   Kpi,
   ModePill,
   NodeStatePill,
@@ -45,8 +47,9 @@ import {
   tempTone,
   type Tone,
 } from '../ui/kit.js';
+import { PageRefreshError } from '../ui/PageRefreshError.js';
 import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
-import { runHref, useProjectMap } from '../ui/projects.js';
+import { PROJECTS_KEY, runHref, useProjectMap } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
 import { shortRun } from './runs/model.js';
@@ -67,7 +70,7 @@ import { MainProblem, nodeRunsText, nodeState } from './NodesPage.js';
 import { limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { AccountLabel, accountColor } from '../ui/accountColors.js';
 import { PaceLine, accountPaces, useAccountPace } from '../ui/limitPace.js';
-import { useSchedulerStatus } from '../ui/scheduler.js';
+import { SCHEDULER_KEY, useSchedulerStatus } from '../ui/scheduler.js';
 import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { AddAccountDialog } from './AccountAdd.js';
@@ -85,6 +88,16 @@ export const DASH_KEYS = {
   doneToday: ['tasks', 'done-today'],
   config: GLOBAL_EFFECTIVE_KEY,
 } as const;
+
+/** The queries behind the page's one "could not refresh" line (VM-2910); a run's monitor may be refused (409). */
+const REFRESHED = [
+  ...Object.values(DASH_KEYS),
+  needsMeKey,
+  PROJECTS_KEY,
+  SCHEDULER_KEY,
+  ['usage', 'accounts', 'pace'],
+  ['activity', 'feed'],
+];
 
 /** Local midnight as ISO (the "today" of KPIs). */
 export function startOfToday(now = Date.now()): string {
@@ -306,21 +319,27 @@ export function DashboardPage() {
       items={openItems}
       count={needsCount ?? openItems.length}
       loading={d.inbox.isPending}
-      error={d.inbox.error}
+      error={errorWithoutData(d.inbox)}
       projects={projects}
     />
   );
   // Simple mode: the Nodes card only with a problem or without nodes (VM-2204).
   const nodes =
     simple && !nodesCardInSimple(d.nodes.data) ? null : (
-      <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={d.nodes.error} simple={simple} />
+      <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={errorWithoutData(d.nodes)} simple={simple} />
     );
   const accounts = (
-    <AccountsCard accounts={d.accounts.data} loading={d.accounts.isPending} error={d.accounts.error} simple={simple} />
+    <AccountsCard
+      accounts={d.accounts.data}
+      loading={d.accounts.isPending}
+      error={errorWithoutData(d.accounts)}
+      simple={simple}
+    />
   );
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      <PageRefreshError keys={REFRESHED} />
       {/* Phone (task 384): the KPIs collapse to one line, so the owner-action card is the first card. */}
       <p
         className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden"
@@ -396,7 +415,7 @@ export function DashboardPage() {
           projectRef={(id) => projects.get(id)}
           noteOf={(i) => offlineRunsNote(i, active, d.nodes.data)}
         />
-      ) : d.inbox.error ? (
+      ) : errorWithoutData(d.inbox) ? (
         <HealthUnknown error={d.inbox.error} />
       ) : null}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -407,7 +426,7 @@ export function DashboardPage() {
           <LiveRuns
             runs={active}
             loading={d.runs.isPending}
-            error={d.runs.error}
+            error={errorWithoutData(d.runs)}
             projects={projects}
             nodes={d.nodes.data}
             accounts={d.accounts.data}
