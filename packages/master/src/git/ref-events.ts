@@ -1,10 +1,10 @@
 /**
  * Ref updates seen outside VibeMachine's own work become events (tasks 334, VM-784, VM-1128): `repo.pushed {repo_id,
  * repo, branch, before, after}` for branch moves, creations and deletions, `repo.tagged {repo_id, repo, tag, sha}` for
- * new or moved tags (pipeline `tag` triggers). Run branches (the agent branch pattern's prefix) and moves to one of
- * VibeMachine's own recent commits (`ownMergeShas`) are not reported; deleted tags neither.
+ * new or moved tags (pipeline `tag` triggers). Run branches (`runBranchMatcher`) and moves to one of VibeMachine's own
+ * recent commits (`ownMergeShas`) are not reported; deleted tags neither.
  */
-import type { Repo } from '@vibem/shared';
+import { DEFAULT_AGENT_BRANCH_PATTERN, isRunBranch, isStrayBranch, type Repo } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 
@@ -61,6 +61,20 @@ export function ownMergeShas(repos: Pick<Repositories, 'events'>, repo: Repo, no
   return out;
 }
 
+/**
+ * Whether a branch of `repo` is one VibeMachine's runs push: named by the workspace repo's pattern, which names the
+ * run branch in every repo of the project (`runBranch`, VM-2932), a chat's own, or what a salvage pushed beside either
+ * (`<branch>-salvaged`, `<branch>-salvaged-<sha>`).
+ */
+export function runBranchMatcher(repos: Pick<Repositories, 'repos'>, repo: Repo): (branch: string) => boolean {
+  const workspace = repos.repos.list(repo.project_id).find((r) => r.role === 'workspace');
+  const patterns = [workspace?.agent_branch_pattern ?? DEFAULT_AGENT_BRANCH_PATTERN, 'vibem/chat-{run}'];
+  return (branch) => {
+    const own = isStrayBranch(branch) ? branch.slice(0, branch.lastIndexOf('-')) : branch;
+    return patterns.some((p) => isRunBranch(p, branch) || isRunBranch(`${p}-salvaged`, own));
+  };
+}
+
 /** One ref update: `before`/`after` null = the ref was created/deleted. */
 export interface RefUpdate {
   /** Full ref name (`refs/heads/main`, `refs/tags/v1`). */
@@ -81,7 +95,7 @@ export function parseRefUpdates(text: string): RefUpdate[] {
 }
 
 export interface RefEventDeps {
-  repos: Pick<Repositories, 'events'>;
+  repos: Pick<Repositories, 'repos' | 'events'>;
   events?: Pick<EventBus, 'publish'> | undefined;
   now?: () => number;
 }
@@ -97,7 +111,7 @@ export function publishRefUpdates(
   where: string,
 ): number {
   const own = ownMergeShas(deps.repos, repo, (deps.now ?? deps.repos.events.nowMs)());
-  const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
+  const isRun = runBranchMatcher(deps.repos, repo);
   let n = 0;
   for (const u of updates) {
     if (u.before === u.after) continue;
@@ -116,7 +130,7 @@ export function publishRefUpdates(
     }
     if (!u.ref.startsWith('refs/heads/')) continue;
     const branch = u.ref.slice('refs/heads/'.length);
-    if (runPrefix && branch.startsWith(runPrefix)) continue;
+    if (isRun(branch)) continue;
     if (u.after && own.has(u.after)) continue;
     n++;
     deps.events?.publish({

@@ -6,6 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../lib/api.js';
+import { ActivityFeed, activityKey, ActivityPage } from './ActivityPage.js';
 import { BoardPage } from './board/BoardPage.js';
 import { boardKey, taskKey } from './board/model.js';
 import { TaskPage } from './board/TaskPage.js';
@@ -128,6 +129,18 @@ const pipelineRun = {
 };
 const memory = { id: 'M1', version: 1, project_id: P, kind: 'decision', title: 'Use SQLite', body: 'x', tags: [] };
 const memoryKey = memoryListKey(P, parseMemoryFilter(new URLSearchParams()));
+const event = {
+  id: 'E1',
+  ts: now,
+  type: 'config.updated',
+  actor: 'owner',
+  project_id: null,
+  run_id: null,
+  task_id: null,
+  node_id: null,
+  summary: 'Shop settings changed',
+  data: {},
+};
 const pages = '/projects/shop/automation/pipelines';
 
 const away = new ApiError(503, 'unavailable', 'Master away.');
@@ -237,6 +250,22 @@ const cases: Case[] = [
     path: '/activity/history?entity=config',
     what: 'the history',
     keeps: 'aria-label="Versions"',
+  },
+  {
+    name: 'activity',
+    key: activityKey({ types: [], limit: 100 }),
+    data: { pages: [{ items: [event], next_cursor: null }], pageParams: [undefined] },
+    el: <ActivityPage />,
+    what: 'the activity',
+    keeps: 'Shop settings changed',
+  },
+  {
+    name: 'activity without events',
+    key: activityKey({ types: [], limit: 100 }),
+    data: { pages: [{ items: [], next_cursor: null }], pageParams: [undefined] },
+    el: <ActivityPage />,
+    what: 'the activity',
+    keeps: 'No activity yet',
   },
   {
     name: 'containers',
@@ -382,6 +411,13 @@ describe('a failed background refresh (VM-2575)', () => {
     const html = render(c, away, null);
     expect(html).toContain('Master away.');
     expect(html).not.toContain('Could not refresh');
+  });
+
+  it('the Dashboard feed keeps its rows without a line of its own (VM-2914)', () => {
+    const feed = cases.find((x) => x.name === 'activity')!;
+    const html = render({ ...feed, key: activityKey({ limit: 8 }), el: <ActivityFeed compact /> }, away);
+    expect(html).toContain(feed.keeps);
+    expect(html).not.toContain('Master away.');
   });
 
   it('a pipeline, pipeline run or run that is gone (404) is not kept', () => {

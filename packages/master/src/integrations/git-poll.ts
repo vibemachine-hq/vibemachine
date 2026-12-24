@@ -36,6 +36,7 @@ import type { EventBus } from '../events/index.js';
 import { BITBUCKET_API } from '../git/bitbucket.js';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
 import { ownMergeShas, type RemoteHeads } from '../git/poll.js';
+import { runBranchMatcher } from '../git/ref-events.js';
 import { reviewMoves } from '../git/ref-events.js';
 import type { ProviderSync } from '../git/provider-sync.js';
 import { HealthItems } from '../inbox/health.js';
@@ -780,13 +781,13 @@ export class IntegrationPoller {
   private report(repo: Repo, before: RemoteHeads, after: RemoteHeads): number {
     const now = this.now();
     const own = ownMergeShas(this.opts.repos, repo, now);
-    const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
+    const isRun = runBranchMatcher(this.opts.repos, repo);
     let n = 0;
     for (const branch of new Set([...Object.keys(before), ...Object.keys(after)])) {
       const was = before[branch] ?? null;
       const is = after[branch] ?? null;
       if (was === is) continue;
-      if (runPrefix && branch.startsWith(runPrefix)) continue;
+      if (isRun(branch)) continue;
       if (is && own.has(is)) continue;
       if (this.reported(repo, branch, is, now)) continue;
       n++;

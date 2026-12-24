@@ -45,13 +45,17 @@ function installerText() {
     'bin=/usr/local/bin',
     'unitdir=/etc/systemd/system',
     'unitdir=/Library/LaunchDaemons',
+    'sudoersdir=/etc/sudoers.d',
   ]) {
     const [name, path] = line.split('=');
     const parts = text.split(new RegExp(`^( *)${line}$`, 'm'));
     if (parts.length !== 3) throw new Error(`install.sh has no single line ${line}: this test would use the real path`);
     text = `${parts[0]}${parts[1]}${name}='${at('default')}${path}'${parts[2]}`;
   }
-  return text;
+  // systemd runs where the test says so (the systemctl it finds is a stand-in).
+  const booted = '[ -d /run/systemd/system ]';
+  if (text.split(booted).length !== 2) throw new Error(`install.sh has no single ${booted}`);
+  return text.replace(booted, `[ -d '${at('run-systemd')}' ]`);
 }
 
 beforeEach(() => {
@@ -170,6 +174,66 @@ it('a linked data directory is named, its target stays', () => {
   const r = run('linux', b, '--uninstall', '--purge', ...moved());
   expect(r.out).toContain(`note: ${at('data/master')} is a link; what it points to stays: ${at('disk')}`);
   expect(existsSync(at('disk/vibemachine.db'))).toBe(true);
+});
+
+// Host-runtime sessions are transient units that outlive the services (VM-2922). The stand-in systemctl keeps the
+// running units as files in active/; a unit named *deaf* ignores a stop, *stuck* a SIGKILL too. `sleep` does not wait.
+describe('sessions of the host runtime', () => {
+  const unit = (state, name) => {
+    put(at(state, 'runtime/host/units', `${name}.json`), '{}');
+    put(at('active', name));
+    put(at('default/etc/sudoers.d', `vibem-full-${name}`));
+  };
+  const active = (name) => existsSync(at('active', name));
+  const sudo = (name) => existsSync(at('default/etc/sudoers.d', `vibem-full-${name}`));
+  let b;
+  beforeEach(() => {
+    b = install('linux', ...moved());
+    mkdirSync(at('run-systemd'));
+    script(at('stub/sleep'), 'exit 0');
+    script(
+      at('stub/systemctl'),
+      `echo "$*" >>'${at('calls')}'
+for u in "$@"; do :; done
+u="\${u%.service}"
+f='${at('active')}'/"$u"
+case "$1 $u" in
+  show*) if [ -e "$f" ]; then echo ActiveState=active; else echo ActiveState=inactive; fi ;;
+  stop*deaf* | stop*stuck* | kill*stuck*) ;;
+  stop* | kill*) rm -f "$f" ;;
+esac`,
+    );
+  });
+
+  it.each([[[]], [['--purge']]])('--uninstall %j stops them, in every node data directory', (purge) => {
+    unit('data/node', 'vibem-run-01a');
+    unit('data/node/data', 'vibem-run-01deaf');
+    unit('ssd/node', 'vibem-run-01c');
+    put(at('etc/vibemachine-node.env'), `VIBEM_NODE_DATA=${at('ssd/node')}\n`);
+    // Another install's session.
+    unit('other/node', 'vibem-run-01other');
+    const r = run('linux', b, '--uninstall', ...purge, ...moved());
+    expect(r.status, r.out).toBe(0);
+    for (const u of ['vibem-run-01a', 'vibem-run-01deaf', 'vibem-run-01c']) {
+      expect(active(u), u).toBe(false);
+      expect(sudo(u), u).toBe(false);
+    }
+    expect(active('vibem-run-01other')).toBe(true);
+    expect(sudo('vibem-run-01other')).toBe(true);
+    const calls = readFileSync(at('calls'), 'utf8');
+    expect(calls).toContain('kill --signal=SIGKILL vibem-run-01deaf.service');
+    expect(calls).not.toContain('kill --signal=SIGKILL vibem-run-01a.service');
+    // A reinstalled node reports how they ended.
+    expect(existsSync(at('data/node/runtime/host/units/vibem-run-01a.json'))).toBe(purge.length === 0);
+  });
+
+  it('one that cannot be stopped is named and fails the uninstall', () => {
+    unit('data/node', 'vibem-run-01stuck');
+    const r = run('linux', b, '--uninstall', ...moved());
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('the session vibem-run-01stuck still runs');
+    expect(r.out).toContain('VibeMachine was not removed completely');
+  });
 });
 
 describe('the paths come from install.conf', () => {

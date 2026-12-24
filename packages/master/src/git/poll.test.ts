@@ -4,6 +4,7 @@ import { chmodSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EXAMPLE_RUN_ID } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startHttpGit } from '../../../node/test/http-git.js';
 import { memoryDb } from '../../test/db.js';
@@ -61,7 +62,7 @@ describe('RemotePoller (task 334)', () => {
     expect(await p.poll()).toBe(0); // baseline
     expect(seen).toEqual([{ url: 'https://github.com/o/gen.git', user: 'bot:pw' }]); // only the generic repo
 
-    remote = { main: sha('b'), feature: sha('c'), 'vibem/run-01X': sha('d') };
+    remote = { main: sha('b'), feature: sha('c'), [`vibem/run-${EXAMPLE_RUN_ID}`]: sha('d') };
     expect(await p.poll()).toBe(2);
     expect(pushed()).toEqual([
       expect.objectContaining({ branch: 'main', before: sha('a'), after: sha('b') }),
@@ -75,12 +76,32 @@ describe('RemotePoller (task 334)', () => {
       actor: 'system',
       project_id: projectId,
       summary: 'merged',
-      data: { repo: 'gen', branch: 'vibem/run-01X', base: 'main', result: { status: 'merged', sha: sha('e') } },
+      data: {
+        repo: 'gen',
+        branch: `vibem/run-${EXAMPLE_RUN_ID}`,
+        base: 'main',
+        result: { status: 'merged', sha: sha('e') },
+      },
     });
     remote = { main: sha('e') };
     expect(await p.poll()).toBe(1);
     expect(pushed().at(-1)).toMatchObject({ branch: 'feature', before: sha('c'), after: null });
     expect(gen.credential).toBe('GH');
+  });
+
+  it('run branches of a code repo are told by the workspace repo’s pattern (VM-2932)', async () => {
+    mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'ws',
+      role: 'workspace',
+      agent_branch_pattern: '{run}-team',
+    });
+    mdb.repos.repos.create({ project_id: projectId, name: 'gen', remote: 'https://h/o/gen.git', credential: 'GH' });
+    const p = poller();
+    await p.poll();
+    remote = { ...remote, [`${EXAMPLE_RUN_ID}-team`]: sha('b'), 'my-team': sha('c') };
+    expect(await p.poll()).toBe(1);
+    expect(pushed().map((e) => e.branch)).toEqual(['my-team']);
   });
 
   it('tags (VM-1128): baseline first, then repo.tagged for new and moved tags, not for deleted ones', async () => {
