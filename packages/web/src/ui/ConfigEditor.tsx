@@ -14,6 +14,7 @@ import { Button } from '../pages/controls.js';
 import {
   buildPatch,
   displayValue,
+  dangerModeRows,
   foldModeRows,
   guardExceptionRows,
   verificationExceptionRows,
@@ -201,13 +202,16 @@ export function ConfigTable({
 }) {
   // VM-1756: verification keys show under their level only where a layer sets them, unless the owner asks for all.
   const [allVerification, setAllVerification] = useState(false);
+  // VM-2814: danger mode's settings while it is off, the same way.
+  const [allDanger, setAllDanger] = useState(false);
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
   // Settings v2 (VM-1682): a per-mode group shows its default and only the modes that differ; guard numbers show only
   // where a layer sets them (VM-1729: the level stands for the rest).
   const verification = verificationExceptionRows(rows, pending, reveal, allVerification);
   const levelFollowers = verificationExceptionRows(rows, pending, reveal).hidden;
+  const dangerHidden = dangerModeRows(rows, pending, reveal).hidden;
   const { rows: shown, folded } = foldModeRows(
-    guardExceptionRows(verification.rows, pending, reveal),
+    guardExceptionRows(dangerModeRows(verification.rows, pending, reveal, allDanger).rows, pending, reveal),
     pending,
     reveal,
     layer,
@@ -274,7 +278,27 @@ export function ConfigTable({
           : `Show all verification settings (${levelFollowers} follow the level)`}
       </button>
     ) : null;
+  const dangerToggle =
+    dangerHidden > 0 ? (
+      <button
+        type="button"
+        className="text-[12px] text-blue hover:underline max-md:min-h-11"
+        aria-expanded={allDanger}
+        data-testid="danger-mode-all"
+        onClick={() => setAllDanger((v) => !v)}
+      >
+        {allDanger ? 'Hide its settings while it is off' : `Show its settings (${dangerHidden})`}
+      </button>
+    ) : null;
   const hintOf = (r: ConfigRow): ReactNode => {
+    if (r.path === 'controllers.danger_mode' && dangerToggle) {
+      return (
+        <>
+          {hints?.[r.path]}
+          {dangerToggle}
+        </>
+      );
+    }
     if (r.path === 'verification.level' && levelToggle) {
       return (
         <>

@@ -182,8 +182,12 @@ function RevertDialog({
   );
 }
 
-/** "Changed 2 h ago by owner · Revert" under a setting changed in this layer (nothing outside a provider). */
-export function FieldChangeLine({ path }: { path: string }) {
+/**
+ * "Changed 2 h ago by owner · Revert" under a setting changed in this layer (nothing outside a provider). Beside a
+ * row's Reset (`hasReset`) a revert that would only take the value out of the layer is left out: Reset does that
+ * (VM-2814).
+ */
+export function FieldChangeLine({ path, hasReset = false }: { path: string; hasReset?: boolean }) {
   const ctx = useContext(ChangesContext);
   const [confirm, setConfirm] = useState(false);
   const change = ctx ? changeOf(ctx.changes, path) : undefined;
@@ -193,7 +197,7 @@ export function FieldChangeLine({ path }: { path: string }) {
       <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-tx3" data-testid="field-change">
         <span title={fullTime(change.at)}>{`Changed ${ago(change.at)} by ${changedBy(change.actor)}`}</span>
         {change.reason ? <span>{change.reason}</span> : null}
-        {isLatest(ctx.changes, change) ? (
+        {isLatest(ctx.changes, change) && !(hasReset && change.before === undefined) ? (
           <button
             type="button"
             className="text-blue hover:underline max-md:min-h-11"

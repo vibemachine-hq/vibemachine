@@ -117,8 +117,8 @@ export function SettingsSearch({
                         <span className="min-w-0 max-md:max-w-[75%] max-md:shrink-0 max-md:truncate">{h.label}</span>
                         <span className="min-w-0 text-[11px] text-tx3 max-md:truncate">
                           {h.where}
-                          {/* No 'Advanced · Advanced' for keys of the Advanced group (VM-731). */}
-                          {h.advanced && h.kind === 'setting' && h.where !== 'Advanced' ? ' · Advanced' : ''}
+                          {/* The keys of Internal tuning have their own section, not the Advanced view (VM-1731). */}
+                          {h.advanced && h.kind === 'setting' && h.where !== 'Internal tuning' ? ' · Advanced' : ''}
                         </span>
                         {source ? (
                           <span
