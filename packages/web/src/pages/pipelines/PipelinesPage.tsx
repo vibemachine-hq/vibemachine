@@ -27,6 +27,7 @@ import {
   NEW_SEGMENT,
   blankDraft,
   changedCount,
+  draftAfterSave,
   draftJson,
   draftOf,
   lineProblems,
@@ -49,7 +50,7 @@ import {
   type Draft,
   type Newer,
 } from './model.js';
-import { dropSentTabDraft, readTabJson, useTabDraft } from '../../ui/drafts.js';
+import { dropSentTabDraft, readTabJson, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 
 export const pipelinesKey = (scope: string) => ['pipelines', 'list', scope] as const;
 export const pipelineKey = (scope: string, name: string) => ['pipelines', 'one', scope, name] as const;
@@ -358,6 +359,8 @@ interface KeptPipeline {
   yaml: string | null;
 }
 
+const pipelineDraftScope = (project: Project | null, id: string) => `pipeline:${project?.id ?? 'global'}:${id}`;
+
 function PipelineScreen({
   project,
   base,
@@ -373,7 +376,7 @@ function PipelineScreen({
   const navigate = useNavigate();
   const global = project === null;
   // Unsaved edits outlive the page (VM-2685): coming back shows them again.
-  const draftScope = `pipeline:${project?.id ?? 'global'}:${pipeline?.id ?? 'new'}`;
+  const draftScope = pipelineDraftScope(project, pipeline?.id ?? 'new');
   const [kept] = useState(() => readTabJson<KeptPipeline>(draftScope, parseDraftJson));
   const [draft, setDraft] = useState<Draft>(kept?.draft ?? (pipeline ? draftOf(pipeline) : blankDraft(global)));
   const [badYaml, setBadYaml] = useState<string | null>(kept?.yaml ?? null);
@@ -389,18 +392,6 @@ function PipelineScreen({
   const [newer, setNewer] = useState<Newer | null>(
     kept?.newer ?? (kept && !kept.base && kept.version !== pipeline?.version ? { taken: [], clash: FIELDS } : null),
   );
-  // A newer version from elsewhere (an ssh host key pinned by a dry-run, the CLI, another tab): fields without an edit
-  // take it, edited ones stay and the page says so (VM-2596). YAML that does not parse waits: its edits are not known.
-  // Never back to an older one: after a save the loaded pipeline can still be the one before it.
-  const behind = pipeline !== null && pipeline.version > (based.version ?? 0);
-  if (behind && !yamlInvalid) {
-    const stored = draftOf(pipeline);
-    const next = rebaseDraft(draft, based.draft, stored);
-    const edited = !sameDraft(next.draft, stored);
-    setBased({ draft: stored, version: pipeline.version });
-    setDraft(edited ? next.draft : stored);
-    setNewer(edited ? mergeNewer(newer, next.newer) : null);
-  }
   const saved = based.draft;
   // YAML that does not parse is an edit too: the draft does not have it, Discard drops it (VM-2581).
   const dirty = yamlInvalid || !sameDraft(draft, saved);
@@ -424,8 +415,8 @@ function PipelineScreen({
       // Changed elsewhere and not loaded here yet: load it, so the page shows what changed and Save works again.
       if (conflictVersion(err) !== null) return reload();
     },
-    mutationFn: async () => {
-      const body = saveBody(draft);
+    mutationFn: async (sentDraft: Draft) => {
+      const body = saveBody(sentDraft);
       if (!pipeline) {
         return (await api.ops.createPipeline({
           body: { ...body, ...(project ? { project: project.id } : {}) } as never,
@@ -436,17 +427,40 @@ function PipelineScreen({
         { ifVersion: based.version ?? pipeline.version },
       )) as Pipeline;
     },
-    onSuccess: (p, _v, sent) => {
+    onSuccess: (p, sentDraft, sent) => {
       dropSentTabDraft(draftScope, sent);
-      if (!pipeline) setCreated(true);
-      setDraft(draftOf(p));
-      setBased({ draft: draftOf(p), version: p.version });
+      const stored = draftOf(p);
+      // What was typed while it saved stays an unsaved change (VM-2597); YAML that does not parse keeps its text.
+      const left = yamlInvalid ? draft : draftAfterSave(draft, sentDraft, stored);
+      if (!pipeline) {
+        setCreated(true);
+        // The new pipeline opens on a page of its own, which reads them from its draft.
+        if (yamlInvalid || !sameDraft(left, stored)) {
+          const rest = { draft: left, version: p.version, base: stored, yaml: badYaml } satisfies KeptPipeline;
+          writeTabDraft(pipelineDraftScope(project, p.id), draftJson(rest));
+        }
+      }
+      setDraft(left);
+      setBased({ draft: stored, version: p.version });
       setNewer(null);
       qc.setQueryData(pipelineKey(project?.id ?? 'global', p.name), p);
       void qc.invalidateQueries({ queryKey: ['pipelines', 'list'] });
       if (!pipeline || p.name !== pipeline.name) navigate(`${base}/${p.name}`, { replace: true });
     },
   });
+  // A newer version from elsewhere (an ssh host key pinned by a dry-run, the CLI, another tab): fields without an edit
+  // take it, edited ones stay and the page says so (VM-2596). YAML that does not parse waits: its edits are not known.
+  // Never back to an older one: after a save the loaded pipeline can still be the one before it. Not while a save runs:
+  // the newer version may be its own (VM-2597).
+  const behind = pipeline !== null && pipeline.version > (based.version ?? 0);
+  if (behind && !yamlInvalid && !save.isPending) {
+    const stored = draftOf(pipeline);
+    const next = rebaseDraft(draft, based.draft, stored);
+    const edited = !sameDraft(next.draft, stored);
+    setBased({ draft: stored, version: pipeline.version });
+    setDraft(edited ? next.draft : stored);
+    setNewer(edited ? mergeNewer(newer, next.newer) : null);
+  }
   const title = pipeline ? pipeline.name : 'New pipeline';
   // The problems in words, and the fields they name marked in the form (VM-1820).
   const invalid = useMemo(() => new Set((problems ?? []).flatMap((p) => (p.path ? [p.path] : []))), [problems]);
@@ -473,6 +487,7 @@ function PipelineScreen({
         ((based.version ?? 0) >= conflict
           ? 'See above what changed, then save again.'
           : 'Your edits are kept; that version is not loaded yet.');
+  const waiting = behind && yamlInvalid && !save.isPending;
   const notice = useRef<HTMLDivElement>(null);
   // Refused by Save at the bottom: the notice at the top comes into view.
   useEffect(() => {
@@ -536,12 +551,12 @@ function PipelineScreen({
           </ul>
         </div>
       ) : null}
-      {pipeline && dirty && (newer || behind) ? (
+      {pipeline && dirty && (newer || waiting) ? (
         <div ref={notice}>
           <NewerNotice
             version={pipeline.version}
             newer={newer}
-            waiting={behind}
+            waiting={waiting}
             draft={draft}
             saved={saved}
             onTake={(k) => setDraft({ ...draft, [k]: saved[k] })}
@@ -599,7 +614,7 @@ function PipelineScreen({
         error={dirty ? barError : null}
         blocked={yamlInvalid || unread.length > 0}
         saveLabel={pipeline ? 'Save' : 'Create'}
-        onSave={() => save.mutate()}
+        onSave={() => save.mutate(draft)}
         onDiscard={() => {
           // A copy: the YAML view writes its text again for a draft it did not make, also when only its text differs.
           const stored = behind ? draftOf(pipeline) : saved;

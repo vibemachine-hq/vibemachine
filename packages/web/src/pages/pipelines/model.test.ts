@@ -11,6 +11,7 @@ import {
   cleanStep,
   conditionsText,
   defaultRerunStep,
+  draftAfterSave,
   draftFromDoc,
   draftJson,
   draftOf,
@@ -576,6 +577,16 @@ describe('the pipeline changed elsewhere while it is edited (VM-2596)', () => {
     const r = rebaseDraft({ ...was, vars }, was, { ...was, vars: { A: '1' } });
     expect(r.draft.vars).toBe(vars);
     expect(r.newer.clash).toEqual(['vars']);
+  });
+
+  it('after a save, what was edited while it ran stays; the rest is what is stored (VM-2597)', () => {
+    const sent = { ...was, name: ' deploy ', description: 'mine' };
+    const stored = { ...was, description: 'mine' };
+    expect(draftAfterSave(sent, sent, stored)).toBe(stored);
+    expect(draftAfterSave({ ...sent, steps }, sent, stored)).toMatchObject({ description: 'mine', steps });
+    // Typed on in the field that was sent, or changed back.
+    expect(draftAfterSave({ ...sent, description: 'mine too' }, sent, stored).description).toBe('mine too');
+    expect(draftAfterSave({ ...sent, description: 'first' }, sent, stored).description).toBe('first');
   });
 
   it('two changes elsewhere add up', () => {

@@ -341,6 +341,16 @@ export function rebaseDraft(draft: Draft, was: Draft, is: Draft): { draft: Draft
   return { draft: next, newer };
 }
 
+/**
+ * The draft after a save of `sent` (VM-2597): the stored definition, with what was edited while it saved. The same
+ * object when nothing else differs, so the YAML view keeps its text and cursor.
+ */
+export function draftAfterSave(draft: Draft, sent: Draft, stored: Draft): Draft {
+  if (draft === sent) return stored;
+  const next = rebaseDraft(draft, sent, stored).draft;
+  return sameDraft(next, draft) ? draft : next;
+}
+
 /** What several changes elsewhere did together, as it stands for the draft now. */
 export function mergeNewer(a: Newer | null, b: Newer): Newer {
   const all = (key: keyof Newer) => FIELDS.filter((k) => a?.[key].includes(k) || b[key].includes(k));
