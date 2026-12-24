@@ -22,11 +22,16 @@ import { MASTER_LOG_ID, MasterLogCard } from './MasterLogCard.js';
 
 export { DOCTOR_KEY };
 
+/** A self-test under way (the daily one, one of another tab) is read again until its report is there (VM-2672). */
+export const doctorPoll = (state: Pick<DoctorState, 'running'> | undefined): number | false =>
+  state?.running ? 3_000 : false;
+
 export function useDoctor() {
   return useQuery({
     queryKey: DOCTOR_KEY,
     queryFn: () => api.ops.getDoctor({}) as Promise<DoctorState>,
     staleTime: 30_000,
+    refetchInterval: (q) => doctorPoll(q.state.data),
   });
 }
 

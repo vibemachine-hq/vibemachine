@@ -4,7 +4,14 @@ import type { DoctorCheck, DoctorState } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { DiagnosticsSettings, DOCTOR_KEY, groupChecks, NodeChecksCard, sortedChecks } from './DiagnosticsSettings.js';
+import {
+  DiagnosticsSettings,
+  DOCTOR_KEY,
+  doctorPoll,
+  groupChecks,
+  NodeChecksCard,
+  sortedChecks,
+} from './DiagnosticsSettings.js';
 
 const check = (over: Partial<DoctorCheck>): DoctorCheck => ({
   id: 'disk',
@@ -114,6 +121,12 @@ describe('Diagnostics', () => {
     expect(html).toContain('href="/settings/diagnostics"');
     expect(render(<NodeChecksCard nodeId="N2" />, report(CHECKS))).toContain('no checks for this node');
     expect(render(<NodeChecksCard nodeId="N2" />, { report: null, running: false })).toContain('No self-test yet');
+  });
+
+  it('reads again only while a self-test runs (VM-2672)', () => {
+    expect(doctorPoll({ running: true })).toBe(3_000);
+    expect(doctorPoll({ running: false })).toBe(false);
+    expect(doctorPoll(undefined)).toBe(false);
   });
 
   it('sorting and grouping', () => {
