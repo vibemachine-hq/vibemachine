@@ -319,6 +319,39 @@ describe('openDatabase', () => {
     }
   });
 
+  it('migration 0166 clears why a run waits on tasks that left ready before the fix (VM-2960)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0166_clear_stale_run_wait');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = openDatabase({ path, migrationsDir: migrations });
+    const project = rawProject(old.sqlite, '01PROJECT0000000000000000A', 'alpha');
+    const insert = old.sqlite.prepare(
+      `INSERT INTO tasks (id, key, seq, project_id, title, acceptance, type, status, source, priority, depends_on, labels,
+         mode, requirements, model_override, max_attempts, assumptions, created_by, created_at, updated_at, run_wait)
+       VALUES (?, ?, ?, ?, 'Export', '[]', 'feature', ?, 'owner', 2, '[]', '[]', 'any', '{}', '{}', 3, '[]', 'owner',
+         '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z', ?)`,
+    );
+    const wait = { reason: 'account big limited', since: '2026-12-20T00:00:00.000Z' };
+    const statuses = ['ready', 'in_progress', 'review', 'done', 'cancelled'];
+    statuses.forEach((status, i) =>
+      insert.run(`T-${status}`, `AL-${i + 1}`, i + 1, project.id, status, JSON.stringify(wait)),
+    );
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      const waits = statuses.map((s) => [s, fresh.repos.tasks.get(`T-${s}`)!.run_wait ?? null]);
+      expect(waits).toEqual(statuses.map((s) => [s, s === 'ready' ? wait : null]));
+    } finally {
+      fresh.close();
+    }
+  });
+
   it('migration 0077 marks existing cordons as protocol mismatches (task VM-450)', () => {
     const migrations = join(dir, 'migrations');
     cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
