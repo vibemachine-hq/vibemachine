@@ -369,10 +369,10 @@ export function ruleSecrets(id: string, secrets: readonly Secret[] | undefined):
     .map((s) => s.name);
 }
 
-/** The action to send: a webhook gets the pasted secret value (`{value}`) instead of its stored name. */
-export function withSecretInput(action: AutomationAction, pasted: SecretInput | null): AutomationActionInput {
-  if (action.kind !== 'webhook' || pasted === null) return action;
-  return { ...action, secret: pasted };
+/** The action to send: a webhook gets the pasted (`{value}`) or picked (`{secret}`) secret instead of its stored one. */
+export function withSecretInput(action: AutomationAction, input: SecretInput | null): AutomationActionInput {
+  if (action.kind !== 'webhook' || input === null) return action;
+  return { ...action, secret: input };
 }
 
 /** Field values of every action kind, so switching kinds keeps what was typed. */
@@ -477,8 +477,9 @@ function RuleDialog({
   const [kind, setKind] = useState<ActionKind>(draft.then.kind);
   const [fields, setFields] = useState<ActionFields>(fieldsOf(draft.then));
   const [perHour, setPerHour] = useState(String(draft.max_per_hour ?? 20));
-  // A pasted webhook signing secret (inline secrets, task VM-82); the stored name stays in `fields.secret`.
-  const [pastedSecret, setPastedSecret] = useState<SecretInput | null>(null);
+  // A pasted or picked webhook signing secret (inline secrets, task VM-82); the stored name stays in `fields.secret`,
+  // so switching the source back keeps it (VM-2563).
+  const [newSecret, setNewSecret] = useState<SecretInput | null>(null);
   const set = (k: keyof ActionFields) => (v: string) => setFields((f) => ({ ...f, [k]: v }));
   const eventList = events
     .split(/[\s,]+/)
@@ -503,7 +504,7 @@ function RuleDialog({
       const body = {
         name: name.trim(),
         when: { events: eventList, ...(cond.value ? { if: cond.value } : {}) },
-        then: withSecretInput(act.action!, pastedSecret),
+        then: withSecretInput(act.action!, newSecret),
         max_per_hour: perHourN,
       };
       return rule
@@ -580,15 +581,10 @@ function RuleDialog({
           kind={kind}
           fields={fields}
           set={set}
-          pastedSecret={pastedSecret}
-          onSecret={(v) => {
-            // A pasted value is sent as {value} on save; a picked vault secret becomes the stored name.
-            if (v !== null && typeof v === 'object' && 'value' in v) return setPastedSecret(v);
-            setPastedSecret(null);
-            if (v !== null) set('secret')(typeof v === 'string' ? v : v.secret);
-          }}
+          newSecret={newSecret}
+          onSecret={setNewSecret}
           onRemoveSecret={() => {
-            setPastedSecret(null);
+            setNewSecret(null);
             set('secret')('');
           }}
         />
@@ -622,7 +618,7 @@ function ActionEditor({
   kind,
   fields: f,
   set,
-  pastedSecret,
+  newSecret,
   onSecret,
   onRemoveSecret,
 }: {
@@ -630,7 +626,7 @@ function ActionEditor({
   fields: ActionFields;
   set: (k: keyof ActionFields) => (v: string) => void;
   /** The webhook's signing secret input (inline secrets, task VM-82): a pasted value, or null = keep / none. */
-  pastedSecret: SecretInput | null;
+  newSecret: SecretInput | null;
   onSecret: (v: SecretInput | null) => void;
   onRemoveSecret: () => void;
 }) {
@@ -697,12 +693,12 @@ function ActionEditor({
             <SecretField
               label="Signing secret (optional)"
               current={f.secret || null}
-              value={pastedSecret}
+              value={newSecret}
               placeholder="Paste the HMAC key"
               hint="Signs the body: X-VibeMachine-Signature: sha256=<hmac>. A pasted key is stored in the vault as AUTOMATION_<name>_HMAC."
               onChange={onSecret}
             />
-            {f.secret ? (
+            {f.secret || (newSecret && !(typeof newSecret === 'object' && 'value' in newSecret)) ? (
               <span>
                 <Button onClick={onRemoveSecret}>Stop signing</Button>
               </span>

@@ -4,7 +4,7 @@
  * remote); in an edit an emptied field stores the default its placeholder names, and an emptied remote is refused
  * (VM-2555).
  */
-import type { GitWebhookInstallResult, Repo, RepoMirror, RepoRole } from '@vibem/shared';
+import type { GitWebhookInstallResult, Repo, RepoMirror, RepoRole, SecretInput } from '@vibem/shared';
 import {
   agentBranchPatternProblem,
   genericRemoteInfo,
@@ -20,10 +20,13 @@ export interface RepoForm {
   path: string;
   default_branch: string;
   merge_to: string;
-  /** The referenced secret's name ('' = none). */
+  /** The secret the repo references now ('' = none, or taken off in the dialog). */
   credential: string;
-  /** A value pasted in place (stored by the master as `REPO_<PROJECT>_<REPO>`, task VM-68); wins over `credential`. */
-  credentialValue: string;
+  /**
+   * The new credential, null while the stored one stays (VM-2563): a secret picked in the vault, or a value pasted in
+   * place (stored by the master as `REPO_<PROJECT>_<REPO>`, task VM-68). Wins over `credential`.
+   */
+  credentialInput: SecretInput | null;
   readonly: boolean;
   /** What runs may push (VM-2831): remote names, separated by commas or spaces. */
   push_allow: string;
@@ -49,7 +52,7 @@ export function repoForm(r: Repo | null): RepoForm {
     default_branch: r?.default_branch ?? '',
     merge_to: r?.merge_to ?? '',
     credential: r?.credential ?? '',
-    credentialValue: '',
+    credentialInput: null,
     readonly: r?.readonly ?? false,
     push_allow: r?.push_allow.join(', ') ?? '',
     push_deny: r?.push_deny.join(', ') ?? '',
@@ -83,15 +86,29 @@ export function remoteProblem(f: RepoForm, r: Repo | null): string | null {
   return r?.remote ? `A remote is required. It was ${r.remote}` : 'A reference repo needs a remote.';
 }
 
+/** The credential a form sends: a pasted `{value}`, the picked secret's name, else the stored one; null = none. */
+export function credentialOf(
+  f: Pick<RepoForm | MirrorForm, 'credential' | 'credentialInput'>,
+): string | { value: string } | null {
+  const v = f.credentialInput;
+  if (v === null) return f.credential || null;
+  return typeof v === 'object' && 'secret' in v ? v.secret : v;
+}
+
+/** The form references a vault secret, stored or picked now: "Remove" is offered. */
+export function hasCredential(f: Pick<RepoForm | MirrorForm, 'credential' | 'credentialInput'>): boolean {
+  return f.credential !== '' || typeof credentialOf(f) === 'string';
+}
+
 /** Create body (new repo) or the changed fields (edit; a cleared credential is `null`). */
 export function repoBody(f: RepoForm, r: Repo | null): Record<string, unknown> {
+  const credential = credentialOf(f);
   if (!r) {
     const out: Record<string, unknown> = { name: f.name.trim(), role: f.role };
     for (const k of ['remote', 'path', 'default_branch', 'merge_to'] as const) {
       if (f[k].trim()) out[k] = f[k].trim();
     }
-    if (f.credentialValue) out['credential'] = { value: f.credentialValue };
-    else if (f.credential) out['credential'] = f.credential;
+    if (credential) out['credential'] = credential;
     if (f.readonly) out['readonly'] = true;
     return out;
   }
@@ -102,8 +119,7 @@ export function repoBody(f: RepoForm, r: Repo | null): Record<string, unknown> {
     const value = f[k].trim() || defaults[k];
     if (value !== r[k]) out[k] = value;
   }
-  if (f.credentialValue) out['credential'] = { value: f.credentialValue };
-  else if ((f.credential || null) !== r.credential) out['credential'] = f.credential || null;
+  if (credential !== r.credential) out['credential'] = credential;
   if (f.readonly !== r.readonly) out['readonly'] = f.readonly;
   for (const k of ['push_allow', 'push_deny'] as const) {
     if (remoteNames(f[k]).join() !== r[k].join()) out[k] = remoteNames(f[k]);
@@ -456,8 +472,8 @@ export interface MirrorForm {
   name: string;
   url: string;
   credential: string;
-  /** A value pasted in place (stored as `MIRROR_<PROJECT>_<REPO>_<MIRROR>`, VM-68); wins over `credential`. */
-  credentialValue: string;
+  /** Picked in the vault, or pasted (stored as `MIRROR_<PROJECT>_<REPO>_<MIRROR>`, VM-68); null keeps `credential`. */
+  credentialInput: SecretInput | null;
   auto: boolean;
   /** Public mirror: auto pushes go through the `push_public` gate (VM-1365); off for a private backup. */
   public: boolean;
@@ -470,7 +486,7 @@ export function mirrorForm(m: RepoMirror | null): MirrorForm {
     name: m?.name ?? '',
     url: m?.url ?? '',
     credential: m?.credential ?? '',
-    credentialValue: '',
+    credentialInput: null,
     auto: !!m?.auto,
     public: m?.public !== false,
     force: m?.force === true,
@@ -500,7 +516,7 @@ export function mirrorsBody(
     ? {
         name: form.name.trim(),
         url: form.url.trim(),
-        credential: form.credentialValue ? { value: form.credentialValue } : form.credential || null,
+        credential: credentialOf(form),
         auto: form.auto,
         ...(form.public ? {} : { public: false }),
         ...(form.force ? { force: true } : {}),

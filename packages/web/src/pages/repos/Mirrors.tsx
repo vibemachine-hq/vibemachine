@@ -19,6 +19,8 @@ import { Button, ConfirmDialog, Dialog, INPUT, Toggle } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { useProjectConfig } from '../settings/ProjectSettings.js';
 import {
+  credentialOf,
+  hasCredential,
   mirrorForm,
   mirrorFormError,
   mirrorsBody,
@@ -330,10 +332,9 @@ function MirrorDialog({
   const invalid = mirrorFormError(form, r.mirrors, mirror?.name ?? null);
   const unchanged =
     mirror !== null &&
-    !form.credentialValue &&
     form.name.trim() === mirror.name &&
     form.url.trim() === mirror.url &&
-    (form.credential || null) === mirror.credential &&
+    credentialOf(form) === mirror.credential &&
     form.auto === mirror.auto &&
     form.public === (mirror.public !== false) &&
     form.force === (mirror.force === true);
@@ -385,19 +386,14 @@ function MirrorDialog({
           <SecretField
             label="Credential"
             current={form.credential || null}
-            value={form.credentialValue ? { value: form.credentialValue } : null}
+            value={form.credentialInput}
             placeholder="Paste a token or user:password"
             hint="A token with push access to the mirror (e.g. a fine-grained GitHub token). Only the master uses it."
-            onChange={(v) => {
-              if (v === null) set('credentialValue', '');
-              else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
-              else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
-              else set('credentialValue', v.value);
-            }}
+            onChange={(v) => set('credentialInput', v)}
           />
-          {form.credential ? (
+          {hasCredential(form) ? (
             <span>
-              <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
+              <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialInput: null }))}>
                 Push anonymously
               </Button>
             </span>

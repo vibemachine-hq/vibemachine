@@ -81,9 +81,17 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
     // VM-408: opened over loopback, the command uses an address the master picked, or says the loopback one cannot work.
     const url = /VIBEM_MASTER_URL=(\S+)/.exec(await cmd.innerText())![1]!;
     const loopback = /^https?:\/\/(localhost|127\.|\[::1\])/.test(url);
+    // The bootstrap line's note is still there, hidden with its method.
     if (new URL(base()).hostname === '127.0.0.1' || loopback)
-      await expect(dialog.getByText(/You reached the master over loopback|Only a loopback address/)).toBeVisible();
+      await expect(
+        dialog.getByText(/You reached the master over loopback|Only a loopback address/).filter({ visible: true }),
+      ).toBeVisible();
     await check(page, w, info, 'add-node-manual');
+    // The one-time command survives a look at the other method (VM-2569).
+    await dialog.getByRole('radio', { name: /^Autonomous/ }).click();
+    await expect(cmd).toBeHidden();
+    await dialog.getByRole('radio', { name: 'Manual' }).click();
+    await expect(cmd).toBeVisible();
     await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
     await expect(dialog).toHaveCount(0);
   });

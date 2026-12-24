@@ -4,7 +4,7 @@
  * the secret is never shown again. Queries are keyed under `['tokens', …]` like the API tokens of Settings.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ApiToken } from '@vibem/shared';
+import type { ActivityEvent, ApiToken } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useNow } from '../ui/activity.js';
@@ -21,6 +21,44 @@ export const joinTokensQuery = {
     (await api.ops.listTokens({ query: { filter: { scope: { eq: 'join' } }, limit: 500 } as never }))
       .items as ApiToken[],
 };
+
+/** What became of a join token that left the unused list. */
+export type TokenEnd = 'joined' | 'revoked';
+
+/**
+ * How a join token ended, by the activity log (VM-2569): the node's join names it (`join_token_id`), a revoke has its
+ * id. Null = neither: a list without the token alone says nothing (it may be older than the token).
+ */
+export function tokenEnd(id: string, events: readonly Pick<ActivityEvent, 'type' | 'data'>[]): TokenEnd | null {
+  for (const e of events) {
+    if (e.type === 'node.status' && e.data['join_token_id'] === id) return 'joined';
+    if (e.type === 'token.revoked' && e.data['id'] === id) return 'revoked';
+  }
+  return null;
+}
+
+export const tokenEndKey = (id: string) => ['activity', 'join-token', id] as const;
+
+/** How a created join token ended, null while it can still be used (or nothing is known yet). */
+export function useTokenEnd(token: Pick<ApiToken, 'id' | 'created_at'> | undefined): TokenEnd | null {
+  const qc = useQueryClient();
+  const list = useQuery({ ...joinTokensQuery, refetchInterval: 10_000, enabled: token !== undefined });
+  const gone = token !== undefined && list.data !== undefined && !list.data.some((t) => t.id === token.id);
+  const key = tokenEndKey(token?.id ?? '');
+  const end = useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      // An end is final: later events must not push it out of the page that is read.
+      const known = qc.getQueryData<TokenEnd | null>(key);
+      if (known) return known;
+      const query = { type: 'node.status,token.revoked', since: token!.created_at, limit: 200 };
+      return tokenEnd(token!.id, (await api.ops.listActivity({ query: query as never })).items as ActivityEvent[]);
+    },
+    enabled: gone,
+    refetchInterval: (q) => (q.state.data ? false : 10_000),
+  });
+  return token ? (end.data ?? null) : null;
+}
 
 /** After how long an unused join token counts as "not joined yet" (task VM-2196): a join takes seconds. */
 export const NOT_JOINED_AFTER_MS = 5 * 60_000;
@@ -114,11 +152,14 @@ export function JoinTokensCard() {
   const [revoking, setRevoking] = useState<ApiToken | null>(null);
   const revoke = useMutation({
     mutationFn: (id: string) => api.ops.deleteToken({ params: { id } }),
-    onSuccess: () => {
-      setRevoking(null);
-      void qc.invalidateQueries({ queryKey: ['tokens'] });
-    },
+    // Also after a refusal (VM-2569): a token that is gone already leaves the list.
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['tokens'] }),
   });
+  // One mutation serves every row: each dialog starts without the error of the one before.
+  const ask = (t: ApiToken | null) => {
+    revoke.reset();
+    setRevoking(t);
+  };
   const tokens = [...(q.data ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const waiting = tokens.filter((t) => notJoinedYet(t, now));
   return (
@@ -147,7 +188,7 @@ export function JoinTokensCard() {
                 ) : (
                   <span className="text-[12px] text-tx3">{exp.text}</span>
                 )}
-                <Button kind="danger" label={`Revoke ${t.name || 'join token'}`} onClick={() => setRevoking(t)}>
+                <Button kind="danger" label={`Revoke ${t.name || 'join token'}`} onClick={() => ask(t)}>
                   Revoke…
                 </Button>
               </li>
@@ -167,11 +208,15 @@ export function JoinTokensCard() {
       {revoking ? (
         <Dialog
           title={`Revoke “${revoking.name || 'join token'}”?`}
-          onClose={() => setRevoking(null)}
+          onClose={() => ask(null)}
           actions={
             <>
-              <Button onClick={() => setRevoking(null)}>Cancel</Button>
-              <Button kind="danger" disabled={revoke.isPending} onClick={() => revoke.mutate(revoking.id)}>
+              <Button onClick={() => ask(null)}>Cancel</Button>
+              <Button
+                kind="danger"
+                disabled={revoke.isPending}
+                onClick={() => revoke.mutate(revoking.id, { onSuccess: () => setRevoking(null) })}
+              >
                 Revoke
               </Button>
             </>
