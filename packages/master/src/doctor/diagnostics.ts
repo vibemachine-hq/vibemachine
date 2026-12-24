@@ -79,12 +79,31 @@ export interface DiagnosticsServiceOptions {
   say?: (text: string, actor: string) => Promise<Run>;
 }
 
-type ProbeNode = Pick<Node, 'id' | 'name' | 'arch' | 'last_heartbeat'>;
+type ProbeNode = Pick<Node, 'id' | 'name' | 'arch' | 'status' | 'last_heartbeat'>;
+
+/** Interfaces and addresses that are alike on many machines: container and VM bridges, link-local, QEMU's user NAT. */
+const SHARED_IFACE = /^(lo|docker|br-|veth|virbr|vnet|cni|flannel|podman|lxc|lxd)/;
+const SHARED_ADDRESS = /^(127\.|169\.254\.|10\.0\.2\.15$|::1$|fe80:)/i;
+
+/** Whether the probe's machine has a network address the node reports now: the evidence that both are one machine. */
+function sharesAddress(probe: Probe, node: ProbeNode): boolean {
+  const own = new Set(
+    (node.last_heartbeat?.system?.network?.addresses ?? [])
+      .filter((a) => !SHARED_IFACE.test(a.iface) && !SHARED_ADDRESS.test(a.address))
+      .map((a) => a.address.toLowerCase()),
+  );
+  return (probe.inventory?.network ?? []).some(
+    (n) => !SHARED_IFACE.test(n.name) && n.addresses.some((a) => own.has(a.toLowerCase())),
+  );
+}
 
 /** A probe session that lives for one call (diagnostics, an update plan, a removal), not a machine's setup. */
 const isCallSession = (id: string) => /^(diag|update|remove)-/.test(id);
 
-/** Why a probe with the node's host name is not taken for the one on its machine; null = nothing speaks against it. */
+/**
+ * Why a probe with the node's host name is not taken for the one on its machine; null = it is on that machine: nothing
+ * speaks against it and it has an address of the connected node (an offline node's may belong to another machine now).
+ */
 function notItsProbe(probe: Probe, node: ProbeNode, namesakes: number, nodes: readonly ProbeNode[]): string | null {
   const others = nodes.filter((n) => n.id !== node.id);
   const other = others.find((n) => n.name === probe.name || n.name === nodeNameOf(probe.name));
@@ -97,13 +116,16 @@ function notItsProbe(probe: Probe, node: ProbeNode, namesakes: number, nodes: re
   if (namesakes > 1) return 'several connected probes have this host name';
   const twin = others.find((n) => n.last_heartbeat?.system?.hostname === node.name);
   if (twin) return `node ${twin.name} has this host name too`;
+  if (node.status === 'unreachable') return 'the node is not connected, so nothing shows that it is the same machine';
+  if (!sharesAddress(probe, node)) return "it has none of the node's network addresses";
   return null;
 }
 
 /**
  * The connected probe on a node's machine: same name, or a node name derived from it. The host name is only a last
- * hint, as machines share default ones (`raspberrypi`) and a joined node has no probe of its own any more: a probe that
- * may belong to another machine is not taken but named in `skipped` (VM-2437), for {@link skippedNote}.
+ * hint, as machines share default ones (`raspberrypi`) and a joined node has no probe of its own any more: such a probe
+ * is taken only with evidence that it is the same machine ({@link notItsProbe}), else named in `skipped` (VM-2437), for
+ * {@link skippedNote}.
  */
 export function probeOfNode(
   all: readonly Probe[],

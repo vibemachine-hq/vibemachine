@@ -11,7 +11,19 @@ const node = (over: Partial<Node> = {}) =>
     name: 'raspberrypi',
     status: 'ready',
     arch: 'arm64',
-    last_heartbeat: { at: '2026-12-22T10:00:00.000Z', system: { hostname: 'raspberrypi' } },
+    last_heartbeat: {
+      at: '2026-12-22T10:00:00.000Z',
+      system: {
+        hostname: 'raspberrypi',
+        network: {
+          addresses: [
+            { iface: 'docker0', address: '172.17.0.1' },
+            { iface: 'eth0', address: '192.0.2.10' },
+            { iface: 'eth0', address: 'fe80::1' },
+          ],
+        },
+      },
+    },
     ...over,
   }) as unknown as Node;
 const NODE = node();
@@ -29,6 +41,17 @@ const probe = (over: Partial<Probe> = {}) =>
     sessions: [],
     ...over,
   }) as unknown as Probe;
+/** The probe's inventory with these addresses on `eth0`, next to Docker's bridge. */
+const at = (...addresses: string[]) => ({
+  inventory: {
+    hostname: 'raspberrypi',
+    network: [
+      { name: 'docker0', addresses: ['172.17.0.1'] },
+      { name: 'eth0', addresses },
+    ],
+  } as unknown as Probe['inventory'],
+});
+const SAME = at('192.0.2.10', 'fe80::1');
 const SETUP = ['01JPROVISION00000000000000'];
 
 describe('probeOfNode', () => {
@@ -38,21 +61,26 @@ describe('probeOfNode', () => {
   it.each<[string, Probe[], Node[]]>([
     ['named like the node', [probe({ name: 'raspberrypi', sessions: SETUP })], [NODE]],
     ['whose name gives the node name', [probe({ name: 'RaspberryPi', hostname: 'x', sessions: SETUP })], [NODE]],
-    ['with its host name and nothing against it', [probe()], [NODE]],
-    ['in use by another diagnosis', [probe({ sessions: ['diag-0a1b', 'update-0a1b'] })], [NODE]],
+    ['with its host name and an address of the node', [probe(SAME)], [NODE]],
+    ['in use by another diagnosis', [probe({ ...SAME, sessions: ['diag-0a1b', 'update-0a1b'] })], [NODE]],
   ])('takes a probe %s', (_name, probes, nodes) => {
     expect(probeOfNode(probes, NODE, nodes)).toEqual({ probe: probes[0], skipped: [] });
   });
 
   it.each<[string, Probe[], Node[], RegExp]>([
-    ['a machine is being set up through', [probe({ sessions: SETUP })], [NODE], /being set up/],
-    ['of another architecture', [probe({ arch: 'amd64' })], [NODE], /amd64, the node arm64/],
+    ['a machine is being set up through', [probe({ ...SAME, sessions: SETUP })], [NODE], /being set up/],
+    ['of another architecture', [probe({ ...SAME, arch: 'amd64' })], [NODE], /amd64, the node arm64/],
     ['named like another node', [probe()], [NODE, node({ id: 'n2', name: 'living-room', ...quiet })], /living-room/],
     ['in a test machine', [probe({ test_machine: { run_id: 'r', id: 't' } })], [NODE], /test machine/],
-    ['when two nodes have the host name', [probe()], [NODE, twin], /node attic has this host name too/],
-    ['when two probes have the host name', [probe(), probe({ id: 'p2', name: 'x' })], [NODE], /several/],
+    ['when two nodes have the host name', [probe(SAME)], [NODE, twin], /node attic has this host name too/],
+    ['when two probes have the host name', [probe(SAME), probe({ id: 'p2', name: 'x' })], [NODE], /several/],
+    // Just added, or its setup was cancelled or failed: no session is open, nothing else tells the machines apart.
+    ['without an open setup session, at another address', [probe(at('192.0.2.11', 'fe80::1'))], [NODE], /none of the/],
+    ['whose inventory has not come yet', [probe()], [NODE], /none of the/],
+    ['of a node that reports no addresses', [probe(SAME)], [node({ last_heartbeat: null })], /none of the/],
+    ["at an offline node's old address", [probe(SAME)], [node({ status: 'unreachable' })], /not connected/],
   ])('leaves a probe with the same host name alone: one %s', (_name, probes, nodes, why) => {
-    const r = probeOfNode(probes, NODE, nodes);
+    const r = probeOfNode(probes, nodes[0]!, nodes);
     expect(r.probe).toBeUndefined();
     expect(r.skipped).toHaveLength(probes.length);
     expect(r.skipped[0]!.why).toMatch(why);
@@ -114,6 +142,14 @@ describe('an approved plan for the node', () => {
   it('an update plan neither runs there nor removes that probe', async () => {
     const w = world(probe({ sessions: SETUP }));
     await expect(w.update()).rejects.toMatchObject(refused);
+    expect([w.ran, w.removed]).toEqual([[], []]);
+  });
+
+  it('neither runs on a machine that was added but whose setup has not started, or was cancelled', async () => {
+    const w = world(probe(at('192.0.2.11')));
+    const no_probe = { statusCode: 409, details: { reason: 'no_probe', skipped_probes: [{ name: 'living room' }] } };
+    await expect(w.fix({ node: NODE.name })).rejects.toMatchObject(no_probe);
+    await expect(w.update()).rejects.toMatchObject(no_probe);
     expect([w.ran, w.removed]).toEqual([[], []]);
   });
 

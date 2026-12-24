@@ -1362,7 +1362,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - **2026-11-30 — Diagnose with controller through the probe and the existing confirmations (task VM-30).** The
   diagnostic session is the global controller's own session: `POST /diagnose` (owner) sends it a brief (subject,
   related self-test results, node state, recent events, log tail); no separate node-scoped session kind. Root access to
-  a machine goes only through its provisioning probe (matched by name, by hostname only when it cannot be another machine (VM-2437), a diagnostic probe session per call,
+  a machine goes only through its provisioning probe (matched by name, by hostname only with a network address of the connected node (VM-2437), a diagnostic probe session per call,
   every command audited as `probe.exec`): `POST /diagnostics/inspect` runs reading commands only (the provisioning
   inspection allowlist) without approval; `POST /diagnostics/fix` is a destructive route, so the owner approves the
   exact plan via the task-147 confirmation (409 → inbox → repeat with `X-Vibem-Confirm`). A step the provisioning guard
