@@ -6,7 +6,8 @@
  * "Resume now" answer resumes the project; resuming it any other way resolves that question. Paused means only that no
  * run starts automatically (VM-939): active runs keep working and take tasks, and the owner and controllers still
  * start runs by hand. With `focus`, `task next` offers only the trigger's tasks (plus `allow`) while the point is
- * pending.
+ * pending; the focus of a recurring point rests while its condition holds (VM-2311). A deleted milestone takes its
+ * pending points with it (VM-2386).
  *
  * Pause after cycle (task VM-945) is the point kind `cycle`: while it is pending the project **drains** — `task next`
  * gives dev and side-mode runs no new task (merge and test runs work as before), so no new run or lane starts; active
@@ -67,6 +68,28 @@ export interface PausePointServiceOptions {
 
 /** Whether a point still waits to fire (one-shot points fire once). */
 export const pending = (p: Pick<PausePoint, 'fired_at' | 'recurring'>) => p.recurring || p.fired_at === null;
+
+/** Whether the tasks or the milestone of a point are where it waits for them now (a cycle point: {@link drainWaits}). */
+function triggerReached(repos: Pick<Repositories, 'tasks'>, point: Pick<PausePoint, 'project_id' | 'trigger'>) {
+  const trigger = point.trigger;
+  if (trigger.kind === 'cycle') return false;
+  if (trigger.kind === 'tasks') {
+    // Verified (waits for the owner's approval) is past review (VM-2411).
+    const ok = trigger.on === 'review' ? ['review', 'verified', 'done'] : ['done'];
+    return trigger.task_ids.every((id) => {
+      const t = repos.tasks.get(id);
+      return !t || t.status === 'cancelled' || ok.includes(t.status);
+    });
+  }
+  const tasks = repos.tasks
+    .list(point.project_id)
+    .filter((t) => t.milestone_id === trigger.milestone_id && t.status !== 'cancelled');
+  return tasks.length > 0 && tasks.every((t) => t.status === 'done');
+}
+
+/** Whether a point waits for a milestone that no longer exists (VM-2386). */
+const milestoneGone = (repos: Pick<Repositories, 'milestones'>, point: Pick<PausePoint, 'trigger'>) =>
+  point.trigger.kind === 'milestone' && !repos.milestones.get(point.trigger.milestone_id);
 
 export class PausePointService {
   /**
@@ -206,26 +229,23 @@ export class PausePointService {
     return { ok: true };
   }
 
+  /** Removes the pending points whose milestone is gone (deleted, or its creation undone): they can never fire. */
+  private dropMilestonePoints(projectId: string, actor: string): void {
+    const { repos } = this.opts;
+    const project = repos.projects.get(projectId) as Project | undefined;
+    if (!project) return;
+    for (const point of repos.pausePoints.list(projectId)) {
+      if (pending(point) && milestoneGone(repos, point)) this.delete(project, point.id, actor);
+    }
+  }
+
   focus(projectId: string, mode?: string): Set<string> | null {
     return pauseFocus(this.opts.repos, projectId, mode);
   }
 
   private satisfied(point: PausePoint): boolean {
-    const { repos } = this.opts;
-    const trigger = point.trigger;
-    if (trigger.kind === 'cycle') return this.drainWaits(point).length === 0;
-    if (trigger.kind === 'tasks') {
-      // Verified (waits for the owner's approval) is past review (VM-2411).
-      const ok = trigger.on === 'review' ? ['review', 'verified', 'done'] : ['done'];
-      return trigger.task_ids.every((id) => {
-        const t = repos.tasks.get(id);
-        return !t || t.status === 'cancelled' || ok.includes(t.status);
-      });
-    }
-    const m = repos.milestones.get(trigger.milestone_id);
-    if (!m) return false;
-    const tasks = repos.tasks.list(m.project_id).filter((t) => t.milestone_id === m.id && t.status !== 'cancelled');
-    return tasks.length > 0 && tasks.every((t) => t.status === 'done');
+    if (isCycle(point)) return this.drainWaits(point).length === 0;
+    return triggerReached(this.opts.repos, point);
   }
 
   /** Checks the project's pending points; fires those whose condition turned true. */
@@ -333,9 +353,10 @@ export class PausePointService {
   }
 
   /** Bus listener: task/milestone changes check the points; the pause question resumes or is resolved. */
-  onEvent(e: { type: string; project_id: string | null; data: unknown }): void {
+  onEvent(e: { type: string; project_id: string | null; actor?: string; data: unknown }): void {
     const projectId = e.project_id;
     if (!projectId) return;
+    if (e.type === 'milestone.deleted') this.dropMilestonePoints(projectId, e.actor ?? 'system');
     if (e.type.startsWith('task.') || e.type.startsWith('milestone.')) {
       this.check(projectId);
       return;
@@ -416,12 +437,14 @@ export function pauseState(
 
 /**
  * Task ids `task next` may offer in `mode`; null = no restriction. A focused pause point (task VM-95) gives out only
- * its tasks and allowlist while pending. A draining project (pause after cycle, VM-945) gives dev and side-mode runs
- * nothing new — with `fixups: include` only the cycle's tasks and their subtasks; merge and test runs are not held.
- * Both: what both allow.
+ * its tasks and allowlist until its condition holds: a recurring point stays pending after it fired, but holds other
+ * work back again only once its condition stops holding (VM-2311), and a point whose milestone is gone holds nothing
+ * (VM-2386: left by a delete of an older version). A draining project (pause after cycle, VM-945) gives
+ * dev and side-mode runs nothing new — with `fixups: include` only the cycle's tasks and their subtasks; merge and test
+ * runs are not held. Both: what both allow.
  */
 export function pauseFocus(
-  repos: Partial<Pick<Repositories, 'pausePoints'>> & Pick<Repositories, 'tasks'>,
+  repos: Partial<Pick<Repositories, 'pausePoints'>> & Pick<Repositories, 'tasks' | 'milestones'>,
   projectId: string,
   mode?: string,
 ): Set<string> | null {
@@ -437,7 +460,9 @@ export function pauseFocus(
       }
     }
   }
-  const focused = points.filter((p) => p.focus && !isCycle(p));
+  const focused = points.filter(
+    (p) => p.focus && !isCycle(p) && !milestoneGone(repos, p) && !(p.recurring && triggerReached(repos, p)),
+  );
   if (focused.length === 0) return drained;
   const ids = new Set<string>();
   for (const p of focused) {

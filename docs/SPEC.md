@@ -2387,7 +2387,10 @@ again; a master restart or a project import is no new time, VM-2244). When it fi
 starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner
 (Resume now resumes; resuming any other way resolves it). With `focus` the scheduler gives out only the trigger's
 tasks (and an allowlist) while the point is pending — the replacement for gate tasks every new task had to depend
-on. API.md "pause-points". UI (task VM-175): *Pause after this* in the task and milestone drawers (a dialog: done or
+on. A recurring point stays pending after it fired, but its focus rests while its condition holds: other work goes on
+after the resume, and the focus is back once the condition stops holding, e.g. with a new task in the milestone
+(VM-2311). Deleting a milestone (or undoing its creation) removes the pending points that wait for it (VM-2386).
+API.md "pause-points". UI (task VM-175): *Pause after this* in the task and milestone drawers (a dialog: done or
 review for a task, focus, every time; once set the drawer names the point with Remove) and the pending points as chips
 with Remove under the project header. `GET /scheduler` (per project) and `vibem run mode` (`next-mode`) carry `pause
 {paused_by, pending[]}`: the point that paused the project while its question is open, and the pending ones; the
@@ -3466,7 +3469,7 @@ sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424)
   variant runs (`stamps.design_variant`, VM-2302: a slot of their own, §6.2.1; the node's `max_runs` counts them).
   Candidates: active projects without an active run (one run per project), not cooling down (hook for §6.4 stalls, task 49), inside
   `schedule.work_windows` (owner time zone), whose §6.2 choice has work. Order: yielding projects last when others
-  wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
+  wait (a *stretch* of back-to-back runs — gaps < 10 min, none while any run of the project is active — reached `slice_hours`), then project priority, then least
   recently run (never-run first). A run kept on a usage limit (§6.4) that could go on now is ordered like its project and
   resumed on its turn, before the project's new runs; its waiting time uses up no slice (VM-2357). Starts go through the normal run start (actor `scheduler`, placement + accounts)
   and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is

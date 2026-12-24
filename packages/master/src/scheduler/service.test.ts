@@ -211,6 +211,33 @@ describe('Scheduler (task 48)', () => {
     expect((await s.tick()).started.map((x) => x.project)).toEqual(['fresh', 'low']);
   });
 
+  it('slice fairness: a run past slice_hours counts although a parallel one ended a while ago (VM-2310)', async () => {
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 2, slice_hours: 4 } });
+    const big = project('big', { priority: 1 });
+    mdb.repos.projects.update(big.id, {
+      config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 2 } },
+    } as never);
+    project('small', { priority: 5 });
+    const ran = (from: number, to: number | null) => {
+      const r = mdb.repos.runs.create({
+        project_id: big.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      });
+      mdb.repos.runs.update(r.id, {
+        status: to === null ? 'running' : 'succeeded',
+        started_at: new Date(now + from * HOUR).toISOString(),
+        ...(to === null ? {} : { ended_at: new Date(now + to * HOUR).toISOString() }),
+      } as never);
+    };
+    ran(-6, null);
+    ran(-5, -0.5);
+    expect((await scheduler().tick()).started.map((r) => r.project)).toEqual(['small']);
+  });
+
   it('slice fairness: a project that ran back to back past slice_hours yields to a waiting one', async () => {
     node('pi', 5);
     const busy = project('busy', { priority: 0 });
@@ -531,18 +558,26 @@ describe('device tasks (VM-2)', () => {
 describe('streakMs', () => {
   const at = (h: number) => new Date(Date.UTC(2026, 10, 26, 12) + h * HOUR).toISOString();
   const T = Date.UTC(2026, 10, 26, 12);
+  const run = (s: number, e: number | null) => ({
+    created_at: at(s),
+    started_at: at(s),
+    ended_at: e === null ? null : at(e),
+  });
   it('measures back-to-back runs up to now and resets after a gap', () => {
-    const run = (s: number, e: number | null) => ({
-      created_at: at(s),
-      started_at: at(s),
-      ended_at: e === null ? null : at(e),
-    });
     expect(streakMs([], T)).toBe(0);
     expect(streakMs([run(-3, -2), run(-2, null)], T)).toBe(3 * HOUR);
     // A gap over 10 min splits stretches.
     expect(streakMs([run(-5, -4), run(-2, -0.05)], T)).toBe(2 * HOUR);
     // Last run ended long ago: no stretch.
     expect(streakMs([run(-5, -1)], T)).toBe(0);
+  });
+
+  it('parallel runs count together (VM-2310): a run still going leaves no gap', () => {
+    // The run started last ended half an hour ago, the longer one goes on.
+    expect(streakMs([run(-6, null), run(-5, -0.5)], T)).toBe(6 * HOUR);
+    // A short run that ended long ago lies between the two active ones.
+    expect(streakMs([run(-6, null), run(-5, -4), run(-1, null)], T)).toBe(6 * HOUR);
+    expect(streakMs([run(-6, null), run(-1, null)], T)).toBe(6 * HOUR);
   });
 });
 
