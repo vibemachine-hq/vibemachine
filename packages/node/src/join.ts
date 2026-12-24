@@ -57,7 +57,7 @@ interface HttpsResult {
  */
 export async function masterHttps(
   url: string,
-  init: { method?: string; body?: string; ca?: string; timeoutMs?: number } = {},
+  init: { method?: string; body?: string; timeoutMs?: number } & ({ ca?: string } | { ca: string; token: string }) = {},
 ): Promise<HttpsResult> {
   // Loaded on demand: the running node never needs it (perf budget of its idle RSS).
   const { request: httpsRequest } = await import('node:https');
@@ -69,6 +69,7 @@ export async function masterHttps(
         headers: {
           'user-agent': 'vibem-node',
           ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+          ...('token' in init ? { authorization: `Bearer ${init.token}` } : {}),
         },
         ...(init.ca ? { ca: init.ca, checkServerIdentity: () => undefined } : { rejectUnauthorized: false }),
         timeout: init.timeoutMs ?? 30_000,
@@ -195,6 +196,38 @@ export async function joinMaster(opts: JoinOptions & { ca?: string }): Promise<N
     throw new JoinError(res.status, body.error?.code ?? 'error', body.error?.message ?? `join failed (${res.status})`);
   }
   return body;
+}
+
+/**
+ * Whether the master runs and refuses this node's token (VM-2457): the node was removed, or joined again elsewhere. The
+ * WebSocket hides the status of a refused handshake, so the channel's URL is asked with a plain GET: 401 in the
+ * master's error format means that it looked the token up in its database and does not know it. Anything else (no
+ * answer, a proxy's own 401 or 502, a failing database) is false.
+ */
+export async function masterRefusesToken(opts: {
+  master: string;
+  token: string;
+  ca?: string;
+  timeoutMs?: number;
+}): Promise<boolean> {
+  const url = nodeChannelUrl(opts.master).replace(/^ws/, 'http');
+  const timeoutMs = opts.timeoutMs ?? 10_000;
+  try {
+    let res: { status: number; body: string };
+    if (opts.ca) res = await masterHttps(url, { ca: opts.ca, token: opts.token, timeoutMs });
+    else {
+      const r = await fetch(url, {
+        headers: { authorization: `Bearer ${opts.token}`, 'user-agent': 'vibem-node' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      res = { status: r.status, body: await r.text() };
+    }
+    if (res.status !== 401) return false;
+    return (JSON.parse(res.body) as { error?: { code?: string } } | null)?.error?.code === 'unauthorized';
+  } catch {
+    return false;
+  }
 }
 
 /** Why a join failed, as the owner can act on it (task VM-2196). */

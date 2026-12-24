@@ -1,10 +1,18 @@
 // Join failures name the URL, the cause and the next step (task VM-2196): fetch alone says only "fetch failed".
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../master/test/ports.js';
-import { describeJoinFailure, JoinError, joinFailureText, joinMaster, masterHttps } from './join.js';
+import { freeTestPort, listenOnTestPort } from '../../master/test/ports.js';
+import {
+  describeJoinFailure,
+  JoinError,
+  joinFailureText,
+  joinMaster,
+  masterHttps,
+  masterRefusesToken,
+} from './join.js';
 import { nodeHello } from './hello.js';
 import { nodeMain } from './main.js';
 
@@ -110,4 +118,37 @@ describe('real sockets (VM-2196)', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("masterRefusesToken: only the master's own 401 counts, not a proxy's or a failing master (VM-2457)", async () => {
+  let answer = { status: 401, body: '' };
+  const seen: unknown[] = [];
+  const server = createServer((req, res) => {
+    seen.push([req.url, req.headers.authorization]);
+    res.writeHead(answer.status).end(answer.body);
+  });
+  const port = await listenOnTestPort(
+    (p) =>
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(p, '127.0.0.1', resolve);
+      }),
+  );
+  const ask = (status: number, body: string) => {
+    answer = { status, body };
+    return masterRefusesToken({ master: `http://127.0.0.1:${port}/`, token: 'fake-node-token' });
+  };
+  const error = (code: string) => JSON.stringify({ error: { code, message: 'x' } });
+  try {
+    expect(await ask(401, error('unauthorized'))).toBe(true);
+    expect(seen).toEqual([['/api/v1/nodes/ws', 'Bearer fake-node-token']]);
+    expect(await ask(401, '<h1>401 Authorization Required</h1>')).toBe(false);
+    expect(await ask(502, 'Bad Gateway')).toBe(false);
+    expect(await ask(500, error('internal'))).toBe(false);
+    expect(await ask(404, error('not_found'))).toBe(false); // a known token: no upgrade, no channel
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  expect(await ask(401, error('unauthorized'))).toBe(false); // nothing listens any more
 });

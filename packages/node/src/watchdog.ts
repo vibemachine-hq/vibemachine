@@ -6,9 +6,10 @@
  * 0700) — and always writes the alert to `<data>/watchdog/alerts.log` and the node log (the local fallback). The
  * outage is queued on disk; when the master is back the node sends a short "reachable again" push and reports the
  * queue (`watchdog.events`), which the master turns into a health item. No LLM, no provider: plain HTTP requests.
+ * A master that answers and refuses this node's token (the node was removed) is not down: no alert (VM-2457).
  */
 import { randomBytes } from 'node:crypto';
-import { appendFile, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { NodeWatchdogConfigMessage, WatchdogEvent, WatchdogTarget } from '@vibem/shared';
 import { fetchTransport, sendPush, type PushTransport } from '@vibem/shared/webpush';
@@ -46,6 +47,8 @@ export interface MasterWatchdogOptions {
   nodeName: () => string;
   /** The master URL, shown in the alert. */
   master: string;
+  /** Asked before an alert: does the master answer and refuse this node's token (it was removed)? Then none is sent. */
+  refused?: () => Promise<boolean>;
   http?: WatchdogHttp;
   pushTransport?: PushTransport;
   now?: () => number;
@@ -77,6 +80,10 @@ export class MasterWatchdog {
   private reason = 'no connection yet';
   /** The queued event of the outage that is going on and was alerted. */
   private current: WatchdogEvent | undefined;
+  /** The question to the master before an alert is on its way. */
+  private asking = false;
+  /** The master refused this node's token: silent until the channel is connected again. */
+  private removed = false;
   private timer: NodeJS.Timeout | undefined;
   /** The alert or recovery being sent (tests await it). */
   private sending: Promise<void> = Promise.resolve();
@@ -140,6 +147,7 @@ export class MasterWatchdog {
   onState(state: AgentState): void {
     if (state === 'connected') {
       this.downSince = undefined;
+      this.removed = false;
       const ended = this.current;
       this.current = undefined;
       if (ended) {
@@ -164,15 +172,46 @@ export class MasterWatchdog {
 
   /** Alerts once per outage when the channel has been down for `after_s`. */
   tick(): void {
-    if (this.downSince === undefined || this.current) return;
+    if (this.downSince === undefined || this.current || this.asking || this.removed) return;
     if (this.config && !this.config.enabled) return;
     const afterS = this.config?.after_s ?? WATCHDOG_DEFAULT_AFTER_S;
+    const since = this.downSince;
+    if (this.now() - since < afterS * 1000) return;
+    const refused = this.opts.refused;
+    if (!refused) return this.alert(since);
+    this.asking = true;
+    this.sending = this.sending.then(async () => {
+      const removed = await refused().catch(() => false);
+      this.asking = false;
+      // Connected or stopped while the master was asked: this outage is over.
+      if (this.downSince !== since) return;
+      if (removed) this.onRemoved();
+      else this.alert(since);
+    });
+  }
+
+  /**
+   * The master runs but does not know this node any more (VM-2457). Its push credentials are deleted, so a later start of
+   * this process cannot alert with them either; a node that is let in again gets them after `welcome`.
+   */
+  private onRemoved(): void {
+    this.removed = true;
+    this.config = undefined;
+    this.log(
+      "no alert: the master answers but refuses this node's token (the node was removed, or joined again elsewhere). " +
+        'Stop or uninstall this node, or join it again with a new join token; the stored push settings are deleted',
+    );
+    this.writes = this.writes
+      .then(() => rm(join(this.opts.dir, 'config.json'), { force: true }))
+      .catch((err: Error) => this.log(`config.json: ${err.message}`));
+  }
+
+  private alert(downSince: number): void {
     const now = this.now();
-    if (now - this.downSince < afterS * 1000) return;
     const event: WatchdogEvent = {
       id: `wd-${now.toString(36)}-${randomBytes(4).toString('hex')}`,
       kind: 'master_unreachable',
-      started_at: iso(this.downSince),
+      started_at: iso(downSince),
       detected_at: iso(now),
       ended_at: null,
       reason: this.reason,
@@ -183,7 +222,7 @@ export class MasterWatchdog {
     this.queue.push(event);
     if (this.queue.length > WATCHDOG_QUEUE_MAX) this.queue.splice(0, this.queue.length - WATCHDOG_QUEUE_MAX);
     void this.persistQueue();
-    const since = new Date(this.downSince).toISOString().replace('T', ' ').slice(0, 16);
+    const since = new Date(downSince).toISOString().replace('T', ' ').slice(0, 16);
     this.dispatch(
       {
         title: 'VibeMachine master unreachable',
@@ -211,7 +250,8 @@ export class MasterWatchdog {
 
   /** Resolves once the alerts sent so far went out (tests). */
   async idle(): Promise<void> {
-    await this.sending;
+    // A question to the master may queue an alert behind it.
+    for (let last; last !== this.sending;) await (last = this.sending);
     await this.writes;
   }
 
