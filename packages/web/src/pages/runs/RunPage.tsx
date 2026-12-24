@@ -16,7 +16,7 @@ import { Link } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
-import { ago, fullTime, tokens, usd } from '../../ui/format.js';
+import { ago, clock, fullTime, tokens, usd } from '../../ui/format.js';
 import {
   Card,
   CardHeader,
@@ -1122,8 +1122,7 @@ export function softStopText(run: Pick<Run, 'status'> & Partial<Pick<Run, 'stamp
   const soft = run.stamps?.soft_stop;
   if (!soft) return null;
   if (run.status === 'running' || run.status === 'starting') {
-    const at = new Date(soft.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-    return `stopping (${soft.kind}) at ${at}: asked to commit and hand off — ${soft.reason}`;
+    return `stopping (${soft.kind}) at ${clock(soft.until)}: asked to commit and hand off — ${soft.reason}`;
   }
   const n = run.commits?.length ?? 0;
   const saved = `${n} ${n === 1 ? 'commit' : 'commits'} saved`;

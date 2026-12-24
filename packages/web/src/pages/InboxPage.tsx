@@ -2006,7 +2006,7 @@ export function Pills({
         ) : null}
         <time
           dateTime={item.created_at}
-          title={new Date(item.created_at).toLocaleString()}
+          title={fullTime(item.created_at)}
           className="shrink-0 font-mono whitespace-nowrap"
         >
           {ago(item.created_at)}
@@ -2894,7 +2894,7 @@ function DetailCard({
           </p>
           <p className="text-[12px] text-tx3">
             by {item.answer.by} ·{' '}
-            <time dateTime={item.answer.at} title={new Date(item.answer.at).toLocaleString()}>
+            <time dateTime={item.answer.at} title={fullTime(item.answer.at)}>
               {ago(item.answer.at)}
             </time>
           </p>

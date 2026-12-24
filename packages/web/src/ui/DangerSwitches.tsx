@@ -15,6 +15,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Button, Dialog, Toggle } from '../pages/controls.js';
 import { Card, CardHeader, ErrorLine } from './kit.js';
+import { fullTime } from './format.js';
 
 const SWITCHES = [
   {
@@ -174,7 +175,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
                 <span className="max-w-[72ch] text-[12px] text-tx3">{s.hint}</span>
                 {st.on && st.until ? (
                   <span data-testid="danger-until" className="text-[12px] text-tx2">
-                    {s.key === 'danger_mode' ? 'Ends' : 'Its permissions expire'} {new Date(st.until).toLocaleString()}
+                    {s.key === 'danger_mode' ? 'Ends' : 'Its permissions expire'} {fullTime(st.until)}
                   </span>
                 ) : null}
                 {st.inherited ? (
@@ -191,7 +192,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
                   <span
                     data-testid="danger-time"
                     className="font-mono text-[12px] text-red md:hidden"
-                    title={st.until ? new Date(st.until).toLocaleString() : undefined}
+                    title={fullTime(st.until) || undefined}
                   >
                     {timeLabel(st)}
                   </span>
@@ -201,7 +202,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
                 <span
                   data-testid="danger-time"
                   className="shrink-0 font-mono text-[12px] text-red max-md:hidden"
-                  title={st.until ? new Date(st.until).toLocaleString() : undefined}
+                  title={fullTime(st.until) || undefined}
                 >
                   {timeLabel(st)}
                 </span>

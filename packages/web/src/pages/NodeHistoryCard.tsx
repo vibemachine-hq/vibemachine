@@ -16,6 +16,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { Card, CardHeader, Note } from '../ui/kit.js';
 import { Segmented } from './controls.js';
 import { nodeQueryEnabled } from './node-removal.js';
+import { clock, shortDay } from '../ui/format.js';
 
 export const HISTORY_RANGES = ['1h', '24h', '7d', '30d'] as const;
 export type HistoryRange = (typeof HISTORY_RANGES)[number];
@@ -153,7 +154,7 @@ export function nearestSample(
  */
 export function historyTime(at: string, range: HistoryRange, now: number = Date.now()): string {
   const d = new Date(at);
-  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const hm = clock(at);
   const day = (t: Date) => `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}`;
   if (range === '1h' || range === '24h') {
     const today = new Date(now);
@@ -161,7 +162,7 @@ export function historyTime(at: string, range: HistoryRange, now: number = Date.
     const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
     if (day(d) === day(yesterday)) return `yesterday ${hm}`;
   }
-  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${hm}`;
+  return `${shortDay(at, now)} ${hm}`;
 }
 
 const W = 600;

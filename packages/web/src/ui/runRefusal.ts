@@ -4,6 +4,7 @@
  * internals; the owner reads what is wrong and where to fix it. Unknown messages give null: the caller shows the raw
  * message as before.
  */
+import { fullTime } from './format.js';
 
 export interface PlainRefusal {
   /** One or two plain sentences: what is wrong and what to do. */
@@ -88,12 +89,8 @@ export function plainRefusal(message: string | null | undefined): PlainRefusal |
   }
   const limited = / (?:limited|at its limit) until (\S+)/.exec(first);
   if (limited) {
-    const until = new Date(limited[1]!);
-    const when = Number.isNaN(until.getTime())
-      ? limited[1]!
-      : until.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
     return {
-      text: `The ${P} account ${name} reached its usage limit until ${when}. Runs start again then, or add a ${other(provider)} account to keep working.`,
+      text: `The ${P} account ${name} reached its usage limit until ${fullTime(limited[1])}. Runs start again then, or add a ${other(provider)} account to keep working.`,
       fix: ACCOUNTS,
     };
   }

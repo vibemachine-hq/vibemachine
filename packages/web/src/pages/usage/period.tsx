@@ -37,7 +37,7 @@ export interface UsagePeriod {
   ms: number;
   /** Chart buckets. */
   by: 'hour' | 'day';
-  /** "7 days", "today", "Nov 1 – Nov 20". */
+  /** "7 days", "today", "1 Nov – 20 Nov". */
   label: string;
   /** Custom days as given (`YYYY-MM-DD`). */
   from: string;

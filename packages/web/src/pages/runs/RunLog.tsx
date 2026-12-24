@@ -20,7 +20,7 @@ export const runLogKey = (runId: string) => ['runs', runId, 'log'] as const;
 
 /** `14:05:09` in the browser's zone (steps take seconds). */
 export function clockSeconds(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], {
+  return new Date(iso).toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',

@@ -55,9 +55,9 @@ export function costPerDone(d: Pick<Day, 'work_usd' | 'done'>): number | null {
   return d.done > 0 ? d.work_usd / d.done : null;
 }
 
-/** `Nov 25` from `2026-11-25` (UTC days). */
+/** `25 Nov` from `2026-11-25` (UTC days). */
 export function dayLabel(day: string): string {
-  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 }
 
 /** Points of a line over the days (x = day centre); null values break it into segments. */

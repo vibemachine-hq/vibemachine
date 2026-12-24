@@ -7,7 +7,7 @@ import { buildBlocks, groupSummary, groupTools, withDays, type Block } from './m
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { FIT_MIN_PX, fitHeight } from '../ui/fitHeight.js';
-import { imageSrc, TranscriptView, usageParts } from './Transcript.js';
+import { imageSrc, shortDuration, TranscriptView, usageParts } from './Transcript.js';
 import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
 
 const render = (blocks: Block[], opts: { live?: boolean; expanded?: string[] } = {}) =>
@@ -215,6 +215,11 @@ describe('transcript view (task 65)', () => {
 });
 
 describe('tool call groups (VM-51)', () => {
+  it('rounds the seconds of a duration before it splits off the minutes (VM-2692)', () => {
+    const texts = [400, 12_400, 59_700, 65_000, 119_700].map(shortDuration);
+    expect(texts).toEqual(['', '12 s', '1 min', '1 min 5 s', '2 min']);
+  });
+
   const at = (s: number) => `2026-11-29T10:00:${String(s).padStart(2, '0')}Z`;
   const tool = (seq: number, name: string, input: Record<string, unknown>) => ({
     seq,
