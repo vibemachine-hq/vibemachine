@@ -3,7 +3,7 @@
  * {@link PACK_SPOOL_MEMORY_BYTES} in memory, the rest in a private temp file, so concurrent clones of a big repo (three
  * runs cloning a 58 MiB pack at once on the steamdeck incident) cost the master a few MiB each instead of the whole pack
  * each. The file goes once the pack was sent, retried or given up.
- * A failed file write (a full disk, VM-1971) is never a short pack: the spool records the first error, tells its
+ * A failed file write (a full disk, VM-1971) or a directory that cannot be created (VM-2281) is never a short pack: the spool records the first error, tells its
  * `onError` listeners, wakes a paused writer (`onDrain`), and `finish`/`drainTo` report it, so the proxy retries the
  * fetch while nothing went to the client and cuts the answer otherwise.
  */
@@ -81,7 +81,12 @@ export class PackSpool {
       return true;
     }
     if (!this.file) {
-      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      try {
+        mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      } catch (err) {
+        this.fail(err as Error);
+        return true;
+      }
       const path = join(this.dir, `pack-${process.pid}-${randomBytes(6).toString('hex')}.tmp`);
       const out = createWriteStream(path, { mode: 0o600, highWaterMark: TRANSFER_WINDOW_BYTES });
       out.on('error', (err) => this.fail(err));
@@ -135,7 +140,7 @@ export class PackSpool {
    * (VM-1971: a short pack is never a complete one). Nothing of the file is sent when its write failed.
    */
   async drainTo(to: Writable, sent: (n: number) => void = () => undefined): Promise<boolean> {
-    if (this.file && (await this.finish())) return false;
+    if (await this.finish()) return false;
     for (const c of this.mem.splice(0)) {
       if (to.destroyed) return false;
       sent(c.length);
