@@ -7,7 +7,7 @@
  * (`?v=`) by itself; a version whose predecessor is gone (retention) says so instead of showing every field as added.
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Automation, HistoryEntry, HistoryUndoResult, Milestone, Pipeline, Skill, Task } from '@vibem/shared';
+import type { Automation, HistoryEntry, HistoryUndoResult, Pipeline, Skill, Task } from '@vibem/shared';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
@@ -20,6 +20,7 @@ import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { boardKey, loadBoard } from './board/model.js';
 import { UndoTaskDialog } from './board/TaskDialogs.js';
+import { loadMilestones } from './milestones/model.js';
 import { Button, Dialog } from './controls.js';
 
 export type HistoryKind = 'config' | 'project' | 'task' | 'milestone' | 'skill' | 'pipeline';
@@ -232,9 +233,7 @@ export function HistoryPage() {
   const [search, setSearch] = useState('');
   const milestones = useQuery({
     queryKey: ['milestones', 'history-picker', project?.id],
-    queryFn: async () =>
-      (await api.ops.listMilestones({ params: { id: project!.id }, query: { limit: 200 } as never }))
-        .items as Milestone[],
+    queryFn: () => loadMilestones(project!.id),
     enabled: kind === 'milestone' && !!project,
   });
   const skills = useQuery({

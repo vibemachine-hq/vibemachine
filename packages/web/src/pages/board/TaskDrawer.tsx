@@ -813,6 +813,11 @@ export function DrawerBody({
                 <EntityLink to={{ kind: 'milestone', project: project.slug, id: ms.id }} className="break-words">
                   <span className="font-mono text-tx3">{ms.key}</span> {ms.title}
                 </EntityLink>
+              ) : task.milestone_id ? (
+                // The list is loading, failed or older than the milestone: never "none" (VM-2707).
+                <EntityLink to={{ kind: 'milestone', project: project.slug, id: task.milestone_id }}>
+                  Open its milestone
+                </EntityLink>
               ) : null}
             </DrawerField>
           ) : null}

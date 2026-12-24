@@ -481,6 +481,9 @@ export function TaskFormDialog({
         className={input}
       >
         <option value="">None</option>
+        {form.milestone_id && !milestones.some((m) => m.id === form.milestone_id) ? (
+          <option value={form.milestone_id}>Its milestone (not loaded)</option>
+        ) : null}
         {milestones.map((m) => (
           <option key={m.id} value={m.id}>
             {`${m.key} ${m.title}`}
