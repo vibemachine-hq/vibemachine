@@ -294,6 +294,18 @@ async function until(ok: () => boolean, ms = 10_000) {
   }
 }
 
+/**
+ * A command that runs until `open()` (VM-2936): one that only sleeps a moment has ended, and its unit is cleaned up,
+ * before a loaded machine gets to look at it. It also ends when the test's directory goes.
+ */
+function gated() {
+  const file = join(dir, 'gate');
+  return {
+    argv: ['sh', '-c', `until [ -e ${file} ] || [ ! -d ${dir} ]; do sleep 0.02; done`],
+    open: () => writeFile(file, ''),
+  };
+}
+
 async function collect(h: { output(): AsyncIterable<string> }): Promise<string[]> {
   const out: string[] = [];
   for await (const l of h.output()) out.push(l);
@@ -440,7 +452,14 @@ describe('HostRuntime', () => {
     expect(h.write!('two\n')).toBe(false);
     expect((await h.wait()).exitCode).toBe(0);
 
-    const slow = await rt.start({ ...base, runId: 'R3', argv: ['sh', '-c', 'sleep 0.3'] });
+    // It ignores SIGINT and ends with the SIGKILL.
+    const { argv, open } = gated();
+    const run = fake.commands.run;
+    fake.commands.run = async (a) => {
+      if (a.includes('--signal=SIGKILL')) await open();
+      return run(a);
+    };
+    const slow = await rt.start({ ...base, runId: 'R3', argv });
     const exit = await slow.stop(50);
     expect(fake.calls).toContainEqual(['systemctl', 'kill', '--signal=SIGINT', `${slow.id}.service`]);
     expect(fake.calls).toContainEqual(['systemctl', 'kill', '--signal=SIGKILL', `${slow.id}.service`]);
@@ -542,17 +561,20 @@ describe('HostRuntime', () => {
   it('exec enters the unit as its user with the run env', async () => {
     const fake = fakeSystemd();
     const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
-    const h = await rt.start({ ...base, argv: ['sh', '-c', 'sleep 0.2'], user: '1000:1000', env: { V: '1' } });
+    const { argv, open } = gated();
+    const h = await rt.start({ ...base, argv, user: '1000:1000', env: { V: '1' } });
     expect(await h.exec!(['sh', '-c', 'echo "v=$V home=$HOME"'])).toBe(`v=1 home=${HOST_HOME}\n`);
     const ns = fake.spawned.find((a) => a[0] === 'nsenter')!;
     expect(ns.slice(0, 9)).toEqual(['nsenter', '-t', '4242', '-m', '-S', '1000', '-G', '1000', '--wd=/work']);
+    await open();
     await h.wait();
   });
 
   it('every run gets the push-denied git helper on its PATH (task 468)', async () => {
     const fake = fakeSystemd();
     const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
-    const h = await rt.start({ ...base, argv: ['sh', '-c', 'sleep 0.3'] });
+    const cmd = gated();
+    const h = await rt.start({ ...base, argv: cmd.argv });
     const argv = fake.spawned[0]!;
     const bind = argv.find((a) => a.endsWith(':/vibem/bin/git-remote-vibem-push-denied'))!;
     const staged = bind.slice('BindReadOnlyPaths='.length).split(':')[0]!;
@@ -562,6 +584,7 @@ describe('HostRuntime', () => {
     const r = spawnSync('sh', [staged, 'origin', 'vibem-push-denied://infra/not-in-push_allow'], { encoding: 'utf8' });
     expect(r.status).toBe(128);
     expect(r.stderr).toContain("pushing 'infra' is not allowed in this run");
+    await cmd.open();
     await h.wait();
   });
 
@@ -639,8 +662,8 @@ describe('HostRuntime', () => {
   it('reapOrphans stops units of inactive runs and this node’s jobs, keeps active runs and other nodes', async () => {
     const fake = fakeSystemd();
     const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
-    const start = (runId: string, labels: Record<string, string>) =>
-      rt.start({ ...base, runId, argv: ['sh', '-c', 'sleep 0.3'], labels });
+    const { argv, open } = gated();
+    const start = (runId: string, labels: Record<string, string>) => rt.start({ ...base, runId, argv, labels });
     const handles = [
       await start('ACTIVE', { 'vibem.node': 'N1' }),
       await start('GONE', { 'vibem.node': 'N1' }),
@@ -651,6 +674,7 @@ describe('HostRuntime', () => {
     expect(reaped.map((u) => u.runId).sort()).toEqual(['GONE', 'JOB']);
     expect(fake.calls).toContainEqual(['systemctl', 'stop', 'vibem-run-gone.service']);
     expect((await rt.list()).map((u) => u.runId).sort()).toEqual(['ACTIVE', 'OTHER']);
+    await open();
     for (const h of handles) await h.wait();
   });
 
@@ -674,7 +698,8 @@ describe('HostRuntime', () => {
       return run(argv);
     };
     const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands, sudoersDir: sudoers });
-    const h = await rt.start({ ...base, user: '1000:1000', fullAccess: true, argv: ['sh', '-c', 'sleep 0.2'] });
+    const { argv, open } = gated();
+    const h = await rt.start({ ...base, user: '1000:1000', fullAccess: true, argv });
     const file = join(sudoers, `vibem-full-${h.id}`);
     expect(await readFile(file, 'utf8')).toContain('#1000 ALL=(ALL:ALL) NOPASSWD: ALL');
     expect(fake.calls).toContainEqual(expect.arrayContaining(['visudo', '-cf']));
@@ -689,6 +714,7 @@ describe('HostRuntime', () => {
       expect.stringMatching(/sudoers$/),
       file,
     ]);
+    await open();
     await h.wait();
     // The mode ends with the unit: no drop-in is left behind.
     expect(await readdir(sudoers)).toEqual([]);
