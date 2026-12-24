@@ -16,6 +16,7 @@ import {
   ATTACHMENT_IMAGE_TYPES,
   ATTACHMENT_NODE_INLINE_BYTES,
   attachmentFileName,
+  attachmentPathName,
   mimeMatches,
   sniffImageType,
   type AttachmentRef,
@@ -249,7 +250,7 @@ export async function validateAttachments(
       kind,
       ...(bytes ? { bytes } : { file: file! }),
       size,
-      path: `${ATTACHMENTS_DIR}/${date}/${name}`,
+      path: `${ATTACHMENTS_DIR}/${date}/${attachmentPathName(name)}`,
       redacted,
     });
   }
@@ -400,6 +401,11 @@ export async function storeAttachments(
   return out;
 }
 
+/** ` — named "Договор.pdf"` for a file whose workspace path cannot carry the name the user gave it (VM-2648). */
+export function givenName(name: string): string {
+  return attachmentPathName(name) === name ? '' : ` — named "${name}"`;
+}
+
 /** `12 KB`, `1.4 MB`. */
 export function sizeLabel(bytes: number): string {
   if (bytes >= MB) return `${(bytes / MB).toFixed(1)} MB`;
@@ -413,7 +419,7 @@ export function sizeLabel(bytes: number): string {
 export function messageWithAttachments(text: string, refs: readonly AttachmentRef[]): string {
   if (refs.length === 0) return text;
   const line = (r: AttachmentRef) =>
-    `- ${r.path} (${r.mime}, ${sizeLabel(r.size)}${r.redacted ? ', secrets redacted' : ''})`;
+    `- ${r.path} (${r.mime}, ${sizeLabel(r.size)}${r.redacted ? ', secrets redacted' : ''})${givenName(r.name)}`;
   const images = refs.filter((r) => r.kind === 'image');
   const files = refs.filter((r) => r.kind === 'file');
   const parts: string[] = [];

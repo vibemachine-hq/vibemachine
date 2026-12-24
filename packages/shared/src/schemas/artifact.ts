@@ -38,12 +38,15 @@ export const ARTIFACT_MAX_BYTES = 100 * 1024 * 1024;
 /** Total artifact bytes one run may upload. */
 export const ARTIFACT_RUN_MAX_BYTES = 1024 * 1024 * 1024;
 
-/** File-name-like artifact names: no paths, no control characters. */
+/** File-name-like artifact names, in any script (VM-2648): no paths, no control or invisible characters. */
 export const ArtifactName = z
   .string()
   .min(1)
   .max(200)
-  .regex(/^[A-Za-z0-9._][A-Za-z0-9 ._()+,=@-]*$/, 'letters, digits, space and ._()+,=@- (no path separators)');
+  .regex(
+    /^(?:[A-Za-z0-9._]|(?![\x20-\x7e])[\p{L}\p{M}\p{N}\p{P}\p{S}])(?:[A-Za-z0-9 ._()+,=@-]|(?![\x20-\x7e])[\p{L}\p{M}\p{N}\p{P}\p{S}])*$/u,
+    'letters, digits, space and ._()+,=@- (no path separators)',
+  );
 
 export const Artifact = named(
   'Artifact',

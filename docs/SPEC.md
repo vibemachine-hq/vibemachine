@@ -4334,8 +4334,9 @@ event's `data.placement`.
   files** with the `Redactor` rules (exact vault values + token patterns) — a file is text by its content (valid UTF-8,
   no NUL in the first 8 KB) whatever type the client claims, and text claimed as a non-text type is stored as
   `text/plain` (task 556) — names each
-  `attachments/<YYYY-MM-DD>/<HHMMSS>-<name>` (UTC; safe characters, unique in the message), stores it as an artifact of
-  the run (kind `attachment`, 30 days) and appends a note to the message text naming the paths (so a message is never
+  `attachments/<YYYY-MM-DD>/<HHMMSS>-<name>` (UTC; unique in the message; ASCII only — a name in another script loses
+  those letters there and ends in a short hash of it, and the note says the given name, VM-2648), stores it as an artifact of
+  the run (kind `attachment`, 30 days, under `<HHMMSS>-` and the name the user gave, in any script) and appends a note to the message text naming the paths (so a message is never
   empty for the agent). Node protocol 22 carries them as `attachments: [{path, mime, kind, data, artifact_id}]` on
   `run.start` (opening and resuming messages), `run.input` and `run.steer`; the master sends attachments to nodes of
   protocol ≥ 22 only (409 `node_outdated` otherwise). The node saves each into the session workspace at its path —

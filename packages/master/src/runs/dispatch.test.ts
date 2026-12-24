@@ -2579,7 +2579,11 @@ describe('NodeRunDispatcher task files (task VM-150)', () => {
       taskFiles: (t) => {
         asked.push(t.key);
         return Promise.resolve({
-          files: [file('101500-badge.png', 'image', 'image/png'), file('101501-cart.log', 'file', 'text/plain')],
+          files: [
+            file('101500-badge.png', 'image', 'image/png'),
+            file('101501-cart.log', 'file', 'text/plain'),
+            file('101502-Договор.pdf', 'file', 'application/pdf'),
+          ],
           skipped: 1,
         });
       },
@@ -2590,12 +2594,15 @@ describe('NodeRunDispatcher task files (task VM-150)', () => {
     expect(msg.attachments!.map((a) => [a.path, a.kind])).toEqual([
       [`attachments/task-${task.key}/101500-badge.png`, 'image'],
       [`attachments/task-${task.key}/101501-cart.log`, 'file'],
+      [expect.stringMatching(/\/101502-[0-9a-f]{8}\.pdf$/), 'file'],
     ]);
     expect(msg.prompt).toContain(`## Files attached to ${task.key}`);
     expect(msg.prompt).toContain(
       `- attachments/task-${task.key}/101500-badge.png (image/png, 2 KB) — also sent to you as an image`,
     );
     expect(msg.prompt).toContain(`- attachments/task-${task.key}/101501-cart.log (text/plain, 2 KB)`);
+    // A name the path cannot carry is told beside it (VM-2648).
+    expect(msg.prompt).toMatch(/101502-[0-9a-f]{8}\.pdf \(application\/pdf, 2 KB\) — named "101502-Договор\.pdf"/);
     expect(msg.prompt).toContain('One more file is attached but over the attachment limits');
     expect(msg.prompt).toContain(`\`vibem task files ${task.key}\``);
     // The files follow the task block in the prompt.
