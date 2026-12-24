@@ -132,6 +132,16 @@ export function automationRepository({ db, newId, now }: RepoContext) {
       db.update(automationExecutions).set({ result }).where(eq(automationExecutions.id, id)).run();
     },
 
+    /** Every execution still `running`, oldest first. */
+    running(): AutomationExecution[] {
+      return db
+        .select()
+        .from(automationExecutions)
+        .where(eq(automationExecutions.status, 'running'))
+        .orderBy(asc(automationExecutions.started_at), asc(automationExecutions.id))
+        .all();
+    },
+
     executions(automationId: string, limit = 500): AutomationExecution[] {
       return db
         .select()
