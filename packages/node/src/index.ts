@@ -91,6 +91,7 @@ export {
 export {
   credentialHelperScript,
   GitError,
+  gitFailure,
   hostGit,
   remoteProtocol,
   WorkspaceManager,
