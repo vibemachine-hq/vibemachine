@@ -1,16 +1,15 @@
-// VM-2222 (plcx): the automatic OOM retry (VM-322) also "retries" the run of a pipeline agent step: it starts an
-// ordinary dev or test run that has lost the step's instruction and takes work of the project's queue, while the step
-// itself has already failed. Expected: a pipeline agent step's run "does only its instruction, never the task loop"
-// (runs/stall.ts, VM-2036; SPEC §17.45 pipelines): no task-loop run is started for it.
+// VM-2480 (found by bug hunt VM-2222): the automatic OOM retry (VM-322) also "retried" the run of a pipeline agent step:
+// an ordinary run without the step's instruction, which took work of the queue while the step had already failed.
+// Expected: an agent step's run "does only its instruction, never the task loop" (runs/stall.ts, VM-2036).
 import type { Project, Run, RunPipelineStep } from '@vibem/shared';
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { RunService } from './service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let svc: RunService;
@@ -73,6 +72,14 @@ async function killed(pipelineStep?: RunPipelineStep): Promise<Run[]> {
 it('an agent step run killed for memory does not come back as an ordinary run of the task loop', async () => {
   const started = await killed(step);
   expect(started.filter((r) => !r.pipeline_step).map((r) => ({ mode: r.mode, step: r.pipeline_step }))).toEqual([]);
+});
+
+it('run.ended says why it is not retried', async () => {
+  await killed(step);
+  const [ended] = mdb.repos.events.list({ project_id: project.id, type: 'run.ended' });
+  expect(ended?.data).toMatchObject({
+    oom_retry: { retry: false, reason: expect.stringContaining('step review-notes of pipeline release') },
+  });
 });
 
 it('control: an ordinary dev run killed for memory is retried once', async () => {

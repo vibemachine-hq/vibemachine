@@ -12,6 +12,8 @@
  *   push). Unanswered within {@link GUARD_HOLD_MS} it ends cleanly; the health card shows the outcome. A second hit of a
  *   decided guard falls back to the rules above. Creating calls refused while paused count toward
  *   `guards.stop_after_refusals`; the refusal that completes that loop stops the run instead (VM-1951).
+ * Controller and chat sessions count against `guards.controller`, per {@link SESSION_WINDOW_MS}: they live for days
+ * (VM-2481). A controller session is found by its token's name; a standing controller token only has the rate.
  * Counters are in memory: a master restart gives running runs a fresh allowance (acceptable; runs are bounded by
  * `max_run_minutes` too).
  */
@@ -28,6 +30,7 @@ import {
   type Run,
 } from '@vibem/shared';
 import type { Principal } from '../auth/routes.js';
+import { sessionRunId } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -67,6 +70,9 @@ const COUNTED: Record<string, (body: unknown, guards: GuardConfig) => Partial<Re
 };
 
 const SAMPLES = 10;
+/** How long the counts of a controller or chat session cover (VM-2481); a work run's cover the whole run. */
+export const SESSION_WINDOW_MS = 24 * 60 * 60_000;
+const isSession = (run: Run) => run.mode === 'controller' || run.mode === 'chat';
 /**
  * Calls a tripped run may still make in its soft-stop window (VM-1656): enough for the handoffs, the task reviews and
  * the run summary. Creating calls stay refused.
@@ -97,6 +103,8 @@ export function guardRaiseMax(limit: number, level: Config['guards']['level'], w
 const hhmm = (iso: string) => `${iso.slice(11, 16)} UTC`;
 
 interface RunCounters {
+  /** Start of the counted time (sessions: {@link SESSION_WINDOW_MS}). */
+  since: number;
   counts: Record<GuardKind, number>;
   samples: string[];
   tripped: boolean;
@@ -231,8 +239,9 @@ export class GuardService {
   }
 
   /**
-   * Throws 429 when the caller is over its rate or (for runs) over a guard. A `replay` (idempotent replay, or a
-   * request rejected by its Idempotency-Key) creates nothing: it counts as an API call only.
+   * Throws 429 when the caller is over its rate or (for runs and controller sessions) over a guard. A `replay`
+   * (idempotent replay, or a request rejected by its Idempotency-Key) creates nothing: it counts as an API call only.
+   * An `approved` call, which the master makes once the owner approved it, was counted when the session asked for it.
    */
   check(
     principal: Principal | null,
@@ -240,7 +249,7 @@ export class GuardService {
     method: string,
     route: string,
     body: unknown,
-    opts: { replay?: boolean } = {},
+    opts: { replay?: boolean; approved?: boolean } = {},
   ): void {
     if (!principal) return;
     const grant = principal.grant;
@@ -249,11 +258,12 @@ export class GuardService {
     if (grant.kind === 'run' || grant.kind === 'controller' || grant.kind === 'owner') {
       this.rate(principal.via === 'token' ? `token:${principal.token.id}` : 'owner', guards.rate[cls]);
     }
-    if (grant.kind === 'run') {
+    const runId = opts.approved ? undefined : sessionRunId(principal);
+    const run = runId ? this.opts.repos.runs.get(runId) : undefined;
+    if (run) {
       this.runGuard(
-        grant.run,
-        grant.project,
-        guards,
+        run,
+        grant.kind === 'run' ? guards : this.config(run.project_id),
         operationId,
         `${method} ${route}`,
         opts.replay ? undefined : body,
@@ -280,20 +290,20 @@ export class GuardService {
   }
 
   private runGuard(
-    runId: string,
-    projectId: string,
+    run: Run,
     guards: GuardConfig,
     operationId: string,
     sample: string,
     body: unknown,
     replay = false,
   ): void {
-    const run = this.opts.repos.runs.get(runId);
-    if (!run) return;
+    const { id: runId, project_id: projectId } = run;
     const limits = this.limitsOf(run, guards);
+    const now = this.now();
     let c = this.runs.get(runId);
     if (!c) {
       c = {
+        since: now,
         counts: { api_calls: 0, tasks_created: 0, inbox_items: 0, prompt_edits: 0, memory_entries: 0 },
         samples: [],
         tripped: false,
@@ -303,12 +313,16 @@ export class GuardService {
         windDown: 0,
       };
       this.runs.set(runId, c);
+    } else if (isSession(run) && now - c.since >= SESSION_WINDOW_MS && !c.tripped && !run.stamps?.guard_hold) {
+      c.since = now;
+      for (const k of GUARD_KINDS) c.counts[k] = 0;
+      c.streak = 0;
     }
     const add: Partial<Record<GuardKind, number>> = {
       api_calls: 1,
       ...(replay ? {} : (COUNTED[operationId]?.(body, guards) ?? {})),
     };
-    c.samples.push(`${new Date(this.now()).toISOString()} ${sample}`);
+    c.samples.push(`${new Date(now).toISOString()} ${sample}`);
     if (c.samples.length > SAMPLES) c.samples.shift();
     if (c.tripped && this.stopper) {
       // A tripped run winds down in its soft-stop window (VM-1656): a few plain calls for the handoff and summary pass,
@@ -452,7 +466,7 @@ export class GuardService {
   /** What a run should do after a refused creating call (VM-1309). */
   private hint(run: Run, guard: CreatingGuard, guards: GuardConfig): string {
     const rest = 'put the rest in your report or handoff and go on with your work';
-    if (guard !== 'tasks_created' || run.mode === 'controller' || run.mode === 'chat') return `Stop filing: ${rest}.`;
+    if (guard !== 'tasks_created' || isSession(run)) return `Stop filing: ${rest}.`;
     const max = this.rulesOf(run, guards).limits.self_raise_max;
     if (max === null || run.stamps?.guard_raise) return `Stop filing: ${rest}.`;
     return (
@@ -469,10 +483,7 @@ export class GuardService {
     const mode = `${run.mode[0]!.toUpperCase()}${run.mode.slice(1)}`;
     const calls = `${refused} further call${refused === 1 ? '' : 's'} refused`;
     const title = `${mode} run ${run.id} reached its ${guard} limit ${limit}; ${calls}`.slice(0, 200);
-    const path =
-      run.mode === 'controller' || run.mode === 'chat'
-        ? 'guards.controller'
-        : this.rulesOf(run, this.config(run.project_id)).path;
+    const path = isSession(run) ? 'guards.controller' : this.rulesOf(run, this.config(run.project_id)).path;
     const at = new Date(this.now()).toISOString();
     const context =
       `Run ${run.id} (${run.mode}) reached its ${guard} guard (limit ${limit}, \`${path}.${guard}\`). ` +
@@ -529,8 +540,7 @@ export class GuardService {
 
   /** A run's limits: its mode's, with its own raise applied (VM-445: afterwards exactly `to`). */
   private limitsOf(run: Run, guards: GuardConfig): Record<GuardKind, number> {
-    const base =
-      run.mode === 'controller' || run.mode === 'chat' ? guards.controller : this.rulesOf(run, guards).limits;
+    const base = isSession(run) ? guards.controller : this.rulesOf(run, guards).limits;
     const raise = run.stamps?.guard_raise;
     const out: Record<GuardKind, number> = raise ? { ...base, [raise.key]: raise.to } : { ...base };
     // Raises its controller or the owner decided at a guard hold (VM-1763).
@@ -547,7 +557,7 @@ export class GuardService {
     if (run.status !== 'running' || !run.node_id) return false;
     if (run.stamps?.soft_stop || run.stamps?.guard_hold) return false;
     if ((run.stamps?.guard_decisions ?? []).some((d) => d.guard === guard)) return false;
-    if (guard === 'tasks_created' && run.mode !== 'controller' && run.mode !== 'chat') {
+    if (guard === 'tasks_created' && !isSession(run)) {
       const max = this.rulesOf(run, guards).limits.self_raise_max;
       if (max !== null && !run.stamps?.guard_raise) return false;
     }
@@ -584,7 +594,7 @@ export class GuardService {
    * `guards.level: strict`, or no controller to ask.
    */
   private pause(run: Run, guard: GuardKind, limit: number, c: RunCounters, guards: GuardConfig): GuardHold {
-    const ownerOnly = run.mode === 'controller' || run.mode === 'chat' || guards.level === 'strict' || !this.asker;
+    const ownerOnly = isSession(run) || guards.level === 'strict' || !this.asker;
     const who = ownerOnly ? 'owner' : 'controller';
     const now = this.now();
     const hold: GuardHold = {
@@ -898,7 +908,7 @@ export class GuardService {
         to: run.stamps.guard_raise.to,
       });
     }
-    if (run.mode === 'controller' || run.mode === 'chat') throw conflict(`${run.mode} sessions cannot raise a guard`);
+    if (isSession(run)) throw conflict(`${run.mode} sessions cannot raise a guard`);
     const guards = this.config(run.project_id);
     const rules = this.rulesOf(run, guards);
     const max = rules.limits.self_raise_max;
