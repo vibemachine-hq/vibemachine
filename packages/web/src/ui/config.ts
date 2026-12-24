@@ -477,6 +477,26 @@ export function verificationExceptionRows(
   return { rows: kept, hidden: rows.length - kept.length };
 }
 
+const DANGER_MODE = 'controllers.danger_mode';
+
+/**
+ * Danger mode's own settings (its end, host, repos, companion repo, …) show only while it is on, or once `all` asks for
+ * them (VM-2814); a pending edit or a deep-linked row stays. Only in a list that holds the switch's row.
+ */
+export function dangerModeRows(
+  rows: readonly ConfigRow[],
+  pending: ReadonlyMap<string, PendingEdit> = new Map(),
+  reveal: string | null = null,
+  all = false,
+): { rows: ConfigRow[]; hidden: number } {
+  const mode = rows.find((r) => r.path === DANGER_MODE);
+  if (!mode || mode.value === true || all) return { rows: [...rows], hidden: 0 };
+  const kept = rows.filter(
+    (r) => r === mode || !r.path.startsWith('controllers.danger_') || pending.has(r.path) || r.path === reveal,
+  );
+  return { rows: kept, hidden: rows.length - kept.length };
+}
+
 /** One mode of a folded group, with the value it has once the pending edits are saved. */
 export interface FoldedMode {
   mode: string;

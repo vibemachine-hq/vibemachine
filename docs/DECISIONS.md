@@ -7248,3 +7248,10 @@ The artifact's name (lists, downloads, chat cards) takes letters of any script. 
 check it against their own `ATTACHMENT_PATH`, and an older one would refuse the whole message. A path that loses
 letters ends in a hash of the full name, so the master, the prompt and `vibem task files` get the same file without
 storing it, and the agent is told the given name beside the path. Names stored before this stay as they are.
+
+### 2026-12-24 — Settings, lower part of Advanced: fewer rows, Revert stays where it adds something (VM-2814)
+
+Danger mode's repos, companion repo and host rules must be set before it is turned on, so they are folded behind "Show
+its settings" while it is off, not removed. The line under a changed field keeps its Revert (owner request, VM-1751)
+unless the row's Reset does the same, that is when the layer had no value before the change. The limits per kind of
+session stay the one block under the guard level that VM-2824 made of them.

@@ -130,6 +130,14 @@ describe('SettingInput over the metadata registry', () => {
       );
     expect(at('require_test_verification')).toContain('role="switch"');
     expect(at('limits.on_limit')).toMatch(/role="radiogroup"|<select/);
+    // A stored on/off is a switch too; a tool's update policy is a choice by name (VM-2814).
+    for (const key of ['resources.oom_retry', 'tools.conformance', 'cluster.scheduler']) {
+      expect(at(key, 'on'), key).toMatch(/role="switch" aria-checked="true"/);
+      expect(at(key, 'off'), key).toMatch(/role="switch" aria-checked="false"/);
+      expect(at(key, 'off'), key).not.toContain('role="radiogroup"');
+    }
+    expect(resolveSetting('tools.policy.claude', 'auto').label).toBe('Updates of Claude');
+    expect(at('tools.policy.claude', 'notify')).toMatch(/aria-checked="true"[^>]*>notify</);
     expect(at('context.code_search_tokens')).toContain('type="range"');
     expect(at('context_limits.dev.warn')).toContain('value="300,000"');
     expect(at('modes.dev.max_run_minutes')).toMatch(/aria-label="Max run length \(dev runs\) unit"|unit"/);

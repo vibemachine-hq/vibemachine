@@ -344,6 +344,6 @@ function SchedulerHint() {
   const s = useSchedulerStatus().data;
   if (!s) return <>off = manual starts only</>;
   if (s.enabled) return <>on — the loop starts runs by itself; off = manual starts only</>;
-  // The label says what off means; the scheduler's reason would repeat it (VM-732). A lock is news, so it is named.
-  return <>{s.locked_by ? `now off — locked by the environment (${s.locked_by})` : 'now off'}</>;
+  // The switch says off (VM-2814) and the label what that means (VM-732). A lock is news, so it is named.
+  return s.locked_by ? <>{`now off — locked by the environment (${s.locked_by})`}</> : null;
 }

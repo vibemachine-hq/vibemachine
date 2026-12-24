@@ -2127,7 +2127,7 @@ notification table (`notifications.routes.*`, also the one editor of the routes 
 groups without a Basic control are left out (one line at the end shows them all). The `basic` marks in `meta.ts` (and
 docs/CONFIG.md) are exactly these keys. A project row says "overridden here" (Reset to
 inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
-Advanced when needed). The Advanced group (internal tuning, VM-1731) is a closed section at the end in both views;
+Advanced when needed). The Internal tuning group (VM-1731, group id `advanced`) is a closed section at the end in both views;
 `?setting=` to one of its keys opens it. A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
 of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
@@ -6129,7 +6129,8 @@ recorded after it stay out, and when one of its entities was changed since, noth
 History page always applies the previewed plan and then shows the new one, saying that it has changed.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
-a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
+a "Changed <when> by <who> · Revert" line under each changed field (without Revert where it would only do what the
+row's Reset does, VM-2814). That Revert sets one key back with an ordinary
 config PATCH (If-Match), not a layer revert, so it has the rights of an edit.
 
 ### 17.19 Runaway guards and rate limits
@@ -6388,7 +6389,7 @@ Inbox items with a default may set `auto_resolve_after` (per type/urgency defaul
 of gated actions): when it expires the default is applied (`answered_by: auto`), linked tasks continue, and the
 item stays visible as auto-resolved for review. Owner timezone (global setting) drives work windows, quiet hours,
 digests and auto-resolve clocks (quiet hours pause the countdown if configured).
-The timezone is `schedule.timezone` (IANA name, e.g. `Europe/Lisbon` — set on the dev instance; null = UTC, VM-1736: the UI says so next to every time and offers the browser's zone). An auto-resolved item has status
+The timezone is `schedule.timezone` (IANA name, e.g. `Europe/Lisbon` — set on the dev instance; null = UTC, VM-1736: the UI says so in the timezone row, the first of the Schedule block, and offers the browser's zone). An auto-resolved item has status
 `expired` and `answer.by = "auto"`; the owner reviews it later (confirm → resolved, another answer → "Revisit
 assumption" task, since the work already continued with the default — one per item, none when all linked tasks are
 cancelled, VM-1425). Agent decisions (`assumption` items, §4.5,

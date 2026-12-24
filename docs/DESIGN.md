@@ -742,11 +742,14 @@ Prompt builder keys are not repeated — the group description links their secti
 sub-nav: `?section=advanced|models|limits|other` open General with Advanced on. Dangerous keys carry a red left edge
 and a `dangerous` pill (red switch), careful ones a `careful` pill. In a container ≥ 42rem a row is label | control |
 badges, narrower it stacks (label + badges, the control below).
-*VM-1731:* the **Advanced** group is internal tuning (database health alerts, the self-test watch, memory-based
+*VM-1731:* the **Internal tuning** group (named Advanced until VM-2814) holds database health alerts, the self-test watch, memory-based
 placement, git proxy limits, context budgets, vibem MCP tools per mode, permission expiry, plus previews, git polling,
-integrations and scans until VM-1757 moves those out): a closed card at the end of General in both views ("Advanced ·
-N settings for internal tuning · Show"), every key of it once opened; its keys appear nowhere else, and a
+integrations and scans until VM-1757 moves those out: a closed card at the end of General in both views ("Internal
+tuning · N settings most installations never change · Show"), every key of it once opened; its keys appear nowhere else, and a
 `?setting=<key>` link to one opens the card instead of the Advanced view.
+*VM-2814:* every on and off is a switch, also a key stored as `on`/`off`; a switch shows no struck-through old value.
+While danger mode is off its row stands alone, with a link to the Danger zone and "Show its settings (N)"; the zone of
+the Schedule times is said once, in the timezone row.
 
 *VM-2780:* Advanced starts with a list of its groups, each a link to its group (one scrolling line on phones); the link
 to a closed group opens it. How agents work leads with the model table, then Model rules (conditions in words, "Edit as

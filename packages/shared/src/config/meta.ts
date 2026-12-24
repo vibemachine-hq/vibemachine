@@ -36,6 +36,7 @@ import {
   PROMPT_FORBIDDABLE,
   RUN_AS,
   RUN_RUNTIMES,
+  TOOL_POLICIES,
 } from './schema.js';
 
 /** Intent groups of the settings pages (Basic and Advanced both use them). */
@@ -124,9 +125,9 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   },
   {
     id: 'advanced',
-    title: 'Advanced',
+    title: 'Internal tuning',
     description:
-      'Internal tuning most installations never change: database health alerts, the self-test watch, memory-based ' +
+      'What most installations never change: database health alerts, the self-test watch, memory-based ' +
       'placement, git proxy limits, prompt context budgets, vibem MCP tools per mode, permission expiry — and ' +
       'previews, git polling and integration checks. Integration roles and issue intake are edited on the ' +
       'Integrations page, the merge and dependency scans under Safety and isolation.',
@@ -1719,6 +1720,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: json,
       effect: 'immediate',
       example: '{"claude": "auto", "codex": "notify"}',
+    },
+    'tools.policy.*': {
+      scope: 'master',
+      label: 'Updates of {p1}',
+      description:
+        'How new versions reach nodes: auto = installed automatically; notify = an inbox item asks you; manual = ' +
+        'only when you run vibem tool update.',
+      control: sel(TOOL_POLICIES),
+      effect: 'immediate',
     },
     'tools.check_interval_hours': {
       scope: 'master',
