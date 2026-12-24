@@ -7,7 +7,7 @@
 #   2. an upgrade without --user keeps the user;
 #   3. --user root: VIBEM_HOST_RUNTIME=off in the settings and a note; an upgrade with --allow-root-runs lifts it
 #      and makes the host-run user vibem, which --purge removes (VM-2711);
-#   4. an upgrade with --user vibemachine moves a root install: data chowned, units User=vibemachine;
+#   4. an upgrade with --user vibemachine moves a root install: data chowned, settings readable by its group, units User=vibemachine;
 #   5. --uninstall --purge removes the user it created;
 #      and what its programs left in its home (<data>), not the other files there; with the app and the data moved it
 #      finds both without options (VM-2371), also after an --uninstall that kept the data;
@@ -131,6 +131,8 @@ for image in "${images[@]}"; do
   run_in "grep -qx 'User=vibemachine' /etc/systemd/system/vibemachine-master.service" || fail "$image" "moved unit user"
   [ "$(run_in 'stat -c %U /var/lib/vibemachine/master/root-file')" = vibemachine ] || fail "$image" "master data not chowned"
   [ "$(run_in 'stat -c %U /var/lib/vibemachine/node/root-file')" = vibemachine ] || fail "$image" "node data not chowned"
+  # The commands run as it (the backup of vibem self-update) and read the settings through its group (VM-2379).
+  [ "$(run_in 'stat -c %U:%G:%a /etc/vibemachine/vibemachine.env')" = root:vibemachine:640 ] || fail "$image" "settings not readable after the move"
 
   # 5. --purge removes the user this install created.
   inst "--uninstall --purge" >/dev/null
