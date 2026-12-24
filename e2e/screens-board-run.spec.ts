@@ -3528,7 +3528,7 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
   });
   await step(
     page,
-    'usage: where the money goes - work vs sessions, groups with links, top tasks and runs (VM-1009)',
+    'usage: where the money goes - work vs sessions, groups with links, top runs (VM-1009)',
     async () => {
       const since = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 30 * 86_400_000).toISOString();
       type B = {
@@ -3538,7 +3538,7 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       };
       const q = (g: string, kind = 'all', limit = 12) =>
         api<B>(page, `/usage/breakdown?group_by=${g}&kind=${kind}&limit=${limit}&since=${encodeURIComponent(since)}`);
-      const [projects, tasks, runs] = await Promise.all([q('project'), q('task', 'work', 11), q('run', 'all', 11)]);
+      const [projects, tasks, runs] = await Promise.all([q('project'), q('task'), q('run', 'all', 11)]);
       // The seed carries run usage in the range (VM-1007).
       expect(projects.groups.length).toBeGreaterThan(0);
       await page.goto(`${base()}/usage?range=30d`);
@@ -3550,16 +3550,18 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       await expect(table.locator('tr[data-spend-group]')).toHaveCount(projects.groups.length);
       // Project names link to their project (the global controller to its page).
       expect(await table.locator('a').count()).toBeGreaterThan(0);
-      const named = tasks.groups.filter((g) => g.key !== null).length;
-      if (named) await expect(page.getByTestId('usage-top-tasks').locator('li')).toHaveCount(Math.min(named, 10));
       const top = page.getByTestId('usage-top-runs');
       await expect(top.locator('li')).toHaveCount(Math.min(runs.groups.filter((g) => g.key !== null).length, 10));
       await expect(top.locator('a[href*="/runs/"], a[href="/controller"]').first()).toBeVisible();
       await check(page, w, info, 'usage-spend');
+      // Tasks are a grouping of the same table (VM-2777).
+      await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+      await expect(page).toHaveURL(/by=task/);
+      await expect(table.locator('tr[data-spend-group]')).toHaveCount(tasks.groups.length);
       // Lanes, worker runs only: the URL keeps both; a lane links to the board's lanes view.
       await page.getByRole('button', { name: 'Lanes', exact: true }).click();
       await page.getByRole('button', { name: 'Worker runs', exact: true }).click();
-      await expect(page).toHaveURL(/spend=lane/);
+      await expect(page).toHaveURL(/by=lane/);
       await expect(page).toHaveURL(/kind=work/);
       const lanes = await q('lane', 'work');
       await expect(table.locator('tr[data-spend-group]')).toHaveCount(lanes.groups.length);
@@ -3738,9 +3740,12 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       await page.goto(`${base()}/usage`);
       await settle(page);
       const line = page.getByTestId('usage-period');
-      await expect(line).toHaveText('Last 7 days · changes compared with the previous 7 days');
-      // Every KPI tile compares with the previous period (Average run only with timed runs in both).
-      expect(await page.getByTestId('usage-kpis').locator('[data-delta]').count()).toBeGreaterThanOrEqual(3);
+      // The KPI tiles compare with the previous period (Average run only with timed runs in both), or the line says once
+      // that it has no data and nothing is compared (VM-2777).
+      await expect(line).toHaveText(/^Last 7 days · (changes compared with|no data for) the previous 7 days$/);
+      const deltas = await page.locator('#main [data-delta]').count();
+      if ((await line.innerText()).includes('no data')) expect(deltas).toBe(0);
+      else expect(await page.getByTestId('usage-kpis').locator('[data-delta]').count()).toBeGreaterThanOrEqual(3);
 
       // 30 days: the history sections take the preset, the others its start.
       asked.clear();
@@ -3751,13 +3756,13 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       const param = (k: string, p: string) => asked.get(k)?.get(p) ?? null;
       await expect.poll(() => param('usage/accounts', 'range')).toBe('30d');
       await expect.poll(() => param('usage/nodes', 'range')).toBe('30d');
-      for (const k of ['usage/breakdown', 'usage/efficiency', 'runs/stats', 'runs'])
+      for (const k of ['usage/breakdown', 'usage/efficiency', 'runs/stats'])
         await expect.poll(() => param(k, 'since'), k).toBeTruthy();
 
       // Today: from local midnight, compared with the same hours yesterday.
       await page.getByRole('button', { name: 'Today', exact: true }).click();
       await settle(page);
-      await expect(line).toHaveText('Today · changes compared with the same hours yesterday');
+      await expect(line).toHaveText(/^Today · (changes compared with|no data for) the same hours yesterday$/);
       expect(page.url()).toContain('range=today');
 
       // Custom: two days, every request closed by until.
@@ -3771,7 +3776,7 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       expect(page.url()).toContain(`from=${from}`);
       expect(page.url()).toContain(`to=${to}`);
       await expect(line).toContainText('the previous 3 days');
-      for (const k of ['usage/accounts', 'usage/nodes', 'usage/breakdown', 'usage/efficiency', 'runs/stats', 'runs']) {
+      for (const k of ['usage/accounts', 'usage/nodes', 'usage/breakdown', 'usage/efficiency', 'runs/stats']) {
         await expect.poll(() => param(k, 'until'), k).toBeTruthy();
         await expect.poll(() => param(k, 'since'), k).toBeTruthy();
       }
@@ -3787,11 +3792,8 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
         'cost per day',
         'the account history',
         'the node history',
-        'the breakdown by project',
-        'the most expensive runs',
         'the cost by project',
-        'the most expensive tasks',
-        'the top runs by cost',
+        'the most expensive runs',
         'the cost and tasks per day',
         'the wasted spend',
       ])
