@@ -8,6 +8,7 @@ import {
   isFailedLike,
   listModeOptions,
   oomRetries,
+  oomRetryQuery,
   peakMemoryText,
   parseRunFilter,
   runDuration,
@@ -80,6 +81,14 @@ describe('oomRetries (task VM-322)', () => {
     const plain = { id: 'R3', resources: { limits, requests: limits } };
     const map = oomRetries([retry, plain, { id: 'R1', resources: null }]);
     expect([...map.entries()]).toEqual([['R1', retry]]);
+  });
+
+  it('is looked up among the runs created right after the kill, not the newest ones (VM-2735)', () => {
+    expect(oomRetryQuery({ project_id: 'P', ended_at: '2026-12-20T10:00:00.000Z' })).toEqual({
+      project: 'P',
+      limit: 100,
+      filter: { created_at: { gte: '2026-12-20T10:00:00.000Z', lte: '2026-12-20T10:10:00.000Z' } },
+    });
   });
 });
 

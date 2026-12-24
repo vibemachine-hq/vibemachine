@@ -324,6 +324,21 @@ export function oomRetries<R extends Pick<Run, 'id' | 'resources'>>(runs: readon
   return out;
 }
 
+/**
+ * `GET /runs` query that finds the OOM retry of a killed run (VM-2735): the master starts it as soon as the run ended, so
+ * the runs created in the minutes after that; the project's newest runs miss it once enough others followed.
+ */
+export function oomRetryQuery(run: Pick<Run, 'project_id' | 'ended_at'>) {
+  const window = run.ended_at
+    ? {
+        filter: {
+          created_at: { gte: run.ended_at, lte: new Date(Date.parse(run.ended_at) + 10 * 60_000).toISOString() },
+        },
+      }
+    : {};
+  return { project: run.project_id, limit: 100, ...window };
+}
+
 /** `900 MB`, `3.9 GB` (task VM-441). */
 export function memoryText(mb: number): string {
   return mb < 1024 ? `${Math.round(mb)} MB` : `${(Math.round((mb / 1024) * 10) / 10).toString()} GB`;

@@ -37,6 +37,7 @@ import {
   deadlineText,
   LIVE_STATUSES,
   oomRetries,
+  oomRetryQuery,
   peakMemoryText,
   runDuration,
   shortRun,
@@ -83,10 +84,9 @@ import { runTabs, runViewParts, splitRunFacts, type RunTab, type RunViewParts } 
 function useOomRetry(run: Run | undefined): Run | undefined {
   const killed = run?.status === 'failed' && /^oom\b/i.test(run.reason ?? '');
   const q = useQuery({
-    queryKey: ['runs', 'oom-retry', run?.id],
+    queryKey: ['runs', 'oom-retry', run?.id, run?.ended_at],
     enabled: killed,
-    queryFn: async () =>
-      (await api.ops.listRuns({ query: { project: run!.project_id, limit: 25 } as never })).items as Run[],
+    queryFn: async () => (await api.ops.listRuns({ query: oomRetryQuery(run!) as never })).items as Run[],
   });
   return run ? oomRetries(q.data ?? []).get(run.id) : undefined;
 }
