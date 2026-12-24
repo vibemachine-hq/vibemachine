@@ -1,19 +1,16 @@
-// VM-2222: a push the poller already reported is reported a second time when its webhook delivery arrives later (a
-// delayed or retried delivery, or one inside the 5 s settle wait): two `repo.pushed` for one push, so a merge pipeline
-// deploys the same commit twice. The poller checks what a webhook reported (`IntegrationPoller.reported`), the webhook
-// side (`GitWebhooks.pushed`) checks only VibeMachine's own merges.
-// Expected (SPEC §17.44.3 "Events"; VM-1273: "tag and merge pipelines would deploy twice"): one push, one event.
+// One push is one repo.pushed, whichever of the integration poller and the push webhook comes first (VM-2227; from the
+// core bug hunt VM-2222): two events would let a merge pipeline deploy the same commit twice.
 import { createHmac } from 'node:crypto';
-import { ExtensionRegistry } from '../../../../packages/shared/src/index.js';
+import { ExtensionRegistry } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/index.js';
-import { IntegrationPoller } from '../../../../packages/master/src/integrations/git-poll.js';
-import { IntegrationService } from '../../../../packages/master/src/integrations/service.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { InlineSecrets, SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { GitWebhooks, webhookSecretName } from '../../../../packages/master/src/webhooks/git.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/index.js';
+import { IntegrationPoller } from '../integrations/git-poll.js';
+import { IntegrationService } from '../integrations/service.js';
+import { Redactor } from '../redact.js';
+import { InlineSecrets, SecretVault } from '../secrets/index.js';
+import { GitWebhooks, webhookSecretName } from './git.js';
+import { memoryDb } from '../../test/db.js';
 
 const sha = (c: string) => c.repeat(40);
 const SECRET = 'hook-value'; // secret-scan: allow (fake)
@@ -113,4 +110,18 @@ it('the poll reports the push first, its late webhook delivery does not repeat i
   clock += 60_000; // the git server delivers the same push a minute late
   await deliver(sha('a'), sha('b'), 'd1');
   expect(pushed(), 'one push, one repo.pushed').toEqual(['main@b']);
+});
+
+it('two pushes one pass saw as one move: neither late delivery repeats it, a push after them is reported', async () => {
+  await poller.tick();
+  heads = { main: sha('c') };
+  clock += 300_000;
+  await poller.tick();
+  await deliver(sha('a'), sha('b'), 'd1');
+  await deliver(sha('b'), sha('c'), 'd2');
+  expect(pushed()).toEqual(['main@c']);
+  // A force-push back to where the pass started, and on again: real pushes.
+  await deliver(sha('c'), sha('a'), 'd3');
+  await deliver(sha('a'), sha('c'), 'd4');
+  expect(pushed()).toEqual(['main@c', 'main@a', 'main@c']);
 });

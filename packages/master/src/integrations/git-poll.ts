@@ -36,7 +36,7 @@ import type { EventBus } from '../events/index.js';
 import { BITBUCKET_API } from '../git/bitbucket.js';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
 import { ownMergeShas, type RemoteHeads } from '../git/poll.js';
-import { runBranchMatcher } from '../git/ref-events.js';
+import { latestPush, runBranchMatcher } from '../git/ref-events.js';
 import { reviewMoves } from '../git/ref-events.js';
 import type { ProviderSync } from '../git/provider-sync.js';
 import { HealthItems } from '../inbox/health.js';
@@ -789,7 +789,9 @@ export class IntegrationPoller {
       if (was === is) continue;
       if (isRun(branch)) continue;
       if (is && own.has(is)) continue;
-      if (this.reported(repo, branch, is, now)) continue;
+      // A webhook's or an earlier pass's event already says the branch is there.
+      const latest = latestPush(this.opts.repos, repo, branch, now);
+      if (latest && latest.after === is) continue;
       n++;
       this.opts.events?.publish({
         type: 'repo.pushed',
@@ -803,23 +805,6 @@ export class IntegrationPoller {
       });
     }
     return n;
-  }
-
-  /**
-   * Whether the branch's latest `repo.pushed` of the last day (a webhook's or an earlier pass's) already says it is at
-   * `after`. Only the latest counts (VM-1288): a force-push back to an earlier head or a branch deleted again after it
-   * was re-created repeats an older event's head and must be reported.
-   */
-  private reported(repo: Repo, branch: string, after: string | null, now: number): boolean {
-    const since = new Date(now - 24 * 3600_000).toISOString();
-    // Newest first.
-    const latest = this.opts.repos.events
-      .list({ type: 'repo.pushed', project_id: repo.project_id, since })
-      .find((e) => {
-        const d = e.data as { repo_id?: unknown; branch?: unknown } | null;
-        return d?.repo_id === repo.id && d.branch === branch;
-      });
-    return latest !== undefined && ((latest.data as { after?: unknown }).after ?? null) === after;
   }
 
   /** The card's view of an integration (null for providers that cannot be polled). */

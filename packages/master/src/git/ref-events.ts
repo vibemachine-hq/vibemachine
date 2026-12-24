@@ -75,6 +75,27 @@ export function runBranchMatcher(repos: Pick<Repositories, 'repos'>, repo: Repo)
   };
 }
 
+/**
+ * The branch's latest `repo.pushed` of the last day, whoever reported it. Only the latest tells where the branch was
+ * reported to be (VM-1288): a force-push back to an earlier head, or a branch deleted again after it was re-created,
+ * repeats an older event's head and must be reported.
+ */
+export function latestPush(
+  repos: Pick<Repositories, 'events'>,
+  repo: Repo,
+  branch: string,
+  now: number,
+): { before: string | null; after: string | null; via?: string } | null {
+  const since = new Date(now - 24 * 3600_000).toISOString();
+  // Newest first.
+  for (const e of repos.events.list({ type: 'repo.pushed', project_id: repo.project_id, since })) {
+    const d = e.data as { repo_id?: unknown; branch?: unknown; before?: string; after?: string; via?: string } | null;
+    if (d?.repo_id === repo.id && d.branch === branch)
+      return { before: d.before ?? null, after: d.after ?? null, ...(d.via ? { via: d.via } : {}) };
+  }
+  return null;
+}
+
 /** One ref update: `before`/`after` null = the ref was created/deleted. */
 export interface RefUpdate {
   /** Full ref name (`refs/heads/main`, `refs/tags/v1`). */
