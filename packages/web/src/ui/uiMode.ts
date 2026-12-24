@@ -49,23 +49,26 @@ export function useSimple(): boolean {
   return useUiMode() === 'simple';
 }
 
+export const UI_MODE_MUTATION_KEY = ['preferences', 'ui_mode'] as const;
+
 /** Switches the interface mode (optimistic; the master's answer replaces it). */
 export function useSetUiMode() {
   const client = useQueryClient();
   return useMutation({
+    mutationKey: UI_MODE_MUTATION_KEY,
     mutationFn: (mode: UiMode) => api.ops.patchPreferences({ body: { ui_mode: mode } }) as Promise<OwnerPreferences>,
     onMutate: async (mode) => {
       await client.cancelQueries({ queryKey: PREFERENCES_KEY });
       const before = client.getQueryData<OwnerPreferences>(PREFERENCES_KEY);
       if (before) client.setQueryData<OwnerPreferences>(PREFERENCES_KEY, { ...before, ui_mode: mode });
+      // What was shown, also when the preferences are not loaded yet (VM-2513).
+      const shown = uiModeOf(before, storedUiMode());
       rememberUiMode(mode);
-      return { before };
+      return { before, shown };
     },
     onError: (_e, _v, ctx) => {
-      if (ctx?.before) {
-        client.setQueryData(PREFERENCES_KEY, ctx.before);
-        if (ctx.before.ui_mode) rememberUiMode(ctx.before.ui_mode);
-      }
+      if (ctx?.before) client.setQueryData(PREFERENCES_KEY, ctx.before);
+      if (ctx) rememberUiMode(ctx.shown);
       void client.invalidateQueries({ queryKey: PREFERENCES_KEY });
     },
     onSuccess: (prefs) => client.setQueryData(PREFERENCES_KEY, prefs),

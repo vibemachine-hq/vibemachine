@@ -7220,3 +7220,11 @@ scanned. The files are downloaded once for the scan and again for the copy, at m
 A run of the lane goes to the preferred node when that node can take it, else to any node placement chooses; before, a
 node that was misspelled, removed, cordoned or full held the lane. Work that needs a certain node says so with the
 task's requirement labels or a run profile's account. An unknown node is refused when the lane is written.
+
+### 2026-12-24 — A LaunchAgent install without a login session gets Background jobs (VM-2951)
+
+Checked on GitHub's Intel macOS 15 runner as a user that never logged in, over SSH: `launchctl bootstrap user/<uid>`
+refuses a plist without `LimitLoadToSessionType`, or with `Aqua`, with error 5, and takes one with `Background`. So
+install.sh writes `Background` when the job goes into `user/<uid>`. Not both types: a login could then load a second
+copy into `gui/<uid>`, which would fight over the port and the data. Updates and rollbacks keep a loaded job in its
+domain. `scripts/native-macos-it.sh` step 5 covers the install, a rolled-back update, an update and the removal.

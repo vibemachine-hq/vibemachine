@@ -222,6 +222,8 @@ async function launchdDomain(conf: InstallConf, sys: SelfUpdateSystem, unit: str
   const gui = `gui/${sys.uid()}`;
   const user = `user/${sys.uid()}`;
   for (const domain of [gui, user]) if (await has(`${domain}/${launchdLabel(unit)}`)) return domain;
+  // Not loaded: a plist for Background sessions loads in user/<uid> only, also after a login (VM-2951).
+  if ((await sys.readText(unitFile(conf, unit)))?.includes('<string>Background</string>')) return user;
   return (await has(gui)) ? gui : user;
 }
 

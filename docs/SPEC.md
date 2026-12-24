@@ -224,7 +224,8 @@ one project.
   newer bundle's `install.sh` upgrades (role and user from the installed settings/units; `--user` moves the install
   to another user, its data chowned) and restarts the units;
   `--uninstall` keeps data and settings, `--purge` removes them and the `--user` system user the install created
-  (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670). Both take the paths
+  (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670, and so does one that a
+  kept service of another install needs, VM-2964). Both take the paths
   from `install.conf` unless an option gives them, keep it as `uninstalled.conf` while the data stays, and remove by
   name what the installer and the services made; a directory with other files stays (VM-2371). Both stop the
   host-runtime sessions (`vibem-run-*` units with a state file in the install's node data) after the services: stop,
@@ -241,7 +242,8 @@ one project.
   macOS (task VM-2168): a darwin bundle per arch (`vibemachine-<version>-darwin-<arch>.tar.gz`, `OS` = `darwin`; built
   from source on macOS runners by `scripts/native-bundle-darwin.sh`, no image) installs launchd jobs
   `com.vibemachine.master|node`: LaunchDaemons (root, the hidden user `vibemachine` from `dscl`) or, without root,
-  LaunchAgents of the user with everything in `~/Library/VibeMachine-native`; `install.conf` carries
+  LaunchAgents of the user with everything in `~/Library/VibeMachine-native` (domain `gui/<uid>`; without a login
+  session `user/<uid>` with `LimitLoadToSessionType` `Background`, kept by updates, VM-2951); `install.conf` carries
   `VIBEM_INSTALL_OS`. `vibem self-update` restarts with `launchctl kickstart -k` and needs `--to` there (the master
   lists Linux bundles only). Guide: `docs/INSTALL-NATIVE.md` (macOS).
   Bundles served by the master (task VM-590): the owner or a release job drops `vibemachine-<version>-linux-<arch>.tar.gz`

@@ -65,7 +65,7 @@ async function knownPreferences(client: QueryClient): Promise<OwnerPreferences> 
   }
 }
 
-const PINS_MUTATION_KEY = ['preferences', 'pins'] as const;
+export const PINS_MUTATION_KEY = ['preferences', 'pins'] as const;
 
 const PINS_PENDING = { mutationKey: PINS_MUTATION_KEY, status: 'pending' } as const;
 
