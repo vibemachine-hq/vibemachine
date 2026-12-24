@@ -63,6 +63,7 @@ import {
   type RequirementsForm,
   type TaskForm,
 } from './model.js';
+import { isImeKey } from '../../ui/ime.js';
 
 const input =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
@@ -551,7 +552,7 @@ export function TaskFormDialog({
               onChange={(e) => set('title', e.target.value.replace(/\s*[\r\n]+\s*/g, ' '))}
               onKeyDown={(e) => {
                 // One line of text that wraps: Enter sends the form, as in an input.
-                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                if (e.key !== 'Enter' || isImeKey(e)) return;
                 e.preventDefault();
                 if (!save.isPending) e.currentTarget.form?.requestSubmit();
               }}

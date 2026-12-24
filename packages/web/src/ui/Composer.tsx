@@ -25,6 +25,7 @@ import { AttachButtons, AttachmentTray, DropOverlay, type ComposerAttachments } 
 import { useComposerKeys } from './composerKeys.js';
 import { filterSlash, pickAction, slashQuery, type SlashCommand } from './slash.js';
 import { ErrorLine } from './kit.js';
+import { isImeKey } from './ime.js';
 
 export interface ComposerProps {
   value: string;
@@ -211,7 +212,7 @@ export function Composer({
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (menuOpen) {
-      const action = slashKey({ ...e, isComposing: e.nativeEvent.isComposing }, matches.length, active);
+      const action = slashKey({ ...e, isComposing: isImeKey(e) }, matches.length, active);
       if (action) {
         e.preventDefault();
         if (action === 'pick') pick(matches[Math.min(active, matches.length - 1)]!);
