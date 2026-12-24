@@ -19,17 +19,21 @@ export async function copyText(text: string, fieldId?: string): Promise<boolean>
     field.select();
     return document.execCommand?.('copy') ?? false;
   }
+  // Selecting it takes the focus: it goes back after, to the menu row or the terminal it came from.
+  const before = document.activeElement as HTMLElement | null;
   const tmp = document.createElement('textarea');
   tmp.value = text;
   tmp.setAttribute('readonly', '');
   tmp.style.position = 'fixed';
   tmp.style.left = '-9999px';
   document.body.appendChild(tmp);
+  tmp.focus({ preventScroll: true });
   tmp.select();
   try {
     return document.execCommand?.('copy') ?? false;
   } finally {
     tmp.remove();
+    before?.focus?.({ preventScroll: true });
   }
 }
 

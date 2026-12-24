@@ -4,6 +4,7 @@
  * **Done — it works** (the task is done) and **Failed** with a note of what was seen (the task goes back to ready with
  * it). Discuss opens the controller like any item.
  */
+import { useCopied } from '../ui/clipboard.js';
 import { splitInlineCode } from '../ui/CodeText.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import {
@@ -141,7 +142,7 @@ export function buildBlocks(text: string): ({ kind: 'text'; text: string } | { k
 
 /** The build section with its commands and a Copy button (task VM-276). */
 function BuildBlock({ build }: { build: NonNullable<OwnerCheckParts['build']> }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopied();
   return (
     <div data-testid="owner-check-build" className="flex min-w-0 flex-col gap-2 rounded-md border border-bd px-3 py-2">
       <p className="text-[12px] font-semibold text-tx2">How to get this build</p>
@@ -170,12 +171,7 @@ function BuildBlock({ build }: { build: NonNullable<OwnerCheckParts['build']> })
           </pre>
           <button
             type="button"
-            onClick={() => {
-              void navigator.clipboard?.writeText(build.commands!).then(
-                () => setCopied(true),
-                () => setCopied(false),
-              );
-            }}
+            onClick={() => copy(build.commands!)}
             className="absolute top-1.5 right-1.5 inline-flex h-7 items-center gap-1 rounded-md border border-bd bg-s1 px-2 text-[11px] text-tx2 hover:bg-s3 max-md:h-9"
           >
             {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
