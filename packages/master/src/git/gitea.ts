@@ -382,13 +382,13 @@ export class GiteaProvider implements GitProvider {
       // No commits between the branches, or a pull request for them is already open.
       if (/no changes|up to date|already/i.test(giteaMessage(created.body))) {
         const open = await this.findOpenPull(repo, input.head, input.base);
-        if (open !== undefined) return this.mergePull(repo, open, input);
+        if (open !== undefined) return this.mergePull(repo, open, input, false);
         // Callers take "up to date" for merged: only when `base` has every commit of `head` (VM-2443).
         if (await this.contains(repo, input.base, input.head)) return { status: 'up_to_date' };
       }
       throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
     }
-    return this.mergePull(repo, created.body!.number!, input);
+    return this.mergePull(repo, created.body!.number!, input, true);
   }
 
   /** Opens a pull request (task VM-21), or updates the body of the open one for the same branches. */
@@ -767,11 +767,23 @@ export class GiteaProvider implements GitProvider {
     return (await this.pages<GiteaPull>(`${repo}/pulls?state=open`, (l) => l.some(own))).find(own)?.number;
   }
 
-  private async mergePull(repo: string, index: number, input: MergeBranchInput): Promise<MergeBranchResult> {
+  /**
+   * Merges the pull request. `opened`: this merge opened it, so it closes it when there is nothing to merge or it
+   * conflicts; one that was open before is somebody's own and stays open (VM-2455).
+   */
+  private async mergePull(
+    repo: string,
+    index: number,
+    input: MergeBranchInput,
+    opened: boolean,
+  ): Promise<MergeBranchResult> {
+    const close = async () => {
+      if (opened) await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
+    };
     // `head` already contained in `base`: Gitea 1.22 opens an empty pull request that never becomes mergeable.
     const commits = await this.request<unknown[]>('GET', `${repo}/pulls/${index}/commits?limit=1`);
     if ((commits.body ?? []).length === 0) {
-      await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
+      await close();
       return { status: 'up_to_date' };
     }
     // The server's rules forbid the merge (VM-2250): final, the pull request stays open and `base` unchanged.
@@ -839,7 +851,7 @@ export class GiteaProvider implements GitProvider {
       }
       if (pr.body?.mergeable === false && Date.now() >= deadline) {
         const files = await this.request<{ filename: string }[]>('GET', `${repo}/pulls/${index}/files?limit=100`);
-        await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
+        await close();
         return { status: 'conflict', files: (files.body ?? []).map((f) => f.filename) };
       }
       if (Date.now() >= deadline + 20_000) {
