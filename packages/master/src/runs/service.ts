@@ -84,7 +84,7 @@ import type { ModeChoice } from './mode.js';
 import { keptLimitText } from '../accounts/limits.js';
 import { isVariant, isVariantRun, runVariant, variantName } from '../tasks/design-variants.js';
 import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInput } from './model-policy.js';
-import { explainPlacement, placeRun } from './placement.js';
+import { explainPlacement, modeLimitRefusal, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
 import { requiredMountRefusal } from '../nodes/mounts.js';
 import type { NodeScopeTarget } from '@vibem/shared';
@@ -4071,11 +4071,11 @@ export class RunService {
 
   /**
    * Why a kept session may not resume now, or null: its project was archived, finished or deleted, or its node is
-   * drained or held for an update (VM-2331); its project's daily budget hold (task 55, VM-2029); or no free slot — `cluster.max_parallel_runs` or its node's `capacity.max_runs` reached by active work runs (VM-2035; a kept
-   * run holds no slot while it waits, so the scheduler may have filled its own).
+   * drained or held for an update (VM-2331); its project's daily budget hold (task 55, VM-2029); no room in the cluster
+   * or on its node ({@link resumeRoom}); or the project's own rules (VM-2328).
    */
   resumeHold(
-    run: Pick<Run, 'project_id' | 'node_id'> & Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id'>>,
+    run: Pick<Run, 'project_id' | 'node_id'> & Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id' | 'resources'>>,
   ): string | null {
     return (
       this.projectClosed(run) ??
@@ -4169,7 +4169,14 @@ export class RunService {
     return runVariant(run, config, (id) => this.opts.repos.tasks.get(id));
   }
 
-  private resumeRoom(run: Pick<Run, 'project_id' | 'node_id'> & { stamps?: Run['stamps'] }): string | null {
+  /**
+   * Why there is no room for a kept run now, or null. It holds nothing while it waits, so other runs may have taken its
+   * place: `cluster.max_parallel_runs` or its node's `capacity.max_runs` (VM-2035), the node's `max_runs_per_mode` or
+   * its allocatable resources (VM-2491), checked and said as for a new run. It cannot go to another node.
+   */
+  private resumeRoom(
+    run: Pick<Run, 'project_id' | 'node_id'> & Partial<Pick<Run, 'mode' | 'stamps' | 'resources'>>,
+  ): string | null {
     const { repos } = this.opts;
     const active = (['queued', 'starting', 'running'] as const)
       .flatMap((status) => repos.runs.list({ status }) as Run[])
@@ -4184,6 +4191,20 @@ export class RunService {
       const busy = active.filter((r) => r.node_id === node.id).length;
       if (busy >= node.capacity.max_runs) {
         return `node ${node.name} is at its run limit (capacity.max_runs ${node.capacity.max_runs})`;
+      }
+      // Controllers and chats take no run slot, but memory.
+      const onNode = (['queued', 'starting', 'running'] as const).flatMap(
+        (status) => repos.runs.list({ node_id: node.id, status }) as Run[],
+      );
+      const full = run.mode ? modeLimitRefusal(node, configModeOf(run.mode), onNode) : null;
+      if (full) return `node ${node.name} is ${full}`;
+      const project = repos.projects.get(run.project_id) as Project | undefined;
+      if (run.resources && project) {
+        const short = resourceShortfall(node, run.resources, onNode, this.liveMemory(node, this.config(project)));
+        // More than the whole node may give (forced by the owner, or the node shrank): waiting frees nothing for it,
+        // so it goes on once no other work run is there.
+        const never = busy === 0 && resourceShortfall(node, run.resources, []) !== null;
+        if (short && !never) return `node ${node.name}: ${short}`;
       }
     }
     return null;

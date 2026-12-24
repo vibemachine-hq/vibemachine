@@ -149,10 +149,11 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
     },
 
     delete(row, actor, opts) {
-      let result: UnusedSecrets & { ok: true } = { ok: true, unused_secrets: [] } as never;
+      let result: UnusedSecrets & { ok: true } = { ok: true, unused_secrets: [], deleted_secrets: [] };
       if (row.migrated_table === 'accounts' && deps.accounts) {
         const account = repos.accounts.get(row.migrated_key ?? '');
-        if (account) deps.accounts.delete(account, actor);
+        // The credential the account keeps for itself always goes with it, asked for or not.
+        if (account) result.deleted_secrets = deps.accounts.delete(account, actor);
       } else if (row.migrated_table === 'git_providers' && deps.git) {
         result = deps.git.delete(row.migrated_key!, actor, opts);
       }
