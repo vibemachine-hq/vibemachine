@@ -5,6 +5,7 @@
 import {
   SESSION_MODES,
   WORK_MODES,
+  type Job,
   type McpCheck,
   type McpServer,
   type McpServerCreate,
@@ -43,6 +44,14 @@ export function tokenTone(tokens: number): Tone {
 /** 950 → "950", 12_400 → "12.4k". */
 export function tokensShort(n: number): string {
   return n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+}
+
+/** The nodes an install that ended well elsewhere failed on (`mcp_install` result: `{nodes: {<name>: {ok, error}}}`). */
+export function installFailures(job: Pick<Job, 'result'>): { node: string; error: string }[] {
+  const nodes = (job.result?.nodes ?? {}) as Record<string, { ok?: boolean; error?: string }>;
+  return Object.entries(nodes)
+    .filter(([, r]) => r.ok !== true)
+    .map(([node, r]) => ({ node, error: r.error ?? 'the check failed' }));
 }
 
 /** Summary of a server's latest checks: per node ok/failed, tools exposed and the largest schema estimate. */

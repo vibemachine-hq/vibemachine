@@ -6,7 +6,7 @@
  */
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { McpCheck, McpCheckList, McpServer, Secret } from '@vibem/shared';
+import type { Job, JobAccepted, McpCheck, McpCheckList, McpServer, Secret } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../../ui/useModal.js';
@@ -20,12 +20,15 @@ import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { useDiscardGuard } from '../DiscardGuard.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
+import { jobKey } from '../JobsPage.js';
+import { ActionNote } from '../tools/ActionNote.js';
 import { fromError, fromMcpChecks, type ConnectionResult } from '../../ui/connectionTest.js';
 import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
 import {
   createBody,
   formProblems,
   hiddenInstall,
+  installFailures,
   INSTALL_KINDS,
   MCP_KEY,
   mcpChecksKey,
@@ -168,8 +171,9 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
     show: () => undefined,
   };
   const install = useMutation({
-    mutationFn: () => api.ops.installMcp({ params: { name: server!.name }, body: {} }),
+    mutationFn: () => api.ops.installMcp({ params: { name: server!.name }, body: {} }) as Promise<JobAccepted>,
   });
+  const installable = !!server?.install && ['npx', 'uvx', 'pip', 'binary'].includes(server.install.kind);
   const [deleteSecrets, setDeleteSecrets] = useState(true);
   // Secrets auto-created for this server that nothing else uses (inline secrets, task VM-67): offered for deletion.
   const owned = server ? ownedSecrets(server.name, secrets.data) : [];
@@ -508,12 +512,17 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                 <section aria-label="Checks" className="flex flex-col gap-2 rounded-md border border-bd p-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="flex-1 text-[13px] font-[650]">Check</span>
-                    {server.install && ['npx', 'uvx', 'pip', 'binary'].includes(server.install.kind) ? (
-                      <Button onClick={() => install.mutate()} disabled={install.isPending}>
-                        {install.isPending ? 'Queuing…' : install.isSuccess ? 'Install queued' : 'Install on nodes'}
+                    {installable ? (
+                      <Button
+                        onClick={() => install.mutate()}
+                        disabled={noNode || install.isPending}
+                        {...(noNode ? { title: 'No node is connected: an install runs on the connected nodes.' } : {})}
+                      >
+                        {install.isPending ? 'Queuing…' : 'Install on nodes'}
                       </Button>
                     ) : null}
                   </div>
+                  {install.data ? <McpInstallNote jobId={install.data.job_id} /> : null}
                   <TestConnection
                     state={checkState}
                     label="Check now"
@@ -521,7 +530,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     pills={false}
                     hint="Starts the server on every connected node and lists its tools."
                     disabled={noNode}
-                    disabledReason="No node is connected: a check runs on a connected node."
+                    disabledReason={`No node is connected: ${installable ? 'installs and checks run' : 'a check runs'} on a connected node.`}
                   >
                     <McpCheckRows checks={checks.data?.checks ?? []} />
                   </TestConnection>
@@ -584,6 +593,34 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
       ) : null}
       {question}
     </aside>
+  );
+}
+
+/**
+ * What became of "Install on nodes" (VM-2726): the job followed to its end with a link to it, and the nodes that failed
+ * in an install that worked on others. The install checks the server on each node, so the checks are read again.
+ */
+export function McpInstallNote({ jobId }: { jobId: string }) {
+  const qc = useQueryClient();
+  // `ActionNote` polls the job; this reads the same entry.
+  const { data: job } = useQuery({
+    queryKey: jobKey(jobId),
+    queryFn: () => api.ops.getJob({ params: { id: jobId } }) as Promise<Job>,
+  });
+  const ended = !!job?.ended_at;
+  useEffect(() => {
+    if (ended) void qc.invalidateQueries({ queryKey: ['mcp'] });
+  }, [ended, qc]);
+  const failures = job ? installFailures(job) : [];
+  return (
+    <div className="flex flex-col gap-1">
+      <ActionNote result={{ what: 'Install', jobs: [jobId] }} />
+      {failures.map((f) => (
+        <ErrorLine key={f.node} className="text-[12px] [overflow-wrap:anywhere]">
+          {`${f.node}: ${f.error}`}
+        </ErrorLine>
+      ))}
+    </div>
   );
 }
 
