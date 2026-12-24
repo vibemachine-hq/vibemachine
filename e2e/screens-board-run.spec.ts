@@ -103,6 +103,28 @@ test(
     );
     await step(
       page,
+      'runs tab: the Failures fold lists the open failures, done ones on request (VM-2828)',
+      async () => {
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+          await page.goto(`${base()}/projects/shop/runs`);
+          await page.getByTestId('failures').click();
+          const rows = page.getByTestId('failure');
+          await expect(rows).toHaveCount(2);
+          const held = rows.filter({ hasText: 'agent exited with code 1' });
+          await expect(held).toContainText('seen 3 times');
+          await expect(held.locator('a[data-entity="run"]')).toHaveCount(1);
+          await expect(held.locator('a[data-entity="task"]')).toHaveText('SHO-1');
+          await expect(held.getByRole('button', { name: 'Send to the controller' })).toBeEnabled();
+          await check(page, w, info, `runs-failures-${width}`);
+          await page.getByRole('radiogroup', { name: 'Failures' }).getByRole('radio', { name: 'Done' }).click();
+          await expect(rows).toHaveCount(1);
+          await expect(rows).toContainText('Flaky under load; started again once and passed.');
+        }
+      },
+    );
+    await step(
+      page,
       'runs tab in simple mode: what each run worked on, no analytics or accounting, at 1280 and 390 px; expert unchanged (VM-2200)',
       async () => {
         const setMode = async (ui_mode: 'simple' | 'expert') => {
@@ -133,6 +155,7 @@ test(
               await expectShown(expert, main.getByTestId('cycle-metrics'), `Work cycle ${tag}`);
               await expectShown(expert, main.getByTestId('model-scorecard'), `Models ${tag}`);
               await expectShown(expert, main.getByTestId('flaky-tests'), `Flaky tests ${tag}`);
+              await expectShown(expert, main.getByTestId('failures'), `Failures ${tag}`);
               if (width === 1280) {
                 await expectShown(expert, main.getByRole('combobox', { name: 'Mode' }), `mode filter ${tag}`);
                 for (const col of ['Node · account', 'Model', 'Tasks', 'Tokens', 'Cost']) {
@@ -1559,6 +1582,42 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     await expect(mark.locator('a[data-entity="node"]')).toHaveAttribute('href', /^\/nodes\/[0-9A-Z]{26}$/);
     await row.getByText(task.title).click();
     await expect(page).toHaveURL(new RegExp(`[?&]task=${task.key}(&|$)`));
+  });
+  await step(page, 'list: select two tasks and change their priority, 1280 and 390 px (VM-2825)', async () => {
+    const music = await api<Item>(page, '/projects/sync-music');
+    type T = { id: string; key: string; title: string; priority: number };
+    const tasks = async () => (await api<{ items: T[] }>(page, `/projects/${music.id}/tasks?limit=200`)).items;
+    const two = (await tasks()).filter((t) => t.priority === 2).slice(0, 2);
+    expect(two, 'two seeded P2 tasks').toHaveLength(2);
+    const now = async () => (await tasks()).filter((t) => two.some((x) => x.id === t.id)).map((t) => t.priority);
+    const bar = page.getByTestId('task-bulk-bar');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base()}/projects/sync-music/board?view=list`);
+      await settle(page);
+      if (width === 390) {
+        // A long press on the first row starts the selection; then a tap on a row ticks it.
+        const row = page.locator('li [data-row]', { hasText: two[0]!.title });
+        await expect(row.getByTestId('bulk-check')).toBeHidden();
+        await row.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
+        await expect(bar).toContainText('1 selected');
+        await row.dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true });
+        // The next touch: its click counts again.
+        const second = page.locator('li [data-row]', { hasText: two[1]!.title });
+        await second.click();
+      } else {
+        for (const t of two) await page.getByRole('checkbox', { name: `Select ${t.key}`, exact: true }).click();
+      }
+      await expect(bar).toContainText('2 selected');
+      await bar.getByRole('button', { name: 'Priority' }).click();
+      await page.getByRole(width === 390 ? 'button' : 'menuitem', { name: 'P0 urgent' }).click();
+      await expect(bar).toContainText('Priority P0: 2 changed.');
+      expect(await now()).toEqual([0, 0]);
+      await check(page, w, info, `board-list-bulk-${width}`);
+      await bar.getByRole('button', { name: 'Undo' }).click();
+      await expect(bar).toContainText('Undo: Priority P0: 2 set back.');
+      expect(await now()).toEqual([2, 2]);
+    }
   });
   await step(page, 'board: long columns never overlap cards; only the columns scroll', async () => {
     const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');

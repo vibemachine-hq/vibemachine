@@ -6892,3 +6892,10 @@ the only way on was to cancel it and start again. It now makes that same job sto
 stays. "Valid for" in Add node offers 1 hour, 1 day and 7 days for a join token. The bootstrap line keeps its limit of one
 hour (SPEC §17.36), because it is fetched over plain HTTP and gives root on the machine: the longer ones are shown
 disabled with the reason.
+
+### 2026-12-24 — The owner sends and closes failure diagnoses (VM-2828)
+
+The Failures fold of the Runs page needs two things the API lacked. `POST /diagnoses/:id/send` (owner only) sends a held
+diagnosis to its controller, past the hourly limit and `notify`, because the owner asks for that one turn; the global
+controller's own failure is still never sent to it. An outcome the owner records closes the open Inbox notice and makes
+no new one: the owner does not need to read what they just wrote. A controller's outcome still reaches them as a notice.

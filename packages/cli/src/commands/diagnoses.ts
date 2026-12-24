@@ -30,6 +30,15 @@ export const diagnosisCommands: Command[] = [
     },
   },
   {
+    path: ['diagnosis', 'send'],
+    summary: 'send a held failure diagnosis to its controller now (owner); its notice closes',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const d = await ctx.call('sendDiagnosis', { params: { id: ctx.arg('id') as string } });
+      ctx.print(d, () => [diagnosisLine(d)]);
+    },
+  },
+  {
     path: ['diagnosis', 'done'],
     summary:
       "record a failure diagnosis' outcome: retry (flaky, retried once), reopen (task problem), fix (config fix " +

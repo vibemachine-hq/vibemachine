@@ -187,6 +187,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   diagnosis: {
     read: ctl('Read failure diagnoses', { read: true }),
     report: ctl('Record the outcome of a failure diagnosis'),
+    send: owner('Send a held failure diagnosis to its controller'),
   },
   runs: {
     read_own: all('Read its own run, log and transcript', { read: true }),

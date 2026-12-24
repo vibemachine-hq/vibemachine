@@ -350,7 +350,7 @@ export function taskMergeLines(runId: string, tasks: readonly Pick<Task, 'key' |
 
 // ── Simple mode (VM-2200, research VM-2180 page C) ──────────────────────────────────────────────────────────
 // What the runs list shows in each interface mode. Expert keeps every panel, filter and column; simple mode says what
-// each run worked on and leaves out analytics (work cycle, models, flaky tests) and accounting (model, tokens, cost).
+// each run worked on and leaves out analytics (work cycle, models, flaky tests, failures) and accounting (model, tokens, cost).
 
 /** The runs table's columns, in order (keys of `runColumns`). */
 export const RUN_LIST_COLUMNS = [
@@ -376,6 +376,7 @@ export interface RunListParts {
   cycle: boolean;
   models: boolean;
   flaky: boolean;
+  failures: boolean;
   modeFilter: boolean;
   /** In the Run cell / card head: the lane badge and the commit count. */
   lane: boolean;
@@ -394,6 +395,7 @@ export function runListParts(mode: UiMode): RunListParts {
     cycle: expert,
     models: expert,
     flaky: expert,
+    failures: expert,
     modeFilter: expert,
     lane: expert,
     commits: expert,
