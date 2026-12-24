@@ -1,21 +1,15 @@
-/**
- * VM-2222: `POST /projects/:id/git-provider` (`vibem project move-git`) changes
- * `projects.git_provider` but not the `repo_host` role the legacy mirror pinned to the old provider in the project's
- * config, and the mirror does not run after it (its path is not among the writes the mirror follows). Until another
- * write or a restart starts the mirror, `vibem pr|issue|ci` and pipeline `git` steps still act on the old provider.
- * Expected: DECISIONS 2026-12-08 (VM-1355): the move is there so that nothing goes to the old provider any more; SPEC
- * §17.44.8 "`Project.git_provider` → the project's `repo_host` override".
- */
+// A project that moved to another git provider (`POST /projects/:id/git-provider`): its `repo_host` role follows at once, so
+// `vibem pr|issue|ci` and the pipelines' git steps act on the new provider (VM-2327, VM-1355, SPEC §17.44.8).
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import { applyDataMigrations, DATA_MIGRATIONS } from '../../../../packages/master/src/db/data-migrations.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { pino } from 'pino';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { applyDataMigrations, DATA_MIGRATIONS } from '../src/db/data-migrations.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;
@@ -110,12 +104,6 @@ async function move() {
   expect(moved.status, JSON.stringify(moved.body)).toBe(200);
   expect(db.repos.projects.getBySlug('shop')!.git_provider).toBe('hub');
 }
-
-it('control: after the next write on any project they go to the new provider', async () => {
-  await move();
-  expect((await api('PATCH', '/projects/shop', { name: 'Shop two' })).status).toBe(200);
-  expect(await pulls()).toEqual({ integration: 'hub', titles: ['at globex'] });
-});
 
 it('after the move to another git provider they go to the new one', async () => {
   await move();
