@@ -40,6 +40,22 @@ describe('vibem self-update on a Mac, rollback (VM-2380)', () => {
     });
   });
 
+  it('an install made over SSH stays in user/501 once somebody is logged in (VM-2951)', async () => {
+    m = nativeMachine('darwin', { uid: 501 });
+    m.put('domain', 'user/501\n');
+    expect(m.install(m.bundle('1.0.0'), ['--role', 'master', ...m.pathArgs]).status).toBe(0);
+    m.put('gui-session', 'gui/501');
+    const up = m.install(m.bundle('1.1.0'), ['--role', 'master', ...m.pathArgs]);
+    expect(up.status, up.out).toBe(0);
+    m.put('broken', '1.2.0');
+    const { file, sha256 } = m.tarball('1.2.0');
+    const { result, log } = await m.selfUpdate({ to: file, sha256, healthTimeoutS: 30 });
+    expect({ status: result.status, runs: m.read('runs').trim() }, log.join('\n')).toEqual({
+      status: 'rolled_back',
+      runs: 'releases/1.1.0',
+    });
+  });
+
   it('--no-restart names the domain of the job', async () => {
     m = nativeMachine('darwin', { uid: 501 });
     m.put('domain', 'user/501\n');
