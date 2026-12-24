@@ -247,7 +247,7 @@ const milestoneLine = (m: MilestoneView) =>
     m.status,
     m.progress ? `${m.progress.done}/${m.progress.total - m.progress.cancelled} done` : undefined,
     m.title !== undefined ? oneLine(m.title, 80) : undefined,
-    m.checked ? 'checked' : undefined,
+    m.checked ? 'checked' : m.failed_check ? 'check failed' : undefined,
   );
 const milestoneDetail = (m: MilestoneView) =>
   detail([
@@ -260,6 +260,10 @@ const milestoneDetail = (m: MilestoneView) =>
       `${m.progress.done} done, ${m.progress.open} open, ${m.progress.cancelled} cancelled (${m.progress.total} total)`,
     ],
     ['checked', m.checked ? line(m.checked.at, `by ${m.checked.by}`, m.checked.note ?? '') : undefined],
+    [
+      'check failed',
+      m.failed_check ? line(m.failed_check.at, `by ${m.failed_check.by}`, m.failed_check.note ?? '') : undefined,
+    ],
     ['version', m.version],
     ['acceptance', m.acceptance.length ? m.acceptance.map((a) => `- ${a}`).join('\n') : undefined],
   ]);

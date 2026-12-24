@@ -137,6 +137,42 @@ describe('RunsPage in both modes (VM-2200)', () => {
   });
 });
 
+describe('runs list sorted by a column simple mode hides (VM-2604)', () => {
+  const at = (h: number) => `2026-12-01T${String(h).padStart(2, '0')}:00:00.000Z`;
+  const list = [
+    run('01JRUN00000000000000NEWEST', { started_at: at(12), ended_at: at(13) }),
+    run('01JRUN00000000000000COSTLY', {
+      started_at: at(8),
+      ended_at: at(11),
+      usage: { input: 1, output: 1, cache_read: 0, cache_write: 0, cost_usd: 9 } as Run['usage'],
+    }),
+  ];
+  const render = (sort: string) =>
+    renderBothModes(<RunsPage project={project} />, {
+      location: `/projects/shop/runs?sort=${sort}`,
+      seed: (c) => {
+        c.setQueryData(runsListKey(P, { group: 'all', mode: null }), {
+          pages: [{ items: list, next_cursor: null }],
+          pageParams: [undefined],
+        });
+        c.setQueryData(boardKey(P), []);
+      },
+    });
+  const costlyFirst = (html: string) => html.indexOf('COSTLY') < html.indexOf('NEWEST');
+  const sortedBy = (html: string) => /aria-sort="(?:a|de)scending"[^>]*><button[^>]*>([^<]+)</.exec(html)?.[1];
+
+  it('simple mode falls back to the newest first and marks Started; expert keeps the sort by cost', () => {
+    const { simple, expert } = render('-cost');
+    expect([costlyFirst(expert), sortedBy(expert)]).toEqual([true, 'Cost']);
+    expect([costlyFirst(simple), sortedBy(simple)]).toEqual([false, 'Started']);
+  });
+
+  it('a sort by a column both modes show stays in simple mode', () => {
+    const { simple } = render('-duration');
+    expect([costlyFirst(simple), sortedBy(simple)]).toEqual([true, 'Duration']);
+  });
+});
+
 describe('runs table fit (VM-2757)', () => {
   const full = { narrow: false, need: 0 };
   it('leaves columns out when the table is wider than its card, not when it fits exactly', () => {

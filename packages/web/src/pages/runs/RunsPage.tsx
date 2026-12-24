@@ -130,9 +130,15 @@ export function useRunNames(): RunNames {
 // 44 px on phones (VM-1237, DESIGN §6): a select gets no `hit` area of its own.
 const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11';
 
-/** Sortable columns of the runs table (VM-1015): the loaded runs sort in the page; default newest first. */
-export function runColumns(names: Pick<RunNames, 'node' | 'account'>): SortColumns<Run> {
-  return {
+/**
+ * Sortable columns of the runs table (VM-1015): the loaded runs sort in the page; default newest first. Only `shown`
+ * columns sort: a `?sort=` by one the interface mode hides falls back to the default (VM-2604).
+ */
+export function runColumns(
+  names: Pick<RunNames, 'node' | 'account'>,
+  shown: readonly RunListColumn[] = runListColumns('expert'),
+): SortColumns<Run> {
+  const all: Record<RunListColumn, SortColumns<Run>[string]> = {
     run: { value: (r) => `${r.mode} ${r.id}` },
     status: { value: (r) => statusRank(r.status) },
     node: { value: (r) => `${names.node(r.node_id)} ${names.account(r.account_id)}` },
@@ -147,6 +153,7 @@ export function runColumns(names: Pick<RunNames, 'node' | 'account'>): SortColum
     tokens: { value: (r) => (noUsage(r) ? null : r.usage.input + r.usage.output), first: 'desc' },
     cost: { value: (r) => (r.usage.cost_usd > 0 ? r.usage.cost_usd : null), first: 'desc' },
   };
+  return Object.fromEntries(shown.map((k) => [k, all[k]]));
 }
 
 /** A run's first task in a cell or card (VM-2200): key and title, as a link to the task, and "+N more". */
@@ -179,7 +186,7 @@ export function RunsPage({ project }: { project: Project }) {
     (r) => r.id,
     `${filter.group}|${filter.mode ?? ''}`,
   );
-  const table = useTableSort(runColumns(names));
+  const table = useTableSort(runColumns(names, allColumns));
   const runs = table.sorted(live.items);
   const sortProps = { sort: table.sort, onSort: table.toggle };
   const fit = useTableFit(`${q.dataUpdatedAt}|${live.held}|${mode}`);

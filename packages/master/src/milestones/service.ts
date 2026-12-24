@@ -99,8 +99,11 @@ export class MilestoneService {
   /** Stores changed fields; new acceptance criteria need a new check. */
   private write(m: Milestone, values: Partial<Pick<Milestone, 'title' | 'acceptance' | 'order'>>): Milestone {
     const recheck =
-      m.checked && values.acceptance && JSON.stringify(values.acceptance) !== JSON.stringify(m.acceptance);
-    return this.repos.milestones.update(m.id, { ...values, ...(recheck ? { checked: null } : {}) }) ?? m;
+      (m.checked || m.failed_check) &&
+      values.acceptance &&
+      JSON.stringify(values.acceptance) !== JSON.stringify(m.acceptance);
+    const cleared = recheck ? { checked: null, failed_check: null } : {};
+    return this.repos.milestones.update(m.id, { ...values, ...cleared }) ?? m;
   }
 
   /**
@@ -141,13 +144,14 @@ export class MilestoneService {
     });
   }
 
-  /** Records the result of an acceptance check: passed → `checked` set; failed → cleared (with the note). */
+  /** Records the result of an acceptance check: passed → `checked`, failed → `failed_check`; the other is cleared. */
   check(m: Milestone, input: MilestoneCheck, actor: string): MilestoneView {
     return this.atomic(() => {
-      const checked = input.passed
-        ? { at: new Date(this.now()).toISOString(), by: actor, note: input.note ?? null }
-        : null;
-      this.repos.milestones.update(m.id, { checked });
+      const result = { at: new Date(this.now()).toISOString(), by: actor, note: input.note ?? null };
+      this.repos.milestones.update(m.id, {
+        checked: input.passed ? result : null,
+        failed_check: input.passed ? null : result,
+      });
       this.opts.events?.publish({
         type: 'milestone.checked',
         project_id: m.project_id,
@@ -179,7 +183,7 @@ export class MilestoneService {
       summary:
         status === 'done'
           ? `milestone ${m.key} done: ${m.title}`
-          : `milestone ${m.key} reopened (${c.open} open task${c.open === 1 ? '' : 's'}${m.checked ? '' : ', acceptance not checked'})`,
+          : `milestone ${m.key} reopened (${c.open} open task${c.open === 1 ? '' : 's'}${m.checked ? '' : m.failed_check ? ', acceptance check failed' : ', acceptance not checked'})`,
       data: { id: m.id, key: m.key, progress: c },
     });
     return updated;
