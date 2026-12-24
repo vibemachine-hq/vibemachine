@@ -341,7 +341,8 @@ palette still jumps to Activity, Jobs and History by name.
   check acceptance** (open, every counted task done; the first three, "show n more") → **Done** (collapsed; the header
   toggles it). `MilestoneRow` (44 px on desktop; key · name over one status line, e.g. "2 review · 1 in progress · 10
   to do · pace 21/day", "nothing left · acceptance not checked", "no tasks yet", "done · checked 2 h ago" · a 6 px
-  `StackedProgress` bar with done/total · the "done by" range "≈ Dec 10–12" from the forecast below, "—" without one ·
+  `StackedProgress` bar with done/total · the "done by" range "≈ Dec 10–12" from the forecast below
+  (another year is named: "≈ Dec 30 – Jan 2, 2027", by the month over 90 days ahead: "≈ Jun 2027 – Jan 2028"), "—" without one ·
   status: the `current` pill, **Check…** on a nothing-left row, else the status pill · a chevron). Phones: key · name ·
   chevron, the bar on a second line; Done by and Status hidden. A click on the line (or the chevron) expands the row
   in place: the acceptance criteria (✓ once checked), the check meta, **Tasks · n open** (the Board filtered by the

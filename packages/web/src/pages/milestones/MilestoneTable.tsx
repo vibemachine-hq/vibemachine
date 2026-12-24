@@ -34,7 +34,7 @@ const boardHref = (project: Project, query: string) => `/projects/${encodeURICom
 
 /** Grid of the header and the rows: phone = key · name · chevron (progress on a second line). */
 const GRID =
-  'grid grid-cols-[40px_minmax(0,1fr)_32px] gap-x-3 gap-y-1.5 md:grid-cols-[44px_minmax(0,1fr)_200px_112px_92px_32px]';
+  'grid grid-cols-[40px_minmax(0,1fr)_32px] gap-x-3 gap-y-1.5 md:grid-cols-[44px_minmax(0,1fr)_200px_148px_92px_32px]';
 
 /** A draggable row (the open group in plan order). */
 interface RowDrag {
@@ -375,7 +375,7 @@ function MilestoneRow({
           >{`${done}/${total}`}</span>
         </span>
         <span
-          className="truncate text-[12px] whitespace-nowrap text-tx2 max-md:hidden"
+          className="text-[12px] text-tx2 max-md:hidden"
           data-testid="milestone-eta"
           title={info.eta && info.eta !== '—' ? 'Expected finish at the pace of the last 7–28 days' : undefined}
         >
