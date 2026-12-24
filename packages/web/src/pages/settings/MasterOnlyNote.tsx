@@ -116,7 +116,11 @@ export function MasterOnlyNoteView({
 /** A link to a whole-master key on a project page (an old bookmark, History): where it is set instead. */
 export function MasterOnlyTarget({ path }: { path: string }) {
   return (
-    <p role="status" className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2">
+    <p
+      role="status"
+      data-setting={path}
+      className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2"
+    >
       {`${settingMeta(path)?.label ?? path} ${MASTER_ONLY_REASON.split(';')[0]}. `}
       <Link
         className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"

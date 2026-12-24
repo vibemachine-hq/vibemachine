@@ -664,7 +664,7 @@ export function SettingsGroups({
                   notes={subgroupNotes}
                   leads={advanced ? subgroupLeads : {}}
                   table={(id, part) =>
-                    id === 'context' ? <ContextLimitsTable rows={rows} editing={editing} layer={layer} /> : table(part)
+                    id === 'context' ? <ContextLimitsTable rows={part} editing={editing} layer={layer} /> : table(part)
                   }
                   plain={simple}
                 />

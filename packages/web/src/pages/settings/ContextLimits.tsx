@@ -54,78 +54,81 @@ export function ContextLimitsTable({
           </tr>
         </thead>
         <tbody>
-          {CONTEXT_ROWS.map(({ kind, label }) => {
-            const paths = COLUMNS.map((c) => `context_limits.${kind}.${c.field}`);
-            const mine = paths.map((p) => rows.find((r) => r.path === p));
-            const staged = paths.some((p) => editing.pending.has(p));
-            const here = mine.some((r) => r?.source === layer);
-            const inherited = layer === 'project' && mine.some((r) => r?.source === 'global');
-            const env = mine.find((r) => r?.env_override)?.env_override;
-            const errors = paths.flatMap((p) => {
-              const e = editing.pending.get(p);
-              return (e?.kind === 'set' ? e.invalid : undefined) ?? editing.fieldErrors.get(p) ?? [];
-            });
-            return (
-              <tr key={kind} data-row={kind} className="border-t border-bd align-top">
-                <th scope="row" className="py-1.5 pe-2 text-start font-normal text-tx">
-                  <span className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 max-md:min-h-11">
-                    {label}
-                    {env ? <Pill tone="yellow">{`set by ${env.name}`}</Pill> : null}
-                    {here && !staged ? (
-                      <Pill tone={layer === 'project' ? 'blue' : 'gray'}>
-                        {layer === 'project' ? 'overridden here' : 'set here'}
-                      </Pill>
-                    ) : inherited && !staged ? (
-                      <span className="text-[12px] text-tx3">from global</span>
-                    ) : null}
-                    {staged || here ? (
-                      <button
-                        type="button"
-                        disabled={editing.saving}
-                        aria-label={`${staged ? 'Undo' : 'Reset'} ${label}`}
-                        title={staged ? undefined : layer === 'project' ? 'Reset to inherited' : 'Reset to default'}
-                        className="text-[12px] text-blue hover:underline max-md:min-h-11"
-                        onClick={() => {
-                          paths.forEach((p, i) => {
-                            if (staged) editing.undo(p);
-                            else if (mine[i]?.source === layer) editing.edit(p, { kind: 'reset' });
-                          });
-                        }}
-                      >
-                        {staged ? 'Undo' : 'Reset'}
-                      </button>
-                    ) : null}
-                  </span>
-                  {paths.map((p) => (
-                    <FieldChangeLine key={p} path={p} />
-                  ))}
-                  {errors.map((e) => (
-                    <ErrorLine key={e} className="text-[12px]">
-                      {e}
-                    </ErrorLine>
-                  ))}
-                </th>
-                {COLUMNS.map((c, i) => {
-                  const path = paths[i]!;
-                  return (
-                    <td key={c.field} data-setting={path} className="py-1.5 ps-2">
-                      <ContextBox
-                        value={configValue(rows, editing, path)}
-                        label={`${c.label} (${label})`}
-                        nullable={c.field === 'critical'}
-                        disabled={editing.saving || !!mine[i]?.env_override}
-                        onChange={(v) => {
-                          const err = validateSetting(path, v);
-                          if (err) editing.edit(path, { kind: 'set', value: v, invalid: configIssueText(path, err) });
-                          else stageValue(rows, editing, path, v);
-                        }}
-                      />
-                    </td>
-                  );
-                })}
-              </tr>
-            );
-          })}
+          {/* A project's page has no rows for the Controller, which only the whole master has (VM-2840). */}
+          {CONTEXT_ROWS.filter(({ kind }) => rows.some((r) => r.path.startsWith(`context_limits.${kind}.`))).map(
+            ({ kind, label }) => {
+              const paths = COLUMNS.map((c) => `context_limits.${kind}.${c.field}`);
+              const mine = paths.map((p) => rows.find((r) => r.path === p));
+              const staged = paths.some((p) => editing.pending.has(p));
+              const here = mine.some((r) => r?.source === layer);
+              const inherited = layer === 'project' && mine.some((r) => r?.source === 'global');
+              const env = mine.find((r) => r?.env_override)?.env_override;
+              const errors = paths.flatMap((p) => {
+                const e = editing.pending.get(p);
+                return (e?.kind === 'set' ? e.invalid : undefined) ?? editing.fieldErrors.get(p) ?? [];
+              });
+              return (
+                <tr key={kind} data-row={kind} className="border-t border-bd align-top">
+                  <th scope="row" className="py-1.5 pe-2 text-start font-normal text-tx">
+                    <span className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 max-md:min-h-11">
+                      {label}
+                      {env ? <Pill tone="yellow">{`set by ${env.name}`}</Pill> : null}
+                      {here && !staged ? (
+                        <Pill tone={layer === 'project' ? 'blue' : 'gray'}>
+                          {layer === 'project' ? 'overridden here' : 'set here'}
+                        </Pill>
+                      ) : inherited && !staged ? (
+                        <span className="text-[12px] text-tx3">from global</span>
+                      ) : null}
+                      {staged || here ? (
+                        <button
+                          type="button"
+                          disabled={editing.saving}
+                          aria-label={`${staged ? 'Undo' : 'Reset'} ${label}`}
+                          title={staged ? undefined : layer === 'project' ? 'Reset to inherited' : 'Reset to default'}
+                          className="text-[12px] text-blue hover:underline max-md:min-h-11"
+                          onClick={() => {
+                            paths.forEach((p, i) => {
+                              if (staged) editing.undo(p);
+                              else if (mine[i]?.source === layer) editing.edit(p, { kind: 'reset' });
+                            });
+                          }}
+                        >
+                          {staged ? 'Undo' : 'Reset'}
+                        </button>
+                      ) : null}
+                    </span>
+                    {paths.map((p) => (
+                      <FieldChangeLine key={p} path={p} />
+                    ))}
+                    {errors.map((e) => (
+                      <ErrorLine key={e} className="text-[12px]">
+                        {e}
+                      </ErrorLine>
+                    ))}
+                  </th>
+                  {COLUMNS.map((c, i) => {
+                    const path = paths[i]!;
+                    return (
+                      <td key={c.field} data-setting={path} className="py-1.5 ps-2">
+                        <ContextBox
+                          value={configValue(rows, editing, path)}
+                          label={`${c.label} (${label})`}
+                          nullable={c.field === 'critical'}
+                          disabled={editing.saving || !!mine[i]?.env_override}
+                          onChange={(v) => {
+                            const err = validateSetting(path, v);
+                            if (err) editing.edit(path, { kind: 'set', value: v, invalid: configIssueText(path, err) });
+                            else stageValue(rows, editing, path, v);
+                          }}
+                        />
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            },
+          )}
         </tbody>
       </table>
     </div>
