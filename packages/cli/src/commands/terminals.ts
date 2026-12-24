@@ -28,7 +28,7 @@ export const terminalCommands: Command[] = [
     path: ['terminal', 'open'],
     summary:
       "open a terminal: a fresh checkout of the project on its own branch (default), a run (--run), a managed container (--container --node) or the node's own shell (--node)",
-    write: true,
+    write: 'unversioned',
     options: {
       project: {
         type: 'string',

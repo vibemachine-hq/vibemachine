@@ -7192,6 +7192,23 @@ the master's host and port. This hit container runs too, not only host runs. And
 git version, and keep the pinned name otherwise. A relay on the node would have covered an address outside the
 certificate as well, but it is one more server with run tokens; the owner can add the address to `VIBEM_PUBLIC_HOSTS`.
 
+### 2026-12-24 — `If-Match` on a write without a version is refused (VM-2948)
+
+It was ignored, so the caller believed the write was protected. The routes that check a version are now marked `ifMatch`
+in the route registry, and only their handlers get the version, so the compiler finds a missing mark. Every other write
+answers 400 before anything runs. Giving all those entities a version was the alternative; most are created and removed,
+hardly ever edited, and nobody asked for it. The CLI used to send `--if-version` with every write of a command: it now
+sends it to marked routes only, refuses it before the first write otherwise, and commands without a versioned write no
+longer have the option. An older CLI with `--if-version` on such a command gets the 400. A chat proposal with `if_match`
+for such a call is refused when it is made; one stored before fails with the 400 when the owner applies it.
+
+### 2026-12-24 — A mirror push copies Git LFS contents before the refs (VM-2967)
+
+The master streams each file from the source's LFS server to the mirror's and keeps no copy. A mirror without LFS refuses
+the push, by file name, as the runs' proxy does. Contents the source itself lacks do not hold a push back: a project whose
+`.lfsconfig` names another server has a complete mirror, since the clone reads the same file, and contents lost long ago
+would otherwise block the mirror for good. The job's log names them.
+
 ### 2026-12-24 — A LaunchAgent install without a login session gets Background jobs (VM-2951)
 
 Checked on GitHub's Intel macOS 15 runner as a user that never logged in, over SSH: `launchctl bootstrap user/<uid>`

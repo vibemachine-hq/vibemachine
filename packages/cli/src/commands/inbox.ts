@@ -443,7 +443,7 @@ export const inboxCommands: Command[] = [
     path: ['inbox', 'suggest'],
     summary: 'suggest an answer for the owner to apply (an option key and/or a note); --clear removes it',
     args: [{ name: 'id', required: true }, { name: 'option' }],
-    write: true,
+    write: 'unversioned',
     options: {
       text: { type: 'string', short: 'm', value: '<text|-|@file>', description: 'the note to answer with' },
       clear: { type: 'boolean', description: 'remove the suggestion' },
@@ -505,7 +505,7 @@ export const inboxCommands: Command[] = [
       '"Got it" on system health items (task VM-447): resolved as acknowledged; each check stays quiet until it ' +
       'recovers (at most 24 h)',
     args: [{ name: 'id', required: true, rest: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const ids = ctx.args.id as string[];
       const res = await ctx.call('acknowledgeInboxItems', { body: { ids } });
@@ -536,7 +536,7 @@ export const inboxCommands: Command[] = [
       },
       'dry-run': { type: 'boolean', description: 'only show what would happen' },
     },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const action = BULK_ACTIONS[ctx.arg('action') ?? ''];
       if (!action) {
@@ -599,7 +599,7 @@ export const inboxCommands: Command[] = [
       'resolve every open stale item (tasks done or cancelled, the asking run ended, answered elsewhere; VM-934) with ' +
       'a note',
     options: { project: { ...projectOpt, value: '<slug|global>', description: 'only this project (default all)' } },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const project = ctx.str('project');
       const res = await ctx.call('clearStaleInboxItems', { body: project ? { project } : {} });

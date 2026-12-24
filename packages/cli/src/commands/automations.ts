@@ -192,7 +192,7 @@ export const automationCommands: Command[] = [
     path: ['automation', 'add'],
     summary: 'add a rule: --on <event> [--if path=value] --do <action> [action options]',
     args: [{ name: 'name', required: false }],
-    write: true,
+    write: 'unversioned',
     options: {
       project: { type: 'string', value: '<slug>', description: 'project (default: a global rule)' },
       disabled: { type: 'boolean', description: 'create it disabled' },

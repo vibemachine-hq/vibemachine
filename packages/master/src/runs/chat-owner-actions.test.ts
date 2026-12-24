@@ -32,6 +32,17 @@ describe('apply as owner (VM-998)', () => {
     expect(actions.checkSpec(spec('PATCH', '/projects/demo/config', { gates: {} })).path).toBe('/projects/demo/config');
   });
 
+  it('refuses if_match on a call without a version when it is proposed; a stored one still reaches the API', async () => {
+    const actions = new ChatOwnerActions();
+    const versioned = { ...spec('PATCH', '/config'), if_match: '"3"' };
+    expect(actions.checkSpec(versioned)).toBe(versioned);
+    const unversioned = { ...spec('DELETE', '/templates/web'), if_match: '"3"' };
+    expect(() => actions.checkSpec(unversioned)).toThrow(/deleteTemplate has no version to check/);
+    const error = { code: 'bad_request', message: 'no version', details: { reason: 'if_match_unsupported' } };
+    const old = await actions.apply('R3', unversioned, async () => ({ status: 400, body: { error } }));
+    expect(old).toMatchObject({ decision: 'failed', status: 400, error: { reason: 'if_match_unsupported' } });
+  });
+
   it('turns the call into the answer: applied with the result, failed with the API error', async () => {
     const actions = new ChatOwnerActions();
     const calls: unknown[] = [];

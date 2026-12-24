@@ -13,11 +13,14 @@ import {
   type AuthSessionList,
   type AuthSessionsSignedOut,
   type OkResponse,
+  type RouteDef,
+  routes,
 } from '@vibem/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiToken } from '@vibem/shared';
 import type { SessionRecord } from '../db/index.js';
 import { actorOf } from '../api/actor.js';
+import { refuseIfMatch } from '../api/register.js';
 import { HttpError } from '../errors.js';
 import { BrowserGuard } from './browser.js';
 import type { AuthService, NewSession } from './service.js';
@@ -26,6 +29,11 @@ import type { Grant, TokenService } from './tokens.js';
 export const SESSION_COOKIE = 'vibem_session';
 
 const OWNER: Grant = { kind: 'owner' };
+
+/** No sign-in write has a version: `If-Match` is refused like on the registered routes (VM-2948). */
+const unversioned = (route: RouteDef) => ({
+  preHandler: async (request: FastifyRequest) => refuseIfMatch(route, request),
+});
 
 /** The authenticated caller of a request. `grant` is what it may do (see `authorize`). */
 export type Principal =
@@ -192,7 +200,7 @@ export async function registerAuth(
     );
   });
 
-  api.post('/auth/setup', async (request, reply): Promise<AuthMe> => {
+  api.post('/auth/setup', unversioned(routes.authSetup), async (request, reply): Promise<AuthMe> => {
     const { password, setup_code, tools, git, timezone, ui_url, scheduler } = parseBody(request.body, AuthSetupBody);
     if (git) {
       if (!setupTools?.git) {
@@ -242,20 +250,24 @@ export async function registerAuth(
   });
 
   // Pre-setup check of a Gitea instance (task VM-44): public like setup, so it needs the setup code.
-  api.post('/auth/setup/git-test', async (request, reply): Promise<GitProviderInfo> => {
-    const body = parseBody(request.body, AuthSetupGitTest);
-    try {
-      auth.checkSetupCode(body.setup_code, client(request));
-    } catch (err) {
-      retryAfter(reply, err);
-      throw err;
-    }
-    if (!setupTools?.git) throw new HttpError(409, 'conflict', 'this master cannot choose a git provider at setup');
-    setupTools.git.validate(body.git);
-    return setupTools.git.test(body.git);
-  });
+  api.post(
+    '/auth/setup/git-test',
+    unversioned(routes.authSetupGitTest),
+    async (request, reply): Promise<GitProviderInfo> => {
+      const body = parseBody(request.body, AuthSetupGitTest);
+      try {
+        auth.checkSetupCode(body.setup_code, client(request));
+      } catch (err) {
+        retryAfter(reply, err);
+        throw err;
+      }
+      if (!setupTools?.git) throw new HttpError(409, 'conflict', 'this master cannot choose a git provider at setup');
+      setupTools.git.validate(body.git);
+      return setupTools.git.test(body.git);
+    },
+  );
 
-  api.post('/auth/login', async (request, reply): Promise<AuthMe> => {
+  api.post('/auth/login', unversioned(routes.authLogin), async (request, reply): Promise<AuthMe> => {
     const { password } = parseBody(request.body, AuthPasswordBody);
     try {
       return startSession(request, reply, await auth.login(password, client(request)));
@@ -274,44 +286,56 @@ export async function registerAuth(
   };
   const sessionId = (p: Principal) => (p.via === 'session' ? p.session.id : null);
 
-  api.post('/auth/password', async (request, reply): Promise<AuthPasswordChanged> => {
-    const p = owner(request);
-    const body = parseBody(request.body, AuthChangePasswordBody);
-    try {
-      const n = await auth.changePassword(
-        body.current_password,
-        body.new_password,
-        sessionId(p),
-        client(request),
-        actorOf(p),
-      );
-      return { ok: true, sessions_signed_out: n };
-    } catch (err) {
-      retryAfter(reply, err);
-      throw err;
-    }
-  });
+  api.post(
+    '/auth/password',
+    unversioned(routes.authChangePassword),
+    async (request, reply): Promise<AuthPasswordChanged> => {
+      const p = owner(request);
+      const body = parseBody(request.body, AuthChangePasswordBody);
+      try {
+        const n = await auth.changePassword(
+          body.current_password,
+          body.new_password,
+          sessionId(p),
+          client(request),
+          actorOf(p),
+        );
+        return { ok: true, sessions_signed_out: n };
+      } catch (err) {
+        retryAfter(reply, err);
+        throw err;
+      }
+    },
+  );
 
   api.get('/auth/sessions', async (request): Promise<AuthSessionList> => {
     const current = sessionId(owner(request));
     return { items: auth.listSessions().map((s) => ({ ...s, current: s.id === current })) };
   });
 
-  api.post('/auth/sessions/sign-out-others', async (request): Promise<AuthSessionsSignedOut> => {
-    const p = owner(request);
-    return { ok: true, signed_out: auth.revokeOtherSessions(sessionId(p), actorOf(p)) };
-  });
+  api.post(
+    '/auth/sessions/sign-out-others',
+    unversioned(routes.signOutOtherSessions),
+    async (request): Promise<AuthSessionsSignedOut> => {
+      const p = owner(request);
+      return { ok: true, signed_out: auth.revokeOtherSessions(sessionId(p), actorOf(p)) };
+    },
+  );
 
-  api.delete('/auth/sessions/:id', async (request, reply): Promise<OkResponse> => {
-    const p = owner(request);
-    const { id } = request.params as { id: string };
-    auth.revokeSession(id, actorOf(p));
-    // Signing out the own session also clears its cookie.
-    if (id === sessionId(p)) reply.clearCookie(SESSION_COOKIE, { path: '/' });
-    return { ok: true };
-  });
+  api.delete(
+    '/auth/sessions/:id',
+    unversioned(routes.deleteAuthSession),
+    async (request, reply): Promise<OkResponse> => {
+      const p = owner(request);
+      const { id } = request.params as { id: string };
+      auth.revokeSession(id, actorOf(p));
+      // Signing out the own session also clears its cookie.
+      if (id === sessionId(p)) reply.clearCookie(SESSION_COOKIE, { path: '/' });
+      return { ok: true };
+    },
+  );
 
-  api.post('/auth/logout', async (request, reply): Promise<OkResponse> => {
+  api.post('/auth/logout', unversioned(routes.authLogout), async (request, reply): Promise<OkResponse> => {
     auth.logout(request.cookies[SESSION_COOKIE]);
     if (request.principal?.via === 'session') {
       request.principal = trustedOwner(request) ? { via: 'trusted', scope: 'owner', grant: OWNER } : null;

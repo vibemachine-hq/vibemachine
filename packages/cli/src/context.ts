@@ -13,6 +13,7 @@ import {
   encodeCallContext,
   deprecationNotice,
   ROUTE_MANIFEST,
+  type RouteMeta,
   suggestNames,
   type RequestOptions,
   type VibemClient,
@@ -25,6 +26,9 @@ import type { Settings } from './settings.js';
 
 type Values = Record<string, string | boolean | string[] | undefined>;
 type UntypedRequest = (operationId: string, input: unknown, options: RequestOptions) => Promise<unknown>;
+
+/** `helper`: a write beside the entity `--if-version` names (a key generated for a repo): it neither gets nor refuses it. */
+type CallOptions = RequestOptions & { helper?: true };
 
 /** `X-Vibem-Confirm` (task 147) when a confirmation id is given. */
 function confirmHeader(id: string | undefined): Record<string, string> {
@@ -94,6 +98,8 @@ export class Context {
   private calls = 0;
   /** Deprecated routes already warned about in this invocation (task VM-862). */
   private readonly warned = new Set<string>();
+  /** `--if-version` went to a write that checks it (VM-2948). */
+  private versionSent = false;
 
   constructor(
     readonly io: CliIO,
@@ -289,27 +295,27 @@ export class Context {
   }
 
   /**
-   * Calls an operation: `--if-version` becomes If-Match on writes, writes (POST, PATCH, PUT, DELETE; VM-2004) carry an
+   * Calls an operation: `--if-version` becomes If-Match on writes that check a version, writes (POST, PATCH, PUT, DELETE; VM-2004) carry an
    * Idempotency-Key unique per call of this invocation and reused for the retries (network failures, 502–504), so a
    * retry never runs twice.
    */
   call<K extends OperationId>(
     operationId: K,
     input?: CallInput<Routes[K]>,
-    options?: RequestOptions,
+    options?: CallOptions,
   ): Promise<RouteOutput<Routes[K]>>;
   // The implementation is untyped; the overload above gives callers the per-operation types.
-  async call(operationId: OperationId, input?: unknown, options: RequestOptions = {}): Promise<unknown> {
+  async call(operationId: OperationId, input?: unknown, { helper, ...options }: CallOptions = {}): Promise<unknown> {
     const meta = ROUTE_MANIFEST[operationId];
     // A deprecated command already warned (one line); its own routes do not warn again (VM-819 aliases).
     if (meta.deprecated && !this.command.deprecated && !this.warned.has(operationId)) {
       this.warned.add(operationId);
       this.err(`warning: ${deprecationNotice(`${meta.method} ${meta.path}`, meta.deprecated)}`);
     }
-    const ifVersion = this.command.write ? this.int('if-version', { min: 1 }) : undefined;
+    const ifVersion = options.ifVersion === undefined && !helper ? this.versionFor(meta) : undefined;
     const req: RequestOptions = {
       ...options,
-      ...(ifVersion !== undefined && options.ifVersion === undefined ? { ifVersion } : {}),
+      ...(ifVersion !== undefined ? { ifVersion } : {}),
       idempotencyKey: options.idempotencyKey ?? `${this.invocation}-${++this.calls}`,
     };
     for (let attempt = 0; ; attempt++) {
@@ -323,6 +329,24 @@ export class Context {
         if (!(err instanceof ApiError) || !RETRY_STATUSES.has(err.status) || attempt >= RETRIES) throw err;
       }
     }
+  }
+
+  /**
+   * `--if-version` for one call: only a write that checks a version gets it (VM-2948). Another write is refused while no
+   * call has checked the version yet, before it changes anything; after one it is a follow-up of the checked write.
+   */
+  private versionFor(meta: RouteMeta): number | undefined {
+    const version = this.command.write === true ? this.int('if-version', { min: 1 }) : undefined;
+    if (version === undefined || meta.method === 'GET') return undefined;
+    if (meta.ifMatch) {
+      this.versionSent = true;
+      return version;
+    }
+    if (this.versionSent) return undefined;
+    throw new UsageError(
+      `--if-version: ${meta.method} ${meta.path} has no version to check; nothing was changed, repeat without it`,
+      this.command,
+    );
   }
 
   /** Seconds to wait for an approval: --approval-wait, $VIBEM_APPROVAL_WAIT, else 120 for controllers (VM-1035). */

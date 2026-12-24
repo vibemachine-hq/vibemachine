@@ -40,6 +40,12 @@ export interface RouteDef {
    * has it.
    */
   returnsSecret?: true;
+  /**
+   * The write checks `If-Match` against the version of the entity it changes (SPEC §17.1). A write without the mark has
+   * no version to check: the master refuses `If-Match` on it with 400 instead of ignoring it (VM-2948), and only marked
+   * routes give their handler `ifMatch` and `expectVersion`.
+   */
+  ifMatch?: true;
   /** Request body limit in bytes when it differs from the server's default (messages with attachments, task 537). */
   bodyLimit?: number;
   /**
