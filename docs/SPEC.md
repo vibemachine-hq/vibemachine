@@ -532,7 +532,9 @@ one project.
   **A session that sleeps with such work (VM-2869)**, a chat, a controller, a run taken over or kept on a limit, reports
   `work_kept` with its `idle` exit too, and its kept state on disk names the repos. Post-run git of its next turn pushes the work;
   an exit without `work_kept` then clears the stamp (a failed wake-up does not). When the session ends while it sleeps, or
-  while it wakes up, its work is salvaged as above before the dir goes. A node that was away learns of the end when it
+  while it wakes up, its work is salvaged as above before the dir goes. The same holds for a session cut off mid-turn by a
+  restart of its node (VM-2961): no post-run git ran, so the master stamps `work_kept` when it sets the session `idle`, and
+  the node saves the turn's commits and uncommitted changes when the session ends before its next turn. A node that was away learns of the end when it
   connects (the master repeats `run.stop` for runs with `work_kept` that ended within 7 days) or asks at its start.
   **Commits outside the run branch (VM-2422):** before post-run git and a salvage read the run branch, the node looks at
   the checked-out HEAD (another branch, or none) and the other local branches for commits the run made (committed since
