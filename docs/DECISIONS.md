@@ -6907,3 +6907,14 @@ cancelled task now, for whoever cancels it, and goes with the cancelled status. 
 preview (`GET /tasks/:id/revert`) instead of a diff computed in the browser: which fields come back is the master's rule.
 The "no node can meet this" warning of the task form is computed in the browser from the node list, by the placement
 rules moved to `packages/shared/src/node-fit.ts`; offline, full or busy nodes count as able, because that passes.
+
+### 2026-12-24 — A folder is imported by upload with the CLI's checks (VM-2833)
+
+The checks and the commit of `vibem project import-folder` moved to `@vibem/shared/import-folder`; the master unpacks the
+archive to its data dir and runs them there, because `.gitignore` is git's to read. A dry run therefore unpacks too, but
+removes it with the request and creates nothing; the real import uploads the archive again instead of keeping it staged.
+The zip and tar readers are our own: the master image has no `unzip`, and both tools write before the paths, links and
+size can be checked. The limits are fixed values, not settings. A link to the outside refuses the archive (the CLI only
+leaves links out), because in an upload it is either an attack or a file the owner would miss. The files go straight to
+the seeded branch before it is protected, so a failed push undoes the project; the CLI needs its import branch only
+because it pushes later.

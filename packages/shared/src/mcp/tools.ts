@@ -70,6 +70,8 @@ const EXCLUDED_OPS = new Set<string>([
   'uploadArtifact',
   // Raw body (VM-2106); vibem-mcp sends `{path}` attachments inline.
   'uploadAttachment',
+  // Raw body, owner only (VM-2833).
+  'importProjectFolder',
   'setDangerSwitch',
   'lookupTasks',
   'previewRun',

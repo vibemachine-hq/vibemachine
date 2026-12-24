@@ -22,6 +22,11 @@
       "types": "./dist/node.d.ts",
       "default": "./dist/node.js"
     },
+    "./import-folder": {
+      "@vibem/source": "./src/import-folder.ts",
+      "types": "./dist/import-folder.d.ts",
+      "default": "./dist/import-folder.js"
+    },
     "./testing": {
       "@vibem/source": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",

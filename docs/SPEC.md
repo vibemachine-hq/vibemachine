@@ -7204,6 +7204,16 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   revokes the token. A `state` memory entry (tag `import`) records the README/notes start, the layout, file types,
   tool/device hints and what was skipped. The git history of an imported repo is not kept (it is a folder import);
   real repos are added as `code`/`reference` repos instead.
+- *Import by upload (VM-2833):* `POST /projects/import-folder` (owner only) takes the folder as a `.zip` or `.tar.gz`,
+  for a browser, which cannot push. The checks, the commit and the memory entry are the CLI's code
+  (`@vibem/shared/import-folder`); the answer also lists what `.gitignore` left out. The archive is untrusted: it is
+  unpacked below `<data>/folder-imports/` and removed with the request. An absolute path or one with `..`, a link to
+  the outside (symbolic or hard), a file below a link, a damaged or encrypted archive, and one over the limits (256 MB
+  packed, 1 GB or 100 000 entries unpacked, counted while unpacking, not as the archive claims) refuse the whole
+  archive. Links inside the folder are left out like in the CLI, a `.git` is never unpacked, and git runs without the
+  host's configuration. One top folder is the import's root and gives the name; `__MACOSX/` is dropped. The files are
+  committed on top of the seeded workspace while the project is created, with the git provider's own credential, so a
+  failure leaves no project behind. `dry_run=true` stops after the checks: no project, commit or memory entry.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
