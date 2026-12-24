@@ -71,6 +71,18 @@ export function visibleProjects(
   return [...shown].sort((a, b) => pin(a) - pin(b) || order(a, b));
 }
 
+/** The line above the chips: the total is the All chip's, so archived projects are named apart (VM-2526). */
+export function projectsSummary(list: readonly Project[]): string {
+  const n = (s: Project['status']) => list.filter((p) => p.status === s).length;
+  const archived = n('archived');
+  return [
+    plural(list.length - archived, 'project'),
+    `${n('active')} active`,
+    `${n('paused')} paused`,
+    ...(archived > 0 ? [`${archived} archived`] : []),
+  ].join(' · ');
+}
+
 /** The list's columns: expert mode has six; simple mode (VM-2204) four, plus Milestone when a project has one. */
 export type ProjectColumn = 'project' | 'status' | 'task' | 'milestone' | 'run' | 'today';
 export function projectColumns(simple: boolean, anyMilestone: boolean): ProjectColumn[] {
@@ -207,12 +219,8 @@ export function ProjectsPage() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
       <header className="flex flex-wrap items-center gap-3">
-        <p className="text-[13px] text-tx2" data-testid="projects-summary">
-          {projects.data
-            ? `${plural(all.length, 'project')} · ${count('active')} active · ${count('paused')} paused`
-            : projects.error
-              ? 'Could not load the projects'
-              : 'Loading projects…'}
+        <p className="min-w-0 flex-1 text-[13px] text-tx2" data-testid="projects-summary">
+          {projects.data ? projectsSummary(all) : projects.error ? 'Could not load the projects' : 'Loading projects…'}
         </p>
         <NewMenu onPick={setCreating} />
       </header>

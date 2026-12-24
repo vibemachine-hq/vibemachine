@@ -25,6 +25,7 @@ import {
   milestonesKey,
   projectColumns,
   projectGrid,
+  projectsSummary,
   shownFilters,
   suggestedKeyPrefix,
   visibleProjects,
@@ -87,6 +88,18 @@ describe('projects list helpers', () => {
     expect(visibleProjects(list, 'paused', 'name').map((p) => p.id)).toEqual(['d']);
     // Pinned projects first, in pin order (task 539).
     expect(visibleProjects(list, 'all', 'name', ['d', 'a']).map((p) => p.id)).toEqual(['d', 'a', 'b']);
+  });
+
+  it('the summary counts what the All chip counts and names archived projects apart (VM-2526)', () => {
+    const list = [
+      project({ id: 'a' }),
+      project({ id: 'b', status: 'paused' }),
+      project({ id: 'c', status: 'done' }),
+      project({ id: 'd', status: 'archived' }),
+    ];
+    expect(projectsSummary(list)).toBe('3 projects · 1 active · 1 paused · 1 archived');
+    expect(projectsSummary(list.slice(0, 3))).toBe('3 projects · 1 active · 1 paused');
+    expect(projectsSummary(list.slice(3))).toBe('0 projects · 0 active · 0 paused · 1 archived');
   });
 
   it('current milestone = first not done by order', () => {
