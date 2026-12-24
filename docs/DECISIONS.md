@@ -6871,3 +6871,10 @@ Owner: one orange button in the Workshop, Send. Run now on runbook cards is a no
 "Run now (primary)" of DESIGN `RunbookCard`; New chat is a normal button too and puts the caret into the message box
 instead of opening a second way to write the same message. This replaces the Options… button of VM-712: model, effort
 and node are a chip in the box.
+
+### 2026-12-24 — One add button per Integrations tab, one form for git (VM-2784)
+
+The "+ Provider" dialog of the Git tab is gone: the integration form adds every git provider (a Gitea, GitHub or GitLab
+still becomes a git provider record), with "Make it the default for new projects" and that record's name rules. The
+pencil of a Git providers row keeps its own dialog. This replaces the two buttons that VM-1087 and VM-1250 kept on Git,
+AI and MCP: AI and MCP ask for the kind in the first step.

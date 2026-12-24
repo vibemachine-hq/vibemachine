@@ -31,7 +31,7 @@ import {
   type UsageReport,
   type UsageWindow,
 } from '@vibem/shared';
-import { ArrowDown, ArrowUp, KeyRound, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, KeyRound } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
@@ -41,7 +41,7 @@ import { tokens } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, RefreshError, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
-import { AddAccountDialog, CredentialDialog, accountError } from './AccountAdd.js';
+import { CredentialDialog, accountError } from './AccountAdd.js';
 import { DeviceLoginDialog, loginCheckOutcome, LoginsMatrix } from './AccountLogins.js';
 import { markedInvalid, MarkWorkingDialog } from './MarkWorkingDialog.js';
 import { AccountHealth, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
@@ -365,15 +365,7 @@ export function AccountsPage() {
     el.classList.add('vm-flash');
     return release;
   }, [focus, loaded]);
-  const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<Account | null>(null);
-  const addDialog = adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null;
-  const addButton = (
-    <Button kind="primary" onClick={() => setAdding(true)}>
-      <Plus size={14} aria-hidden="true" /> Account
-    </Button>
-  );
-
   // A failed refresh keeps the last list, with its open dialogs (VM-2568).
   if (accounts.isPending) return <Note>Loading…</Note>;
   if (!accounts.data) return <Note tone="red">{errorMessage(accounts.error)}</Note>;
@@ -390,12 +382,8 @@ export function AccountsPage() {
       <>
         {stale}
         <EmptyState title="No provider account yet">
-          <span className="flex flex-col items-center gap-3">
-            <span>Add a Claude or Codex account: a vault secret (setup-token, API key) or a login on each node.</span>
-            {addButton}
-          </span>
+          Add a Claude or Codex account: a vault secret (setup-token, API key) or a login on each node.
         </EmptyState>
-        {addDialog}
       </>
     );
   }
@@ -458,10 +446,8 @@ export function AccountsPage() {
             onChange={setView}
           />
         </ExpertOnly>
-        {addButton}
       </div>
       {view === 'logins' ? <LoginsMatrix accounts={pool} nodes={nodes.data ?? []} /> : limitsView()}
-      {addDialog}
       {renaming ? (
         <EditAccountDialog
           account={renaming}

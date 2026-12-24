@@ -67,12 +67,13 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
       await expect(
         page.getByRole('heading', { name: 'Git providers' }).or(page.getByText('Git providers')).first(),
       ).toBeVisible();
-      await page.getByRole('button', { name: 'Provider' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByPlaceholder('gitea-home').fill(name);
-      await dialog.getByPlaceholder('http://gitea.lan:3000').fill(`http://${host}:3000`);
+      await dialog.getByLabel('Provider').selectOption('gitea');
+      await dialog.getByLabel(/^Name/).fill(name);
+      await dialog.getByLabel('URL').fill(`http://${host}:3000`);
       // "Paste value" is the default: a password field.
-      const input = dialog.getByLabel('Admin token value');
+      const input = dialog.getByLabel('Token value');
       await expect(input).toHaveAttribute('type', 'password');
       await input.fill(token);
       await shot(page, info, 'inline-secret-add-provider');
@@ -85,8 +86,10 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
       await expect(dialog.getByRole('option', { name: new RegExp(shared) })).toHaveAttribute('aria-selected', 'true');
       await shot(page, info, 'inline-secret-pick-existing');
       await dialog.getByRole('radio', { name: 'Paste value' }).click();
-      await dialog.getByLabel('Admin token value').fill(token);
-      await dialog.getByRole('button', { name: 'Add provider' }).click();
+      await dialog.getByLabel('Token value').fill(token);
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      // The host does not exist: the dialog says that the test failed.
+      await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(page.getByRole('list', { name: 'Git providers' }).getByText(name, { exact: true })).toBeVisible();
 
@@ -146,7 +149,11 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
 
     // MCP: a new server with a secret env var pasted in the drawer.
     await page.goto(`${base()}/settings?section=mcp`);
-    await page.getByRole('button', { name: 'Add server' }).click();
+    await page.getByRole('button', { name: 'Add MCP server' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^Server in the run/ })
+      .click();
     await page.getByLabel('Server name').fill(server);
     await page.getByLabel('Command', { exact: true }).fill('search-mcp');
     await page.getByRole('button', { name: 'Add a secret variable' }).click();

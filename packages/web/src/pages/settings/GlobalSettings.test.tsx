@@ -713,8 +713,7 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('~4.2k');
     expect(html).toContain('unchecked');
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Enable linear"/);
-    expect(html).toContain('Add server');
-    expect(html).toContain('Check all');
+    expect(html).toContain('Add MCP server');
     expect(html).not.toContain('coming soon');
   });
 

@@ -1116,7 +1116,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await expect(page.getByRole('img', { name: /^Daily tokens per account / })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Today' })).toBeVisible();
     await check(page, w, info, 'accounts-usage');
-    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('button', { name: 'Add AI account' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     // The wizard (task 527): method first; a pasted token is required before Add.
@@ -1379,7 +1379,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     });
     await page.goto(`${base()}/accounts`);
     await settle(page);
-    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('button', { name: 'Add AI account' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('How does this account sign in?')).toBeVisible();
     await check(page, w, info, 'account-wizard-method');
@@ -1445,7 +1445,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     });
     await page.goto(`${base()}/accounts`);
     await settle(page);
-    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('button', { name: 'Add AI account' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button').filter({ hasText: 'Log in here' }).click();
     await dialog.getByLabel('Name').fill(name);

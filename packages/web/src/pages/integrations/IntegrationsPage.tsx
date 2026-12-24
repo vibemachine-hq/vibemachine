@@ -23,7 +23,7 @@ import type {
   SecretInput,
 } from '@vibem/shared';
 import { INTEGRATION_EVENT_MODES, POLLED_PROVIDERS, type IntegrationEventMode } from '@vibem/shared';
-import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react';
+import { Pencil, PlugZap, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -36,6 +36,9 @@ import { ConnectionResultView, TestConnection, useConnectionTest } from '../../u
 import { SecretField } from '../../ui/SecretField.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
+import { AddAccountDialog } from '../AccountAdd.js';
+import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
+import { AddHeader } from './AddHeader.js';
 import { LegacyPanel } from './LegacyPanels.js';
 import { McpForAgents } from './McpForAgents.js';
 import { PermissionsList } from './PermissionsList.js';
@@ -76,6 +79,9 @@ import {
   sameSettings,
   secretSources,
   fieldsForMethod,
+  foldedField,
+  gitProviderNameProblem,
+  isGitRecord,
   secretKindChanges,
   settingFieldsOf,
   settingErrorsOf,
@@ -87,6 +93,8 @@ import {
   urlProblem,
   usedBy,
   type AuthChoice,
+  type ExtraSecretField,
+  type SettingField,
   type IntegrationTab,
   type ProviderChoice,
   cardHealthError,
@@ -107,6 +115,7 @@ export function ProviderTokenHelp({ choice, url }: { choice: ProviderChoice; url
       <a href={guide.href} target="_blank" rel="noreferrer" className="text-blue underline hover:text-tx">
         Create a token
       </a>
+      {guide.note ? `. ${guide.note}` : null}
     </p>
   );
 }
@@ -144,6 +153,9 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
     staleTime: 30_000,
   });
   const [editing, setEditing] = useState<{ entry: Integration | null } | null>(null);
+  // AI: the button adds an account; its first step also offers the providers that are integrations (VM-2784).
+  const [addingAccount, setAddingAccount] = useState(false);
+  const add = () => (tab.path === 'ai' ? setAddingAccount(true) : setEditing({ entry: null }));
   const all = q.data ?? [];
   const shown = cardsFor(tab, all);
   const panel = PANEL_TABS.has(tab.path);
@@ -166,26 +178,12 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
     queryFn: async () => ((await api.ops.getIntegrationProviders({})) as { items: IntegrationProviderInfo[] }).items,
     staleTime: 5 * 60_000,
   });
+  const choices = providerChoices(tab.kind, providers.data);
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <IntegrationTabs tab={tab} counts={q.data ? counts : null} />
-      {/* The MCP catalog brings its own header; the tab's Add joins it there (one header, VM-1087). */}
-      {tab.path === 'mcp' ? null : (
-        <div className="flex min-w-0 items-start justify-between gap-3">
-          <p className="min-w-0 text-[13px] text-tx2">{tab.blurb}</p>
-          {/* One primary per view (DESIGN §4, VM-1250): where the tab's panel brings its own primary add (Git
-              providers, AI accounts), this one is secondary and says what it adds. */}
-          {OWN_ADD_PANELS.has(tab.path) ? (
-            <Button onClick={() => setEditing({ entry: null })}>
-              <Plus size={14} aria-hidden="true" /> Add integration
-            </Button>
-          ) : (
-            <Button kind="primary" onClick={() => setEditing({ entry: null })}>
-              <Plus size={14} aria-hidden="true" /> Add
-            </Button>
-          )}
-        </div>
-      )}
+      {/* The MCP catalog brings the same header with its own menu and first step (VM-1087, VM-2784). */}
+      {tab.path === 'mcp' ? null : <AddHeader text={tab.blurb} label={tab.addLabel} onAdd={add} />}
       {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
       {tab.kind === 'git' && q.data ? (
         <MirroredEvents
@@ -228,12 +226,25 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
         </>
       )}
       {tab.kind === 'tracker' ? <LegacyPanel tab="trackers" /> : null}
+      {addingAccount ? (
+        <AddAccountDialog
+          onClose={() => setAddingAccount(false)}
+          onOther={
+            choices.length
+              ? () => {
+                  setAddingAccount(false);
+                  setEditing({ entry: null });
+                }
+              : undefined
+          }
+        />
+      ) : null}
       {editing ? (
         <IntegrationDialog
           tab={tab}
           entry={editing.entry}
           taken={all.map((i) => i.name)}
-          choices={providerChoices(tab.kind, providers.data)}
+          choices={choices}
           projects={projects}
           sources={secretSources(all, editing.entry?.id)}
           onClose={() => setEditing(null)}
@@ -600,8 +611,6 @@ const AUTH_LABEL: Record<AuthChoice, string> = {
 const WITH_USERNAME = new Set<AuthChoice>(['basic', 'approle']);
 /** Kinds whose integrations bring changes in by webhooks or polls (VM-859). */
 const POLLED_KINDS: ReadonlySet<string> = new Set(['git', 'tracker']);
-/** Tabs whose panel has its own primary add button: Git providers (+ Provider), AI accounts (+ Account). */
-const OWN_ADD_PANELS: ReadonlySet<string> = new Set(['git', 'ai']);
 const keptMethod = (m: string): AuthChoice =>
   m === 'basic' || m === 'approle' || m === 'app' || m === 'none' ? m : 'token';
 
@@ -674,6 +683,18 @@ export function IntegrationDialog({
     method === 'none'
       ? []
       : (choice?.extraSecrets ?? []).filter((f) => !(method === 'app' && f.key === 'app_private_key'));
+  const shownFields = fields.filter((f) => !foldedField(tab.kind, method, f.key));
+  const moreFields = fields.filter((f) => foldedField(tab.kind, method, f.key));
+  const shownExtras = extraFields.filter((f) => !foldedField(tab.kind, method, f.key));
+  const moreExtras = extraFields.filter((f) => foldedField(tab.kind, method, f.key));
+  // "More options" (VM-2784) starts open when it holds something stored.
+  const [moreOpen, setMoreOpen] = useState(
+    () =>
+      moreFields.some((f) => (values[f.key] ?? '') !== '') ||
+      moreExtras.some((f) => entry?.auth.extra[f.key]) ||
+      eventMode !== 'auto' ||
+      pollSeconds !== '',
+  );
   // Webhooks/polling matter where changes come from (git, trackers), not on a Forgejo's Registry card (VM-1250).
   const pollable =
     POLLED_KINDS.has(tab.kind) &&
@@ -752,8 +773,12 @@ export function IntegrationDialog({
   };
   // The roles the test judges by (VM-2186): the integration's kinds, or this tab's for a new one.
   const kinds = entry?.kinds.length ? entry.kinds : [tab.kind];
+  // A Gitea, GitHub or GitLab is kept as a git provider record, which can be the default for new projects.
+  const gitRecord = entry ? entry.migrated_from?.table === 'git_providers' : isGitRecord(choice?.provider ?? '');
+  const offersDefault = !entry && gitRecord && tab.kind === 'git';
+  const [makeDefault, setMakeDefault] = useState(false);
   const save = useMutation({
-    mutationFn: async (): Promise<{ saved: Integration; test: ConnectionResult }> => {
+    mutationFn: async (): Promise<{ saved: Integration; test: ConnectionResult; defaultProblem: string | null }> => {
       const { auth, extra, settings } = formParts();
       let saved: Integration;
       if (entry) {
@@ -790,21 +815,43 @@ export function IntegrationDialog({
         .testIntegration({ params: { ref: saved.id } })
         .then((r) => fromIntegrationTest(r as IntegrationTestResult, saved.kinds.length ? saved.kinds : kinds))
         .catch((err: unknown) => fromError(errorMessage(err)));
-      return { saved, test };
+      // Its row in Git providers shows that record's own check (VM-461).
+      if (gitRecord) await api.ops.testGitProvider({ params: { name: saved.name } }).catch(() => undefined);
+      const defaultProblem =
+        offersDefault && makeDefault
+          ? await api.ops.setDefaultGitProvider({ params: { name: saved.name } }).then(
+              () => null,
+              (err: unknown) => errorMessage(err),
+            )
+          : null;
+      return { saved, test, defaultProblem };
     },
     onMutate: () => setEditedSinceSave(new Set()),
-    onSuccess: ({ saved, test }) => {
+    onSuccess: ({ saved, test, defaultProblem }) => {
       void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+      if (gitRecord) {
+        void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
+        void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
+      }
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
       // A notify channel just added gets nothing until routed (VM-2194): the dialog goes on with its routing.
       if (test.ok && !entry && dialogSaysRouteIt(tab.kind, null)) setRouteStep({ id: saved.id, name: saved.name });
       // Closed when it works, when the owner already saved it knowing the draft failed ("Add anyway"), or when the test
       // could not tell (VM-2703: no failure; the card says why).
-      else if (test.ok || test.not_tested || conn.failed) onClose();
-      else setAfterSave({ name: saved.name, result: test });
+      else if (defaultProblem === null && (test.ok || test.not_tested || conn.failed)) onClose();
+      else {
+        // A Gitea has no card on the Git tab, only its row in Git providers (VM-2515).
+        const row = tab.kind === 'git' && gitRecord && !needsIntegrationCard(saved);
+        setAfterSave({ name: saved.name, place: row ? 'row in Git providers' : 'card', result: test, defaultProblem });
+      }
     },
   });
-  const [afterSave, setAfterSave] = useState<{ name: string; result: ConnectionResult } | null>(null);
+  const [afterSave, setAfterSave] = useState<{
+    name: string;
+    place: string;
+    result: ConnectionResult;
+    defaultProblem: string | null;
+  } | null>(null);
   const [routeStep, setRouteStep] = useState<{ id: string; name: string } | null>(null);
   // A refused save's settings problems go under their fields, the rest below the form (VM-1340).
   const saveErrs = save.error
@@ -827,7 +874,8 @@ export function IntegrationDialog({
   }, [save.error]);
   const needsUrl = choice?.needsUrl ?? false;
   const fileSecret = method === 'token' && choice ? FILE_SECRET[choice.provider] : undefined;
-  const nameErr = nameProblem(name, taken, entry?.name);
+  const nameErr =
+    nameProblem(name, taken, entry?.name) ?? (gitRecord && name !== entry?.name ? gitProviderNameProblem(name) : null);
   const urlErr = urlProblem(url.trim(), needsUrl);
   // Switching to or from GitHub App sign-in changes what the secret is (a key vs a token): a new one is needed, and the
   // stored one is not offered as the new kind (VM-1304).
@@ -842,6 +890,9 @@ export function IntegrationDialog({
         : settingProblem(f, values[f.key] ?? ''),
     ]),
   );
+  const keepMoreOpen =
+    moreFields.some((f) => fieldErrs[f.key] || (!editedSinceSave.has(f.key) && saveErrs?.fields[f.key])) ||
+    (pollable && pollErr !== null);
   const serverErr = (key: string): string | null => (editedSinceSave.has(key) ? null : (saveErrs?.fields[key] ?? null));
   const ok =
     choice !== undefined &&
@@ -862,6 +913,139 @@ export function IntegrationDialog({
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
   };
+  const settingField = (f: SettingField) => {
+    const local = fieldErrs[f.key];
+    const err = (local && (touched.has(f.key) || (values[f.key] ?? '') !== '') ? local : null) ?? serverErr(f.key);
+    const shown = err !== null;
+    const edit = (value: string) => {
+      setValues((v) => ({ ...v, [f.key]: value }));
+      setEditedSinceSave((s) => new Set(s).add(f.key));
+    };
+    const current = values[f.key] ?? '';
+    if (f.boolean) {
+      // An on/off setting (VM-1692: Telegram's chat with the Controller, email's self-signed certificate).
+      return (
+        <div key={f.key} className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+          <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+            <input
+              type="checkbox"
+              className="size-4 accent-[var(--ac)]"
+              checked={current === 'true'}
+              onChange={(e) => edit(e.target.checked ? 'true' : '')}
+            />
+            {f.label}
+          </label>
+          {shown ? <span className="text-red [overflow-wrap:anywhere]">{err}</span> : null}
+          {f.help ? <span className="text-tx3 [overflow-wrap:anywhere]">{f.help}</span> : null}
+        </div>
+      );
+    }
+    return (
+      <label key={f.key} className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+        <span>
+          {f.label}
+          {f.required ? <span className="text-tx3"> (required)</span> : null}
+        </span>
+        {f.options ? (
+          // An enum setting (VM-1340): a select, blank = the default.
+          <select
+            className={`${field} font-mono`}
+            value={current}
+            onChange={(e) => edit(e.target.value)}
+            onBlur={() => setTouched((t) => new Set(t).add(f.key))}
+            aria-invalid={shown ? true : undefined}
+            aria-required={f.required || undefined}
+          >
+            <option value="">{f.required ? 'Choose…' : 'Default'}</option>
+            {current && !f.options.includes(current) ? <option value={current}>{current}</option> : null}
+            {f.options.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            className={`${field} font-mono`}
+            value={current}
+            maxLength={255}
+            placeholder={f.placeholder ?? ''}
+            onChange={(e) => edit(e.target.value)}
+            onBlur={() => setTouched((t) => new Set(t).add(f.key))}
+            aria-invalid={shown ? true : undefined}
+            aria-required={f.required || undefined}
+          />
+        )}
+        {shown ? <span className="text-red [overflow-wrap:anywhere]">{err}</span> : null}
+        {f.help ? <span className="text-tx3 [overflow-wrap:anywhere]">{f.help}</span> : null}
+      </label>
+    );
+  };
+  const extraSecretField = (f: ExtraSecretField) => {
+    const current = removedExtras.has(f.key) ? null : (entry?.auth.extra[f.key] ?? null);
+    return (
+      <div key={f.key} className="flex min-w-0 flex-col gap-1">
+        <SecretField
+          label={`${f.label} (optional)`}
+          current={current}
+          value={extras[f.key] ?? null}
+          onChange={(v) => setExtras((x) => ({ ...x, [f.key]: v }))}
+          multiline={f.multiline}
+          upload={f.multiline}
+          {...(f.help ? { hint: f.help } : {})}
+        />
+        {current ? (
+          <button
+            type="button"
+            className="self-start text-[12px] text-tx3 underline hover:text-tx max-md:min-h-11"
+            onClick={() => {
+              setRemovedExtras((r) => new Set(r).add(f.key));
+              setExtras((x) => ({ ...x, [f.key]: null }));
+            }}
+          >
+            {`Remove ${f.label.toLowerCase()} from this integration`}
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+  const changesField = pollable ? (
+    <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
+      <legend className="mb-1">Changes (pushes, issues, pull requests)</legend>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Changes">
+        {INTEGRATION_EVENT_MODES.map((m, i) => (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={eventMode === m}
+            tabIndex={rovingTabIndex(INTEGRATION_EVENT_MODES, i, (x) => x === eventMode)}
+            onClick={() => setEventMode(m)}
+            className={`h-9 rounded-md border px-3 text-[13px] max-md:h-11 ${
+              eventMode === m ? 'border-ac bg-s2 font-[650] text-tx' : 'border-bd bg-s1 text-tx2 hover:border-tx3'
+            }`}
+          >
+            {EVENT_MODE_LABEL[m]}
+          </button>
+        ))}
+      </div>
+      <span className="text-tx3">{EVENT_MODE_HINT[eventMode]}</span>
+      {eventMode !== 'webhook' ? (
+        <label className="mt-1 flex flex-col gap-1">
+          Poll every (seconds)
+          <input
+            className={field}
+            inputMode="numeric"
+            placeholder="every 5 min (default)"
+            value={pollSeconds}
+            onChange={(e) => setPollSeconds(e.target.value)}
+            aria-invalid={pollErr ? true : undefined}
+          />
+          {pollErr ? <span className="text-red">{pollErr}</span> : null}
+        </label>
+      ) : null}
+    </fieldset>
+  ) : null;
   if (routeStep) return <RouteAfterAdd id={routeStep.id} name={routeStep.name} onClose={onClose} />;
   if (afterSave) {
     return (
@@ -876,11 +1060,15 @@ export function IntegrationDialog({
         }
       >
         <div className="flex flex-col gap-2 text-[13px] text-tx2">
-          <p>
-            The test of the stored integration failed. It is saved; its card shows the problem until a test passes, and
-            Edit on the card fixes it.
-          </p>
+          {afterSave.result.ok || afterSave.result.not_tested ? null : (
+            <p>
+              {`The test of the stored integration failed. It is saved; its ${afterSave.place} shows the problem until a test passes, and Edit there fixes it.`}
+            </p>
+          )}
           <ConnectionResultView result={afterSave.result} />
+          {afterSave.defaultProblem ? (
+            <ErrorLine>{`It is not the default for new projects: ${afterSave.defaultProblem}`}</ErrorLine>
+          ) : null}
         </div>
       </Dialog>
     );
@@ -1023,143 +1211,37 @@ export function IntegrationDialog({
               {method === 'token' && choice ? <ProviderTokenHelp choice={choice} url={url} /> : null}
             </>
           ) : null}
-          {fields.map((f) => {
-            const local = fieldErrs[f.key];
-            const err =
-              (local && (touched.has(f.key) || (values[f.key] ?? '') !== '') ? local : null) ?? serverErr(f.key);
-            const shown = err !== null;
-            const edit = (value: string) => {
-              setValues((v) => ({ ...v, [f.key]: value }));
-              setEditedSinceSave((s) => new Set(s).add(f.key));
-            };
-            const current = values[f.key] ?? '';
-            if (f.boolean) {
-              // An on/off setting (VM-1692: Telegram's chat with the Controller, email's self-signed certificate).
-              return (
-                <div key={f.key} className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
-                  <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-[var(--ac)]"
-                      checked={current === 'true'}
-                      onChange={(e) => edit(e.target.checked ? 'true' : '')}
-                    />
-                    {f.label}
-                  </label>
-                  {shown ? <span className="text-red [overflow-wrap:anywhere]">{err}</span> : null}
-                  {f.help ? <span className="text-tx3 [overflow-wrap:anywhere]">{f.help}</span> : null}
-                </div>
-              );
-            }
-            return (
-              <label key={f.key} className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
-                <span>
-                  {f.label}
-                  {f.required ? <span className="text-tx3"> (required)</span> : null}
-                </span>
-                {f.options ? (
-                  // An enum setting (VM-1340): a select, blank = the default.
-                  <select
-                    className={`${field} font-mono`}
-                    value={current}
-                    onChange={(e) => edit(e.target.value)}
-                    onBlur={() => setTouched((t) => new Set(t).add(f.key))}
-                    aria-invalid={shown ? true : undefined}
-                    aria-required={f.required || undefined}
-                  >
-                    <option value="">{f.required ? 'Choose…' : 'Default'}</option>
-                    {current && !f.options.includes(current) ? <option value={current}>{current}</option> : null}
-                    {f.options.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    className={`${field} font-mono`}
-                    value={current}
-                    maxLength={255}
-                    placeholder={f.placeholder ?? ''}
-                    onChange={(e) => edit(e.target.value)}
-                    onBlur={() => setTouched((t) => new Set(t).add(f.key))}
-                    aria-invalid={shown ? true : undefined}
-                    aria-required={f.required || undefined}
-                  />
-                )}
-                {shown ? <span className="text-red [overflow-wrap:anywhere]">{err}</span> : null}
-                {f.help ? <span className="text-tx3 [overflow-wrap:anywhere]">{f.help}</span> : null}
-              </label>
-            );
-          })}
-          {extraFields.map((f) => {
-            const current = removedExtras.has(f.key) ? null : (entry?.auth.extra[f.key] ?? null);
-            return (
-              <div key={f.key} className="flex min-w-0 flex-col gap-1">
-                <SecretField
-                  label={`${f.label} (optional)`}
-                  current={current}
-                  value={extras[f.key] ?? null}
-                  onChange={(v) => setExtras((x) => ({ ...x, [f.key]: v }))}
-                  multiline={f.multiline}
-                  upload={f.multiline}
-                  {...(f.help ? { hint: f.help } : {})}
-                />
-                {current ? (
-                  <button
-                    type="button"
-                    className="self-start text-[12px] text-tx3 underline hover:text-tx max-md:min-h-11"
-                    onClick={() => {
-                      setRemovedExtras((r) => new Set(r).add(f.key));
-                      setExtras((x) => ({ ...x, [f.key]: null }));
-                    }}
-                  >
-                    {`Remove ${f.label.toLowerCase()} from this integration`}
-                  </button>
-                ) : null}
-              </div>
-            );
-          })}
-          {pollable ? (
-            <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
-              <legend className="mb-1">Changes (pushes, issues, pull requests)</legend>
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Changes">
-                {INTEGRATION_EVENT_MODES.map((m, i) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    aria-checked={eventMode === m}
-                    tabIndex={rovingTabIndex(INTEGRATION_EVENT_MODES, i, (x) => x === eventMode)}
-                    onClick={() => setEventMode(m)}
-                    className={`h-9 rounded-md border px-3 text-[13px] max-md:h-11 ${
-                      eventMode === m
-                        ? 'border-ac bg-s2 font-[650] text-tx'
-                        : 'border-bd bg-s1 text-tx2 hover:border-tx3'
-                    }`}
-                  >
-                    {EVENT_MODE_LABEL[m]}
-                  </button>
-                ))}
-              </div>
-              <span className="text-tx3">{EVENT_MODE_HINT[eventMode]}</span>
-              {eventMode !== 'webhook' ? (
-                <label className="mt-1 flex flex-col gap-1">
-                  Poll every (seconds)
-                  <input
-                    className={field}
-                    inputMode="numeric"
-                    placeholder="every 5 min (default)"
-                    value={pollSeconds}
-                    onChange={(e) => setPollSeconds(e.target.value)}
-                    aria-invalid={pollErr ? true : undefined}
-                  />
-                  {pollErr ? <span className="text-red">{pollErr}</span> : null}
-                </label>
-              ) : null}
-            </fieldset>
-          ) : null}
+          {shownFields.map(settingField)}
+          {shownExtras.map(extraSecretField)}
           <AllowedProjectsField projects={projects} allowed={allowed} onChange={setAllowed} />
+          {offersDefault ? (
+            <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+              <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
+              Make it the default for new projects
+            </label>
+          ) : null}
+          {moreFields.length || moreExtras.length || (tab.kind === 'git' && pollable) ? (
+            <details
+              className="group min-w-0 rounded-md border border-bd"
+              open={moreOpen || keepMoreOpen}
+              onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+              data-testid="more-options"
+            >
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[13px] text-tx max-md:min-h-11">
+                <span className="text-tx3 transition-transform group-open:rotate-90" aria-hidden="true">
+                  ▸
+                </span>
+                More options
+              </summary>
+              <div className="flex min-w-0 flex-col gap-3 border-t border-bd px-3 py-3">
+                {moreFields.map(settingField)}
+                {moreExtras.map(extraSecretField)}
+                {changesField}
+              </div>
+            </details>
+          ) : (
+            changesField
+          )}
           <TestConnection
             state={conn}
             hint={`Checks the service with this ${method === 'none' ? 'address' : 'credential'} and what its role needs; nothing is stored.`}
