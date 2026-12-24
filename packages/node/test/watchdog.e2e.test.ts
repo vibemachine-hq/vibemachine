@@ -17,6 +17,7 @@ import { memoryDb } from '../../master/test/db.js';
 import { freeTestPort } from '../../master/test/ports.js';
 import { putConfig } from '../../master/test/notify-rows.js';
 import { nodeMain, type NodeAgent } from '../src/index.js';
+import { masterRefusesToken } from '../src/join.js';
 import type { WatchdogHttp } from '../src/watchdog.js';
 
 type App = Awaited<ReturnType<typeof buildApp>>;
@@ -54,6 +55,49 @@ async function waitFor(cond: () => boolean | Promise<boolean>, ms = 15_000): Pro
   }
 }
 
+/** A real `vibem-node run` joined to the master at `url`; ntfy is a recorder, the watchdog's clock can jump ahead. */
+async function joinNode(url: string, owner: string, name: string) {
+  const dir = await mkdtemp(join(tmpdir(), 'vibem-node-watchdog-'));
+  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  const joinToken = await fetch(`${url}/api/v1/nodes/tokens`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+    body: '{}',
+  }).then(async (r) => ((await r.json()) as { secret: string }).secret);
+  const env = {
+    VIBEM_NODE_CONFIG: `${dir}/node.json`,
+    VIBEM_JOIN_TOKEN: joinToken,
+    VIBEM_NODE_DATA: `${dir}/data`,
+    VIBEM_NODE_SPOOL_DIR: `${dir}/spool`,
+    VIBEM_NODE_REAP_ORPHANS: '0',
+  };
+  const log: string[] = [];
+  const io = { env, out: () => {}, err: (l: string) => log.push(l) };
+  expect(await nodeMain(['join', '--master', url, '--name', name], io)).toBe(0);
+
+  // ntfy is a recorder; the watchdog's clock can jump ahead so the 3 min threshold passes at once.
+  const published: { url: string; body: Record<string, unknown> }[] = [];
+  const http: WatchdogHttp = async (u, init) => {
+    published.push({ url: u, body: JSON.parse(init.body) as Record<string, unknown> });
+    return { status: 200, body: '' };
+  };
+  let skew = 0;
+  let stop!: () => void;
+  const stopSignal = new Promise<void>((r) => (stop = r));
+  let agent: NodeAgent | undefined;
+  const running = nodeMain(['run'], {
+    ...io,
+    stopSignal,
+    onAgent: (a) => (agent = a),
+    watchdog: { http, tickMs: 25, now: () => Date.now() + skew },
+  });
+  cleanups.push(async () => {
+    stop();
+    await running;
+  });
+  return { published, log, dir, agent: () => agent, later: (ms: number) => (skew += ms) };
+}
+
 describe('master-down watchdog (task VM-144)', () => {
   it('pushes directly while the master is stopped; the outage becomes a health item when it is back', async () => {
     const db = memoryDb();
@@ -76,47 +120,10 @@ describe('master-down watchdog (task VM-144)', () => {
       db.close();
     });
 
-    const dir = await mkdtemp(join(tmpdir(), 'vibem-node-watchdog-'));
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const joinToken = await fetch(`${url}/api/v1/nodes/tokens`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
-      body: '{}',
-    }).then(async (r) => ((await r.json()) as { secret: string }).secret);
-    const env = {
-      VIBEM_NODE_CONFIG: `${dir}/node.json`,
-      VIBEM_JOIN_TOKEN: joinToken,
-      VIBEM_NODE_DATA: `${dir}/data`,
-      VIBEM_NODE_SPOOL_DIR: `${dir}/spool`,
-      VIBEM_NODE_REAP_ORPHANS: '0',
-    };
-    const log: string[] = [];
-    const io = { env, out: () => {}, err: (l: string) => log.push(l) };
-    expect(await nodeMain(['join', '--master', url, '--name', 'pi-watch'], io)).toBe(0);
-
-    // ntfy is a recorder; the watchdog's clock can jump ahead so the 3 min threshold passes at once.
-    const published: { url: string; body: Record<string, unknown> }[] = [];
-    const http: WatchdogHttp = async (u, init) => {
-      published.push({ url: u, body: JSON.parse(init.body) as Record<string, unknown> });
-      return { status: 200, body: '' };
-    };
-    let skew = 0;
-    let stop!: () => void;
-    const stopSignal = new Promise<void>((r) => (stop = r));
-    let agent: NodeAgent | undefined;
-    const running = nodeMain(['run'], {
-      ...io,
-      stopSignal,
-      onAgent: (a) => (agent = a),
-      watchdog: { http, tickMs: 25, now: () => Date.now() + skew },
-    });
-    cleanups.push(async () => {
-      stop();
-      await running;
-    });
+    const { published, dir, agent, later } = await joinNode(url, owner, 'pi-watch');
     const wdDir = `${dir}/data/watchdog`;
     const readJson = async (f: string): Promise<unknown> => JSON.parse(await readFile(join(wdDir, f), 'utf8'));
-    await waitFor(() => agent?.state === 'connected');
+    await waitFor(() => agent()?.state === 'connected');
     // Loopback is a secure channel: the node got the ntfy settings and keeps them on disk.
     await waitFor(async () => !!(await readJson('config.json').catch(() => null)));
     expect(await readJson('config.json')).toMatchObject({
@@ -129,10 +136,10 @@ describe('master-down watchdog (task VM-144)', () => {
     // The master stops: nothing is pushed before the threshold, then the node publishes to ntfy itself.
     await app.close();
     app = undefined;
-    await waitFor(() => agent?.state !== 'connected');
+    await waitFor(() => agent()?.state !== 'connected');
     await new Promise((r) => setTimeout(r, 200));
     expect(published).toEqual([]);
-    skew += 181_000;
+    later(181_000);
     await waitFor(() => published.length > 0);
     expect(published[0]).toMatchObject({
       url: 'https://ntfy.example.com',
@@ -176,4 +183,41 @@ describe('master-down watchdog (task VM-144)', () => {
     // The scripted path needs no session: no run was started for any of it.
     expect(db.repos.runs.list({})).toEqual([]);
   }, 90_000);
+
+  it('stays silent when the master runs and removed the node; its push settings are deleted (VM-2457)', async () => {
+    const db = memoryDb();
+    const tokens = new TokenService({ repos: db.repos });
+    const owner = tokens.create({ scope: 'owner' }).secret;
+    putConfig(db.repos, {
+      notifications: {
+        routes: { node_offline: ['ntfy'], health: ['ntfy'] },
+        ntfy: { server: 'https://ntfy.example.com', topic: 'vibem-alerts' },
+      },
+    });
+    const port = await freeTestPort(3111);
+    const url = `http://127.0.0.1:${port}`;
+    const app = await startMaster(db, tokens, port);
+    cleanups.push(async () => {
+      await app.close();
+      db.close();
+    });
+    const { published, log, dir, agent, later } = await joinNode(url, owner, 'old-pi');
+    const settings = () => readFile(join(dir, 'data/watchdog/config.json'), 'utf8').catch(() => null);
+    await waitFor(async () => !!(await settings()));
+
+    const { token } = JSON.parse(await readFile(join(dir, 'node.json'), 'utf8')) as { token: string };
+    expect(await masterRefusesToken({ master: url, token })).toBe(false);
+    const node = db.repos.nodes.list().find((n) => n.name === 'old-pi')!;
+    const removed = await fetch(`${url}/api/v1/nodes/${node.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect(removed.status).toBe(200);
+    await waitFor(() => agent()?.state !== 'connected');
+    later(181_000);
+    await waitFor(() => log.some((l) => l.includes("refuses this node's token")));
+    await waitFor(async () => (await settings()) === null);
+    expect(published).toEqual([]);
+    expect(await readFile(join(dir, 'data/watchdog/alerts.log'), 'utf8').catch(() => '')).toBe('');
+  }, 60_000);
 });

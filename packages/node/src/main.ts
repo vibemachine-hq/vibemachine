@@ -34,7 +34,7 @@ import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
 import { startHeapSiteWatch } from './heap-sites.js';
 import { installCrashRecorder, installFatalReports, markCleanExit, notePreviousExit } from './restart-cause.js';
-import { joinFailureText, joinMaster, pinMasterCa } from './join.js';
+import { joinFailureText, joinMaster, masterRefusesToken, pinMasterCa } from './join.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
 import { checkNodeHealth, NodeHealthWriter, nodeHealthPath } from './health.js';
 import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
@@ -316,6 +316,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       master: cfg.master,
       nodeName: () => cfg.name,
       log,
+      refused: () => masterRefusesToken({ master: cfg.master, token: cfg.token, ...(cfg.ca ? { ca: cfg.ca } : {}) }),
       ...(io.watchdog?.http ? { http: io.watchdog.http } : {}),
       ...(io.watchdog?.pushTransport ? { pushTransport: io.watchdog.pushTransport } : {}),
       ...(io.watchdog?.tickMs ? { tickMs: io.watchdog.tickMs } : {}),
