@@ -215,6 +215,8 @@ export interface EventListFilter {
   type?: string;
   /** Any of these types or type prefixes (`task` matches `task` and `task.*`). */
   types?: readonly string[];
+  /** None of these types or type prefixes (VM-2505). */
+  without_types?: readonly string[];
   /** `seq < before_seq` (backwards paging). */
   before_seq?: number;
   /** `ts >= since` */
@@ -291,6 +293,9 @@ export function eventRepository({ db, newId, now }: RepoContext) {
             filter.types && filter.types.length > 0
               ? or(...filter.types.map((t) => sql`(${events.type} = ${t} OR ${prefixRange(events.type, `${t}.`)})`))
               : undefined,
+            ...(filter.without_types ?? []).map(
+              (t) => sql`NOT (${events.type} = ${t} OR ${prefixRange(events.type, `${t}.`)})`,
+            ),
             filter.before_seq !== undefined ? lt(events.seq, filter.before_seq) : undefined,
             filter.since ? gte(events.ts, filter.since) : undefined,
             filter.until ? lt(events.ts, filter.until) : undefined,
