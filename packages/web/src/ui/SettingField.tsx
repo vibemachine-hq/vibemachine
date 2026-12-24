@@ -1013,7 +1013,7 @@ function ChipsInput({
   );
 }
 
-function TimeRanges({
+export function TimeRanges({
   value,
   onChange,
   label,
@@ -1028,7 +1028,8 @@ function TimeRanges({
     <div className="flex flex-col gap-1.5" role="group" aria-label={label}>
       {value.length === 0 ? <span className="text-[12px] text-tx3">none — any time</span> : null}
       {value.map((r, i) => (
-        <span key={`${r}-${i}`} className="flex items-center gap-1.5">
+        // The key is the place, not the value: a new key per change would mount a new input mid-typing (VM-2521).
+        <span key={i} className="flex items-center gap-1.5">
           <TimeRange
             value={r}
             label={`${label} ${i + 1}`}

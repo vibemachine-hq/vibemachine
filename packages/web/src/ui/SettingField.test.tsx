@@ -11,7 +11,7 @@ import {
   validateSetting,
   valueAtPath,
 } from '@vibem/shared';
-import type { ReactNode } from 'react';
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -32,6 +32,7 @@ import {
   ruleConditionText,
   SettingInput,
   splitDuration,
+  TimeRanges,
   triStateValue,
   typeNumber,
   type NumberDraft,
@@ -77,6 +78,21 @@ describe('select hints (VM-1724)', () => {
       <SettingInput path="task_types.design.approval" meta={meta} value="owner" onChange={() => undefined} />,
     );
     expect(html).not.toContain('choice-hints');
+  });
+});
+
+describe('time windows (VM-2521)', () => {
+  it('a row keeps its React key while its time changes, so the input being typed in keeps the focus', () => {
+    const rowKeys = (value: string[]) => {
+      const list = TimeRanges({ value, label: 'Work windows', onChange: () => undefined }) as ReactElement<{
+        children: ReactNode[];
+      }>;
+      const rows = list.props.children.find((c) => Array.isArray(c));
+      return Children.toArray(rows as ReactNode).map((r) => isValidElement(r) && r.key);
+    };
+    const before = rowKeys(['09:00-18:00', '20:00-22:00']);
+    expect(new Set(before).size).toBe(2);
+    expect(rowKeys(['09:00-05:00', '20:00-22:00'])).toEqual(before);
   });
 });
 
