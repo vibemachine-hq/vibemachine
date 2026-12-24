@@ -1040,6 +1040,8 @@ export class RunExecutor {
       if (this.live.has(k.id) || this.kept.has(k.id) || !which(k.id)) continue;
       this.kept.set(k.id, k.kept);
       this.opts.log?.(`run ${k.id}: idle session kept from the previous node process`);
+      // The master may have ended the run while this node was away (VM-2869): its answer says whether to push now.
+      if (k.kept.unsaved) void this.salvageRun(k.kept.unsaved);
     }
   }
 
@@ -1402,10 +1404,10 @@ export class RunExecutor {
   }
 
   /** Records an idle run's kept session (task VM-288): a later node process keeps its dir and session shells work. */
-  private async saveKeptState(id: string, kept: KeptSession): Promise<void> {
+  private async saveKeptState(id: string, kept: KeptSession, at = this.now()): Promise<void> {
     const file = this.keptStateFile(id);
     if (!file) return;
-    const state: KeptState = { id, at: new Date(this.now()).toISOString(), kept };
+    const state: KeptState = { id, at: new Date(at).toISOString(), kept };
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     await writeFile(`${file}.tmp`, JSON.stringify(state), { mode: 0o600 });
     await rename(`${file}.tmp`, file);
@@ -1416,7 +1418,10 @@ export class RunExecutor {
     if (file) await rm(file, { force: true }).catch(() => undefined);
   }
 
-  /** Kept sessions of idle runs a previous node process left; unreadable and expired ones are dropped. */
+  /**
+   * Kept sessions of idle runs a previous node process left; unreadable and expired ones are dropped. One with work that
+   * is not pushed does not expire (VM-2869): {@link keepIdleSessions} asks the master what becomes of it.
+   */
   private async loadKeptStates(): Promise<KeptState[]> {
     const dir = this.opts.runStateDir && join(this.opts.runStateDir, 'kept');
     if (!dir) return [];
@@ -1439,7 +1444,7 @@ export class RunExecutor {
           !Array.isArray(k.mounts)
         )
           throw new Error('incomplete');
-        if (this.now() - at <= ttl) {
+        if (this.now() - at <= ttl || k.unsaved) {
           out.push(state);
           continue;
         }
@@ -1711,12 +1716,15 @@ export class RunExecutor {
 
   /**
    * A session that died with the previous node process but goes on (VM-2220): the master keeps it idle or is resuming
-   * it. It becomes a kept session like one that went idle by itself.
+   * it. It becomes a kept session like one that went idle by itself. So does one that was idle already and has work to
+   * push (VM-2869, `state.ended`): it stays as it was.
    */
   private async keepLostSession(state: RunState): Promise<void> {
     const { run, ws } = state;
     // State files of older nodes lack provider and network; the kept state of its last idle time may have them.
-    const before = (await this.loadKeptStates()).find((k) => k.id === run.id)?.kept;
+    const stored = (await this.loadKeptStates()).find((k) => k.id === run.id);
+    const before = stored?.kept;
+    const unsaved = state.ended ? state : before?.unsaved;
     const kept: KeptSession = {
       projectId: run.project_id,
       projectSlug: run.project_slug,
@@ -1728,15 +1736,22 @@ export class RunExecutor {
       mounts: ws.mounts,
       env: ws.env,
       repos: run.repos,
+      ...(unsaved ? { unsaved } : {}),
     };
     this.kept.set(run.id, kept);
-    await this.saveKeptState(run.id, kept);
+    await this.saveKeptState(run.id, kept, state.ended && stored ? Date.parse(stored.at) : undefined);
     await this.dropRunState(run.id);
     this.salvaging.delete(run.id);
-    this.opts.log?.(`run ${run.id}: its session ended with the previous node process; kept for its next message`);
+    this.opts.log?.(
+      state.ended
+        ? `run ${run.id}: idle on the master; its session is kept with the work that is not pushed`
+        : `run ${run.id}: its session ended with the previous node process; kept for its next message`,
+    );
   }
 
   private async releaseLostRun(state: RunState): Promise<void> {
+    this.kept.delete(state.run.id);
+    await this.closeSessionShells(state.run.id);
     await this.opts.workspace
       .release?.(state.run.project_slug, state.run.id, state.run.repos)
       .catch((err: Error) => this.opts.log?.(`run ${state.run.id}: releasing the workspace failed: ${err.message}`));
@@ -2833,10 +2848,35 @@ export class RunExecutor {
     return shell;
   }
 
-  /** Drops the kept session of an idle run that ended (task 493): its session shells, then its worktree. */
+  /**
+   * Drops the kept session of an idle run that ended (task 493): its session shells, then its worktree. When the last
+   * push of its work failed, the worktree goes only once the salvage pushed it (VM-2869).
+   */
   private async releaseKept(runId: string): Promise<void> {
-    const kept = this.kept.get(runId);
+    let kept = this.kept.get(runId);
     if (!kept || this.active.has(runId)) return;
+    if (kept.unsaved) {
+      // One that still asks what becomes of the idle session (node start) may get the answer from before the end.
+      const asking = this.runSalvages.get(runId);
+      asking?.resumed.abort();
+      await asking?.done;
+      // Pushed and released meanwhile, or kept once more by that answer.
+      kept = this.kept.get(runId);
+      if (!kept?.unsaved) return;
+      await this.closeSessionShells(runId);
+      // On a full disk the kept state stays: the next node process asks the master with it.
+      await this.writeRunState(kept.unsaved).then(
+        () => this.dropKeptState(runId),
+        (err: Error) => this.opts.log?.(`run ${runId}: ${err.message}`),
+      );
+      if (this.kept.get(runId) !== kept) return; // another stop was faster
+      this.kept.delete(runId);
+      this.opts.log?.(
+        `run ${runId}: ended while idle with work that is not pushed; its session dir goes after the push`,
+      );
+      void this.salvageRun(kept.unsaved);
+      return;
+    }
     this.kept.delete(runId);
     await this.dropKeptState(runId);
     await this.closeSessionShells(runId);
@@ -4829,11 +4869,21 @@ export class RunExecutor {
             );
           }
         }
+        const push = this.opts.workspace.push;
+        // What the session had not pushed when it went to sleep (VM-2869): still so unless post-run git ran now. From
+        // the disk while a restarted node has not taken its kept sessions over yet.
+        const asleep =
+          postRunDone || !run.resume_session || !push
+            ? undefined
+            : (this.kept.get(run.id) ?? (await this.loadKeptStates()).find((k) => k.id === run.id)?.kept)?.unsaved;
+        let idleUnsaved = asleep;
         // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
         // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
         if (stillAsleep && (this.kept.has(run.id) || !ws)) {
           // Kept since it went to sleep, and only that long (its expiry counts from there); its shells stay open.
         } else if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
+          if (unpushed.length && push)
+            idleUnsaved = { ...this.runState(run, ws), ended: { wip: false, repos: unpushed } };
           const kept: KeptSession = {
             projectId: run.project_id,
             projectSlug: run.project_slug,
@@ -4845,6 +4895,7 @@ export class RunExecutor {
             mounts: ws.mounts,
             env: ws.env,
             repos: run.repos,
+            ...(idleUnsaved ? { unsaved: idleUnsaved } : {}),
           };
           this.kept.set(run.id, kept);
           // On disk too (task VM-288): a node restart would otherwise reap the dir, and with it the CLI's conversation.
@@ -4858,21 +4909,23 @@ export class RunExecutor {
         }
         // The session dir has the only copy of what was not pushed (VM-2283): it stays, and the salvage tries again.
         const began = entry.startedAt !== undefined || !!adoption;
+        const sleeps = exit.outcome === 'idle' || limitKept;
         const unsaved: RunState | undefined =
           ws &&
           began &&
-          exit.outcome !== 'idle' &&
-          !limitKept &&
+          !sleeps &&
           !clone?.failure &&
           (!postRunDone || entry.salvage || wipLeft || unpushed.length > 0) &&
-          this.opts.workspace.push &&
+          push &&
           ws.repos.some((r) => !r.readonly && r.role !== 'reference' && r.branch)
             ? {
                 ...this.runState(run, ws),
                 ended: !postRunDone || entry.salvage || wipLeft ? { wip: true } : { wip: false, repos: unpushed },
               }
-            : undefined;
-        if (this.opts.workspace.release && exit.outcome !== 'idle' && !limitKept && !unsaved) {
+            : sleeps
+              ? undefined
+              : asleep;
+        if (this.opts.workspace.release && !sleeps && !unsaved) {
           await this.opts.workspace
             .release(run.project_slug, run.id, run.repos)
             .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
@@ -4905,7 +4958,7 @@ export class RunExecutor {
           pids_peak: pidsPeak,
           pids_limit: endedPids?.limit ?? run.resources.pids ?? null,
           ...(endedPids ? { pids_refused: endedPids.refused } : {}),
-          ...(unsaved ? { work_kept: true } : {}),
+          ...(unsaved || (sleeps && idleUnsaved) ? { work_kept: true } : {}),
         });
         if (unsaved) void this.salvageRun(unsaved);
       }
@@ -5397,6 +5450,8 @@ interface KeptSession {
   env: Record<string, string>;
   /** The run's repos (releasing the session dir, task 493). */
   repos: RunStart['repos'];
+  /** Its last push failed for `ended.repos` (VM-2869): what a salvage needs once the run ends while idle. */
+  unsaved?: RunState;
 }
 
 /** An idle run's kept session on disk (task VM-288): `<runStateDir>/kept/<id>.json`, never secrets. */
@@ -5451,8 +5506,8 @@ interface RunState {
   /** Set while the run's Docker container runs and could be re-adopted by a later node process (VM-1661). */
   adopt?: AdoptState;
   /**
-   * The run ended here with work that is not pushed (VM-2283). `wip`: uncommitted changes are saved too (the end did not
-   * go its normal way); `repos`: only these are left to push.
+   * The run ended here, or went idle (VM-2869), with work that is not pushed (VM-2283). `wip`: uncommitted changes are
+   * saved too (the end did not go its normal way); `repos`: only these are left to push.
    */
   ended?: { wip: boolean; repos?: string[] };
 }

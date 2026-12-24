@@ -96,6 +96,7 @@ import { dangerRepoPlan, type DangerRepoPlan } from './danger-repos.js';
 import { hostAdminBlock } from './host-admin.js';
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
+import { SALVAGE_WINDOW_MS } from './salvage.js';
 import type { DeviceService, RunDevice } from '../nodes/devices.js';
 import { liveLayers, PermissionService } from '../auth/permissions.js';
 import { permissionsSummary } from './permissions-summary.js';
@@ -845,10 +846,20 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     if (msg.work_kept) this.keepWork(run);
+    // An idle session pushed after its next turn what had failed before (VM-2869). A failed wake-up pushed nothing.
+    else if (run.stamps?.work_kept && !msg.resume_failed) {
+      this.opts.repos.runs.update(run.id, { unstamp: ['work_kept'] });
+    }
     this.docChanges(run, msg);
     const git = [
       ...(msg.git_errors?.length ? [`git: ${msg.git_errors.join('; ')}`] : []),
-      ...(msg.work_kept ? ['the node keeps the work and tries to push it again'] : []),
+      ...(msg.work_kept && !msg.resume_failed
+        ? [
+            msg.outcome === 'idle' || msg.session_kept
+              ? 'the node keeps the work and pushes it after the next turn or when the session ends'
+              : 'the node keeps the work and tries to push it again',
+          ]
+        : []),
     ];
     const why = git.length ? [reason || msg.outcome, ...git].join('; ') : reason;
     this.pushRefused(run, nodeId, msg.git_errors ?? []);
@@ -1050,6 +1061,12 @@ export class NodeRunDispatcher implements RunDispatcher {
         const why = `the master ended this run (${run.status}) while the node was unreachable`;
         void this.stop(run, why, true, true).catch(() => false);
       }
+    }
+    // Sleeping sessions that ended while the node was away (VM-2869): it did not hear of it and still has work to push.
+    const since = new Date(this.now() - SALVAGE_WINDOW_MS).toISOString();
+    for (const run of this.opts.repos.runs.list({ node_id: nodeId, ended_since: since }) as Run[]) {
+      if (live.has(run.id) || !run.stamps?.work_kept || !ENDED_RUN_STATUSES.has(run.status)) continue;
+      void this.stop(run, run.reason ?? `the run ended (${run.status})`).catch(() => false);
     }
     for (const status of ['starting', 'running'] as const) {
       for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
