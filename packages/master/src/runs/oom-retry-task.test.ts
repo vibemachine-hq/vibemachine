@@ -5,7 +5,7 @@
 // Expected (runs/service.ts startOomRetry doc "same mode and open task", SPEC §4.7.1): the retry continues the task
 // the run was working on (in progress when it was killed); tasks the run already finished stay test work.
 import { randomBytes } from 'node:crypto';
-import type { Project, Run } from '@vibem/shared';
+import type { Project, Run, TaskStatus } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { AccountService } from '../accounts/index.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -53,17 +53,24 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 };
 
-/** A dev run reviewed T1 (merged per task), took T2 and was killed for memory while building it. */
-async function killedOnSecondTask() {
-  const t1 = mdb.repos.tasks.create({ project_id: project.id, title: 'First task, reviewed' } as never);
+/**
+ * A dev run left T1 (default: reviewed, merged per task; or in another status), took T2 and was killed for memory
+ * while building it.
+ */
+async function killedOnSecondTask(first: TaskStatus = 'review') {
+  const t1 = mdb.repos.tasks.create({ project_id: project.id, title: 'First task' } as never);
   const t2 = mdb.repos.tasks.create({ project_id: project.id, title: 'Second task, being built' } as never);
   const run = await svc.start(project, { mode: 'dev' }, 'owner');
   mdb.repos.runs.update(run.id, { status: 'running', task_ids: [t1.id, t2.id] } as never);
   mdb.repos.tasks.update(t1.id, {
-    status: 'review',
-    merged: {
-      workspace: { sha: 'a'.repeat(40), at: new Date().toISOString(), run_id: run.id, base: 'main', paths: [] },
-    },
+    status: first,
+    ...(first === 'review'
+      ? {
+          merged: {
+            workspace: { sha: 'a'.repeat(40), at: new Date().toISOString(), run_id: run.id, base: 'main', paths: [] },
+          },
+        }
+      : {}),
   } as never);
   mdb.repos.tasks.update(t2.id, { status: 'in_progress' } as never);
   svc.end(mdb.repos.runs.get(run.id)!, 'failed', 'oom: the run exceeded its memory limit', 'node');
@@ -76,6 +83,36 @@ async function killedOnSecondTask() {
 it('the OOM retry continues the task the run was killed on, not the one it already reviewed', async () => {
   const { t2, retry } = await killedOnSecondTask();
   expect(retry.task_ids).toEqual([t2.id]);
+});
+
+// VM-2308: a run keeps its claim on a task it blocked or left waiting, so that one stays the first of its tasks. A
+// `ready` one is a task it gave back.
+it.each(['blocked', 'waiting', 'ready'] as const)('the OOM retry passes over a first task left %s', async (status) => {
+  const { t2, retry } = await killedOnSecondTask(status);
+  expect(mdb.repos.tasks.get(t2.id)?.status).toBe('ready');
+  expect(retry.task_ids).toEqual([t2.id]);
+});
+
+it('the retry gets the killed task before more urgent work, and no other run takes it with the old limit', async () => {
+  const { t2, retry } = await killedOnSecondTask('blocked');
+  const urgent = mdb.repos.tasks.create({ project_id: project.id, title: 'More urgent work', priority: 0 } as never);
+  const next = (runId?: string) => new TaskService({ db: mdb }).next(project.id, 'dev', runId ? { runId } : {}).task;
+  expect(next(retry.id)?.id).toBe(t2.id);
+  mdb.repos.tasks.update(urgent.id, { status: 'in_progress' } as never);
+  expect(next()).toBeNull();
+});
+
+it('a test run killed for memory is retried for the task it was verifying, not one it sent back', async () => {
+  const tasks = ['Rejected', 'Being verified'].map((title) =>
+    mdb.repos.tasks.create({ project_id: project.id, title } as never),
+  );
+  const run = await svc.start(project, { mode: 'test' }, 'owner');
+  mdb.repos.runs.update(run.id, { status: 'running', task_ids: tasks.map((t) => t.id) } as never);
+  mdb.repos.tasks.update(tasks[1]!.id, { status: 'review' } as never);
+  svc.end(mdb.repos.runs.get(run.id)!, 'failed', 'oom: the run exceeded its memory limit', 'node');
+  await settle();
+  const retry = mdb.repos.runs.list({ project_id: project.id }).find((r) => r.id !== run.id);
+  expect(retry).toMatchObject({ mode: 'test', task_ids: [tasks[1]!.id] });
 });
 
 it('while the retry runs, a test session can verify the task the killed run merged on review', async () => {

@@ -1742,7 +1742,7 @@
   "size": "S",
   "where": "packages/master/src/runs/service.ts:3980-3992 (startOomRetry: the first claimed task that is not done, cancelled or merged on review by this run)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-oom-retry-wrong-task.test.ts"
+   "packages/master/src/runs/oom-retry-task.test.ts"
   ],
   "fail": "AssertionError: the retry took the blocked task ALP-1 instead of ALP-2: expected [ <ALP-1> ] to deeply equal [ <ALP-2> ] (the same row for a task that waits for the owner)\nAssertionError, with a more urgent task ready: expected { killed: 'Second task, being worked on', othersGet: 'Second task, being worked on', retryGets: 'More urgent work' } to deeply equal { killed: …, othersGet: null, retryGets: 'Second task, being worked on' }\nControls pass: after a task merged on review (VM-2022) the retry is started for the killed task, gets it and keeps it from others.",
   "reach": "A dev run blocks its first task or leaves it waiting (`vibem task block`, a wait for the owner, a request to another project), takes the next one with `vibem next` and is killed for memory there. A run keeps its claim on a task it blocked, so that one stays the first of its tasks. `resources.oom_retry` is on by default. The repro seeds the states of the two tasks; the end of the run, the retry and `tasks/next` are the product code.",
