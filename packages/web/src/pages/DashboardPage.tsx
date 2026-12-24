@@ -52,7 +52,7 @@ import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { PROJECTS_KEY, runHref, useProjectMap } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
-import { monitorPollMs, shortRun } from './runs/model.js';
+import { monitorPollMs, shortRun, timeLimit } from './runs/model.js';
 import {
   ACTIVE_RUN,
   GLOBAL_EFFECTIVE_KEY,
@@ -528,7 +528,7 @@ function LiveRuns({
                 project={projects.get(r.project_id)}
                 node={nodes?.find((n) => n.id === r.node_id)}
                 account={accounts?.find((a) => a.id === r.account_id)}
-                limitMin={r.control?.max_run_minutes ?? config?.modes?.[r.mode]?.max_run_minutes ?? null}
+                limitMin={timeLimit(r, config?.modes?.[r.mode]?.max_run_minutes)}
               />
             ))}
           </ul>

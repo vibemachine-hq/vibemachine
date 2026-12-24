@@ -157,6 +157,20 @@ describe('DashboardPage (task 61)', () => {
     expect(offlineRunsNote({ node_id: null }, [run({})], [down])).toBeNull();
   });
 
+  it("a live run's time bar takes the limit fixed at its start, not today's global one (VM-2731)", () => {
+    const label = (over: Partial<Run>) =>
+      /time used: [^"]+/.exec(
+        render((c) => {
+          c.setQueryData(DASH_KEYS.runs, [run({ started_at: iso(130 * 60_000), ...over })]);
+          c.setQueryData(DASH_KEYS.config, { modes: { dev: { max_run_minutes: 120 } } });
+        }),
+      )?.[0];
+    const stamps = { max_run_minutes: 480 } as Run['stamps'];
+    expect(label({ stamps })).toBe('time used: 130 of 480 min');
+    expect(label({ stamps, control: { max_run_minutes: 200 } as Run['control'] })).toBe('time used: 130 of 200 min');
+    expect(label({})).toBe('time used: 130 of 120 min');
+  });
+
   it('a node with a problem shows it on the Nodes card (VM-608)', () => {
     const docker = {
       code: 'docker_unavailable',
