@@ -138,8 +138,12 @@ export const DbSqlResult = named(
     columns: z.array(z.string()),
     rows: z.array(z.array(z.unknown())),
     truncated: z.boolean(),
-    /** Writes: rows changed (or that would change, dry run). */
+    /** Writes: rows changed (or that would change, dry run), with those deleted through foreign keys (VM-2466). */
     changes: z.number().int(),
+    /** Writes: rows deleted per table, by the statement and through foreign keys. */
+    removed: z.array(z.object({ table: z.string(), rows: z.number().int() })).optional(),
+    /** Writes: tables whose references to deleted rows were set to null (rows not in `changes`). */
+    cleared: z.array(z.string()).optional(),
     /** Writes (not dry run): the copy taken first. */
     backup: DbBackup.nullable(),
   }),

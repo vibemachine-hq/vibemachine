@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import { copyDatabase } from './copy.js';
 import * as schema from './schema.js';
 import { MIGRATION_GUARDS, type MigrationGuard } from './migration-guards.js';
 
@@ -306,16 +307,13 @@ function backupBeforeMigrations(sqlite: Database.Database, opts: OpenDatabaseOpt
   // A brand-new database has nothing to lose; an up-to-date one needs no copy.
   if (applied === 0 || pending.length === 0) return;
   const dir = opts.backupDir as string;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date((opts.now ?? Date.now)())
     .toISOString()
     .replace(/[-:]/g, '')
     .replace(/\.\d+Z$/, 'Z');
   const prefix = `${basename(opts.path).replace(/\.db$/, '')}-`;
   const target = join(dir, `${prefix}${stamp}-m${applied}.db`);
-  if (existsSync(target)) rmSync(target);
-  sqlite.prepare('VACUUM INTO ?').run(target);
-  restrictFile(target);
+  copyDatabase(sqlite, target, restrictFile);
   opts.onBackup?.(target, { applied, pending: pending.length });
   const keep = opts.keepBackups ?? 5;
   const old = readdirSync(dir)
