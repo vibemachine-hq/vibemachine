@@ -41,22 +41,6 @@ export function AutoAnswerHint({ item }: { item: InboxItem }) {
   const mode = useKitMode();
   const hint = autoAnswerHint(item, Date.now(), mode);
   if (!hint) return null;
-  // Simple mode (VM-2202): a rule, the same on every card of its kind, is the clock's tooltip; a deadline stays.
-  if (mode === 'simple' && hint.rule) {
-    return (
-      <span
-        data-testid="auto-answer"
-        data-on-demand=""
-        role="img"
-        tabIndex={0}
-        aria-label={hint.text}
-        title={hint.text}
-        className="inline-flex shrink-0 cursor-help items-center rounded text-tx3 focus-visible:outline-2 focus-visible:outline-ac max-md:min-h-11"
-      >
-        <Clock size={12} aria-hidden />
-      </span>
-    );
-  }
   return (
     <span
       data-testid="auto-answer"

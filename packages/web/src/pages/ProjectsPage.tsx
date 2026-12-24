@@ -22,12 +22,13 @@ import {
   reactivateLabel,
   useAllProjects,
   useProjects,
+  useTrash,
 } from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
 import { useKitMode } from '../ui/simple.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
-import { TrashList, useTrash } from './settings/DeleteProject.js';
+import { TrashList } from './settings/DeleteProject.js';
 import { DEFAULT_TEMPLATE_NAME } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
 import { ImportFolderDialog } from './projects/ImportFolder.js';
@@ -584,13 +585,14 @@ function MilestoneBar({ m }: { m: MilestoneView }) {
   );
 }
 
-/**
- * The hint under the new project's name: the folder and repos it will really get. A taken slug gets `-2`, `-3`, … on
- * the master (`uniqueSlug`, SPEC §4.2), and a project of the same name is named before Create (VM-2070).
- */
 /** A short slug stays on one line (no `shop-` / `2` split); a long one may break anywhere rather than overflow. */
 const slugWrap = (slug: string) => (slug.length <= 24 ? 'whitespace-nowrap' : 'break-all');
 
+/**
+ * The hint under the new project's name: the folder and repos it will really get. A taken slug gets `-2`, `-3`, … on
+ * the master (`uniqueSlug`, SPEC §4.2), and a project of the same name is named before Create (VM-2070), for an
+ * existing repository too (VM-2553). `projects` includes the trash: a project there keeps its slug.
+ */
 export function NewProjectNameHint({
   name,
   source,
@@ -598,21 +600,23 @@ export function NewProjectNameHint({
 }: {
   name: string;
   source: FirstProjectForm['source'];
-  projects: readonly Pick<Project, 'slug' | 'name'>[] | undefined;
+  projects: readonly (Pick<Project, 'slug' | 'name'> & Partial<Pick<Project, 'status'>>)[] | undefined;
 }) {
   const trimmed = name.trim();
-  if (source === 'existing') {
-    return <p className="mt-1.5 text-[12px] text-tx3">The repository will be attached to this project.</p>;
-  }
+  const attached = <p className="mt-1.5 text-[12px] text-tx3">The repository will be attached to this project.</p>;
   if (!trimmed) {
+    if (source === 'existing') return attached;
     return <p className="mt-1.5 text-[12px] text-tx3">Folder and repos are created automatically; rename any time.</p>;
   }
   const slugs = new Set((projects ?? []).map((p) => p.slug));
   const base = slugify(trimmed);
   const slug = uniqueSlug(base, (s) => slugs.has(s));
   const folded = trimmed.toLocaleLowerCase();
-  const sameName = (projects ?? []).find((p) => p.name.trim().toLocaleLowerCase() === folded);
+  const named = (projects ?? []).filter((p) => p.name.trim().toLocaleLowerCase() === folded);
+  // A live project of that name is the one to tell apart; the trash only explains a taken slug.
+  const sameName = named.find((p) => p.status !== 'deleted') ?? named[0];
   if (!sameName && slug === base) {
+    if (source === 'existing') return attached;
     return (
       <p className="mt-1.5 text-[12px] text-tx3">
         Folder and repos: <span className={`${slugWrap(slug)} font-mono text-tx2`}>{slug}</span> · created automatically
@@ -624,7 +628,7 @@ export function NewProjectNameHint({
     <p className="mt-1.5 text-[12px] text-yellow" role="status">
       {sameName ? (
         <>
-          A project named “{sameName.name}” already exists (
+          A project named “{sameName.name}” {sameName.status === 'deleted' ? 'is in the trash' : 'already exists'} (
           <span className={`${slugWrap(sameName.slug)} font-mono`}>{sameName.slug}</span>).{' '}
         </>
       ) : (
@@ -724,10 +728,13 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const choices = (providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
   // Taken slugs and names (VM-2070): the internal project too, its slug is taken as well.
   const allProjects = useAllProjects();
+  // A project in the trash keeps its slug and key prefix until it is purged (VM-2553).
+  const trash = useTrash();
+  const taken = allProjects.data && [...allProjects.data, ...(trash.data ?? [])];
   const [provider, setProvider] = useState('');
   const simple = useKitMode() === 'simple';
   const [prefix, setPrefix] = useState<string | null>(null);
-  const prefixProblem = prefix ? keyPrefixProblem(prefix, allProjects.data) : null;
+  const prefixProblem = prefix ? keyPrefixProblem(prefix, taken) : null;
   const navigate = useNavigate();
   const client = useQueryClient();
   const projectBody = firstProjectBody(form);
@@ -822,7 +829,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
               showSample={false}
               autoFocusName
               remoteCheck={remote.view ? <div ref={checkBox}>{remote.view}</div> : null}
-              nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={allProjects.data} />}
+              nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={taken} />}
             />
           </div>
           {choices.length > 1 ? (
@@ -852,7 +859,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
               <div ref={prefixBox} className="mt-1">
                 <KeyPrefixField
                   value={prefix}
-                  suggested={suggestedKeyPrefix(form.name, allProjects.data)}
+                  suggested={suggestedKeyPrefix(form.name, taken)}
                   error={prefixProblem ?? prefixRefused}
                   onChange={(v) => {
                     setPrefix(v);

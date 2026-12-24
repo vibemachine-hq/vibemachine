@@ -421,6 +421,7 @@ describe('new project name hint (VM-2070)', () => {
     { slug: 'shop', name: 'Shop' },
     { slug: 'sync-music', name: 'Sync Music' },
     { slug: 'sync-music-2', name: 'Sync Music' },
+    { slug: 'old-blog', name: 'Old blog', status: 'deleted' as const },
   ];
   const hint = (name: string, source: 'new' | 'existing' = 'new') =>
     renderToString(<NewProjectNameHint name={name} source={source} projects={projects} />).replace(/<!-- -->/g, '');
@@ -452,9 +453,24 @@ describe('new project name hint (VM-2070)', () => {
     expect(hint(long)).toMatch(/class="break-all font-mono text-tx2">a-very-long-project-name/);
   });
 
-  it('empty names and existing repositories keep their hints', () => {
+  it('an existing repository with a used name or slug gets the same warning (VM-2553)', () => {
+    for (const name of [' shop ', 'Shop!', 'Old blog']) {
+      expect(hint(name, 'existing')).toBe(hint(name));
+      expect(hint(name, 'existing')).toContain('text-yellow');
+      expect(hint(name, 'existing')).not.toContain('will be attached');
+    }
+    expect(hint('Garden planner', 'existing')).toContain('The repository will be attached');
+  });
+
+  it('a project in the trash still holds its slug (VM-2553)', () => {
+    const html = hint('Old blog');
+    expect(html).toContain('A project named “Old blog” is in the trash (');
+    expect(html).toContain('<span class="whitespace-nowrap font-mono">old-blog-2</span>');
+  });
+
+  it('empty names keep their hints', () => {
     expect(hint('  ')).toContain('Folder and repos are created automatically');
-    expect(hint('Shop', 'existing')).toContain('The repository will be attached');
+    expect(hint('  ', 'existing')).toContain('The repository will be attached');
   });
 });
 

@@ -278,6 +278,59 @@ describe.each(['linux', 'darwin'])('two installs that share the service and comm
     for (const gone of [service(other), at(`bin/vibem-${other}`), at('bin/vibem'), at(theirs, 'app')])
       expect(existsSync(gone), gone).toBe(false);
   });
+
+  // The master's install created its service user and the host-run user (VM-2964). The stand-ins record what is deleted.
+  describe('users the purged install created', () => {
+    const edit = (path, change) => writeFileSync(path, change(readFileSync(path, 'utf8')));
+    const purge = ({ nodeUser, nodeEnv = '' }) => {
+      edit(at('m/etc/install.conf'), (t) =>
+        t
+          .replace(/^VIBEM_INSTALL_USER=.*$/m, 'VIBEM_INSTALL_USER=vmsvc')
+          .replace(/^VIBEM_INSTALL_USER_CREATED=.*$/m, 'VIBEM_INSTALL_USER_CREATED=1')
+          .replace(/^VIBEM_INSTALL_RUN_USER_CREATED=.*$/m, 'VIBEM_INSTALL_RUN_USER_CREATED=vmrun'),
+      );
+      // install.sh writes no UserName without root, so the plist gets it here, in its format.
+      edit(service('node'), (t) =>
+        os === 'darwin'
+          ? t.replace('  <key>EnvironmentVariables', `  <key>UserName</key><string>${nodeUser}</string>\n$&`)
+          : t.replace(/^User=.*$/m, `User=${nodeUser}`),
+      );
+      put(at('n/etc/vibemachine-node.env'), nodeEnv);
+      for (const u of ['vmsvc', 'vmrun']) put(at('users', u));
+      const last = 'for u in "$@"; do :; done';
+      script(
+        at('stub/id'),
+        `${last}\ncase "$u" in vm*) [ -e '${at('users')}'/"$u" ]; exit ;; esac\nexec /usr/bin/id "$@"`,
+      );
+      script(at('stub/userdel'), `${last}\nrm -f '${at('users')}'/"$u"`);
+      script(at('stub/dscl'), `case "$*" in ". -delete /Users/"*) rm -f '${at('users')}'/"\${3#/Users/}" ;; esac`);
+      const r = run(os, at('m/app/current'), '--uninstall', '--purge', ...shared());
+      expect(r.status, r.out).toBe(0);
+      return { out: r.out, left: ['vmsvc', 'vmrun'].filter((u) => existsSync(at('users', u))) };
+    };
+
+    it('the service user stays, with a note, while the other service runs as it', () => {
+      const { out, left } = purge({ nodeUser: 'vmsvc' });
+      expect(left, out).toEqual(['vmsvc']);
+      expect(out).toContain('kept system user vmsvc: a service of another install needs it');
+      expect(out).toContain('removed system user vmrun');
+    });
+
+    it('the host-run user stays while the other service is a root one with host runs', () => {
+      const { out, left } = purge({ nodeUser: 'root' });
+      expect(left, out).toEqual(['vmrun']);
+      expect(out).toContain('kept system user vmrun: a service of another install needs it');
+    });
+
+    it.each([
+      ['another user', { nodeUser: 'somebody' }],
+      ['root without host runs', { nodeUser: 'root', nodeEnv: 'VIBEM_HOST_RUNTIME=off\n' }],
+    ])('both go when the other service runs as %s', (_, node) => {
+      const { out, left } = purge(node);
+      expect(left, out).toEqual([]);
+      expect(out).not.toContain('kept system user');
+    });
+  });
 });
 
 describe('the paths come from install.conf', () => {

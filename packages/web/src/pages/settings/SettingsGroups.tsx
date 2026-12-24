@@ -154,6 +154,12 @@ export function groupOfKey(path: string): SettingGroup | undefined {
   return undefined;
 }
 
+/** The rows below a key that is no setting itself (`history.retention_days` → `….task`, …); none for a setting. */
+export function settingsBelow(key: string, rows: readonly Pick<ConfigRow, 'path'>[]): string[] {
+  if (settingMeta(key) || settingsIndex().some((e) => e.path === key) || rows.some((r) => r.path === key)) return [];
+  return rows.filter((r) => r.path.startsWith(`${key}.`)).map((r) => r.path);
+}
+
 /**
  * A row's metadata: its own, else its nearest indexed parent's (record leaves such as `notifications.routes.x.y` or
  * `model_policy.rules.0` — their group and subgroup too, VM-1841).
@@ -239,7 +245,10 @@ export function SettingsGroups({
   const [explained, setExplained] = useState<string | null>(null);
   const flag = params.get('advanced');
   // `?setting=<key>` (search results, "inherited from platform" links) jumps to the key, opening Advanced if needed.
-  const target = params.get('setting');
+  const asked = params.get('setting');
+  // A parent key (`history.retention_days`, the About page's database table) means the settings below it (VM-2518).
+  const below = asked ? settingsBelow(asked, rows) : [];
+  const target = below[0] ?? asked;
   // A key no setting has (a stale link from History/Activity, a renamed key) gets a note and leaves Basic/Advanced
   // as they were (VM-413). Judged once the rows are there: the index has every key of the schema, rows the values.
   // A per-mode group's default (`network.default.allow`, VM-1923) is a setting too: the folded row the page shows.
@@ -282,15 +291,21 @@ export function SettingsGroups({
   }, [targetCollapsed, target]);
   useEffect(() => {
     if (!target || rows.length === 0) return;
-    const el = document.querySelector(`[data-setting="${CSS.escape(target)}"]`);
+    const found = (below.length ? below : [target]).flatMap((key) => [
+      ...document.querySelectorAll(`[data-setting="${CSS.escape(key)}"]`),
+    ]);
+    const el = found[0];
     if (!el) return;
     // Held in view while the groups above it still load (VM-1374): a single jump could end off screen.
     const release = holdInView(el, { block: 'center' });
-    el.classList.remove('vm-flash');
-    void (el as HTMLElement).offsetWidth; // restart the animation on a repeated jump
-    el.classList.add('vm-flash');
+    for (const e of below.length ? found : [el]) {
+      e.classList.remove('vm-flash');
+      void (e as HTMLElement).offsetWidth; // restart the animation on a repeated jump
+      e.classList.add('vm-flash');
+    }
     return release;
-  }, [target, rows.length, collapsedOpen]);
+    // `below` follows from `asked` and the rows.
+  }, [asked, target, rows.length, collapsedOpen]);
   useEffect(() => {
     if (!groupTarget || target || rows.length === 0) return;
     // The closed section opens on the way (VM-2780).
@@ -503,7 +518,12 @@ export function SettingsGroups({
         <MasterOnlyTarget path={target} />
       ) : null}
       {targetHome ? (
-        <p role="status" className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2">
+        // The notes carry the key like a row, so the jump lands on them (VM-2519): they are below the page's cards.
+        <p
+          role="status"
+          data-setting={target}
+          className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2"
+        >
           {`${targetMeta?.label ?? target} is edited `}
           {layer === 'project' ? (
             <Link className="text-blue hover:underline" to={sectionHref(targetHome.project)}>
@@ -520,6 +540,7 @@ export function SettingsGroups({
       {unknownTarget ? (
         <div
           role="status"
+          data-setting={target}
           className="flex items-center gap-3 rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5"
         >
           <span className="min-w-0 flex-1 text-[13px] text-tx2">
