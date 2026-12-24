@@ -6966,3 +6966,13 @@ cell is plain text until a click or Enter makes it a select. This replaces the m
 Ours: the diff is editable, else opening on it would cost a click more for every change; kept unsaved edits open the
 matrix, because the diff shows saved values only; a project's value that equals the shipped default but not the global
 value stays a select, because it is the owner's change; the view is chosen once, so a save never switches it.
+
+### 2026-12-24 — All pull requests and issues are read at the provider, and a blocking rule is named with its certainty (VM-2839)
+
+The "All" view reads the repo host through the `pr.*` and `issue.*` operations and stores nothing: the synced links stay
+those of VibeMachine. `pr.comment` is an operation of its own, because on GitLab an issue and a merge request can have the
+same number and `issue.comment` picks the issue. Checks are read by the head commit, not the branch name: a fork's `main`
+is not ours. A task made of an entry waits in the backlog even when the owner makes it, so the text is approved by moving
+it to ready. Rules that refuse every push (`update`, `pull_request`, `merge_queue`) without bypass actors "refuse" merges;
+all others "may", because GitHub names bypass actors by id only and some rules depend on the commit. The rules are read
+when a repo is opened, not for every row: each ruleset costs a call.

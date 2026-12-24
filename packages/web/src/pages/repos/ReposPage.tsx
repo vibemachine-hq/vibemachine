@@ -48,6 +48,7 @@ import {
 } from './model.js';
 import { CiSection } from './Ci.js';
 import { ReviewsCard } from './Reviews.js';
+import { BlockingRuleNote, BranchRules } from './BranchRules.js';
 import { projectRolesKey } from '../integrations/model.js';
 import { MoveProvider } from './MoveProvider.js';
 import { MirrorsSection } from './Mirrors.js';
@@ -574,6 +575,7 @@ function RepoRow({
             <RepoAccess key={`${r.remote} ${autoTest ? r.version : 0}`} repo={r} project={project} auto={autoTest} />
           ) : null}
           {r.role === 'reference' || r.readonly ? null : <IntegrationField repo={r} project={project} />}
+          <BlockingRuleNote repo={r} project={project} />
           <MirrorsSection repo={r} project={project} owner={owner} />
         </div>
       ) : null}
@@ -901,6 +903,7 @@ export function RepoDialog({
               problems={pushRefused && error ? { [pushRefused]: error, ...problems } : problems}
               refused={scope && scope !== 'owner' ? 'Only the owner changes what runs may push.' : null}
             />
+            <BranchRules project={project} repo={repo} />
           </ExpertOnly>
         ) : null}
         {error && !shownAt && !pushRefused ? <ErrorLine>{error}</ErrorLine> : null}
