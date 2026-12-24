@@ -77,11 +77,11 @@ describe('kept edits (VM-2685)', () => {
     const html = page();
     expect(html).toContain('typed text');
     expect(html).toContain('broken line');
-    expect(html).toContain('>unsaved<');
+    expect(html).toContain('data-testid="save-bar"');
     keep({ 'pipeline:global:PL1': draftJson({ draft, version: 3, yaml: 'name: [oops' }) });
     expect(page()).toMatch(/aria-label="Pipeline YAML"[^>]*>name: \[oops</);
     keep({ 'pipeline:global:PL1': 'not JSON' });
-    expect(page()).not.toContain('>unsaved<');
+    expect(page()).not.toContain('data-testid="save-bar"');
   });
 
   it('the Prompt builder shows its unsaved options', () => {
