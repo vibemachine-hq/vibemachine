@@ -1236,6 +1236,12 @@ test(
         await drag(0.05, 0.38, 0.6, 0.58);
         await expect(canvas).toHaveAttribute('aria-label', /with 4 marks$/);
         await check(page, w, info, 'chat-annotate');
+        // Escape asks before it drops the marks, and Keep editing keeps them (VM-2684).
+        await page.keyboard.press('Escape');
+        const question = page.getByRole('dialog', { name: 'Discard the marks?' });
+        await question.getByRole('button', { name: 'Keep editing' }).click();
+        await expect(question).toHaveCount(0);
+        await expect(canvas).toHaveAttribute('aria-label', /with 4 marks$/);
         await save.click();
         await expect(dialog).toHaveCount(0);
         await expect(tray.getByText(/-annotated\.png$/)).toBeVisible();
