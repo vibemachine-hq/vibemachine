@@ -177,7 +177,7 @@ export const runbookCommands: Command[] = [
     summary:
       'save a runbook: --steps <text|-|@file> [--input name[=default]] [--tool t] [--device d] [--reserve-memory MB] [--reserve-pids n] [--expect text] [--on-device d]',
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     options: { project: projectOpt, ...FIELD_OPTIONS },
     async run(ctx) {
       const steps = await text(ctx, ctx.str('steps'));

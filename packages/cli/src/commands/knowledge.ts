@@ -272,7 +272,7 @@ export const knowledgeCommands: Command[] = [
     summary:
       'delete memory entries of one kind (older than N days, only retired ones): lists them first; --dry-run stops ' +
       'there; a controller asks the owner once (VM-1926)',
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       kind: { type: 'string', short: 'k', value: '<kind>', description: 'decision|fact|run_summary|state|note' },
@@ -411,7 +411,7 @@ export const knowledgeCommands: Command[] = [
     summary:
       'confirm an entry is still true: restarts its review clock; a fact stale for want of review is current again',
     args: [{ name: 'id', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const m = await ctx.call('confirmMemory', { params: { id: ctx.arg('id') as string } });
       ctx.print(m, () => [`confirmed ${memoryLine(m)}`]);

@@ -5475,7 +5475,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
 1. **Optimistic concurrency.** Every mutable entity has an integer `version`; responses carry `ETag: "<version>"`;
    PATCH/PUT/state actions accept `If-Match` (CLI `--if-version`, MCP field `expected_version`) and return
    `409 version_conflict` with the current entity when stale. Without `If-Match` the write applies (last-writer-wins)
-   but agents/controllers are instructed to send it for read-modify-write. Telemetry is no edit and keeps `version`:
+   but agents/controllers are instructed to send it for read-modify-write. A write that has no version to check refuses
+   `If-Match` with 400 (VM-2948). Telemetry is no edit and keeps `version`:
    node heartbeats (VM-729) and what the use of an account measures (VM-2571: usage counters, provider limit windows,
    `checked_at`, a node login's `last_ok_at`); an account's state changes and owner actions bump it.
 2. **Idempotency.** All writes (POST creates and actions; PATCH, PUT and DELETE since VM-2004) accept `Idempotency-Key`
@@ -8315,7 +8316,8 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 - `name`: unique across all integrations (case-insensitive), 1–64 characters without `/` (the UI suggests a slug),
   renameable with the usual alias (the old name resolves through the newest `integration.renamed` event, like git
   providers VM-46 and accounts). The roles of every config layer that name it, and the Gitea a project's own registry
-  login names (`settings.git_provider`), follow the rename (VM-2454), so another integration may take the old name.
+  login names (`settings.git_provider`), follow the rename (VM-2454), and so do the pipeline steps that name it (a new
+  pipeline version, VM-2953), so another integration may take the old name.
   Names of migrated records are kept (`gitea`, `builtin`, `webpush`, `ntfy`,
   `telegram`, account names), so config values naming them stay valid; a clash between two migrated records (an
   account named like a git provider) gives the later one a `-2` suffix, recorded as a rename so its old API keeps

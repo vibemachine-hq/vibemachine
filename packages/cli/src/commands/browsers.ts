@@ -33,7 +33,7 @@ export const browserCommands: Command[] = [
   {
     path: ['browser', 'open'],
     summary: 'start a headless Chromium session of the project on a node; prints its CDP endpoint (owner token)',
-    write: true,
+    write: 'unversioned',
     options: {
       project: { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
       node: { type: 'string', value: '<node>', description: 'node name or id (default: the first able node)' },

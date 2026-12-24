@@ -212,7 +212,7 @@ export const scheduleCommands: Command[] = [
     summary:
       "add a schedule: --cron '<min hour day month weekday>' (owner's timezone; or @daily, @weekly…) --do <action>",
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       global: {
