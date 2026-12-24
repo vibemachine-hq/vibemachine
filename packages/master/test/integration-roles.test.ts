@@ -138,10 +138,10 @@ describe('integration roles (VM-818)', () => {
     });
   });
 
-  it('a disabled integration falls back as if unset, with a warning; a renamed one keeps resolving', async () => {
+  it('a disabled integration falls back as if unset, with a warning; the role follows a rename (VM-2454)', async () => {
     expect((await setProject({ repo_host: 'hub' })).statusCode).toBe(200);
     expect((await api('PATCH', '/integrations/hub', { name: 'hub-main' })).statusCode).toBe(200);
-    expect(await role('repo_host')).toMatchObject({ value: 'hub', effective: [{ name: 'hub-main' }] });
+    expect(await role('repo_host')).toMatchObject({ value: 'hub-main', effective: [{ name: 'hub-main' }] });
     expect((await api('PATCH', '/integrations/hub-main', { enabled: false })).statusCode).toBe(200);
     expect(await role('repo_host')).toMatchObject({
       effective: [],
