@@ -89,6 +89,7 @@ import {
   suggestName,
   tabOf,
   withSettingFields,
+  showsUrlField,
   urlProblem,
   removalBlockers,
   usedBy,
@@ -669,6 +670,7 @@ export function IntegrationDialog({
   const [name, setName] = useState(entry?.name ?? (initial ? suggestName(initial, taken) : ''));
   const [nameTouched, setNameTouched] = useState(entry !== null);
   const [url, setUrl] = useState(entry?.url ?? initial?.url ?? '');
+  const [urlEdited, setUrlEdited] = useState(false);
   const [method, setMethod] = useState<AuthChoice>(
     entry ? keptMethod(entry.auth.method) : (initial?.auth[0] ?? 'token'),
   );
@@ -731,6 +733,7 @@ export function IntegrationDialog({
       setSecretProblem(false);
     }
     if (!url.trim() || url.trim() === choice?.url) setUrl(next.url);
+    setUrlEdited(false);
     if (!nameTouched) setName(suggestName(next, taken));
     if (!next.auth.includes(method)) setMethod(next.auth[0] ?? 'token');
     // Keep what was typed into a field the next provider has too (owner from Gitea to Forgejo).
@@ -1152,17 +1155,23 @@ export function IntegrationDialog({
               <span>{`Renames ${entry.name}; the old name keeps resolving for a while.`}</span>
             ) : null}
           </label>
-          {needsUrl || url || choice?.optionalUrl ? (
+          {showsUrlField(choice, url, urlEdited) ? (
             <label className="flex flex-col gap-1 text-[12px] text-tx2">
               {choice?.optionalUrl ? 'URL (only with a token)' : 'URL'}
               <input
                 className={`${field} font-mono`}
                 value={url}
                 placeholder="https://"
-                onChange={(e) => setUrl(e.target.value)}
+                onChange={(e) => {
+                  setUrlEdited(true);
+                  setUrl(e.target.value);
+                }}
                 aria-invalid={url.trim() !== '' && urlErr !== null}
               />
               {url.trim() && urlErr ? <span className="text-red">{urlErr}</span> : null}
+              {!url.trim() && !needsUrl && choice?.provider === 'github' ? (
+                <span className="text-tx3">Empty = https://github.com.</span>
+              ) : null}
             </label>
           ) : null}
           {(choice?.auth.length ?? 0) > 1 ? (
