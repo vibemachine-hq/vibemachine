@@ -429,7 +429,7 @@ export class ProjectService {
    * Switches a project to another git provider (owner, task VM-1355) once its repos were moved there by hand (mirror →
    * push → change remote, decision 59): the new provider must host every repo the old one still hosts (both asked
    * through their APIs), else 409 (`details.reason` `not_hosted`) naming them. Repos the new provider hosts get its
-   * access, the others (own credential, external remotes) keep none of it; the old provider's PR and issue links are
+   * access when the owner set their remote (`remote_trusted`, VM-2270), the others (own credential, external remotes) keep none of it; the old provider's PR and issue links are
    * dropped (the same numbers name other objects on the new one). Tasks, runs, history and the repos' rows stay.
    * `dryRun` reports without changing anything.
    */
@@ -477,11 +477,16 @@ export class ProjectService {
         remote: r.remote,
         hosted,
         provider_access_before: r.provider_access,
-        provider_access: hosted,
+        provider_access: hosted && r.remote_trusted === true,
+        remote_trusted: r.remote_trusted === true,
       });
     }
     if (same && report.every((r) => r.provider_access === r.provider_access_before)) {
-      throw HttpError.conflict(`${project.slug} is on the ${name} git provider already`);
+      const unset = report.filter((r) => r.hosted && !r.provider_access).map((r) => r.name);
+      throw HttpError.conflict(
+        `${project.slug} is on the ${name} git provider already` +
+          (unset.length ? `; to connect ${unset.join(', ')}, set the same remote again as the owner` : ''),
+      );
     }
     // The same provider's links name the same objects: they stay.
     const links = same ? 0 : (gitLinks?.list({ project_id: project.id }).length ?? 0);
