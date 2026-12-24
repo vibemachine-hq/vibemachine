@@ -1234,7 +1234,8 @@ logged (`automation.executed` / `automation.failed` events); failures keep one o
 (`Automation <name> failed (N times)`, the newest error in its context and thread), resolved by the rule's next
 success (task 362). Loop guards: events with
 actor `automation:<id>` and `automation.*` events never trigger rules; `max_per_hour` (default 20) skips further
-executions in a rolling hour and reports that once.
+executions in a rolling hour and reports that once: one health item `limit:automation:<id>` while the rule stays at its
+limit, resolved after an hour without a skipped event or when the rule is changed or removed (VM-2475).
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /automations + list conventions (filters `project_id, name, enabled, created_at`) → `Automation {id, project_id, name, enabled, when {events[], if?}, then, max_per_hour, created_at, updated_at, version}` | O | `vibem automation ls` |

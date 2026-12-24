@@ -38,14 +38,13 @@ let w: World;
 let root: string;
 let remotes: string;
 let server: HttpGitServer;
-let port: number;
 beforeEach(async () => {
   w = await world();
   root = join(w.tmp, 'nodes');
   remotes = join(w.tmp, 'remotes');
   mkdirSync(remotes);
   seeds.copy(remotes, 'ws', { 'README.md': 'seed\n' });
-  port = await listenOnTestPort(async (p) => {
+  await listenOnTestPort(async (p) => {
     server = await startHttpGit(remotes, p, auth, { readOnly: { username: auth.username, password: 'read' } });
   });
 });
@@ -117,11 +116,11 @@ async function begin(
 async function session(away: boolean, file = 'feature.txt') {
   const s = await begin();
   const sha = s.commit(file);
-  if (away) await server.close();
+  if (away) server.down();
   s.boxes.print('c1', init(), text('done'), result('done'));
   s.boxes.finish('c1', 0);
   const exit = await s.ended();
-  if (away) server = await startHttpGit(remotes, port, auth);
+  if (away) server.up();
   return { ...s, sha, exit };
 }
 
@@ -136,7 +135,7 @@ describe('the commits of a run whose last push did not work (VM-2283)', () => {
 
   it('the git server (or the master) restarts at that moment: pushed once it is back, then the dir goes', async () => {
     const s = await session(true);
-    expect(s.exit.git_errors?.join()).toMatch(/Failed to connect|Couldn't connect|Connection refused/);
+    expect(s.exit.git_errors?.join()).toMatch(/unable to access .*(Empty reply|Recv failure|Connection reset)/);
     expect(s.exit).toMatchObject({ outcome: 'succeeded', work_kept: true });
     expect(await s.salvaged()).toMatchObject({
       pushed: [{ repo: 'workspace', branch, commits: [{ sha: s.sha }] }],
@@ -151,13 +150,13 @@ describe('the commits of a run whose last push did not work (VM-2283)', () => {
   it('a node restarted meanwhile goes on with it, still without a WIP commit', async () => {
     const s = await begin({ executor: { keptTerminalRetryMs: [3600_000, 3600_000] } });
     const sha = s.commit('feature.txt');
-    await server.close();
+    server.down();
     s.boxes.finish('c1', 0);
     s.boxes.print('c1', init(), result('done'));
     await s.ended();
     expect(existsSync(w.stateFile())).toBe(true);
     await s.ex.drain();
-    server = await startHttpGit(remotes, port, auth);
+    server.up();
     const next = w.executor(s.boxes, {
       workspace: new WorkspaceManager(root, undefined, { protocols: ['http'] }) as never,
     });
@@ -344,9 +343,9 @@ describe('commits a run made outside its run branch (VM-2422)', () => {
     const own = s.commit('own.txt');
     git(s.ws, 'checkout', '-q', '-b', 'try', base);
     const other = s.commit('other.txt');
-    await server.close();
+    server.down();
     const exit = await finish(s);
-    server = await startHttpGit(remotes, port, auth);
+    server.up();
     expect(exit.work_kept).toBe(true);
     const aside = `${branch}-salvaged-${other.slice(0, 8)}`;
     expect((await s.salvaged()).pushed).toMatchObject([
