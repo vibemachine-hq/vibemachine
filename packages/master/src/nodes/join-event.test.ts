@@ -6,6 +6,28 @@ import { TokenService } from '../auth/tokens.js';
 import { EventBus } from '../events/index.js';
 import { NodeService } from './service.js';
 
+it('a created join token is audited with its actor, never its secret; without an actor it is not (VM-2913)', () => {
+  const db = memoryDb();
+  const svc = new NodeService({
+    db,
+    tokens: new TokenService({ repos: db.repos, now: db.clock! }),
+    events: new EventBus({ repos: db.repos }),
+    now: db.clock!,
+  });
+  try {
+    const { token, secret } = svc.createJoinToken({ name: 'nuc' }, 'owner');
+    svc.createJoinToken({ name: 'local node' });
+    const events = db.repos.events.list({ type: 'token.created' });
+    expect(events).toEqual([
+      expect.objectContaining({ actor: 'owner', data: { id: token.id, name: 'nuc', scope: 'join' } }),
+    ]);
+    expect(JSON.stringify(events)).not.toContain(secret);
+  } finally {
+    svc.stop();
+    db.close();
+  }
+});
+
 it('a join publishes node.status with the id of its join token, never its secret', () => {
   const db = memoryDb();
   const svc = new NodeService({

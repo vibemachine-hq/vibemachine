@@ -254,6 +254,20 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     const html = render(ctx(), <FieldChangeLine path="network.policy" />);
     expect(html).toContain('Changed 1 h ago by Controller');
     expect(html).toContain('aria-label="Revert');
+    // Beside Reset, a revert that would only take the value out of the layer is left out (VM-2814).
+    const change = (before: unknown): ConfigChange => ({
+      path: 'cluster.scheduler',
+      before,
+      after: 'off',
+      actor: 'owner',
+      at: at(1),
+      version: 4,
+    });
+    const line = (before: unknown) =>
+      render(ctx({ changes: [change(before)] }), <FieldChangeLine path="cluster.scheduler" hasReset />);
+    expect(line(undefined)).toContain('Changed 1 h ago by owner');
+    expect(line(undefined)).not.toContain('Revert');
+    expect(line('on')).toContain('aria-label="Revert');
     expect(render(ctx(), <FieldChangeLine path="cycle.size" />)).toBe('');
     expect(renderToString(<FieldChangeLine path="network.policy" />)).toBe('');
   });

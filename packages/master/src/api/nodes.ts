@@ -457,7 +457,7 @@ export function registerNodeRoutes(
       listenPort: address?.listenPort ?? 3100,
     });
     const created = {
-      ...nodes.createJoinToken(body),
+      ...nodes.createJoinToken(body, actorOf(principal)),
       ca_fingerprint: fingerprint,
       // The node joins over the master's TLS on the same port when it has the internal CA (task 260).
       master_url: fingerprint ? where.origin.replace(/^http:/i, 'https:') : where.origin,
