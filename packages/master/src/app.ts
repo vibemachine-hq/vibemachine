@@ -5246,6 +5246,7 @@ export async function buildApp({
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           actions: automationActions,
+          health: new HealthItems({ repos: db.repos, events: bus, now }),
         });
         // Runbooks (task 456): run as a chat with the runbook prompt; the run's end is recorded on the runbook.
         const runbooks = new RunbookService({
@@ -5829,8 +5830,14 @@ export async function buildApp({
         }
         {
           let scheduleTimer: NodeJS.Timeout | undefined;
-          const scheduleTick = () =>
+          const scheduleTick = () => {
             void schedules.tick().catch((err: unknown) => app.log.warn({ err }, 'schedule tick failed'));
+            try {
+              automations.settleLimits();
+            } catch (err) {
+              app.log.warn({ err }, 'settling automation limits failed');
+            }
+          };
           app.addHook('onReady', async () => {
             schedules.recompute();
             scheduleTick();

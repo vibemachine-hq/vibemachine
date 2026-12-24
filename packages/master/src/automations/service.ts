@@ -8,6 +8,10 @@
  *
  * Failures are reported as one open, non-blocking inbox item per rule (task 362): later failures update it (count,
  * latest error, a thread message) instead of opening more, and the rule's next success resolves it.
+ *
+ * A rule at its hourly limit has one health item too (VM-2475). The hour is a rolling one, so a busy rule runs once
+ * each time a slot gets free and is over the limit again at once: that is still the same report. It ends once an hour
+ * passed without a skipped event, or when the rule is changed or removed.
  */
 import { createHmac } from 'node:crypto';
 import {
@@ -26,6 +30,7 @@ import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { OutboxConsumer } from '../events/outbox.js';
+import type { HealthItems } from '../inbox/health.js';
 import type { InlineSecrets } from '../secrets/inline.js';
 import { withCorrelation } from '../observability/context.js';
 
@@ -59,6 +64,8 @@ export interface AutomationActions {
 export interface AutomationServiceDeps {
   repos: Pick<Repositories, 'automations' | 'projects'>;
   actions: AutomationActions;
+  /** The item of a rule at its hourly limit (VM-2475); without it a plain inbox item is created once per period. */
+  health?: Pick<HealthItems, 'raise' | 'resolve' | 'episodesWith'>;
   events?: EventBus;
   /** Signs webhook bodies with a vault secret. */
   vault?: { reveal(name: string): string };
@@ -152,6 +159,10 @@ const FAILURE_TITLE = /^(?:Automation|Schedule) .+ failed(?: \((\d+)(?: times|×
 /** The health key of the failure item of a rule or schedule (`automation:<id>`, `schedule:<id>`). */
 export const failureKey = (actor: string) => `failure:${actor}`;
 
+const LIMIT_KEY = 'limit:automation:';
+/** The health key of the item of a rule at its hourly limit. */
+export const limitKey = (ruleId: string) => `${LIMIT_KEY}${ruleId}`;
+
 /** The open failure items a rule (`automation:<id>`) reported: by key, by title only for items from before VM-166. */
 export function automationFailureItems(
   repos: Pick<Repositories, 'inbox'>,
@@ -241,6 +252,7 @@ export class AutomationService {
     }
     const rule = this.deps.repos.automations.update(id, { ...body, ...(then ? { then } : {}) } as Partial<Automation>)!;
     this.publish('automation.updated', rule, actor, `automation ${rule.name} changed`);
+    this.deps.health?.resolve(limitKey(id), 'the rule was changed');
     if (rule.name !== current.name) {
       // Rules are addressed by id; the event records the rename in the audit log (task VM-103).
       this.publish('automation.renamed', rule, actor, `automation renamed ${current.name} → ${rule.name}`, {
@@ -264,6 +276,7 @@ export class AutomationService {
     const rule = checkVersion(this.get(id), opts.ifMatch);
     this.deps.repos.automations.delete(id);
     this.publish('automation.deleted', rule, actor, `automation ${rule.name} removed`);
+    this.deps.health?.resolve(limitKey(id), 'the rule was removed');
     const inline = this.deps.inline;
     const secret = rule.then.kind === 'webhook' ? rule.then.secret : undefined;
     const unused =
@@ -293,6 +306,7 @@ export class AutomationService {
     });
   }
 
+  /** The whole log of a rule, newest first. */
   executions(id: string): AutomationExecution[] {
     this.get(id);
     return this.deps.repos.automations.executions(id);
@@ -348,7 +362,7 @@ export class AutomationService {
     const since = new Date(this.now() - HOUR_MS).toISOString();
     const recent = repo.countSince(rule.id, since);
     if (recent >= rule.max_per_hour) {
-      const previous = repo.executions(rule.id, 1)[0];
+      const reported = repo.skippedSince(rule.id, since);
       const claimed = repo.claim({
         automation_id: rule.id,
         event_seq: row.seq,
@@ -358,16 +372,7 @@ export class AutomationService {
         result: { reason: 'max_per_hour', limit: rule.max_per_hour },
         at: this.iso(),
       });
-      // One inbox item when a rule starts hitting its limit, not one per skipped event.
-      if (claimed && previous?.status !== 'skipped') {
-        this.report(
-          rule,
-          projectId,
-          `Automation ${rule.name} paused by its limit`,
-          `It ran ${recent} times in the last hour (max_per_hour ${rule.max_per_hour}); further events are skipped ` +
-            `until the hour has passed. Raise the limit or narrow the rule if this is expected.`,
-        );
-      }
+      if (claimed) this.reportLimit(rule, projectId, recent, reported);
       return;
     }
     const execution = repo.claim({
@@ -564,6 +569,39 @@ export class AutomationService {
       );
     } catch {
       // the execution row and the automation.failed event still carry the outcome
+    }
+  }
+
+  /** One inbox item while a rule stays at its limit, not one per skipped event or freed slot (VM-2475). */
+  private reportLimit(rule: Automation, projectId: string | null, recent: number, reported: boolean): void {
+    const title = `Automation ${rule.name} paused by its limit`;
+    const context =
+      `It ran ${recent} times in the last hour (max_per_hour ${rule.max_per_hour}); further events are skipped ` +
+      `until the hour has passed. Raise the limit or narrow the rule if this is expected.`;
+    if (!this.deps.health) {
+      if (!reported) this.report(rule, projectId, title, context);
+      return;
+    }
+    try {
+      this.deps.health.raise({
+        key: limitKey(rule.id),
+        title,
+        context,
+        project_id: rule.project_id,
+        by: `automation:${rule.id}`,
+      });
+    } catch {
+      // the skipped execution is logged; the next skipped event reports again
+    }
+  }
+
+  /** Resolves the limit items of rules that skipped nothing for an hour (called on a timer). */
+  settleLimits(): void {
+    const since = new Date(this.now() - HOUR_MS).toISOString();
+    for (const item of this.deps.health?.episodesWith(LIMIT_KEY) ?? []) {
+      const id = item.dedup_key!.slice(LIMIT_KEY.length);
+      if (this.deps.repos.automations.skippedSince(id, since)) continue;
+      this.deps.health!.resolve(item.dedup_key!, 'no event was skipped for an hour');
     }
   }
 
