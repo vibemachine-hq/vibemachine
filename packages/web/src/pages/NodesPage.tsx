@@ -60,6 +60,7 @@ import { nodesRunSummary, runKpi, runSlots, useGlobalEffectiveConfig, useRunsOve
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { RowMenu } from './automations/AutomationRow.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
+import { NodeStatusDialog } from './settings/DatabaseMaintenanceCard.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { deviceForm, type DeviceForm, devicePatch, rebaseDeviceForm } from './deviceForm.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
@@ -1267,6 +1268,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [deletingLogins, setDeletingLogins] = useState(false);
+  const [settingStatus, setSettingStatus] = useState(false);
   const simple = useSimple();
   const held = heldCordon(n);
   const action = useMutation({
@@ -1326,12 +1328,13 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
           {/* At the right end of its row: the menu opens to the left. */}
           <div className="max-lg:ml-auto">
             <RowMenu
-              label={`More for ${n.name}: rename, ${simple ? '' : 'delete logins, '}remove`}
+              label={`More for ${n.name}: rename, ${simple ? '' : 'set status, delete logins, '}remove`}
               items={[
                 { label: 'Rename…', onSelect: () => setRenaming(true) },
                 ...(simple
                   ? []
                   : [
+                      { label: 'Set status…', onSelect: () => setSettingStatus(true) },
                       {
                         label: 'Delete account logins on this machine…',
                         danger: true,
@@ -1342,6 +1345,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
               ]}
             />
           </div>
+          {settingStatus ? <NodeStatusDialog node={n} onClose={() => setSettingStatus(false)} /> : null}
           {renaming ? <RenameNode node={n} onClose={() => setRenaming(false)} /> : null}
           <RemoveNode
             node={n}
