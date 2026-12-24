@@ -528,6 +528,11 @@ one project.
   master notes it on the run (`stamps.work_kept`), answers `secrets.request` as for a lost run until the node reports
   `run.salvaged` (also with nothing pushed), and test work on the run's tasks waits meanwhile. A branch the agent
   rewrote after it was pushed goes to `<branch>-salvaged`, never forced; the git proxy lets only the node push that name.
+  **A session that sleeps with such work (VM-2869)**, a chat, a controller, a run taken over or kept on a limit, reports
+  `work_kept` with its `idle` exit too, and its kept state on disk names the repos. Post-run git of its next turn pushes the work;
+  an exit without `work_kept` then clears the stamp (a failed wake-up does not). When the session ends while it sleeps, or
+  while it wakes up, its work is salvaged as above before the dir goes. A node that was away learns of the end when it
+  connects (the master repeats `run.stop` for runs with `work_kept` that ended within 7 days) or asks at its start.
   **Commits outside the run branch (VM-2422):** before post-run git and a salvage read the run branch, the node looks at
   the checked-out HEAD (another branch, or none) and the other local branches for commits the run made (committed since
   the run was created) that neither the run branch nor a branch of the remote has. When HEAD continues the run branch,
@@ -4218,7 +4223,9 @@ event's `data.placement`.
   idle run's kept session is also on disk (`<data>/terminals/runs/kept/<id>.json`, never secrets); the next node
   process keeps its session dir — worktree and the CLI's conversation in `<provider>-config` — so the next message
   resumes it, and session shells work on it again. Such a state expires 14 days after the run went idle (the master
-  may have ended the run while the node was away; the dir is then reaped like other leftovers). A session that was
+  may have ended the run while the node was away; the dir is then reaped like other leftovers), but not while it has work
+  that is not pushed: the node then asks the master at its start, and the session stays as long as it is `idle` there
+  (VM-2869). A session that was
   mid-turn when the node process ended is kept the same way (VM-2220). Every start and resume creates the session's
   meta dir again; a kept session without its worktree is recreated from the remotes with a warning. **A wake-up that
   fails** before its agent started (VM-2477: Docker restarting, a required folder not mounted, a tool or image that cannot

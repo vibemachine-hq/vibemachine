@@ -1390,6 +1390,8 @@ export class RunService {
     if (now.status === 'idle') {
       const ended = this.end(now, 'stopped', reason, actor);
       this.dispatcher.mergeEnded?.(ended);
+      // The node may have asked for credentials to push its work before this end (VM-2869): refused then, it asks again.
+      if (now.node_id && now.stamps?.work_kept) void this.dispatcher.stop(now, reason).catch(() => false);
       return ended;
     }
     // The node is only disconnected (VM-2014; past the unreachable grace its runs are lost already) or did not answer

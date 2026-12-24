@@ -777,6 +777,35 @@ describe('stop racing the session going idle (task VM-93)', () => {
     expect(started).toBe(1);
   });
 
+  it('a session that went idle with work its node could not push is stopped there once more, after its end (VM-2869)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'chat',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: pi.id,
+    } as never) as Run;
+    const seen: string[] = [];
+    svc.setDispatcher({
+      start: () => Promise.resolve(),
+      stop: (r) => {
+        const now = mdb.repos.runs.get(r.id) as Run;
+        seen.push(now.status);
+        if (now.status === 'running') {
+          mdb.repos.runs.update(r.id, { stamps: { work_kept: { at: new Date().toISOString() } } });
+          svc.idle(now, 'idle after its turn', 'node:pi');
+        }
+        return Promise.resolve(false);
+      },
+    } as RunDispatcher);
+    expect(await svc.stop(run, 'owner')).toMatchObject({ status: 'stopped' });
+    expect(seen).toEqual(['running', 'stopped']);
+  });
+
   it('an idle report with a stale copy of the run still sees the refresh and ends it', () => {
     const run = mdb.repos.runs.create({
       project_id: project.id,

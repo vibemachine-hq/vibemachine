@@ -3,7 +3,7 @@
 // run before it, the dir stays and the node pushes the work with fresh credentials, like that of a lost run (SPEC §3.3).
 // Real git, workspaces and transcript spool; only the containers are fakes.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { NodeRunSalvagedMessage, Runtime, RuntimeHandle } from '@vibem/shared';
@@ -353,5 +353,127 @@ describe('commits a run made outside its run branch (VM-2422)', () => {
       { branch: aside, commits: [{ sha: other }] },
     ]);
     expect(git(s.bare, 'rev-parse', aside)).toBe(other);
+  });
+});
+
+describe('a session that sleeps with work whose last push failed (VM-2869)', () => {
+  const refusal = (status: string) =>
+    Object.assign(new Error(`run ${RUN} is ${status}; secrets are only delivered to active runs`), {
+      code: 'forbidden',
+    });
+  const keptFile = () => join(w.tmp, 'run-state', 'kept', `${RUN}.json`);
+  const creds = () => Promise.resolve({ ...salvageCreds, VIBEM_GIT_ORIGIN: server.url });
+
+  /** A session with a commit that goes idle while the git server is away; the server is back afterwards. */
+  async function asleep() {
+    const s = await begin();
+    s.boxes.print('c1', init(), text('working'));
+    const sha = s.commit('feature.txt');
+    server.down();
+    await s.ex.stop(RUN, 'taken over', false, true);
+    const exit = await s.ended();
+    server.up();
+    expect(exit).toMatchObject({ outcome: 'idle', work_kept: true });
+    expect(exit.git_errors).toHaveLength(1);
+    expect(s.ex.hasKeptSession(RUN)).toBe(true);
+    return { ...s, sha };
+  }
+  /** The next node process; `answer` is the master's to its question about the run. */
+  async function restarted(
+    s: Awaited<ReturnType<typeof asleep>>,
+    answer: () => Promise<Record<string, string>>,
+    extra: Partial<RunExecutorOptions> = {},
+  ) {
+    await s.ex.drain();
+    const next = w.executor(s.boxes, {
+      workspace: new WorkspaceManager(root, undefined, { protocols: ['http'] }) as never,
+      keptTerminalRetryMs: [20, 20],
+      ...extra,
+    });
+    let asked = 0;
+    next.attach({
+      ...s.rec.channel,
+      requestSecrets: () => {
+        asked++;
+        return answer();
+      },
+    });
+    await next.reapOrphans();
+    await until(() => asked > 0, 5000, 'the master is asked');
+    return next;
+  }
+  const resume = (s: Awaited<ReturnType<typeof asleep>>) =>
+    s.ex.start(run({ resume_session: 'S1', repos: [{ ...repo, remote: `${server.url}/ws.git` }] }));
+
+  it('ended while idle: its commits are pushed, then the dir goes', async () => {
+    const s = await asleep();
+    await s.ex.stop(RUN, 'stopped by owner');
+    expect(await s.salvaged()).toMatchObject({ pushed: [{ branch, commits: [{ sha: s.sha }] }], errors: [] });
+    expect(git(s.bare, 'rev-parse', branch)).toBe(s.sha);
+    expect(s.ex.hasKeptSession(RUN)).toBe(false);
+    expect([existsSync(keptFile()), existsSync(w.stateFile())]).toEqual([false, false]);
+  });
+
+  it('the next turn pushes them: nothing is left when the session ends', async () => {
+    const s = await asleep();
+    await resume(s);
+    await until(() => s.boxes.boxes.size === 2, 8000, 'resumed');
+    s.boxes.print('c2', init(), text('working'));
+    await s.ex.stop(RUN, 'taken over', false, true);
+    await until(() => s.rec.exits.length === 2, 8000, 'second exit');
+    expect(s.rec.exits[1]).toMatchObject({ outcome: 'idle', branches: { workspace: branch } });
+    expect(s.rec.exits[1]!.work_kept).toBeUndefined();
+    expect(git(s.bare, 'rev-parse', branch)).toBe(s.sha);
+    await s.ex.stop(RUN, 'stopped by owner');
+    expect(existsSync(s.sessionDir)).toBe(false);
+    expect(s.rec.salvaged).toEqual([]);
+  });
+
+  it('stopped while it wakes up, before its agent started: they are pushed too', async () => {
+    const s = await asleep();
+    await resume(s);
+    await s.ex.stop(RUN, 'stopped by owner');
+    await until(() => s.rec.exits.length === 2, 8000, 'second exit');
+    expect(s.boxes.boxes.size).toBe(1);
+    expect(s.rec.exits[1]).toMatchObject({ outcome: 'stopped', work_kept: true });
+    await s.salvaged();
+    expect(git(s.bare, 'rev-parse', branch)).toBe(s.sha);
+  });
+
+  it('a node restart keeps it asleep, also past its 14 days; its end then pushes them', async () => {
+    const s = await asleep();
+    const at = (JSON.parse(readFileSync(keptFile(), 'utf8')) as { at: string }).at;
+    let status = 'idle';
+    const next = await restarted(s, () => (status === 'idle' ? Promise.reject(refusal(status)) : creds()), {
+      now: () => Date.now() + 15 * 24 * 3600_000,
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(next.hasKeptSession(RUN)).toBe(true);
+    expect(existsSync(s.sessionDir)).toBe(true);
+    expect((JSON.parse(readFileSync(keptFile(), 'utf8')) as { at: string }).at).toBe(at);
+    status = 'stopped';
+    await next.stop(RUN, 'stopped by owner');
+    await s.salvaged();
+    expect(git(s.bare, 'rev-parse', branch)).toBe(s.sha);
+  });
+
+  it('ended while the node was away: the next node process pushes them', async () => {
+    const s = await asleep();
+    const next = await restarted(s, creds);
+    await s.salvaged();
+    expect(git(s.bare, 'rev-parse', branch)).toBe(s.sha);
+    expect(next.hasKeptSession(RUN)).toBe(false);
+    expect(existsSync(keptFile())).toBe(false);
+  });
+
+  it('ended while the node still asks about the idle session: the late answer does not keep it', async () => {
+    const s = await asleep();
+    let refuse: ((err: Error) => void) | undefined;
+    const next = await restarted(s, () => (refuse ? creds() : new Promise((_, reject) => (refuse = reject))));
+    await next.stop(RUN, 'stopped by owner');
+    refuse!(refusal('idle'));
+    await s.salvaged();
+    expect(git(s.bare, 'rev-parse', branch)).toBe(s.sha);
+    expect(next.hasKeptSession(RUN)).toBe(false);
   });
 });

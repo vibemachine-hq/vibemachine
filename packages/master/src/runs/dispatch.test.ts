@@ -2155,6 +2155,36 @@ describe('work the node keeps after a failed push (VM-2283)', () => {
     exit(handled);
     expect(at(handled)).toBeUndefined();
   });
+
+  it('for a sleeping session until a later turn pushed it; a failed wake-up changes nothing (VM-2869)', () => {
+    const chat = mkRun({ status: 'running', mode: 'chat', session_ref: 'S1' } as never);
+    exit(chat, { outcome: 'idle' });
+    expect(at(chat)).toBeDefined();
+    expect(mdb.repos.runs.get(chat.id)?.reason).toContain('pushes it after the next turn or when the session ends');
+    const wake = () => mdb.repos.runs.update(chat.id, { status: 'starting' });
+    wake();
+    exit(chat, { outcome: 'idle', resume_failed: true, git_errors: undefined, work_kept: undefined });
+    expect(at(chat)).toBeDefined();
+    wake();
+    exit(chat, { outcome: 'idle', git_errors: undefined, work_kept: undefined });
+    expect(at(chat)).toBeUndefined();
+  });
+
+  it('a node that comes back hears that such a session ended meanwhile (VM-2869)', () => {
+    const ended = (daysAgo: number, stamps: Partial<NonNullable<Run['stamps']>>) => {
+      const { id } = mkRun({ status: 'stopped', mode: 'chat' } as never);
+      const ended_at = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+      return mdb.repos.runs.update(id, { reason: 'stopped by owner', ended_at, stamps } as never) as Run;
+    };
+    const kept = { work_kept: { at: new Date().toISOString() } };
+    const away = ended(1, kept);
+    ended(1, {}); // everything is pushed
+    ended(8, kept); // its node gets no credentials any more
+    const stop = vi.spyOn(dispatcher, 'stop').mockResolvedValue(true);
+    dispatcher.onNodeSessions(nodeId, []);
+    expect(stop.mock.calls.map(([r, why]) => [r.id, why])).toEqual([[away.id, 'stopped by owner']]);
+    stop.mockRestore();
+  });
 });
 
 describe('NodeRunDispatcher.onNodeSessions (task 269)', () => {

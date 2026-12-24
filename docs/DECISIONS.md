@@ -7148,3 +7148,12 @@ A 301 or 302 turned the POST into a GET without the event, and the 200 of the pa
 Any redirect now fails the execution or the gate job, with the new address in the error, as in the notification webhook
 and the pipelines' http step. This includes 307 and 308, which keep the POST and used to work: the signed message would
 go to an address the owner never entered. Such a webhook needs its final address as the URL.
+
+### 2026-12-24 — Work a sleeping session could not push outlives the session's end (VM-2869)
+
+VM-2283 kept the session dir of a run that ended with a failed push, but not that of a session that went idle with one
+and was ended later. The node now remembers the repos in the kept state and salvages them at the end. It does not retry
+while the session sleeps: the next turn pushes anyway, and the master gives an idle run no credentials. The 14 days of a
+kept session do not apply to one with such work, because the dir is the only copy; it stays until the session ends.
+A stop that did not reach the node is repeated when the node connects: waiting for its next restart could take longer
+than the 7 days in which the master still gives credentials.
