@@ -140,19 +140,19 @@ async function ciWait(ctx: Context, id: string, repo: string | undefined): Promi
     const r = await patient(() => op(ctx, 'repo_host', 'ci.run', { repo, id }));
     const run = r.result as CiRun | null;
     if (!run) {
-      ctx.io.err(`vibem: CI run ${id} not found (${r.integration})`);
+      ctx.err(`vibem: CI run ${id} not found (${r.integration})`);
       return 1;
     }
     if (run.status === 'completed') {
       ctx.print({ ...r, result: run }, () => ciDone(run));
       return run.conclusion === 'success' ? 0 : 1;
     }
-    if (run.status !== last) ctx.io.err(`${run.workflow} on ${run.branch || '-'}: ${run.status}`);
+    if (run.status !== last) ctx.err(`${run.workflow} on ${run.branch || '-'}: ${run.status}`);
     last = run.status;
     const left = deadline - now();
     if (left <= 0) {
       ctx.print({ ...r, result: run }, () => [`${run.workflow}: ${run.status}`]);
-      ctx.io.err(`vibem: CI run ${id} still ${run.status} after ${timeoutS}s (${run.url})`);
+      ctx.err(`vibem: CI run ${id} still ${run.status} after ${timeoutS}s (${run.url})`);
       return 1;
     }
     await sleep(Math.min(CI_POLL_MS, left));
@@ -306,7 +306,7 @@ export const forgeCommands: Command[] = [
       const r = await op(ctx, 'repo_host', 'pr.get', { repo, number: n });
       const pr = r.result as Pull | null;
       if (!pr) {
-        ctx.io.err(`pull request #${n} not found (${r.integration})`);
+        ctx.err(`pull request #${n} not found (${r.integration})`);
         return 1;
       }
       const comments = ctx.flag('no-comments')
@@ -373,7 +373,7 @@ export const forgeCommands: Command[] = [
       const r = await op(ctx, 'issue_sources', 'issue.get', { repo, number: n });
       const issue = r.result as Issue | null;
       if (!issue) {
-        ctx.io.err(`issue #${n} not found (${r.integration})`);
+        ctx.err(`issue #${n} not found (${r.integration})`);
         return 1;
       }
       const comments = ctx.flag('no-comments')
@@ -453,7 +453,7 @@ export const forgeCommands: Command[] = [
       const d = r.result as { workflow: string; ref: string; run: CiRun | null; runs_url: string };
       if (ctx.flag('wait') && d.run) {
         // One answer on stdout: the finished run (the start goes to stderr).
-        ctx.io.err(`started ${d.workflow} on ${d.ref}: run ${d.run.id} ${d.run.url}`);
+        ctx.err(`started ${d.workflow} on ${d.ref}: run ${d.run.id} ${d.run.url}`);
         return ciWait(ctx, d.run.id, repo);
       }
       ctx.print(r, () =>
@@ -502,7 +502,7 @@ export const forgeCommands: Command[] = [
       });
       const res = r.result as { run: CiRun | null; jobs: CiJobLog[] };
       if (!res.run) {
-        ctx.io.err(`vibem: no CI run found (${r.integration})`);
+        ctx.err(`vibem: no CI run found (${r.integration})`);
         return 1;
       }
       const run = res.run;
@@ -556,7 +556,7 @@ export const forgeCommands: Command[] = [
       const r = await op(ctx, 'repo_host', 'ci.jobs', { repo: ctx.str('repo'), id });
       const res = r.result as { run: CiRun | null; jobs: CiJobInfo[] } | null;
       if (!res?.run) {
-        ctx.io.err(`vibem: CI run ${id} not found (${r.integration})`);
+        ctx.err(`vibem: CI run ${id} not found (${r.integration})`);
         return 1;
       }
       const run = res.run;
@@ -592,7 +592,7 @@ export const forgeCommands: Command[] = [
       });
       const res = r.result as (BranchChecks & { ref: string }) | null;
       if (!res) {
-        ctx.io.err(`vibem: no branch, tag or commit ${ref} (${r.integration})`);
+        ctx.err(`vibem: no branch, tag or commit ${ref} (${r.integration})`);
         return 1;
       }
       ctx.print(r, () => [...untrusted(r), ...checksLines(ref, res)]);

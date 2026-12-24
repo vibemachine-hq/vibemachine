@@ -126,6 +126,10 @@ export type ProviderName = 'claude' | 'codex';
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** Suffix of the mark file of a tool version being installed (`tools/<name>/.<version>.installing`; task VM-2266). */
+const INSTALLING = '.installing';
+const unfinishedVersions = (entries: readonly string[]) =>
+  entries.filter((e) => e.startsWith('.') && e.endsWith(INSTALLING)).map((e) => e.slice(1, -INSTALLING.length));
 /** Read-only cache seed shared by every project (`cache/shared/`, owner-filled). */
 const SHARED_CACHE = 'shared';
 
@@ -264,6 +268,67 @@ export class NodeDataDir {
     return dir;
   }
 
+  /**
+   * How far the install of a tool version got (task VM-2266), from empty mark files beside its directory
+   * (`.<version>.installing`, `.<version>.installed`): a node that restarts during an install leaves the first one.
+   * `unknown` = a directory without a mark (installed before the marks existed, or by hand).
+   */
+  async toolInstallState(
+    name: string,
+    version: string,
+    platform?: ToolPlatform,
+  ): Promise<'absent' | 'installing' | 'installed' | 'unknown'> {
+    const p = this.toolInstallPaths(name, version, platform);
+    if (!(await lstat(p.dir).catch(() => null))?.isDirectory()) return 'absent';
+    if (await lstat(p.installing).catch(() => null)) return 'installing';
+    return (await lstat(p.installed).catch(() => null)) ? 'installed' : 'unknown';
+  }
+
+  /** Starts an install: marks the version as being installed and returns its directory, emptied of any leftovers. */
+  async beginToolInstall(name: string, version: string, platform?: ToolPlatform): Promise<string> {
+    const p = this.toolInstallPaths(name, version, platform);
+    await mkdir(dirname(p.dir), { recursive: true });
+    await writeFile(p.installing, '');
+    await rm(p.installed, { force: true });
+    await rm(p.dir, { recursive: true, force: true });
+    return this.toolVersionDir(name, version, platform);
+  }
+
+  /** Marks a version as completely installed (its install and check passed). */
+  async finishToolInstall(name: string, version: string, platform?: ToolPlatform): Promise<void> {
+    const p = this.toolInstallPaths(name, version, platform);
+    await writeFile(p.installed, '');
+    await rm(p.installing, { force: true });
+  }
+
+  /** Removes a tool version (and `current` when it names it); cut off half-way it counts as not installed. */
+  async removeToolVersion(name: string, version: string, platform?: ToolPlatform): Promise<void> {
+    const p = this.toolInstallPaths(name, version, platform);
+    if ((await this.currentTool(name, platform)) === version) await rm(join(dirname(p.dir), 'current'));
+    if (await lstat(p.dir).catch(() => null)) await writeFile(p.installing, '');
+    await rm(p.dir, { recursive: true, force: true });
+    await rm(p.installed, { force: true });
+    await rm(p.installing, { force: true });
+  }
+
+  /** Versions of a tool whose install (or removal) has not finished: running now, or cut off by a node restart. */
+  async unfinishedToolVersions(name: string, platform?: ToolPlatform): Promise<string[]> {
+    const entries = await readdir(join(this.toolsPath(platform), check(NAME, name, 'tool name'))).catch(
+      () => [] as string[],
+    );
+    return unfinishedVersions(entries);
+  }
+
+  private toolInstallPaths(name: string, version: string, platform?: ToolPlatform) {
+    const toolDir = join(this.toolsPath(platform), check(NAME, name, 'tool name'));
+    const v = check(VERSION, version, 'tool version');
+    return {
+      dir: join(toolDir, v),
+      installing: join(toolDir, `.${v}${INSTALLING}`),
+      installed: join(toolDir, `.${v}.installed`),
+    };
+  }
+
   /** Atomically points `tools/<name>/current` at an installed version (running sessions keep their version's files). */
   async activateTool(name: string, version: string, platform?: ToolPlatform): Promise<void> {
     const toolDir = join(this.toolsPath(platform), check(NAME, name, 'tool name'));
@@ -307,7 +372,10 @@ export class NodeDataDir {
     return readlink(join(this.toolsPath(platform), check(NAME, name, 'tool name'), 'current')).catch(() => undefined);
   }
 
-  /** Installed tools with their active version (tools without `current` are skipped). */
+  /**
+   * Installed tools with their active version (tools without `current` are skipped). A version whose install has not
+   * finished is not listed (task VM-2266).
+   */
   async tools(platform?: ToolPlatform): Promise<{ name: string; version: string; versions: string[] }[]> {
     const out: { name: string; version: string; versions: string[] }[] = [];
     const names = await readdir(this.toolsPath(platform)).catch(() => [] as string[]);
@@ -315,9 +383,9 @@ export class NodeDataDir {
       if (!NAME.test(name)) continue;
       const version = await this.currentTool(name, platform);
       if (!version) continue;
-      const versions = (await readdir(join(this.toolsPath(platform), name))).filter(
-        (v) => v !== 'current' && VERSION.test(v),
-      );
+      const entries = await readdir(join(this.toolsPath(platform), name));
+      const unfinished = new Set(unfinishedVersions(entries));
+      const versions = entries.filter((v) => v !== 'current' && VERSION.test(v) && !unfinished.has(v));
       out.push({ name, version, versions: versions.sort() });
     }
     return out;
@@ -500,7 +568,8 @@ export class NodeDataDir {
       check(VERSION, version, 'tool version');
       const t = installed.find((x) => x.name === name);
       const present =
-        t?.versions.includes(version) ?? (await lstat(join(toolsDir, name, version)).catch(() => null))?.isDirectory();
+        t?.versions.includes(version) ??
+        ['installed', 'unknown'].includes(await this.toolInstallState(name, version, platform));
       if (!present) throw new Error(`pinned ${name} ${version} is not installed on this node`);
       chosen.set(name, version);
     }

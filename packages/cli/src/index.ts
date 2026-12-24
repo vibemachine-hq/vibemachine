@@ -3,6 +3,7 @@ import { deprecationWarnings, helpOf, overview, parseCommand, UsageError, usageO
 import { loadAllCommands, loadCommandsFor } from './commands/registry.js';
 import { Context, describeError, OwnerApplied, TAKEN_EXIT } from './context.js';
 import type { CliIO } from './io.js';
+import { clean } from './output.js';
 import { closest, didYouMean, groupOf, resolveCommand } from './resolve.js';
 import { loadSettings } from './settings.js';
 
@@ -61,20 +62,20 @@ export async function main(argv: readonly string[], io: CliIO, given?: readonly 
     return (await command.run(ctx)) ?? 0;
   } catch (err) {
     if (err instanceof UsageError) {
-      io.err(`vibem: ${err.message}`);
+      io.err(clean(`vibem: ${err.message}`));
       io.err(`usage: ${usageOf(err.command ?? command)}`);
       return 2;
     }
     if (err instanceof OwnerApplied) {
-      io.err(`vibem: ${err.message}`);
+      io.err(clean(`vibem: ${err.message}`));
       return 0;
     }
     if (err instanceof ApiError) {
-      for (const l of describeError(err)) io.err(l);
+      for (const l of describeError(err)) io.err(clean(l));
       // Another run holds the task (VM-1893): its own exit code, so a script (`vibem task start X && …`) stops.
       return err.code === 'taken_by_run' ? TAKEN_EXIT : 1;
     }
-    io.err(`vibem: ${(err as Error).message ?? String(err)}`);
+    io.err(clean(`vibem: ${(err as Error).message ?? String(err)}`));
     return 1;
   }
 }

@@ -235,7 +235,18 @@ export class ToolError extends Error {
 }
 
 export interface ToolManagerOptions {
-  dataDir: Pick<NodeDataDir, 'tools' | 'currentTool' | 'toolVersionDir' | 'activateTool' | 'toolsPath'>;
+  dataDir: Pick<
+    NodeDataDir,
+    | 'tools'
+    | 'currentTool'
+    | 'toolVersionDir'
+    | 'activateTool'
+    | 'toolInstallState'
+    | 'beginToolInstall'
+    | 'finishToolInstall'
+    | 'removeToolVersion'
+    | 'unfinishedToolVersions'
+  >;
   /**
    * The tool set this manager installs into (task VM-2169; default `linux` = `tools/`): a macOS node's host runs get a
    * second manager with `darwin-<arch>` and a {@link nativeToolInstaller}.
@@ -535,7 +546,11 @@ export class ToolManager {
     );
   }
 
-  /** Installs `target` unless present; smoke-tests it when installed now or when `smokeExisting`. */
+  /**
+   * Installs `target` unless present; smoke-tests it when installed now or when `smokeExisting`. An install that a node
+   * restart cut off is done again (task VM-2266); a version without an install mark (from before the marks) is checked
+   * once and, when it does not work and no live session uses it, installed again.
+   */
   private async installVersion(
     name: string,
     target: string,
@@ -543,42 +558,64 @@ export class ToolManager {
   ): Promise<{ installed: boolean; smoke: string | null }> {
     const spec = catalogSpec(name, this.dynamic);
     if (!SEMVER.test(target)) throw new ToolError(`invalid version ${target} for ${name}`, 'bad_version');
-    const present = (await this.versions(name)).includes(target);
-    if (present && !smokeExisting) return { installed: false, smoke: null };
-    const dir = await this.opts.dataDir.toolVersionDir(name, target, this.platform);
-    if (!present) {
+    const { dataDir } = this.opts;
+    const state = await dataDir.toolInstallState(name, target, this.platform);
+    if (state === 'installed' && !smokeExisting) return { installed: false, smoke: null };
+    if (state === 'installed' || state === 'unknown') {
       try {
-        const opts: ToolInstallOptions = {
-          ...(spec.postInstall !== undefined ? { postInstall: spec.postInstall } : {}),
-          ...(spec.kind === 'uv' ? { kind: 'uv' as const, sessionDir: `${SESSION_TOOLS}/${name}/${target}` } : {}),
-          ...(spec.kind === 'binary' && spec.binary
-            ? { kind: 'binary' as const, binary: spec.binary, bin: spec.bin }
-            : {}),
-        };
-        await (Object.keys(opts).length
-          ? this.opts.installer.install(spec.package, target, dir, opts)
-          : this.opts.installer.install(spec.package, target, dir));
+        const smoke = await this.smokeVersion(name, target, spec);
+        if (state === 'unknown') await dataDir.finishToolInstall(name, target, this.platform);
+        return { installed: false, smoke };
       } catch (err) {
-        await rm(dir, { recursive: true, force: true });
-        throw new ToolError(`installing ${spec.package}@${target} failed: ${message(err)}`, 'install_failed');
+        if (state === 'installed' || this.opts.inUse?.()[name]?.includes(target)) throw err;
+        this.opts.log?.(`tool ${name}: ${message(err)}; installing ${target} again`);
       }
+    } else if (state === 'installing') {
+      this.opts.log?.(`tool ${name}: the install of ${target} was cut off; installing it again`);
     }
+    const dir = await dataDir.beginToolInstall(name, target, this.platform);
+    try {
+      const opts: ToolInstallOptions = {
+        ...(spec.postInstall !== undefined ? { postInstall: spec.postInstall } : {}),
+        ...(spec.kind === 'uv' ? { kind: 'uv' as const, sessionDir: `${SESSION_TOOLS}/${name}/${target}` } : {}),
+        ...(spec.kind === 'binary' && spec.binary
+          ? { kind: 'binary' as const, binary: spec.binary, bin: spec.bin }
+          : {}),
+      };
+      await (Object.keys(opts).length
+        ? this.opts.installer.install(spec.package, target, dir, opts)
+        : this.opts.installer.install(spec.package, target, dir));
+    } catch (err) {
+      await dataDir.removeToolVersion(name, target, this.platform);
+      throw new ToolError(`installing ${spec.package}@${target} failed: ${message(err)}`, 'install_failed');
+    }
+    try {
+      const smoke = await this.smokeVersion(name, target, spec);
+      await dataDir.finishToolInstall(name, target, this.platform);
+      return { installed: true, smoke };
+    } catch (err) {
+      await dataDir.removeToolVersion(name, target, this.platform);
+      throw err;
+    }
+  }
+
+  /** The check of an installed version: its version line, or null for tools whose command is only looked up. */
+  private async smokeVersion(name: string, target: string, spec: ToolSpec): Promise<string | null> {
+    const dir = await this.opts.dataDir.toolVersionDir(name, target, this.platform);
     try {
       if (spec.smoke === 'exists') {
         // uv links point at the session path, so only the link itself is checked here (the MCP check runs it).
         if (!(await lstat(join(dir, 'bin', spec.bin)).catch(() => null))) throw new Error(`no bin/${spec.bin}`);
-        return { installed: !present, smoke: null };
+        return null;
       }
       const output = (await this.opts.installer.smoke(dir, spec.bin)).trim();
       if (!output.includes(target)) throw new Error(`\`${spec.bin} --version\` printed "${output.slice(0, 200)}"`);
       // The version line, not warnings the CLI prints around it (codex: "WARNING: could not create PATH aliases", 275).
-      const smoke = output
+      return output
         .split('\n')
         .find((l) => l.includes(target))!
         .trim();
-      return { installed: !present, smoke };
     } catch (err) {
-      if (!present) await rm(dir, { recursive: true, force: true });
       throw new ToolError(`smoke test of ${name} ${target} failed: ${message(err)}`, 'smoke_failed');
     }
   }
@@ -613,7 +650,8 @@ export class ToolManager {
    * Removes older semver versions beyond `current` + the newest {@link KEEP_PREVIOUS} older ones. Never removed
    * (task 284): versions newer than `current` (a deliberate downgrade keeps the way back), non-semver directories
    * (the test kit's `mock`, SPEC §17.31), versions in use by live sessions and `keep` (pins, the version that was
-   * current before this change — the rollback target).
+   * current before this change — the rollback target). What a cut-off install left goes too (task VM-2266; the caller
+   * holds the tool's lock, so no install of it is running).
    */
   private async prune(name: string, current: string, keepVersions: readonly string[]): Promise<string[]> {
     const keep = this.opts.keepPrevious ?? KEEP_PREVIOUS;
@@ -622,10 +660,12 @@ export class ToolManager {
       (v) => v !== current && SEMVER.test(v) && SEMVER.test(current) && compareVersions(v, current) < 0,
     );
     const kept = new Set(keep > 0 ? older.slice(-keep) : []);
+    for (const v of await this.opts.dataDir.unfinishedToolVersions(name, this.platform))
+      await this.opts.dataDir.removeToolVersion(name, v, this.platform);
     const removed: string[] = [];
     for (const v of older) {
       if (kept.has(v) || inUse.has(v)) continue;
-      await rm(join(this.opts.dataDir.toolsPath(this.platform), name, v), { recursive: true, force: true });
+      await this.opts.dataDir.removeToolVersion(name, v, this.platform);
       removed.push(v);
     }
     return removed;

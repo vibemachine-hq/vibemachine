@@ -275,13 +275,13 @@ export const provisionCommands: Command[] = [
       if (ctx.flag('json')) {
         ctx.print(r, () => []);
       } else {
-        if (r.stdout) ctx.out(r.stdout.replace(/\n$/, ''));
+        if (r.stdout) ctx.io.out(r.stdout.replace(/\n$/, ''));
         if (r.stderr) ctx.io.err(r.stderr.replace(/\n$/, ''));
-        if (r.error) ctx.io.err(`error: ${r.error}`);
-        if (r.timed_out) ctx.io.err('timed out');
-        if (r.truncated) ctx.io.err('(output truncated)');
+        if (r.error) ctx.err(`error: ${r.error}`);
+        if (r.timed_out) ctx.err('timed out');
+        if (r.truncated) ctx.err('(output truncated)');
         if (r.step_status)
-          ctx.io.err(`step ${ctx.str('step')!}: ${r.step_status}${r.step_note ? ` — ${r.step_note}` : ''}`);
+          ctx.err(`step ${ctx.str('step')!}: ${r.step_status}${r.step_note ? ` — ${r.step_note}` : ''}`);
       }
       return r.ok ? 0 : (r.exit_code ?? 1) || 1;
     },
@@ -322,10 +322,10 @@ export const provisionCommands: Command[] = [
       if (ctx.flag('json')) {
         ctx.print(r, () => []);
       } else {
-        if (r.result.stdout) ctx.out(r.result.stdout.replace(/\n$/, ''));
+        if (r.result.stdout) ctx.io.out(r.result.stdout.replace(/\n$/, ''));
         if (r.result.stderr) ctx.io.err(r.result.stderr.replace(/\n$/, ''));
-        if (r.result.error) ctx.io.err(`error: ${r.result.error}`);
-        if (r.result.timed_out) ctx.io.err('timed out');
+        if (r.result.error) ctx.err(`error: ${r.result.error}`);
+        if (r.result.timed_out) ctx.err('timed out');
         ctx.out(
           `node ${r.node_name}: ${r.connected ? 'connected' : r.node_id ? 'joined, not connected' : 'not joined'}; ` +
             `step ${step}: ${r.step_status}${r.step_note ? ` — ${r.step_note}` : ''}`,

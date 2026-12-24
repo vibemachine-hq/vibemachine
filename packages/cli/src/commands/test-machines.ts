@@ -102,7 +102,7 @@ async function copy(ctx: Context, runId: string, source: string, destination: st
     );
     const at = posix.join(target.dir, target.name);
     const data = await ctx.io.openRead(source);
-    ctx.io.err(`copying ${source} to ${toMachine.id}:${at} (${size} bytes)`);
+    ctx.err(`copying ${source} to ${toMachine.id}:${at} (${size} bytes)`);
     try {
       await raw(ctx, 'PUT', files(target.dir), { body: packFile(target.name, size, data), type: 'application/x-tar' });
     } catch (err) {
@@ -132,7 +132,7 @@ async function copy(ctx: Context, runId: string, source: string, destination: st
     throw new UsageError(`${target.dir} is not an existing directory; the parent of a destination file must exist`);
   }
   const at = localPath.join(target.dir, target.name);
-  ctx.io.err(`copying ${remote.id}:${remote.path} to ${at}`);
+  ctx.err(`copying ${remote.id}:${remote.path} to ${at}`);
   const res = await raw(ctx, 'GET', endpoint(remote.id)(remote.path));
   if (!res.body) throw new Error('the master returned an empty file stream');
   const body = res.body as unknown as AsyncIterable<Uint8Array>;
@@ -172,18 +172,18 @@ async function follow(ctx: Context, runId: string, tm: string, jobId: string, ti
         if (ctx.json) continue;
         if (l.line.startsWith(PREFIX.stdout)) ctx.io.out(l.line.slice(PREFIX.stdout.length));
         else if (l.line.startsWith(PREFIX.stderr)) ctx.io.err(l.line.slice(PREFIX.stderr.length));
-        else if (!/^attempt \d+/.test(l.line)) ctx.io.err(`vibem: ${l.line}`);
+        else if (!/^attempt \d+/.test(l.line)) ctx.err(`vibem: ${l.line}`);
       }
     } while (page.more);
     const job = page.job;
     if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') {
       if (ctx.json) ctx.print(job, () => []);
-      else if (job.status !== 'succeeded') ctx.io.err(`vibem: ${job.status}: ${oneLine(job.error ?? '', 300)}`);
+      else if (job.status !== 'succeeded') ctx.err(`vibem: ${job.status}: ${oneLine(job.error ?? '', 300)}`);
       const code = (job.result as { exit_code?: number | null } | null)?.exit_code;
       return job.status === 'succeeded' ? 0 : typeof code === 'number' && code > 0 ? Math.min(code, 255) : 1;
     }
     if (now() >= deadline) {
-      ctx.io.err(`vibem: script ${jobId} is still ${job.status}`);
+      ctx.err(`vibem: script ${jobId} is still ${job.status}`);
       return 1;
     }
     // Answered at once (an older master without the long-poll, or a burst of output): wait, backing off, so a chatty

@@ -70,7 +70,7 @@ export async function requestPackages(
   const res = await ctx.call('requestTools', {
     body: { attrs, ...(project ? { project } : {}), ...(reason ? { reason } : {}) },
   });
-  const say = (l: string) => (ctx.json ? ctx.io.err(l) : ctx.out(l));
+  const say = (l: string) => (ctx.json ? ctx.err(l) : ctx.out(l));
   const wait = !ctx.flag('no-wait');
   say(
     res.status === 'pending_approval'
@@ -108,12 +108,12 @@ export async function requestPackages(
       return 0;
     }
     if (state.state === 'rejected' || state.state === 'failed') {
-      ctx.io.err(`vibem: package request ${state.state}${state.error ? `: ${state.error}` : ''}`);
+      ctx.err(`vibem: package request ${state.state}${state.error ? `: ${state.error}` : ''}`);
       if (ctx.json) ctx.print({ ...res, state }, () => []);
       return 1;
     }
     if (now() >= deadline) {
-      ctx.io.err(
+      ctx.err(
         `vibem: still ${state.state} after the timeout (vibem tool add ${attrs.join(' ')} again to keep waiting)`,
       );
       return 1;
@@ -130,7 +130,7 @@ export async function searchNixpkgs(ctx: Context, q: string, limit: number): Pro
   } catch (err) {
     const jobId = (err as ApiError).details as { reason?: string; job_id?: string } | undefined;
     if (!(err instanceof ApiError) || jobId?.reason !== 'index_building' || !jobId.job_id) throw err;
-    ctx.io.err(`indexing nixpkgs for search (job ${jobId.job_id}, about a minute)…`);
+    ctx.err(`indexing nixpkgs for search (job ${jobId.job_id}, about a minute)…`);
     if ((await waitFor(ctx, jobId.job_id)) !== 0) return null;
     return ctx.call('searchPackages', { query });
   }
@@ -176,7 +176,7 @@ export const packageCommands: Command[] = [
       const res = await searchNixpkgs(ctx, q, ctx.int('limit', { min: 1, max: 200 }) ?? 20);
       if (!res) return 1;
       // What the results are based on (VM-925), on stderr so the result lines stay parseable.
-      if (!ctx.json && res.items.length) ctx.io.err(`nixpkgs ${res.revision.slice(0, 12)} (the cluster revision)`);
+      if (!ctx.json && res.items.length) ctx.err(`nixpkgs ${res.revision.slice(0, 12)} (the cluster revision)`);
       ctx.print(res, () =>
         res.items.length
           ? res.items.map((p) => line(p.attr, p.version || '-', p.description))
@@ -198,7 +198,7 @@ export const packageCommands: Command[] = [
     async run(ctx) {
       const channel = ctx.str('channel');
       const accepted = await ctx.call('previewNixpkgs', { body: channel ? { channel } : {} });
-      ctx.io.err(`comparing package versions (job ${accepted.job_id}; indexing can take a minute per revision)…`);
+      ctx.err(`comparing package versions (job ${accepted.job_id}; indexing can take a minute per revision)…`);
       if ((await waitFor(ctx, accepted.job_id)) !== 0) return 1;
       const job = await ctx.call('getJob', { params: { id: accepted.job_id } });
       const r = job.result as unknown as PreviewResult;
