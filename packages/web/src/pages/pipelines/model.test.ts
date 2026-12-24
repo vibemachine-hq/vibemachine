@@ -20,6 +20,9 @@ import {
   kvText,
   lineProblems,
   linesProblem,
+  bodyHelp,
+  bodyText,
+  parseBody,
   linesText,
   moveItem,
   newStep,
@@ -238,6 +241,20 @@ describe('pipelines page model (VM-990)', () => {
     let text = '';
     for (const c of 'data.version = 2.05') text = linesText(parseConditions(text + c), conditionsText);
     expect(text).toBe('data.version = 2.05');
+  });
+
+  it('a JSON object body stays JSON as it is typed, other bodies are text and say so (VM-2686)', () => {
+    const typedText = `${bodyText({ text: 'deployed' })} `;
+    const body = parseBody(typedText);
+    expect(body).toEqual({ text: 'deployed' });
+    expect(bodyText(body)).toBe(typedText);
+    expect(JSON.stringify(body)).toBe('{"text":"deployed"}');
+    expect(bodyHelp(body, {})).toBe('Sent as application/json.');
+    expect(bodyHelp(body, { 'Content-Type': 'application/vnd.x+json' })).toContain('your Content-Type');
+    for (const t of ['', 'hello', '{"a":', '[1]', '"a"', 'null', '{"n": {{vars.N}}}', '{"id": 12345678901234567890}'])
+      expect(parseBody(t)).toBe(t);
+    expect(bodyHelp('hello', undefined)).toContain('Sent as text, not as application/json');
+    expect(bodyHelp('a=1', { 'content-type': 'application/x-www-form-urlencoded' })).toContain('your Content-Type');
   });
 
   it('names the first line it cannot read and keeps the typed text (VM-2580)', () => {

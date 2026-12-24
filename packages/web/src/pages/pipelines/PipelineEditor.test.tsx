@@ -98,6 +98,13 @@ describe('pipeline editor steps (VM-1192)', () => {
   });
 });
 
+it('a git message with several lines is edited in a textarea, which keeps them (VM-2686)', () => {
+  const message = 'Release 1\n\n- first';
+  const git = { action: 'tag', name: 'v1', ref: 'main', message };
+  const html = render({ ...blankDraft(false), steps: [{ name: 'tag', target: { git } } as PipelineStep] });
+  expect(html).toMatch(/<textarea aria-label="Message \(annotated\)"[^>]*>Release 1\n\n- first<\/textarea>/);
+});
+
 describe('on failure choices match what Save accepts (VM-1251)', () => {
   /** The radios of each "On failure" group in render order: label → disabled. */
   const groups = (html: string) =>
