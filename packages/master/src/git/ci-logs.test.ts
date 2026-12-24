@@ -185,6 +185,20 @@ describe('readCiLogs (VM-1382)', () => {
     expect(plain).not.toHaveProperty('error_line');
   });
 
+  it('at most five jobs: the failed one before the cancelled ones of its matrix, and how many are left out (VM-2406)', async () => {
+    const git = fake();
+    const matrix = (n: number) =>
+      Array.from({ length: n }, (_, i) => job(`${i + 1}`, `test (${i + 1})`, i === n - 1 ? 'failure' : 'cancelled'));
+    git.ciJobList.set('1', matrix(8));
+    for (const opts of [{ id: '1' }, { id: '1', job: 'test' }]) {
+      const r = await readCiLogs(git, 'r', opts);
+      expect(r.jobs.map((j) => j.id)).toEqual(['8', '1', '2', '3', '4']);
+      expect(r.omitted).toBe(3);
+    }
+    git.ciJobList.set('1', matrix(5));
+    expect(await readCiLogs(git, 'r', { id: '1' })).not.toHaveProperty('omitted');
+  });
+
   it('a green run lists all its jobs', async () => {
     const git = fake();
     git.ciRunList.set('r', [run('1', { conclusion: 'success' })]);

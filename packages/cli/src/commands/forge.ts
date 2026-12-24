@@ -500,7 +500,7 @@ export const forgeCommands: Command[] = [
         job: ctx.str('job'),
         tail: ctx.int('tail', { min: 1, max: 2000 }),
       });
-      const res = r.result as { run: CiRun | null; jobs: CiJobLog[] };
+      const res = r.result as { run: CiRun | null; jobs: CiJobLog[]; omitted?: number };
       if (!res.run) {
         ctx.err(`vibem: no CI run found (${r.integration})`);
         return 1;
@@ -511,6 +511,12 @@ export const forgeCommands: Command[] = [
         `${run.workflow} #${run.id} on ${run.branch || '-'} at ${run.sha.slice(0, 12)}: ${run.conclusion ?? run.status}` +
           ` after ${duration(run.duration_s)}`,
         `url: ${run.url}`,
+        ...(res.omitted
+          ? [
+              `${res.jobs.length} of ${res.jobs.length + res.omitted} jobs shown, failed before cancelled ones ` +
+                `(vibem ci jobs ${run.id} lists all, --job <name> picks)`,
+            ]
+          : []),
         ...(res.jobs.length ? [] : [ctx.str('job') ? `no job matches ${ctx.str('job')}` : 'no jobs']),
         ...res.jobs.flatMap((j) => [
           '',
