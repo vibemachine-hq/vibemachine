@@ -1,4 +1,5 @@
 export {
+  mayRestoreMark,
   TaskService,
   type PlannedLinks,
   type TaskActor,

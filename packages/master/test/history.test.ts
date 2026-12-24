@@ -8,6 +8,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
+import { TaskService } from '../src/tasks/index.js';
 import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
@@ -99,6 +100,57 @@ describe('history of a task', () => {
     expect((await call('GET', `/history?entity=task&id=${t.key}`, undefined, ctl)).status).toBe(404);
     expect((await call('POST', '/history/revert', { entity: 'task', id: t.key, version: 1 }, ctl)).status).toBe(404);
     expect((await call('GET', '/history?entity=config&id=global', undefined, ctl)).status).toBe(404);
+  });
+});
+
+describe('mark and permission of a restored task (VM-2267)', () => {
+  const EXTERNAL = { title: 'Crash on start', description: 'Text of an issue.', untrusted: true, status: 'backlog' };
+  const OWN = { description: 'My own words.', untrusted: false };
+  const add = async (body: object) => (await call<Task>('POST', '/projects/sync-music/tasks', body)).body;
+  const revert = (t: Task, version: number, bearer = owner) =>
+    call('POST', '/history/revert', { entity: 'task', id: t.id, version }, bearer);
+  const now = (t: Task) => mdb.repos.tasks.get(t.id)!;
+
+  it('a revert restores the mark with the text, without an approval, and back', async () => {
+    const t = await add(EXTERNAL);
+    await call('PATCH', `/tasks/${t.key}`, OWN);
+    expect((await revert(t, 1)).status).toBe(200);
+    const marked = { description: EXTERNAL.description, untrusted: true, trust_approved_by: null, status: 'backlog' };
+    expect(now(t)).toMatchObject(marked);
+    expect((await revert(t, 2, ctl)).status).toBe(200);
+    expect(now(t)).toMatchObject(OWN);
+  });
+
+  it('an undo by actor restores the mark with the text', async () => {
+    const t = await add(EXTERNAL);
+    await call('PATCH', `/tasks/${t.key}`, OWN, ctl);
+    const range = { since: '2000-01-01T00:00:00.000Z', until: '2100-01-01T00:00:00.000Z' };
+    const undone = await call('POST', '/history/undo', { actor: ctlActor, ...range, dry_run: false });
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    expect(now(t)).toMatchObject({ description: EXTERNAL.description, untrusted: true });
+  });
+
+  it('a revert from cancelled to the backlog approves nothing', async () => {
+    const t = await add(EXTERNAL);
+    await call('POST', `/tasks/${t.key}/cancel`, {});
+    expect((await revert(t, 1)).status).toBe(200);
+    expect(now(t)).toMatchObject({ status: 'backlog', untrusted: true, trust_approved_by: null });
+  });
+
+  it('a run puts the mark back on but never takes it off', async () => {
+    const t = await add({ title: 'Mine' });
+    const tasks = new TaskService({ db: mdb });
+    const run = { kind: 'run', actor: 'run:X', runId: 'X', mode: 'dev' } as const;
+    expect(tasks.restore(now(t), { untrusted: true }, run, 'reverted').untrusted).toBe(true);
+    const kept = tasks.restore(now(t), { title: 'Old', untrusted: false }, run, 'reverted');
+    expect(kept).toMatchObject({ title: 'Old', untrusted: true });
+  });
+
+  it('a revert takes back a permission to file tasks the version did not give', async () => {
+    const t = await add({ title: 'Button', allow_tasks: false });
+    await call('PATCH', `/tasks/${t.key}`, { priority: 0, allow_tasks: true });
+    expect((await revert(t, 1)).status).toBe(200);
+    expect(now(t).allow_tasks).toBe(false);
   });
 });
 

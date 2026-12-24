@@ -342,6 +342,11 @@ export function canApproveUntrusted(who: TaskActor): boolean {
   return who.kind === 'owner' || (who.kind === 'controller' && !MACHINE_ACTORS.has(who.actor));
 }
 
+/** Whether a restored version may set the `untrusted` mark to `value`: anyone puts it on, who may approve takes it off. */
+export function mayRestoreMark(value: unknown, who: TaskActor): boolean {
+  return value === true || canApproveUntrusted(who);
+}
+
 /** Statuses an untrusted task reaches only with an approval (VM-844): from there a run works on it. */
 const TRUST_GATED: readonly TaskStatus[] = ['ready', 'in_progress', 'review', 'verified'];
 
@@ -2011,6 +2016,9 @@ export class TaskService {
       }
       // The task it answers may be deleted since (VM-2826).
       if (fields.for_task_id && !this.repos.tasks.get(fields.for_task_id)) fields.for_task_id = null;
+      // The mark goes with the text by the rules of an edit (VM-844): a change drops the approval.
+      if (fields.untrusted !== undefined && !mayRestoreMark(fields.untrusted, who)) delete fields.untrusted;
+      if (fields.untrusted !== undefined && fields.untrusted !== task.untrusted) fields.trust_approved_by = null;
       const updated = this.repos.tasks.update(task.id, { ...fields, ...links }) ?? task;
       const note = left.length ? ` (left out, it would form a cycle: ${left.join(', ')})` : '';
       this.publish('task.updated', updated, who, `${task.key} ${why}${note}`, {
@@ -2241,6 +2249,8 @@ export class TaskService {
       atDispatch?: boolean;
       /** The run whose own blocking inbox item parks the task (VM-2047): it keeps the task and is not steered. */
       byRun?: string;
+      /** A reopen that only passes `ready` (a restore on its way to the backlog): approves no untrusted task. */
+      passing?: boolean;
     } = {},
   ): Task {
     // A run starting a task the master already started for it at dispatch (a merge run's, VM-195; a dev run's first,
@@ -2632,7 +2642,14 @@ export class TaskService {
     who: TaskActor,
     note?: string,
     /** `force`: the system completing a parent (task VM-108) — no role or source-status check. */
-    opts: { blockedBy?: InboxItem; force?: boolean; duplicateOf?: string; atDispatch?: boolean; byRun?: string } = {},
+    opts: {
+      blockedBy?: InboxItem;
+      force?: boolean;
+      duplicateOf?: string;
+      atDispatch?: boolean;
+      byRun?: string;
+      passing?: boolean;
+    } = {},
   ): Task {
     // A run cancels only a backlog/ready duplicate no other run holds (tasks VM-243, VM-885); the note records what it
     // duplicates and the owner gets a notice with Reopen.
@@ -2676,7 +2693,9 @@ export class TaskService {
     // Starting or reopening an untrusted task nobody approved needs the owner or a controller (VM-844); doing it
     // approves it.
     const approval =
-      !opts.force && (action === 'start' || action === 'reopen') ? this.trustApproval(task, who, action) : {};
+      !opts.force && !opts.passing && (action === 'start' || action === 'reopen')
+        ? this.trustApproval(task, who, action)
+        : {};
     const from = task.status;
 
     const now = new Date().toISOString();
