@@ -5181,7 +5181,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - **Database maintenance** (task VM-461, part of the danger mode epic VM-457): repairs of the master's database
   through the running master instead of raw SQLite edits. `/admin/db/*` (API.md, next to `/backups`; `vibem admin
   db …`): a copy now (`POST /admin/db/backup`: `VACUUM INTO <backups dir>/<db file>.bak-<UTC stamp>`, consistent next
-  to running writers; the newest 10 kept; `GET /admin/db/backups`); the integrity check (`integrity_check` +
+  to running writers; the newest 10 kept; `GET /admin/db/backups`; written under a temporary name and renamed when
+  complete, so a failed try is no copy and pushes none out — the same for the copy before migrations, §17.27, VM-2466); the integrity check (`integrity_check` +
   `foreign_key_check`); the migrations of this build with their state — applied, pending, out of order (pending although
   a newer one is applied, VM-455) — and applied rows no entry matches, and applying the pending ones; a node's stored
   status with a reason (a stuck cordon, a node left `draining`); the secret scan (every text column of every table
@@ -5191,12 +5192,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   PRAGMAs and INSERT/UPDATE/DELETE/REPLACE/CREATE/DROP/ALTER — PRAGMA settings, ATTACH/DETACH, VACUUM, ANALYZE,
   REINDEX and transaction control are refused before the statement is even compiled): reads by default (rows redacted, 200 rows,
   at most 1000), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
-  reports the rows it would change. Every repair (migrations, node status, a SQL write) takes a copy first and refuses
+  reports the rows it would change, with the rows foreign keys delete along with them, per table (`removed`), and the
+  tables whose references are cleared (`cleared`; VM-2466). Every repair (migrations, node status, a SQL write) takes a copy first and refuses
   without one (an in-memory database); every action is audited as event `db.maintenance` (action, what, the copy;
   statements redacted, never values). Who: the owner; the global controller only in danger mode (routes tagged
   `database`, on `ALLOW_ALL_NEVER_TAGS`, so `allow_all` never opens them); credential tables are refused to it in SQL
   (403); its SQL write is destructive — it waits for the owner's confirmation (§10, task 147), whose item shows the
-  statement and the dry run ("Dry run (rolled back): N rows would change"), and is repeated with `--confirm <item>`.
+  statement and the dry run ("Dry run (rolled back): N rows would change (deleted: tasks 5, projects 1)"), and is repeated with `--confirm <item>`.
   **In the UI** (task VM-2835, expert mode, owner): Settings › Diagnostics › Database has the integrity check, the copies
   with Copy now, the pending migrations with Apply and the secret scan; a node's page has "Set status…" with a reason in
   its menu. The actions block the master while they run, so the result of the last run of each (or its error) is kept in

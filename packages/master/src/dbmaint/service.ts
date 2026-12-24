@@ -11,8 +11,9 @@
  * - what each action last did (result or error) is kept in memory for a page that was reloaded meanwhile (VM-2835).
  * Who may call: the owner, and the global controller in danger mode (routes tagged `database`, never `allow_all`).
  */
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { copyDatabase } from '../db/copy.js';
 import { scrubDatabaseCopy } from '../db/scrub.js';
 import type {
   DbBackup,
@@ -31,7 +32,7 @@ import type Database from 'better-sqlite3';
 import { migrationReport, runMigrations } from '../db/database.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
-import { classifySql, precheckSql } from './sql-guard.js';
+import { classifySql, precheckSql, stripSqlComments } from './sql-guard.js';
 import type { EventBus } from '../events/index.js';
 
 /** Database copies kept by maintenance (older ones are pruned after each new copy). */
@@ -69,6 +70,28 @@ export interface DbMaintenanceOptions {
   now?: () => number;
   keep?: number;
   migrationsDir?: string;
+}
+
+/** What a write changed: every row, with those that went or changed through foreign keys. */
+interface WriteEffect {
+  changes: number;
+  removed: { table: string; rows: number }[];
+  cleared: string[];
+}
+
+/** What a database holds, for {@link WriteEffect}: rows per table, and set references per `ON DELETE SET NULL` table. */
+interface RowCounts {
+  rows: Map<string, number>;
+  refs: Map<string, number>;
+}
+
+/** `6 rows` and, when rows went or references were cleared, which: `6 rows … (deleted: tasks 5, projects 1)`. */
+function effectText(e: WriteEffect, verb: string): string {
+  const more = [
+    ...(e.removed.length ? [`deleted: ${e.removed.map((r) => `${r.table} ${r.rows}`).join(', ')}`] : []),
+    ...(e.cleared.length ? [`references cleared in ${e.cleared.join(', ')}`] : []),
+  ];
+  return `${e.changes} row${e.changes === 1 ? '' : 's'} ${verb}${more.length ? ` (${more.join('; ')})` : ''}`;
 }
 
 const quoteId = (name: string) => `"${name.replace(/"/g, '""')}"`;
@@ -145,7 +168,6 @@ export class DbMaintenance {
   private takeCopy(actor: string, reason: string): DbBackup {
     const dir = this.opts.backupDir;
     if (!dir) throw HttpError.conflict('this master has no database file to copy (in-memory database)');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
     const stamp = new Date(this.now())
       .toISOString()
       .replace(/[-:]/g, '')
@@ -153,8 +175,7 @@ export class DbMaintenance {
     let name = `${this.prefix}${stamp}`;
     for (let n = 2; existsSync(join(dir, name)); n++) name = `${this.prefix}${stamp}-${n}`;
     const path = join(dir, name);
-    this.opts.sqlite.prepare('VACUUM INTO ?').run(path);
-    scrubDatabaseCopy(path);
+    copyDatabase(this.opts.sqlite, path, scrubDatabaseCopy);
     const { size, mtime } = statSync(path);
     const keep = this.opts.keep ?? DB_BACKUPS_KEEP;
     for (const old of this.backups().items.slice(keep)) rmSync(old.path, { force: true });
@@ -327,17 +348,17 @@ export class DbMaintenance {
       throw new HttpError(400, 'validation_failed', 'this statement writes: send it with read_only: false');
     }
     if (input.dry_run) {
-      const changes = this.dryRun(stmt);
-      return { read_only: false, dry_run: true, columns: [], rows: [], truncated: false, changes, backup: null };
+      const effect = this.dryRun(stmt, input.statement);
+      return { read_only: false, dry_run: true, columns: [], rows: [], truncated: false, ...effect, backup: null };
     }
     const backup = this.takeCopy(actor, 'before a SQL write');
-    const info = sqlite.transaction(() => stmt.run())();
-    this.audit(actor, 'sql_write', `write: ${this.shown(input.statement)} (${info.changes} rows)`, {
+    const effect = sqlite.transaction(() => this.write(stmt, input.statement))();
+    this.audit(actor, 'sql_write', `write: ${this.shown(input.statement)} — ${effectText(effect, 'changed')}`, {
       statement: this.shown(input.statement),
-      changes: info.changes,
+      ...effect,
       backup: backup.name,
     });
-    return { read_only: false, dry_run: false, columns: [], rows: [], truncated: false, changes: info.changes, backup };
+    return { read_only: false, dry_run: false, columns: [], rows: [], truncated: false, ...effect, backup };
   }
 
   /** What the owner's confirmation of a SQL write shows: the dry run's row count (or why it fails). */
@@ -349,19 +370,62 @@ export class DbMaintenance {
       const kind = classifySql(statement, stmt);
       if (kind.kind === 'refused') return `Refused: ${kind.reason}`;
       if (kind.kind === 'read') return 'Dry run: the statement only reads.';
-      const changes = this.dryRun(stmt);
-      return `Dry run (rolled back): ${changes} row${changes === 1 ? '' : 's'} would change. A copy of the database is taken before it runs.`;
+      const effect = this.dryRun(stmt, statement);
+      return `Dry run (rolled back): ${effectText(effect, 'would change')}. A copy of the database is taken before it runs.`;
     } catch (err) {
       return `Dry run failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`;
     }
   }
 
-  private dryRun(stmt: Database.Statement): number {
+  private counts(): RowCounts {
+    const sqlite = this.opts.sqlite;
+    const rows = new Map<string, number>();
+    const refs = new Map<string, number>();
+    const tables = sqlite.pragma('table_list') as { schema: string; name: string; type: string }[];
+    for (const t of tables) {
+      // Not the search index (virtual and shadow tables): triggers keep it.
+      if (t.schema !== 'main' || t.type !== 'table' || t.name.startsWith('sqlite_')) continue;
+      const cols = (sqlite.pragma(`foreign_key_list(${quoteId(t.name)})`) as { from: string; on_delete: string }[])
+        .filter((k) => k.on_delete === 'SET NULL')
+        .map((k) => `count(${quoteId(k.from)})`);
+      const row = sqlite
+        .prepare(`SELECT count(*) AS n, ${cols.join(' + ') || '0'} AS refs FROM ${quoteId(t.name)}`)
+        .get() as { n: number; refs: number };
+      rows.set(t.name, row.n);
+      if (cols.length) refs.set(t.name, row.refs);
+    }
+    return { rows, refs };
+  }
+
+  /**
+   * Runs a write (in the caller's transaction) and tells everything it changed: SQLite's own count leaves out the rows
+   * deleted or changed through foreign keys (VM-2466), `total_changes()` adds what triggers write to the search index.
+   * So the rows of every table are counted before and after.
+   */
+  private write(stmt: Database.Statement, statement: string): WriteEffect {
+    const before = this.counts();
+    const { changes } = stmt.run();
+    const after = this.counts();
+    const removed = [...before.rows]
+      .map(([table, n]) => ({ table, rows: n - (after.rows.get(table) ?? 0) }))
+      .filter((r) => r.rows > 0)
+      .sort((a, b) => b.rows - a.rows || a.table.localeCompare(b.table));
+    const gone = removed.reduce((n, r) => n + r.rows, 0);
+    const cleared = [...before.refs]
+      .filter(([table, n]) => after.rows.get(table) === before.rows.get(table) && n > (after.refs.get(table) ?? 0))
+      .map(([table]) => table);
+    // A delete's own rows are among those gone; any other write (REPLACE) changed its rows besides them.
+    const sql = stripSqlComments(statement, true).trim();
+    const deletes = /^(delete|drop)\b/i.test(sql) || (/^with\b/i.test(sql) && /\bdelete\s+from\b/i.test(sql));
+    return { changes: deletes ? Math.max(changes, gone) : changes + gone, removed, cleared };
+  }
+
+  private dryRun(stmt: Database.Statement, statement: string): WriteEffect {
     const rollback = new Error('dry run');
-    let changes = 0;
+    let effect: WriteEffect = { changes: 0, removed: [], cleared: [] };
     try {
       this.opts.sqlite.transaction(() => {
-        changes = stmt.run().changes;
+        effect = this.write(stmt, statement);
         throw rollback;
       })();
     } catch (err) {
@@ -369,7 +433,7 @@ export class DbMaintenance {
         throw new HttpError(400, 'validation_failed', `SQL: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    return changes;
+    return effect;
   }
 
   /** Credential tables a statement names (word match on the identifiers, quoted or not). */
