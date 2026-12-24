@@ -382,12 +382,9 @@ export class GiteaProvider implements GitProvider {
       // No commits between the branches, or a pull request for them is already open.
       if (/no changes|up to date|already/i.test(giteaMessage(created.body))) {
         const open = await this.findOpenPull(repo, input.head, input.base);
-        if (open === undefined) {
-          if (/already exists/i.test(giteaMessage(created.body)))
-            throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
-          return { status: 'up_to_date' };
-        }
-        return this.mergePull(repo, open, input);
+        if (open !== undefined) return this.mergePull(repo, open, input);
+        // Callers take "up to date" for merged: only when `base` has every commit of `head` (VM-2443).
+        if (await this.contains(repo, input.base, input.head)) return { status: 'up_to_date' };
       }
       throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
     }
@@ -745,30 +742,29 @@ export class GiteaProvider implements GitProvider {
   }
 
   /**
-   * Whether `head` fast-forwards `base` (VM-137): `base` is an ancestor of `head`, i.e. the compare `head...base`
-   * lists no commits of `base` missing in `head`. `undefined` when Gitea cannot tell.
+   * Whether `branch` has every commit of `other`, i.e. the compare `branch...other` lists none: `head` fast-forwards a
+   * `base` it contains (VM-137), and a `base` that contains `head` has nothing to merge (VM-2443). `undefined` when
+   * Gitea cannot tell.
    */
-  private async fastForwardable(repo: string, base: string, head: string): Promise<boolean | undefined> {
+  private async contains(repo: string, branch: string, other: string): Promise<boolean | undefined> {
     const cmp = await this.request<{ total_commits?: number; commits?: unknown[] }>(
       'GET',
-      `${repo}/compare/${enc(head)}...${enc(base)}`,
+      `${repo}/compare/${enc(branch)}...${enc(other)}`,
       { allow: [404] },
     ).catch(() => undefined);
     if (!cmp || cmp.status !== 200) return undefined;
-    const behind = cmp.body?.total_commits ?? cmp.body?.commits?.length;
-    return behind === undefined ? undefined : behind === 0;
+    const missing = cmp.body?.total_commits ?? cmp.body?.commits?.length;
+    return missing === undefined ? undefined : missing === 0;
   }
 
   /** The open pull request of the repo's own `head` into `base`; the list holds other repos' requests too (VM-2413). */
   private async findOpenPull(repo: string, head: string, base: string): Promise<number | undefined> {
-    const open = await this.pages<GiteaPull>(`${repo}/pulls?state=open`);
-    return open.find(
-      (p) =>
-        p.head?.ref === head &&
-        p.base?.ref === base &&
-        !!p.head.repo?.full_name &&
-        p.head.repo.full_name === p.base.repo?.full_name,
-    )?.number;
+    const own = (p: GiteaPull) =>
+      p.head?.ref === head &&
+      p.base?.ref === base &&
+      !!p.head.repo?.full_name &&
+      p.head.repo.full_name === p.base.repo?.full_name;
+    return (await this.pages<GiteaPull>(`${repo}/pulls?state=open`, (l) => l.some(own))).find(own)?.number;
   }
 
   private async mergePull(repo: string, index: number, input: MergeBranchInput): Promise<MergeBranchResult> {
@@ -800,7 +796,7 @@ export class GiteaProvider implements GitProvider {
     // merge commit as soon as fast-forward was refused turned fast-forwardable branches into merge commits whenever
     // the check finished between the two requests (VM-137). Unknown (compare failed) → fast-forward first, as before.
     // `noFastForward` (VM-1359): a merge commit even where fast-forward would do.
-    let ffable = input.noFastForward ? false : await this.fastForwardable(repo, input.base, input.head);
+    let ffable = input.noFastForward ? false : await this.contains(repo, input.head, input.base);
     // Gitea 1.22 answers "Please try again later" with `mergeable: false` both while it checks the pull request and
     // once it found a conflict; clean ones become mergeable within a second or two. Still not mergeable after
     // `mergeCheckMs` → a conflict (a slow Gitea at worst yields a merge task with nothing to resolve).
@@ -839,7 +835,7 @@ export class GiteaProvider implements GitProvider {
       }
       // Checked and mergeable, yet fast-forward was refused: `base` may have moved since — look again.
       if (ffable === true && pr.body?.mergeable === true) {
-        ffable = await this.fastForwardable(repo, input.base, input.head);
+        ffable = await this.contains(repo, input.head, input.base);
       }
       if (pr.body?.mergeable === false && Date.now() >= deadline) {
         const files = await this.request<{ filename: string }[]>('GET', `${repo}/pulls/${index}/files?limit=100`);
