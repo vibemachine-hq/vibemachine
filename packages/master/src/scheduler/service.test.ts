@@ -2540,3 +2540,53 @@ describe('limit pacing: one dev run at a time near a window limit, L tasks held 
     expect(service().next(p.id, 'dev').task?.key).toBe(big.key);
   });
 });
+
+describe('the status names the current reason of a wait (VM-2309)', () => {
+  const slot = 'waits for a free slot (max_parallel_runs)';
+  const reasonOf = (s: Scheduler, slug: string) => s.status().projects.find((p) => p.slug === slug)!.reason;
+
+  it('a refusal whose cause is gone gives way to the free slot, and is not back when the slot frees', async () => {
+    setGlobal({ cluster: { max_parallel_runs: 1 } });
+    const pi = node('pi', 8);
+    mdb.repos.nodes.update(pi.id, { status: 'cordoned' } as never);
+    project('a', { priority: 5 });
+    const b = project('b', { priority: 1, work: false });
+    const s = scheduler();
+    await s.tick();
+    expect(reasonOf(s, 'a')).toMatch(/^dev run cannot start: no node can take the run: pi: cordoned/);
+    mdb.repos.nodes.update(pi.id, { status: 'ready' } as never);
+    mdb.repos.tasks.create({ project_id: b.id, title: 'work' } as never);
+    expect((await s.tick()).started.map((r) => r.project)).toEqual(['b']);
+    expect(reasonOf(s, 'a')).toBe(`dev run ${slot}`);
+    now += 3 * HOUR;
+    expect((await s.tick()).skipped).toBe('full');
+    expect(reasonOf(s, 'a')).toBe(`dev run ${slot}`);
+    endRun('b');
+    expect(reasonOf(s, 'a')).toMatch(/^dev run starts on the next pass/);
+  });
+
+  it('the same for the project and its lanes with equal priorities', async () => {
+    setGlobal({ cluster: { max_parallel_runs: 1 } });
+    const pi = node('pi', 8);
+    node('box', 8);
+    mdb.repos.nodes.update(pi.id, { status: 'cordoned', labels: { site: 'attic' } } as never);
+    const a = project('a');
+    mdb.repos.projects.update(a.id, {
+      config_overrides: {
+        workflow: { mode: 'parallel', max_dev_runs: 2 },
+        placement: { dev: { require: { site: 'attic' } } },
+      },
+    } as never);
+    project('b');
+    const lane = { id: '01MAEX0000000000000000LANE', key: 'web', name: 'Web', project_id: a.id, paused: null } as never;
+    const s = scheduler({ lanes: { open: (id) => (id === a.id ? [lane] : []), hasDevWork: () => true } });
+    const first = await s.tick();
+    expect(first.refused.map((r) => r.project)).toEqual(['a']);
+    expect(first.started.map((r) => r.project)).toEqual(['b']);
+    mdb.repos.nodes.update(pi.id, { status: 'ready' } as never);
+    expect((await s.tick()).skipped).toBe('full');
+    const entry = s.status().projects.find((p) => p.slug === 'a')!;
+    expect(entry.reason).toBe(`dev run ${slot}`);
+    expect(entry.streams?.map((x) => `${x.stream}: ${x.reason}`)).toEqual([`web: ${slot}`, `auto: ${slot}`]);
+  });
+});

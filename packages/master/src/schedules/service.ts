@@ -82,9 +82,12 @@ const PROJECT_ACTIONS = new Set<ScheduleAction['kind']>(['create_task', 'start_r
 
 export class ScheduleService {
   private readonly now: () => number;
+  /** The timezone the stored next fires were computed in, as far as this process knows ({@link recompute}). */
+  private zone: string;
 
   constructor(private readonly deps: ScheduleServiceDeps) {
     this.now = deps.now ?? Date.now;
+    this.zone = this.timeZone();
   }
 
   private get repos() {
@@ -101,9 +104,9 @@ export class ScheduleService {
   }
 
   /** The next fire after `after` (ISO), null when the schedule is disabled or the expression never fires. */
-  private nextRun(cron: string, enabled: boolean, after = this.now()): string | null {
+  private nextRun(cron: string, enabled: boolean, after = this.now(), timeZone = this.timeZone()): string | null {
     if (!enabled) return null;
-    const next = nextCronTime(cron, after, this.timeZone());
+    const next = nextCronTime(cron, after, timeZone);
     return next === null ? null : new Date(next).toISOString();
   }
 
@@ -276,13 +279,21 @@ export class ScheduleService {
   /**
    * Moves every next fire to the owner's current timezone (start, `config.changed`); schedules that lost their next fire
    * get one again. A next fire that already passed is kept, so the following tick still makes the one catch-up fire
-   * for the time the master was down (task 459).
+   * for the time the master was down (task 459). A next fire before the regular one is a question's "Ask again in
+   * 24 h" and is kept (VM-2298), unless it is only the regular time of the timezone before the change.
    */
   recompute(): void {
     const nowIso = new Date(this.now()).toISOString();
+    const before = this.zone;
+    this.zone = this.timeZone();
     for (const s of this.repos.schedules.list()) {
       if (s.enabled && s.next_run_at !== null && s.next_run_at <= nowIso) continue;
       const next = this.nextRun(s.cron, s.enabled);
+      if (s.enabled && s.next_run_at !== null && (next === null || s.next_run_at < next)) {
+        const at = Date.parse(s.next_run_at);
+        const regular = this.zone !== before && this.nextRun(s.cron, true, at - 1, before) === s.next_run_at;
+        if (!regular) continue;
+      }
       if (next !== s.next_run_at) this.repos.schedules.update(s.id, { next_run_at: next });
     }
   }

@@ -323,10 +323,13 @@ export class RunbookService {
       return;
     }
     try {
+      // The owner's or a controller's Run now starts it by hand (a paused project too, VM-2298); a default answer is
+      // the trigger's own start.
+      const manual = by === 'owner' || by.startsWith('controller:');
       await this.run(
         rb.id,
         {},
-        runbookActor(rb.id),
+        manual ? by : runbookActor(rb.id),
         `The owner answered Run now to the question after a device came online.`,
       );
     } catch (err) {

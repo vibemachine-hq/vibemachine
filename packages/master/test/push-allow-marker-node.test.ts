@@ -1,16 +1,12 @@
-// VM-2222: the node's own push after a run is refused for a marked fake token too, not only the agent's. For projects on a
-// GitHub App and for SSH remotes the node pushes through the master's git proxy with its node token (VM-963, VM-1355),
-// where the same check runs (`checkPush` in packages/master/src/git/receive-pack.ts), so the run's branch never reaches
-// the git server. Same cause as git-push-check-ignores-marker.test.ts; here a real `git push` against the real proxy.
-// Expected (VM-1310, "Wanted"): "The merge scan (and the push check, if it scans too) treats a line containing
-// `secret-scan: allow` or `gitleaks:allow` as allowed".
+// The node's own push after a run (GitHub App and SSH remotes go through the master's git proxy, VM-963, VM-1355)
+// accepts a fake token on a line with the allow marker (task VM-2316): a real `git push` against the real proxy.
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { startReadProxyStand, type ReadProxyStand } from '../../../../packages/master/test/read-proxy-stand.js';
+import { startReadProxyStand, type ReadProxyStand } from './read-proxy-stand.js';
 
 const exec = promisify(execFile);
 const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
