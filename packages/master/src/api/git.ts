@@ -132,6 +132,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
   registerRoute(api, routes.testRemoteAccess, deps, async ({ body, principal }) => {
     if (!git.remoteAccess)
       throw new HttpError(503, 'unavailable', 'remote access tests are not available on this master');
+    if (principal?.grant.kind !== 'owner') pastedSecretsOnly({ credential: body.credential });
     const c = body.credential ?? null;
     const name = typeof c === 'string' ? c : c && 'secret' in c ? c.secret : null;
     let value = c && typeof c === 'object' && 'value' in c ? c.value : null;
@@ -193,7 +194,9 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     );
   });
 
-  registerRoute(api, routes.testGitRemote, deps, async ({ body }) => {
+  registerRoute(api, routes.testGitRemote, deps, async ({ body, principal }) => {
+    // It takes a secret's name only; /git/remote-access also takes a pasted credential (VM-2947).
+    if (principal?.grant.kind !== 'owner') ownerOnlyFields(body, ['credential']);
     if (!/^https?:\/\//i.test(body.remote)) {
       throw new HttpError(
         400,
