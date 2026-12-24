@@ -3947,7 +3947,8 @@ event's `data.placement`.
   (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session; an ended (refreshed,
   stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
   project's other controller sessions, and the controller page shows them in a box above the current session ("N
-  requests from earlier sessions wait"; without a current session above the composer) and counts them on the collapsed
+  requests from earlier sessions wait"; each chat of the global controller only its own sessions' ones, the main chat
+  also those of closed chats, whose answers go to it, VM-2374; without a current session above the composer) and counts them on the collapsed
   "Show earlier session (n more · N requests waiting)" row instead of hiding them in that session's transcript
   (VM-1265). The message an answer or dismissal of such a request becomes repeats the request's spec after the answer,
   because the session receiving it never saw it. A chat that ended cancels
@@ -4092,7 +4093,7 @@ event's `data.placement`.
   [--failed|--skipped]` (the results route, item `result`, the newest wins), shown on the card. The chat shows a card:
   the condition, the instruction and **Cancel follow-up** while it waits (the session is told), then what fired and
   the result; a collapsed strip above the transcript lists every waiting follow-up of the chat with Cancel — for a
-  controller also those of its project's earlier controller sessions, which `GET /runs/:id/chat-requests` of a
+  controller also those of the earlier sessions of its chat (VM-2374), which `GET /runs/:id/chat-requests` of a
   controller session includes (they fire into it; it may read, cancel and report on them). The session sees its own
   without JSON (task VM-1413): `vibem chat follow-up ls [--all]` (`GET /runs/:id/follow-ups`) lists the waiting ones
   with the condition in words (`when VM-1385 is merged`, `at 2026-12-10 03:00 UTC`, `after the next deploy`), title,
