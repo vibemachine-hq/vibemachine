@@ -6,7 +6,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { History, Search } from 'lucide-react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../lib/api.js';
@@ -37,6 +37,7 @@ import {
   type PendingEdit,
   type StagedEdits,
 } from './config.js';
+import { dropSavedDraft, dropSavedEdits, registerEditor, withoutSaved } from './configDrafts.js';
 import { readTabDraft, useTabDraft } from './drafts.js';
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
 import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
@@ -527,6 +528,10 @@ export function useConfigEditing(
   // Lists others write to follow the stored list until the save (VM-2591); everything else is as staged.
   const pending = useMemo(() => rebaseLists(staged, rowsOf(doc)), [staged, doc]);
   useTabDraft(draftScope, draftToJson(staged), staged.size > 0);
+  useEffect(
+    () => (draftScope ? registerEditor(draftScope, (sent) => setPending((p) => withoutSaved(p, sent))) : undefined),
+    [draftScope],
+  );
   const [selected, setSelected] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: (v: {
@@ -537,14 +542,12 @@ export function useConfigEditing(
     }) => patch(v.body, v.version, v.force),
     // The saved edits leave only once the refetched document shows them (VM-650): cleared before, the rows fell back to
     // the old document for a moment (a switch just saved on showed off), and a click then toggled the stale value.
-    // Edits made while saving stay pending.
+    // Edits made while saving stay pending. The page may be closed by now, or open again with the draft (VM-2647).
     onSuccess: async (_doc, v) => {
+      dropSavedDraft(draftScope, v.sent);
       await qc.invalidateQueries({ queryKey: ['config'] });
-      setPending((p) => {
-        const next = new Map(p);
-        for (const [path, e] of v.sent) if (next.get(path) === e) next.delete(path);
-        return next;
-      });
+      if (draftScope) dropSavedEdits(draftScope, v.sent);
+      else setPending((p) => withoutSaved(p, v.sent));
     },
     onSettled: () => {
       // A secret pasted into a setting created or rotated a vault secret, and `used_by` changes with the config.
