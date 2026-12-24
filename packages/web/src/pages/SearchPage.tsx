@@ -21,7 +21,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, type Tone } from '../ui/kit.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
-import { useProjectMap, useProjects } from '../ui/projects.js';
+import { useGoneProjectName, useProjectMap, useProjects } from '../ui/projects.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { SHEET_FIELD, Sheet } from '../ui/Sheet.js';
 import { ExpertOnly } from '../ui/simple.js';
@@ -424,9 +424,13 @@ export function SearchPage() {
   const projects = useProjects();
   // With the internal project: run hits of the Controller (task VM-9).
   const projectMap = useProjectMap();
+  const goneProject = useGoneProjectName(
+    projectMap,
+    search.data?.items.map((hit) => hit.project_id),
+  );
   const projectName = (id: string | null) => {
     const p = id ? projectMap.get(id) : undefined;
-    return id ? (p?.internal ? 'Controller' : (p?.name ?? 'project')) : 'Global';
+    return id ? (p?.internal ? 'Controller' : (p?.name ?? goneProject(id) ?? 'project')) : 'Global';
   };
   const slugOf = (id: string) => projectMap.get(id)?.slug;
   const internalOf = (id: string) => projectMap.get(id)?.internal === true;

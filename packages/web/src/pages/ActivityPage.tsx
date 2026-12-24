@@ -5,7 +5,7 @@
  */
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
-import type { ActivityEvent, Project } from '@vibem/shared';
+import { activityEntityIds, type ActivityEntry, type ActivityEvent, type Project } from '@vibem/shared';
 import { useMemo } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary, shortId, splitIds } from '../ui/format.js';
@@ -21,7 +21,7 @@ import {
   toneVar,
   type Tone,
 } from '../ui/kit.js';
-import { useProjectMap, useProjects } from '../ui/projects.js';
+import { useGoneProjectName, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
@@ -166,15 +166,17 @@ export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'
  * `/activity/jobs?job=<id>`; node events → `/nodes/<id>`; runs → `/projects/<slug>/runs/<run_id>`; tasks →
  * `/projects/<slug>/board?task=<task_id>`; milestones → `/projects/<slug>/milestones?m=<id>`; project events →
  * `/projects/<slug>`; pipeline events → their pipeline run; integration events → the integrations tab of their kind. Project-scoped links need the project slug.
+ * No link to what is gone (VM-2546): the entry's `gone` names a deleted task, run or milestone, `nodes` the known nodes.
  */
 export function activityLink(
-  ev: Pick<ActivityEvent, 'type' | 'data' | 'run_id' | 'task_id'> & {
+  ev: Pick<ActivityEntry, 'type' | 'data' | 'run_id' | 'task_id' | 'gone'> & {
     node_id?: string | null | undefined;
     project_id?: string | null | undefined;
   },
   slug?: string,
   /** The project is the master's internal one: its runs are the Controller's (task 419). */
   internal = false,
+  nodes?: ReadonlySet<string>,
 ): { href: string; label: string } | null {
   const domain = activityDomain(ev.type);
   const prefix = ev.type.split('.')[0];
@@ -220,25 +222,25 @@ export function activityLink(
   if (internal && ev.run_id) return { href: '/controller', label: 'controller' };
   if (prefix === 'node' && !ev.run_id) {
     const id = ev.node_id ?? str(ev.data['node_id']);
-    if (id && ev.type !== 'node.removed') return { href: `/nodes/${encodeURIComponent(id)}`, label: 'node' };
+    if (id && ev.type !== 'node.removed' && (!nodes || nodes.has(id)))
+      return { href: `/nodes/${encodeURIComponent(id)}`, label: 'node' };
   }
   if (!slug || internal) return null;
   const base = `/projects/${encodeURIComponent(slug)}`;
   if (ev.run_id) {
+    if (ev.gone?.includes('run')) return null;
     // Controller sessions and chats open where they are talked to (task 435); other runs on their run page.
     const mode = runMode(ev.data);
     if (mode === 'controller') return { href: `${base}/controller`, label: 'controller' };
     if (mode === 'chat') return { href: `${base}/chats/${encodeURIComponent(ev.run_id)}`, label: 'chat' };
     return { href: `${base}/runs/${encodeURIComponent(ev.run_id)}`, label: 'run' };
   }
-  const taskId = ev.task_id ?? (domain === 'task' ? str(ev.data['task_id']) : undefined);
+  const { task: taskId, milestone } = activityEntityIds(ev);
+  if (taskId && (ev.type === 'task.deleted' || ev.gone?.includes('task'))) return null;
   if (taskId) return { href: `${base}/board?task=${encodeURIComponent(taskId)}`, label: 'task' };
-  if (prefix === 'milestone' && ev.type !== 'milestone.deleted') {
-    const m = ev.data['milestone'];
-    const id =
-      str(ev.data['id']) ?? (m && typeof m === 'object' ? str((m as Record<string, unknown>)['id']) : undefined);
+  if (prefix === 'milestone' && ev.type !== 'milestone.deleted' && !ev.gone?.includes('milestone')) {
     return {
-      href: `${base}/board?view=milestones${id ? `&m=${encodeURIComponent(id)}` : ''}`,
+      href: `${base}/board?view=milestones${milestone ? `&m=${encodeURIComponent(milestone)}` : ''}`,
       label: 'milestone',
     };
   }
@@ -350,7 +352,7 @@ export function activityKey(f: ActivityFilter) {
   ] as const;
 }
 
-type ActivityPage = { items: ActivityEvent[]; next_cursor?: string | null };
+type ActivityPage = { items: ActivityEntry[]; next_cursor?: string | null };
 export type ActivityPages = InfiniteData<ActivityPage, string | undefined>;
 
 function useActivity(f: ActivityFilter, paged: boolean) {
@@ -384,7 +386,7 @@ export type EventEntity = { to: EntityRef; exists: boolean };
  * Project-scoped ones need the project's slug; a run of the internal project is the Controller's.
  */
 export function eventEntities(
-  ev: Pick<ActivityEvent, 'type' | 'data' | 'project_id' | 'run_id' | 'task_id' | 'node_id'>,
+  ev: Pick<ActivityEntry, 'type' | 'data' | 'project_id' | 'run_id' | 'task_id' | 'node_id' | 'gone'>,
   project?: Pick<ProjectRef, 'slug' | 'internal'> | undefined,
   nodes?: ReadonlySet<string> | undefined,
 ): Map<string, EventEntity> {
@@ -403,13 +405,17 @@ export function eventEntities(
       project.internal
         ? { kind: 'project', slug: project.slug, internal: true }
         : { kind: 'run', project: project.slug, id: ev.run_id, mode: runMode(ev.data) },
+      !ev.gone?.includes('run'),
     );
   }
   for (const id of [ev.node_id, str(ev.data['node_id'])]) {
     if (id) put(id, { kind: 'node', id }, ev.type !== 'node.removed' && (!nodes || nodes.has(id)));
   }
   const taskId = ev.task_id ?? str(ev.data['task_id']);
-  if (slug && taskId) put(taskId, { kind: 'task', project: slug, key: taskId }, ev.type !== 'task.deleted');
+  if (slug && taskId) {
+    const exists = ev.type !== 'task.deleted' && !ev.gone?.includes('task');
+    put(taskId, { kind: 'task', project: slug, key: taskId }, exists);
+  }
   const jobId = (activityDomain(ev.type) === 'job' ? nested('job') : undefined) ?? str(ev.data['job_id']);
   if (jobId) put(jobId, { kind: 'job', id: jobId });
   const accountId = str(ev.data['account_id']);
@@ -462,6 +468,7 @@ export const SIMPLE_HIDDEN_DOMAINS = [
 export function ActivityRow({
   ev,
   project,
+  goneProject,
   showProject = true,
   fresh = false,
   nodes,
@@ -469,8 +476,10 @@ export function ActivityRow({
 }: {
   /** Simple mode (VM-2204): no event type chip and no actor; the sentence says it. */
   simple?: boolean;
-  ev: ActivityEvent;
+  ev: ActivityEntry;
   project?: ProjectRef | undefined;
+  /** The name of the event's project when it is not listed: in the trash or deleted (VM-2546). */
+  goneProject?: string | undefined;
   showProject?: boolean;
   /** Arrived live: fades in (VM-691). */
   fresh?: boolean;
@@ -479,7 +488,7 @@ export function ActivityRow({
 }) {
   const tone = activityTone(ev);
   const danger = isDanger(ev);
-  const link = activityLink(ev, project?.slug, project?.internal === true);
+  const link = activityLink(ev, project?.slug, project?.internal === true, nodes);
   const entities = eventEntities(ev, project, nodes);
   const actor = actorEntity(ev.actor, project, ev.actor === `run:${ev.run_id}` ? runMode(ev.data) : undefined);
   const actorExists = actor?.kind !== 'node' || !nodes || nodes.has(actor.id);
@@ -525,6 +534,13 @@ export function ActivityRow({
             >
               {project.name}
             </EntityLink>
+          ) : ev.project_id ? (
+            <span
+              title={goneProject}
+              className="min-w-0 truncate text-[12px] text-tx3 @min-[560px]:w-24 @min-[560px]:shrink-0 @3xl:w-36"
+            >
+              {goneProject}
+            </span>
           ) : (
             <span className="text-[12px] text-tx3 @max-[560px]:hidden @min-[560px]:w-24 @min-[560px]:shrink-0 @3xl:w-36">
               global
@@ -600,6 +616,10 @@ export function ActivityFeed({
   const filter: ActivityFilter = { projectId, types, without, actor, since, limit: shown };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
+  const goneProject = useGoneProjectName(
+    projects,
+    q.data?.pages.flatMap((p) => p.items.map((ev) => ev.project_id)),
+  );
   const nodeList = useNodeList();
   const nodes = useMemo(() => (nodeList.data ? new Set(nodeList.data.map((n) => n.id)) : undefined), [nodeList.data]);
   // An event arriving while the pointer is over the feed waits behind "n new" and fades in (VM-691).
@@ -649,6 +669,7 @@ export function ActivityFeed({
                 key={ev.id}
                 ev={ev}
                 project={ev.project_id ? projects.get(ev.project_id) : undefined}
+                goneProject={ev.project_id ? goneProject(ev.project_id) : undefined}
                 showProject={!projectId}
                 fresh={live.fresh(ev.id)}
                 nodes={nodes}

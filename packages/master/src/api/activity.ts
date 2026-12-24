@@ -1,4 +1,4 @@
-import { routes, type ActivityEvent } from '@vibem/shared';
+import { activityEntityIds, routes, type ActivityEntity, type ActivityEntry, type ActivityEvent } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Repositories } from '../db/index.js';
@@ -11,6 +11,25 @@ import { registerRoute, type RegisterDeps } from './register.js';
 const SCAN_MAX = 5000;
 const SCAN_PAGE = 500;
 
+/** Names on each entry the task, run and milestone that no longer exist (VM-2546), each id looked up once. */
+function withGone(
+  repos: Pick<Repositories, 'tasks' | 'runs' | 'milestones'>,
+  events: readonly ActivityEvent[],
+): ActivityEntry[] {
+  const lookup = { task: repos.tasks, run: repos.runs, milestone: repos.milestones };
+  const known = new Map<string, boolean>();
+  const exists = (kind: ActivityEntity, id: string) => {
+    let found = known.get(id);
+    if (found === undefined) known.set(id, (found = lookup[kind].get(id) !== undefined));
+    return found;
+  };
+  return events.map((ev) => {
+    const ids = Object.entries(activityEntityIds(ev)) as [ActivityEntity, string][];
+    const gone = ids.filter(([kind, id]) => !exists(kind, id)).map(([kind]) => kind);
+    return gone.length > 0 ? { ...ev, gone } : ev;
+  });
+}
+
 /**
  * `GET /activity` (SPEC §11, API.md "Inbox, activity"): the activity / audit log, newest first. Owner and global
  * controllers see everything; a project controller only its project's entries (the guard rejects `?project=` of
@@ -18,7 +37,7 @@ const SCAN_PAGE = 500;
  */
 export function registerActivityRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'events' | 'inbox'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'events' | 'inbox' | 'tasks' | 'runs' | 'milestones'> },
 ): void {
   registerRoute(api, routes.listActivity, deps, ({ query, principal }) => {
     let projectId: string | undefined;
@@ -53,7 +72,10 @@ export function registerActivityRoutes(
       const items = read(beforeSeq, limit + 1);
       const page = items.slice(0, limit);
       const last = page.at(-1);
-      return { items: page, next_cursor: items.length > limit && last ? encodeCursor([last.seq]) : null };
+      return {
+        items: withGone(deps.repos, page),
+        next_cursor: items.length > limit && last ? encodeCursor([last.seq]) : null,
+      };
     }
     // Entries the caller may not read are left out and the page is filled with older ones.
     const items: ActivityEvent[] = [];
@@ -62,13 +84,14 @@ export function registerActivityRoutes(
       const rows = read(before, SCAN_PAGE);
       for (const row of rows) {
         if (!readable(row)) continue;
-        if (items.length === limit) return { items, next_cursor: encodeCursor([items.at(-1)!.seq]) };
+        if (items.length === limit)
+          return { items: withGone(deps.repos, items), next_cursor: encodeCursor([items.at(-1)!.seq]) };
         items.push(row);
       }
-      if (rows.length < SCAN_PAGE) return { items, next_cursor: null };
+      if (rows.length < SCAN_PAGE) return { items: withGone(deps.repos, items), next_cursor: null };
       scanned += rows.length;
       before = rows.at(-1)!.seq;
     }
-    return { items, next_cursor: encodeCursor([before!]) };
+    return { items: withGone(deps.repos, items), next_cursor: encodeCursor([before!]) };
   });
 }

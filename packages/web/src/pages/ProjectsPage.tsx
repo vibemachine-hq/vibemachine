@@ -22,12 +22,13 @@ import {
   reactivateLabel,
   useAllProjects,
   useProjects,
+  useTrash,
 } from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
 import { useKitMode } from '../ui/simple.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
-import { TrashList, useTrash } from './settings/DeleteProject.js';
+import { TrashList } from './settings/DeleteProject.js';
 import { DEFAULT_TEMPLATE_NAME } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
 import { ImportFolderDialog } from './projects/ImportFolder.js';
