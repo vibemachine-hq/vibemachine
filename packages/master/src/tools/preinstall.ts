@@ -15,6 +15,7 @@
 import { cacheEnvOf, CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
 import {
   isTestNode,
+  JOB_TERMINAL,
   NIX_ENTRY_PREFIX,
   resolveConfig,
   type Config,
@@ -22,6 +23,7 @@ import {
   type EventEnvelope,
   type JsonObject,
   type Node,
+  type NodeTools,
   type ToolCatalog,
   type ToolCatalogCustom,
   pinsOfKind,
@@ -128,10 +130,15 @@ export function preinstallNixAttrs(repos: Pick<Repositories, 'config'>, node?: P
 
 type Repos = Pick<Repositories, 'config' | 'inbox' | 'projects'>;
 
+/** The effective global `tools` config. */
+function resolvedTools(repos: Pick<Repositories, 'config'>): Config['tools'] {
+  const global = repos.config.get()?.data as ConfigOverrides | undefined;
+  return resolveConfig(global ? { global } : {}).config.tools;
+}
+
 /** The tools `node` should have: `tools.preinstall` minus `tools.exclude[node.name]`. */
 export function wantedTools(repos: Pick<Repositories, 'config'>, node: Pick<Node, 'name'>): string[] {
-  const global = repos.config.get()?.data as ConfigOverrides | undefined;
-  const tools = resolveConfig(global ? { global } : {}).config.tools;
+  const tools = resolvedTools(repos);
   const excluded = new Set(tools.exclude[node.name] ?? []);
   return tools.preinstall.filter((t) => !excluded.has(t));
 }
@@ -438,6 +445,33 @@ function failed(deps: ToolPreinstallDeps, node: Node, name: string, why: string)
       `${why.slice(0, 1500)}. Retry with \`vibem tool update ${name} --node ${node.name}\`, or exclude it for this ` +
       `node with \`tools.exclude.${node.name}\` (\`vibem config set --global\`). Runs still install it on first use.` +
       '\n\nThis item resolves itself when a later preinstall pass installs it.',
+  });
+}
+
+/**
+ * Why `node` lacks tools of the list (VM-2709): the failures of its last pass, for `GET /nodes/:id/tools`. None while a
+ * pass is queued or running (they are being installed), and none for a tool that is there by now. A pass that ended
+ * without a result (the node went offline, a cancel) stands for every listed tool the node lacks.
+ */
+export function preinstallFailures(
+  repos: Pick<Repositories, 'config' | 'jobs'>,
+  node: Pick<Node, 'id' | 'name'>,
+  installed: NodeTools['tools'],
+): NonNullable<NodeTools['failures']> {
+  const [job] = repos.jobs.list({ kind: TOOL_PREINSTALL_JOB, node_id: node.id, limit: 1 });
+  if (!job || !JOB_TERMINAL.includes(job.status)) return [];
+  const there = new Set(installed.filter((t) => t.current).map((t) => t.name));
+  const custom = resolvedTools(repos).custom;
+  const sources = new Map(catalogEntries(custom).map((e) => [e.name, e.source]));
+  const results = (job.result as { tools?: Record<string, { outcome?: string; error?: string }> } | null)?.tools;
+  const stopped =
+    job.status === 'cancelled' ? 'the install job was cancelled' : (job.error ?? 'the install job failed');
+  return wantedTools(repos, node).flatMap((name) => {
+    const source = sources.get(name);
+    if (there.has(name) || (source !== 'tool' && source !== 'mcp')) return [];
+    const r = results?.[name];
+    if (r ? r.outcome !== 'failed' : results || job.status === 'succeeded') return [];
+    return [{ name, error: (r?.error ?? stopped).slice(0, 1500), at: job.ended_at }];
   });
 }
 

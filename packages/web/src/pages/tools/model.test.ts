@@ -77,6 +77,26 @@ describe('tools model (VM-875)', () => {
     expect(nodeCells(tool({ name: 'claude' }), nodes, tools, undefined, {}, false)[2]!.state).toBe('missing');
   });
 
+  it('a tool or MCP server whose install failed is failed with the reason, not installing (VM-2709)', () => {
+    const failures = [
+      { name: 'claude', error: 'no Docker', at: null },
+      { name: 'mcp-gitea', error: 'checksum mismatch', at: null },
+    ];
+    const tools = new Map([['N1', { ...nt('N1', []), failures }]]);
+    const on = [nodes[0]!];
+    const claude = nodeCells(tool({ name: 'claude' }), on, tools, undefined, {}, true);
+    expect(claude).toMatchObject([{ state: 'failed', error: 'no Docker' }]);
+    expect(versionSummary(claude, true, 'tool')).toEqual({ text: 'failed on pi5', tone: 'red' });
+    const mcp = tool({ name: 'mcp-gitea', source: 'mcp', package: 'gitea' });
+    expect(nodeCells(mcp, on, tools, undefined, {}, true)[0]!.state).toBe('failed');
+    // Another tool is still on its way; one off the list is just not there; one there by now is installed.
+    expect(nodeCells(tool({ name: 'codex' }), on, tools, undefined, {}, true)[0]!.state).toBe('installing');
+    expect(nodeCells(tool({ name: 'claude' }), on, tools, undefined, {}, false)[0]!.state).toBe('missing');
+    const there = nt('N1', [{ name: 'claude', package: null, current: '2.1.3', versions: ['2.1.3'] }]);
+    const later = new Map([['N1', { ...there, failures }]]);
+    expect(nodeCells(tool({ name: 'claude' }), on, later, undefined, {}, true)[0]!.state).toBe('installed');
+  });
+
   it('nix entries: the shared profile per node, failures with the error, offline unknown', () => {
     const o = overview([
       pkgNode({ installed: [{ attr: 'ripgrep', version: '14.1', revision: null }] }),
