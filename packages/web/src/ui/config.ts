@@ -484,7 +484,7 @@ export interface FoldedMode {
   row: ConfigRow;
   /** The value after a save of the pending edits (VM-2530). */
   value: unknown;
-  /** The saved value differs from the one most modes have. */
+  /** The saved value differs from the one most modes have, or did in a layer below and is still that value (VM-2979). */
   exception: boolean;
 }
 
@@ -499,6 +499,36 @@ export interface FoldedDefault {
 }
 
 const json = (v: unknown) => JSON.stringify(v ?? null);
+
+const LAYER_ORDER: readonly ConfigLayer[] = ['default', 'global', 'project', 'mode', 'task'];
+
+/** The value of `r` in the layers up to and including `upTo`. */
+function valueUpTo(r: ConfigRow, upTo: ConfigLayer): unknown {
+  const max = LAYER_ORDER.indexOf(upTo);
+  const chain = [...r.overridden, { source: r.source, value: r.value }];
+  return chain.filter((c) => LAYER_ORDER.indexOf(c.source) <= max).at(-1)?.value;
+}
+
+/**
+ * The mode is an exception in a layer below `layer` and still has that value (VM-2979): with the default set to the
+ * same value it does not show as one ("never" for every item kind), but nobody changed the mode itself, so the next
+ * edit of the default must not take it along (a proposal's built-in "never").
+ */
+function exceptionBelow(r: ConfigRow, group: readonly ConfigRow[], layer: 'global' | 'project'): boolean {
+  return LAYER_ORDER.slice(0, LAYER_ORDER.indexOf(layer)).some((l) => {
+    const below = json(valueUpTo(r, l));
+    return (
+      below === json(r.value) &&
+      below !==
+        json(
+          valueUpTo(
+            mostCommon(group, (x) => valueUpTo(x, l)),
+            l,
+          ),
+        )
+    );
+  });
+}
 
 /**
  * Settings v2 (VM-1682, design `docs/design/settings-v2.md`): each per-mode key of a group in `MODE_DEFAULT_GROUPS`
@@ -562,10 +592,11 @@ export function foldModeRows(
       const p = pending.get(r.path);
       return staged && (p ? p.kind === 'reset' : r.source !== layer);
     };
+    const group = list.map((m) => m.row);
     const modes = list.map((m): FoldedMode => ({
       ...m,
       value: follows(m.row) ? value : valueOf(m.row),
-      exception: json(m.row.value) !== json(saved.row.value),
+      exception: json(m.row.value) !== json(saved.row.value) || exceptionBelow(m.row, group, layer),
     }));
     const sources = new Set(modes.filter((m) => json(m.value) === json(value)).map((m) => sourceOf(m.row)));
     const source = sources.size === 1 ? [...sources][0]! : sourceOf(top.row);
@@ -628,7 +659,8 @@ export type StagedEdits = [path: string, edit: PendingEdit | null][];
 /**
  * The edits that go with an edit of a group's default (VM-2530), so that only the modes shown as following it change:
  * a mode this layer sets to the old default is reset (the layer keeps only the differences), and a listed exception is
- * staged with its value — the layer's default would stand for it otherwise.
+ * staged with its value — the layer's default would stand for it otherwise. So is an exception of a lower layer that
+ * equals the old default and is not listed (VM-2979).
  */
 export function stageModeDefault(
   f: FoldedDefault,
@@ -637,11 +669,12 @@ export function stageModeDefault(
   layer: 'global' | 'project',
 ): StagedEdits {
   const out: StagedEdits = [];
-  for (const { row, value } of f.modes) {
+  for (const { row, value, exception } of f.modes) {
     const p = pending.get(row.path);
     if (p?.kind === 'set') continue;
     const named = row.source === layer && !p;
-    if (json(value) === json(f.value)) {
+    const kept = exception && !p && edit.kind === 'set';
+    if (json(value) === json(f.value) && !kept) {
       if (named) out.push([row.path, { kind: 'reset' }]);
     } else if (named || edit.kind === 'set') {
       out.push([row.path, { kind: 'set', value: structuredClone(value) }]);
