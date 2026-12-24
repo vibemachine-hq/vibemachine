@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, ApiToken, ApiTokenCreated, Project, Secret } from '@vibem/shared';
 import { Copy, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -66,6 +66,16 @@ export const GENERATED_SECRETS: Record<string, { label: string; uses: string; ro
   },
 };
 
+/** A secret's whole name, breaking after an underscore where it does not fit (VM-2782). */
+function SecretName({ name }: { name: string }) {
+  return name.split(/(?<=_)/).map((part, i) => (
+    <Fragment key={i}>
+      {i ? <wbr /> : null}
+      {part}
+    </Fragment>
+  ));
+}
+
 /** Accounts that name a secret (the "Used by" column). */
 export function usedBy(
   secret: Pick<Secret, 'name' | 'used_by'>,
@@ -122,9 +132,8 @@ export function Secrets({
       {project ? null : (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-bd bg-s2 px-3 py-2">
           <p className="max-w-[72ch] min-w-0 flex-1 text-[12px] text-tx2 max-md:basis-full">
-            Vault: AES-256-GCM · values are write-only and never shown again · redacted from transcripts and logs ·
-            master key <span className="font-mono">master.key</span> in the data directory (back it up with the
-            database) · Export/Import moves every secret to a new master in a passphrase-encrypted file
+            Values are encrypted and never shown again. Back up <span className="font-mono">master.key</span> with the
+            database.
           </p>
           <SecretsTransferButtons />
         </div>
@@ -154,36 +163,34 @@ export function Secrets({
               : 'No secrets yet. Secrets you add here are encrypted; repos, accounts and MCP servers refer to them by name.'}
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-[13px] max-md:block max-md:min-w-0">
-              <thead className="text-[12px] text-tx3 max-md:hidden">
+          // One table row per secret from a 768 px wide card; narrower cards (phones, a tablet beside the menus) stack
+          // each secret, so its buttons never lie outside the card (VM-2782).
+          <div className="@container">
+            <table className="w-full text-[13px] @max-3xl:block">
+              <thead className="text-[12px] text-tx3 @max-3xl:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Name</th>
-                  <th className="px-2 py-2 font-normal">Scope</th>
                   <th className="px-2 py-2 font-normal">Used by</th>
-                  <th className="px-2 py-2 font-normal">Value</th>
                   <th className="px-2 py-2 font-normal">Updated</th>
                   <th className="px-4 py-2 font-normal">
                     <span className="sr-only">Actions</span>
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-bd max-md:block">
+              <tbody className="divide-y divide-bd @max-3xl:block">
                 {list.map((s) => {
                   const system = s.name.startsWith(DEPLOY_KEY_PREFIX);
                   const keyProject = system ? bySlug.get(s.name.slice(DEPLOY_KEY_PREFIX.length)) : undefined;
                   const generated = GENERATED_SECRETS[s.name];
                   const users = generated ? [generated.uses] : usedBy(s, accounts.data ?? []);
                   return (
-                    <tr key={s.name} className="align-middle max-md:flex max-md:flex-wrap max-md:items-center">
-                      <td
-                        className="max-w-[220px] truncate px-4 py-2 font-mono max-md:max-w-none 2xl:max-w-[320px] max-md:basis-full max-md:pb-0 max-md:whitespace-normal max-md:[overflow-wrap:anywhere]"
-                        title={s.name}
-                      >
-                        {s.name}
-                      </td>
-                      <td className="px-2 py-2 max-md:pl-4">
-                        <span className="flex flex-wrap gap-1">
+                    <tr key={s.name} className="align-middle @max-3xl:flex @max-3xl:flex-wrap @max-3xl:items-center">
+                      <td className="px-4 py-2 @max-3xl:basis-full @max-3xl:pb-0">
+                        <span className="font-mono [overflow-wrap:anywhere]">
+                          <SecretName name={s.name} />
+                        </span>
+                        {/* The scope only where there is one: other secrets are used by name (VM-2782). */}
+                        <span className="mt-1 flex flex-wrap gap-1 empty:hidden">
                           {system ? (
                             <span
                               title={
@@ -208,21 +215,17 @@ export function Secrets({
                                 {slugOf(id)}
                               </Pill>
                             ))
-                          ) : (
-                            <span title="Not injected into runs; used only where a repo, account or MCP server names it">
-                              <Pill tone="tx3">by name only</Pill>
-                            </span>
-                          )}
+                          ) : null}
                         </span>
                       </td>
                       <td
-                        className={`px-2 py-2 text-[12px] text-tx2 max-md:basis-full max-md:py-0 max-md:pl-4 ${
-                          users.length || s.created_for ? '' : 'max-md:hidden'
+                        className={`px-2 py-2 text-[12px] text-tx2 @max-3xl:basis-full @max-3xl:py-0 @max-3xl:pl-4 ${
+                          users.length || s.created_for ? '' : '@max-3xl:hidden'
                         }`}
                       >
                         {users.length ? (
-                          <span className="[overflow-wrap:anywhere] md:[overflow-wrap:break-word]">
-                            <span className="md:hidden">used by </span>
+                          <span className="[overflow-wrap:anywhere] @3xl:[overflow-wrap:break-word]">
+                            <span className="@3xl:hidden">used by </span>
                             {users.join(', ')}
                           </span>
                         ) : s.created_for ? (
@@ -233,13 +236,13 @@ export function Secrets({
                           <span className="text-tx3">—</span>
                         )}
                       </td>
-                      <td className="px-2 py-2 font-mono text-[12px] text-tx3 max-md:hidden" aria-label="hidden value">
-                        ••••••••
-                      </td>
-                      <td className="px-2 py-2 text-[12px] whitespace-nowrap text-tx3" title={fullTime(s.updated_at)}>
+                      <td
+                        className="px-2 py-2 text-[12px] whitespace-nowrap text-tx3 @max-3xl:pl-4"
+                        title={fullTime(s.updated_at)}
+                      >
                         {ago(s.updated_at)}
                       </td>
-                      <td className="px-4 py-2 max-md:ml-auto">
+                      <td className="px-4 py-2 @max-3xl:ml-auto">
                         {system ? (
                           keyProject || !projects.data ? null : (
                             <span className="flex justify-end gap-1">

@@ -6878,3 +6878,9 @@ The "+ Provider" dialog of the Git tab is gone: the integration form adds every 
 still becomes a git provider record), with "Make it the default for new projects" and that record's name rules. The
 pencil of a Git providers row keeps its own dialog. This replaces the two buttons that VM-1087 and VM-1250 kept on Git,
 AI and MCP: AI and MCP ask for the kind in the first step.
+
+### 2026-12-24 — Cordon acts at once and always shows its result (VM-2786)
+
+Owner (2026-12-23): Cordon asks nothing, because one click on Uncordon undoes it; the result must be visible at once,
+also on an unreachable node, whose status stays `unreachable` while the cordon is held (VM-557). The node page shows a
+second pill `cordoned` and the button Uncordon then. Drain… asks first; Rename and Remove node… are in the ⋮ menu.

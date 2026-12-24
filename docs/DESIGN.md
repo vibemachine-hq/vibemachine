@@ -510,20 +510,23 @@ palette still jumps to Activity, Jobs and History by name.
   `/nodes/:id/<tab>`, Overview, state banners — VM-362; the regrouped Settings tab — VM-363; no Terminals tab, the node
   page has no terminals function): `NodeHeader`
   (status dot + name + status pill; facts line arch · cores, RAM, GPU or "no GPU", runtimes, run user, agent version ·
-  protocol, heartbeat; Diagnose, Cordon/Uncordon, Drain…, ⋮ rename/remove) over `NodeTabs` Overview · Resources · Runs
+  protocol, heartbeat; Diagnose, Cordon/Uncordon, Drain…, ⋮ rename/remove; below 1024 px the buttons have a row of their
+  own; Cordon acts at once, Drain… asks; VM-2786) over `NodeTabs` Overview · Resources · Runs
   · Devices & GPUs · Terminals · Settings · System (counts, an attention dot). Overview = `StatTile`s Health / Load /
-  Runs / Updates, Live `MeterRow`s, active runs, pending updates, self-test, placement summary. Settings = section
+  Runs / Updates, Live `MeterRow`s, active runs, pending updates, self-test, placement summary (only what is set). Settings = section
   index + search, sections Capacity & reserve, Per-run limits, Concurrency, Placement, Runtime & isolation, Disk &
-  cleanup, Health & thermal, Maintenance, Mounts & env; `SettingRow` label + key + description | value | effective +
-  source (`default`/`detected`/`node`), changed rows orange with a save bar. As built (VM-363): one scrolling page of
-  section cards with a row count and **Reset section** (only when something in it is set; a dialog lists what returns
-  to its default); the index is the settings sub-nav (a chip row on phones) and the search hides sections without a hit.
-  Numbers, text, switches and choices are edited in the row and staged — the save bar names them and what they apply
-  to (new runs, placement, …), Save sends one patch; lists keep their dialog, every other row also offers it (range,
-  default, Reset to default); labels, taints and work windows stay inline tags. `detected` = unset keys measured on the
-  machine (reserve memory, allocatable CPUs/memory/disk). The Cordon / drain row says where the actions are (header
+  cleanup, Health & thermal, Maintenance, Mounts & env; as built (VM-363, reworked by VM-2787): one section at a time, chosen in the
+  menu (`?section=`; a chip row on phones), and a search over all of them. `SettingRow` is one line: name with a `?`,
+  a field of fixed width, the unit; narrow cards wrap the field below the name. The `?` holds description, default,
+  range, key and what it applies to. An empty field shows the default in force (built in or measured on the machine) as
+  its placeholder; only a value that is not the default says so (`set here`, with Reset). Numbers, text, switches and
+  choices are staged: changed rows orange with the old value, the save bar names the changes of every section and what
+  they apply to, Save sends one patch. Only lists have a dialog (pencil); labels, taints and work windows are inline
+  tags. **Reset section** (only when something in it is set) lists what returns to its default. The Cordon / drain row says where the actions are (header
   buttons when the page offers them, else the CLI), never "above" without buttons. States as `StateBanner`s: unreachable
-  (red, last-known values greyed), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
+  (red, with what to do; last-known values grey at a contrast of at least 4.5 to 1; a cordon held until the node is back
+  shows a second pill `cordoned` and Uncordon; a lost connection alone is not repeated by the Problems card and the
+  self-test, VM-2786), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
 - **Node detail · Resources** (`NodeResources`): node header (arch/cores/RAM/GPU tag, runtimes, `run_user: root`
   pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
   `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max
@@ -763,8 +766,9 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   with Copy buttons (version, commit, build time UTC + owner timezone, image digest, node protocol range, uptime, data
   dir size); nodes table (version, protocol, runtimes, uptime, update-available pill + Update); licence card with
   LICENSE / THIRD_PARTY.md links and licence counts.
-- **Settings → Secrets** (`Secrets`): vault info strip (AES-256-GCM, write-only, redaction, master key reminder); table
-  (name mono, scope pill global gray / project blue, used by, masked value with length, updated, Replace / ✕); **Add
+- **Settings → Secrets** (`Secrets`): vault info strip (one sentence: encrypted, never shown again, back up `master.key`)
+  with Export / Import; table (whole name in mono with a scope pill under it only for project (blue) and system (gray)
+  secrets, used by, updated, Rename / Replace / Delete), stacked rows while the card is under 768 px wide (VM-2782); **Add
   secret** drawer (env-var name rule, write-only value, scope: global stays on the master vs selected projects).
 - **Settings → API tokens + Updates & backups** (`ApiTokens`): tokens table (name, scope pill owner accent /
   controller blue, created, last used, expires, Revoke) with a one-time `RevealOnce` box after creation; Updates card

@@ -36,6 +36,7 @@ import {
   nodeRunCounts,
   nodeRunsText,
   memoryCountedText,
+  heldCordon,
 } from './NodesPage.js';
 
 const NOW = Date.now();
@@ -250,7 +251,8 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('0.9.1');
     expect(html).toContain('>unreachable<');
     // The unreachable node's last values are greyed with when they were reported (task 327).
-    expect(html).toContain('opacity-45 grayscale');
+    expect(html).toContain('grayscale');
+    expect(html).not.toContain('opacity-45');
     expect(html).toMatch(/last seen|no heartbeat yet/);
     expect(html).toContain('md:hidden');
   });
@@ -358,11 +360,11 @@ describe('NodesPage (task 71)', () => {
     expect(res).toContain('Workspaces');
     expect(res).toMatch(/aria-current="page"[^>]*>Resources/);
 
-    // Node settings (task VM-134): the Resources group first; labels and windows are in Scheduling.
-    const settings = at('/nodes/01N1/settings');
+    // Node settings (task VM-134): one section at a time (VM-2787).
+    expect(at('/nodes/01N1/settings')).toContain('data-key="reserve.cpus"');
+    const settings = at('/nodes/01N1/settings?section=per_run');
     expect(settings).toContain('data-testid="node-settings"');
-    expect(settings).toContain('Max runs');
-    expect(settings).toContain('runs.oom_score_adj');
+    expect(settings).toContain('data-key="runs.oom_score_adj"');
 
     const devices = at('/nodes/01N1/devices');
     expect(devices).toContain('FTDI serial');
@@ -481,6 +483,52 @@ describe('NodesPage (task 71)', () => {
     );
     expect(html).toContain('Unreachable — last heartbeat');
     expect(html).toContain('Values below are the last known ones');
+  });
+
+  describe('an unreachable node (VM-2786)', () => {
+    const offline = (over: Partial<Node> = {}) => {
+      const n = node(over);
+      return {
+        ...n,
+        status: 'unreachable',
+        last_heartbeat: { ...n.last_heartbeat, at: new Date(Date.now() - 600_000).toISOString() },
+      } as Node;
+    };
+    const lost = { code: 'unreachable', severity: 'error', title: 'Offline — no heartbeat', message: 'm' };
+    const page = (n: Node) => render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), n));
+
+    it('a cordon held until it is back shows its pill and Uncordon', () => {
+      const held = page(offline({ cordon_reason: 'owner' }));
+      expect(held).toMatch(/>unreachable<[^]*>cordoned</);
+      expect(held).toContain('>Uncordon<');
+      expect(held).toContain('Cordoned: it takes no new runs when it is back either.');
+      const free = page(offline({ cordon_reason: null }));
+      expect(free).not.toContain('>cordoned<');
+      expect(free).toContain('>Cordon<');
+      // Online the state pill says it already.
+      expect(heldCordon(node({ status: 'cordoned', cordon_reason: 'owner' }))).toBe(false);
+    });
+
+    it('the lost connection alone is only in the banner; another problem brings the card back', () => {
+      const alone = page(offline({ problems: [lost] as Node['problems'] }));
+      expect(alone).toContain('Check that the machine is on');
+      expect(alone).not.toContain('aria-label="Problems"');
+      const more = { code: 'disk_low', severity: 'warning', title: 'Disk almost full', message: 'm' };
+      expect(page(offline({ problems: [lost, more] as Node['problems'] }))).toContain('aria-label="Problems"');
+    });
+  });
+
+  it('header: Drain… and a ⋮ menu, no Remove button; no Tools card, Placement only when set (VM-2786)', () => {
+    const page = (n: Node) => render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), n));
+    const bare = page(node({ labels: {}, taints: [], work_windows: [] }));
+    expect(bare).toContain('>Drain…<');
+    expect(bare).toMatch(/aria-label="More for [^"]*: rename, remove" [^>]*aria-haspopup="menu"/);
+    expect(bare).not.toContain('Remove node…');
+    expect(bare).not.toContain('Tool versions, Nix profiles');
+    expect(bare).not.toContain('>Placement<');
+    const set = page(node({ labels: { gpu: 'yes' }, taints: [], work_windows: [] }));
+    expect(set).toContain('>Placement<');
+    expect(set).not.toContain('>taints<');
   });
 
   it('shows a device path once (task 522)', () => {
@@ -646,7 +694,7 @@ describe('a failed background refresh (VM-2568)', () => {
       failRefresh(c, NODES_KEYS.detail('01N1'));
     });
     expect(html).toContain('Could not refresh this node: ');
-    expect(html).toContain('min_free_ram_mb');
+    expect(html).toContain('data-key="reserve.cpus"');
     expect(html).not.toContain('Node not loaded');
   });
 
@@ -658,7 +706,7 @@ describe('a failed background refresh (VM-2568)', () => {
       failRefresh(c, NODES_KEYS.detail('01N1'));
     });
     expect(html).toContain('Could not refresh this node: ');
-    expect(html).toContain('min_free_ram_mb');
+    expect(html).toContain('data-key="reserve.cpus"');
   });
 
   it('without any data the error is the page; a removed node (404) is not kept', () => {
