@@ -38,6 +38,7 @@ import { VIBEM_LABELS } from '@vibem/shared/node';
 import { OOM_MARKER, splitStderrTail } from '../docker/runtime.js';
 import { LINE_MAX_CHARS } from '../lines.js';
 import { FifoInput, STDIN_FIFO, prepareStdinDir, relayArgv } from '../stdin-relay.js';
+import { removeTree } from '../remove-tree.js';
 
 /** Unit name of a run (`vibem-` prefix, CLAUDE.md rule 2). */
 export const hostUnitName = (runId: string) => `vibem-run-${runId.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`;
@@ -640,7 +641,7 @@ export class HostRuntime implements Runtime {
     const unit = hostUnitName(spec.runId);
     const dir = this.runDir(unit);
     await this.clearUnit(unit);
-    await rm(dir, { recursive: true, force: true });
+    await removeTree(dir);
     await mkdir(join(dir, 'files'), { recursive: true, mode: 0o700 });
     const files: StagedFile[] = [];
     let n = 0;
@@ -722,7 +723,7 @@ export class HostRuntime implements Runtime {
       if (spec.fullAccess) await this.revokeSudo(unit);
       // A unit that may run after all keeps its state file: the next node process reaps it.
       if (await this.clearUnit(unit)) {
-        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        await removeTree(dir).catch(() => undefined);
         await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
       }
       throw new Error(`systemd-run failed for ${unit}: ${(started.stderr || started.stdout).trim().slice(0, 500)}`);
@@ -840,7 +841,7 @@ export class HostRuntime implements Runtime {
         unreadTimer = setTimeout(() => void closeFiles(), this.opts.unreadOutputMs ?? UNREAD_OUTPUT_MS);
         unreadTimer.unref?.();
       }
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      await removeTree(dir).catch(() => undefined);
       await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
       const end = unitExit(show, written);
       const exitCode = end.exitCode;
@@ -1029,7 +1030,7 @@ export class HostRuntime implements Runtime {
       }
       removed.push(u);
       await this.revokeSudo(u.id);
-      await rm(this.runDir(u.id), { recursive: true, force: true }).catch(() => undefined);
+      await removeTree(this.runDir(u.id)).catch(() => undefined);
       await rm(join(this.unitsDir(), `${u.id}.json`), { force: true }).catch(() => undefined);
       this.opts.log?.(`host runtime: removed orphan unit ${u.id}`);
     }

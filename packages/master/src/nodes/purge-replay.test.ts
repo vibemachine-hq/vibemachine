@@ -134,6 +134,30 @@ describe('pending node purges (task 454)', () => {
     expect(mdb.repos.nodePurges.list()).toEqual([]);
   });
 
+  it('a purge that left something behind stays pending like a failed one (VM-2456)', async () => {
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const sock = new FakeSocket();
+    const result = { containers: 1, images: 0, volumes: 0, dirs: [], errors: ['cache/x: EACCES'] };
+    sock.answer = (m) => ({ type: 'command.result', request_id: m.request_id, ok: true, result });
+    svc.attach(node.id, sock);
+    sock.hello();
+    await flush();
+    expect((await svc.purgeProject(P1))[0]).toContain('retried when it reconnects): removed 1 containers');
+    expect(mdb.repos.nodePurges.list(node.id)[0]?.last_error).toContain('errors: cache/x: EACCES');
+  });
+
+  it('a purge sent later leaves the workspaces of a new project with the old slug alone (VM-2456)', async () => {
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    await svc.purgeProject(P1);
+    mdb.repos.projects.create({ slug: 'shop', name: 'New shop' });
+    const sock = new FakeSocket();
+    svc.attach(node.id, sock);
+    sock.hello();
+    await flush();
+    expect(sock.purges()).toMatchObject([{ project_id: P1.id, slug: P1.id.toLowerCase() }]);
+    expect(mdb.repos.nodePurges.list()).toEqual([]);
+  });
+
   it('an older node keeps the purge until it reconnects updated (≥ 20); several purges go in order', async () => {
     const node = mdb.repos.nodes.create({ name: 'old', arch: 'arm64' });
     const sock = new FakeSocket();
