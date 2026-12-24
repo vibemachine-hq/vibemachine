@@ -7042,6 +7042,12 @@ the owner their credentials are pasted values, and the name of a stored secret o
 whatever permissions or presets allow. Changing a git provider keeps the rule of VM-917 (an explicit allow of
 `integrations.edit` opens `url` and `token_secret`).
 
+### 2026-12-24 — Bulk acknowledge follows an explicit deny of the health capabilities (VM-2350)
+
+`POST /inbox/bulk` `acknowledge` asks for `inbox.answer`; a health item in it now also follows an explicit deny (or
+`ask`) of `inbox.acknowledge` or `inbox.acknowledge_many` and fails with `forbidden`, as VM-2010 did for bulk task ops.
+Without an override nothing changes: a project controller may still acknowledge health items of its project in bulk.
+
 ### 2026-12-24 — The answer on a blocked merge uses the stored scan result (VM-2351)
 
 What "Allow this once" and "Mark false positive" accept is stored with the item as the event `run.merge_scan_blocked`, like

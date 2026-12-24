@@ -238,6 +238,38 @@ describe('POST /inbox/bulk', () => {
     expect((await getItem(theirs.id)).status).toBe('open');
   });
 
+  it.each(['acknowledge', 'acknowledge_many'])(
+    'a controller denied inbox.%s acknowledges no health item in bulk (VM-2350)',
+    async (capability) => {
+      const deny = (role: string) =>
+        mdb.repos.projects.update(project.id, {
+          config_overrides: { permissions: { [role]: { inbox: { [capability]: 'deny' } } } },
+        } as never);
+      for (const [role, scope] of [
+        ['project_controller', `controller:${project.id}`],
+        ['global_controller', 'controller:global'],
+      ] as const) {
+        const ctl = tokens.create({ scope }).secret;
+        const h = health();
+        const a = assumption();
+        deny(role);
+        for (const dry_run of [true, false]) {
+          const res = await bulk({ action: 'acknowledge', ids: [h.id, a.id], dry_run }, ctl);
+          expect(res.body.results.map((r) => [r.outcome, r.code])).toEqual([
+            ['failed', 'forbidden'],
+            ['applied', null], // answered under inbox.answer
+          ]);
+          expect(res.body.results[0]!.message).toContain(`inbox.${capability} is denied`);
+        }
+        expect((await getItem(h.id)).status).toBe('open');
+        // The owner is not governed, and without a deny the bulk call stays open to controllers.
+        expect((await bulk({ action: 'acknowledge', ids: [h.id] })).body.applied).toBe(1);
+        mdb.repos.projects.update(project.id, { config_overrides: {} } as never);
+        expect((await bulk({ action: 'acknowledge', ids: [health().id] }, ctl)).body.applied).toBe(1);
+      }
+    },
+  );
+
   it('validates the body', async () => {
     expect((await bulk({ action: 'approve', ids: [assumption().id] })).status).toBe(400);
     expect((await bulk({ action: 'acknowledge', ids: [] })).status).toBe(400);
