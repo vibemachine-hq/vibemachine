@@ -39,7 +39,7 @@ export { hideMarkers, packageRequestAttrs, packageRequestMarker, packageRequestT
 export { plainText } from './format/plain-text.js';
 export { formatDuration, runLogEntryLines, runLogText } from './format/run-log.js';
 export * from './format/transcript-scan.js';
-export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';
+export { configPathKeys, overrideAtPath, EXPLICIT_NULL } from './config/path.js';
 export { CONFIG_SHAPE, configKeysAt, configShapeAt, type ConfigShape } from './config/shape.js';
 export { expandModeDefaults, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './config/mode-defaults.js';
 export { preGateCommandsSummary, preGateLine } from './config/merge-gate.js';

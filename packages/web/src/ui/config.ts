@@ -11,7 +11,7 @@ import {
   type ConfigDocument,
   type NetworkPolicy,
 } from '@vibem/shared';
-import { EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
+import { configPathKeys, EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
 import { plainIssue } from '../lib/api.js';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
@@ -381,12 +381,12 @@ export function invalidEditsMessage(invalid: readonly [string, string][]): strin
 
 /**
  * JSON Merge Patch of the pending edits (`reset` → `null`, a set `null` → the explicit-null marker `{"$null": true}`,
- * task 463); dotted paths become nested objects.
+ * task 463); dotted paths become nested objects (`configPathKeys`: a free key with dots stays one key).
  */
 export function buildPatch(pending: ReadonlyMap<string, PendingEdit>): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
   for (const [path, edit] of pending) {
-    const parts = path.split('.');
+    const parts = configPathKeys(path);
     let node = patch;
     for (const part of parts.slice(0, -1)) {
       const next = node[part];

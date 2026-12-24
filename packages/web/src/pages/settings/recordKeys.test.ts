@@ -51,6 +51,18 @@ describe('record keys (VM-1866)', () => {
     expect(recordValue(rows, e, 'tools.pins')).toEqual({});
   });
 
+  it('pins and unpins a nixpkgs attribute with a dot as one key (VM-2661)', () => {
+    const path = 'tools.pins.python312Packages.requests';
+    const commit = 'a'.repeat(40);
+    const e = editor();
+    stageRecord([], e, 'tools.pins', { 'python312Packages.requests': commit });
+    expect(buildPatch(e.pending)).toEqual({ tools: { pins: { 'python312Packages.requests': commit } } });
+    const stored: ConfigRow[] = [{ path, value: commit, source: 'global', overridden: [] }];
+    const e2 = editor();
+    stageRecord(stored, e2, 'tools.pins', {});
+    expect(buildPatch(e2.pending)).toEqual({ tools: { pins: { 'python312Packages.requests': null } } });
+  });
+
   it('a policy change stages its key only; setting it back drops the edit; a reset key falls back to the layer below', () => {
     const e = editor();
     stageRecord(rows, e, 'tools.policy', { claude: 'notify', codex: 'manual' });
