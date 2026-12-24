@@ -1324,12 +1324,41 @@ export interface CardMeta {
   lane: boolean;
   profile: boolean;
   modeNowhere: boolean;
-  /** "deps 2" (expert) / "waits for 2" (simple); null without dependencies. */
+  /** "deps 2" (expert: all of them) / "waits for 2" (simple: those that still hold it); null when there are none. */
   deps: string | null;
 }
 
-/** The card's meta for `mode` (the research table, board rows). */
-export function cardMeta(task: Pick<Task, 'priority' | 'depends_on'>, mode: UiMode): CardMeta {
+/**
+ * Task id → how many of its dependencies still hold it (VM-2606), for tasks with dependencies. The scheduler's rule
+ * (`dependencySatisfied` in the master): done or in review is met, a design only once it is done; a cancelled one or one
+ * the board does not know holds. A task in review is only held from its test run, which a cancelled one does not hold; a
+ * closed task waits for nothing.
+ */
+export function heldByIndex(
+  tasks: readonly Pick<Task, 'id' | 'type' | 'status' | 'depends_on'>[],
+): ReadonlyMap<string, number> {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const out = new Map<string, number>();
+  for (const t of tasks) {
+    if (!t.depends_on.length) continue;
+    const closed = t.status === 'done' || t.status === 'cancelled';
+    const holds = (id: string) => {
+      const dep = byId.get(id);
+      if (!dep) return true;
+      if (dep.status === 'cancelled') return t.status !== 'review' || dep.type === 'merge';
+      return dep.status !== 'done' && (dep.type === 'design' || dep.status !== 'review');
+    };
+    out.set(t.id, closed ? 0 : t.depends_on.filter(holds).length);
+  }
+  return out;
+}
+
+/** The card's meta for `mode` (the research table, board rows); `held`: its dependencies that still hold it. */
+export function cardMeta(
+  task: Pick<Task, 'priority' | 'depends_on'>,
+  mode: UiMode,
+  held = task.depends_on.length,
+): CardMeta {
   const n = task.depends_on.length;
   if (mode !== 'simple') {
     return {
@@ -1353,7 +1382,7 @@ export function cardMeta(task: Pick<Task, 'priority' | 'depends_on'>, mode: UiMo
     lane: false,
     profile: false,
     modeNowhere: false,
-    deps: n ? `waits for ${n}` : null,
+    deps: held ? `waits for ${held}` : null,
   };
 }
 
