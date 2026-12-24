@@ -423,12 +423,9 @@ function ProjectRow({
       <div className="min-w-0">
         {/* VM-384: the name has the room (up to two lines), the kind/dormant pills sit on the meta line. */}
         <div className="flex min-w-0 items-start gap-1.5">
-          <RowLink
-            to={href}
-            className="line-clamp-2 min-w-0 font-[650] [overflow-wrap:anywhere] hover:underline"
-            title={project.name}
-          >
-            {project.name}
+          <RowLink to={href} className="min-w-0 font-[650] hover:underline" title={project.name}>
+            {/* Clamped inside the link: a clamp on the link itself cuts its 44 px hit area (VM-2708). */}
+            <span className="line-clamp-2 [overflow-wrap:anywhere]">{project.name}</span>
           </RowLink>
           {pinned ? (
             <Pin size={12} fill="currentColor" className="mt-1 shrink-0 text-ac" aria-label="pinned" role="img" />
