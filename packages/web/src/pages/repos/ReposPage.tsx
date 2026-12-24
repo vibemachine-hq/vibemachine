@@ -33,6 +33,7 @@ import { RepoAccess } from './RepoAccess.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
 import {
   DEFAULT_RUN_BRANCH,
+  hasCredential,
   integrationBlock,
   issueSyncBlock,
   pushRuleProblems,
@@ -741,12 +742,8 @@ export function RepoDialog({
     },
   });
   const ssh = isSsh(form.remote);
-  const credentialChange = (v: SecretInput | null) => {
-    if (v === null) set('credentialValue', '');
-    else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
-    else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
-    else set('credentialValue', v.value);
-  };
+  const credentialChange = (v: SecretInput | null) => set('credentialInput', v);
+  const removeCredential = () => setForm((f) => ({ ...f, credential: '', credentialInput: null }));
   const error =
     save.error instanceof ApiError && save.error.code === 'version_conflict'
       ? 'The repo changed meanwhile — close and open it again.'
@@ -871,15 +868,13 @@ export function RepoDialog({
               remote={form.remote.trim()}
               keyName={repoSshKeyName(project.slug, form.name.trim() || repoNameFromUrl(form.remote))}
               current={form.credential || null}
-              value={form.credentialValue ? { value: form.credentialValue } : null}
+              value={form.credentialInput}
               onChange={credentialChange}
               withoutKey="runs and merges use the project deploy key (SSH deploy key below), and fail to clone until it is added on the remote."
             />
-            {form.credential ? (
+            {hasCredential(form) ? (
               <span>
-                <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
-                  Remove key
-                </Button>
+                <Button onClick={removeCredential}>Remove key</Button>
               </span>
             ) : null}
           </div>
@@ -888,16 +883,14 @@ export function RepoDialog({
             <SecretField
               label="Credential"
               current={form.credential || null}
-              value={form.credentialValue ? { value: form.credentialValue } : null}
+              value={form.credentialInput}
               placeholder="Paste user:password or a token"
               hint="For generic http(s) remotes: user:password or a token. Only the node uses it."
               onChange={credentialChange}
             />
-            {form.credential ? (
+            {hasCredential(form) ? (
               <span>
-                <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
-                  Remove credential
-                </Button>
+                <Button onClick={removeCredential}>Remove credential</Button>
               </span>
             ) : null}
           </div>
