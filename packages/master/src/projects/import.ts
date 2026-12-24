@@ -30,7 +30,7 @@ import * as t from '../db/schema.js';
 import { ConfigService } from '../config/service.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
-import { putRules, splitRuleExtras } from '../prompts/rules-migration.js';
+import { splitRuleExtras, type RuleExtra } from '../prompts/rules-migration.js';
 import type { TranscriptStore } from '../transcripts/store.js';
 import { searchRows } from '../transcripts/service.js';
 import { BUILTIN_KIND, provisionedOnImport, type RepoHistory } from './history.js';
@@ -175,24 +175,56 @@ export class ProjectImporter {
     // pre-VM-1929 one with `controllers.allow_all`, must not turn it on here without the owner password.
     const stripped = layer ? withoutDangerKeys(layer) : undefined;
     // An older archive is read as its current form before anything compares or stores it (VM-2028): pre-VM-1735 run
-    // instructions become the project's rules, retired keys their successors (the dry run lists what is stored).
+    // instructions become rules prompts of the archive, so a project that has one of that name keeps its own (VM-2294),
+    // retired keys their successors (the dry run lists what is stored).
     const split = stripped ? splitRuleExtras(stripped.doc) : undefined;
     const migrated = stripped ? migrateConfigLayer(split?.layer ?? stripped.doc) : undefined;
     const config = migrated?.doc as JsonObject | undefined;
-    const input =
-      config !== undefined && config !== archived
-        ? { ...given, archive: { ...given.archive, project: { ...given.archive.project, config_overrides: config } } }
-        : given;
-    const result = await this.importArchive(input, actor);
     const archivedPrompts = new Set(given.archive.entities.prompts.map((p) => String(p.name)));
     const rules = (split?.rules ?? []).filter((r) => !archivedPrompts.has(r.name));
-    if (rules.length && !result.dry_run && result.project) putRules(this.opts.db, result.project.id, rules, actor);
+    const input =
+      config !== undefined && config !== archived
+        ? {
+            ...given,
+            archive: {
+              ...given.archive,
+              project: { ...given.archive.project, config_overrides: config },
+              entities: this.withRules(given.archive, rules, actor),
+            },
+          }
+        : given;
+    const result = await this.importArchive(input, actor);
     const notes = [
       dangerDroppedNote(stripped?.dropped ?? [], 'imported'),
-      ...rules.map((r) => `\`${r.key}\` of the archive → the project's rules prompt \`${r.name}\` (VM-1735)`),
+      ...rules.map((r) => `\`${r.key}\` of the archive is its rules prompt \`${r.name}\` (VM-1735)`),
       ...(migrated?.changes ?? []).map((c) => `config: ${c.note}`),
     ].filter((n): n is string => !!n);
     return notes.length ? { ...result, notes: [...notes, ...result.notes] } : result;
+  }
+
+  /** The archive's rows with `rules` as prompts of version 1. */
+  private withRules(archive: ProjectArchive, rules: readonly RuleExtra[], actor: string): ProjectArchive['entities'] {
+    const at = archive.exported_at;
+    const rows = rules.map((r) => ({ ...r, id: this.opts.newId() }));
+    return {
+      ...archive.entities,
+      prompts: [
+        ...archive.entities.prompts,
+        ...rows.map(({ id, name, body }) => ({
+          id,
+          scope: 'project',
+          name,
+          body,
+          version: 1,
+          agent_editable: false,
+          updated_at: at,
+        })),
+      ],
+      prompt_versions: [
+        ...archive.entities.prompt_versions,
+        ...rows.map(({ id, body }) => ({ prompt_id: id, version: 1, body, diff: '', author: actor, created_at: at })),
+      ],
+    };
   }
 
   private async importArchive(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {

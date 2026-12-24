@@ -1383,7 +1383,7 @@
   "verification": "I read the import, the conversion of old run instructions (`putRules` writes a new version over an existing prompt of the name) and the name check of the global controller's import, and ran the test: 2 cases fail, the control passes. Added a direct sibling: the import into the global controller's own project refuses a taken prompt name with 409, but rules made from old instructions pass that check and replace its rules. Objection tried: the note names the prompt (in the dry run too), but it does not say that the project already had one. The old text stays in the versions of the prompt, so P3 is right.",
   "where": "packages/master/src/projects/import.ts:165 (`import` skips only names that are in the archive, not names the project has); `importInternal` checks names at :290 and :335 (`checkClashes`), but only of rows in the archive. Written by packages/master/src/prompts/rules-migration.ts `putRules`.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/data-import-into-overwrites-rules.test.ts"
+   "packages/master/src/projects/import-old-rules-taken.test.ts"
   ],
   "fail": "Import into an existing project: rules prompt expected 'My project rules: never touch the billing code.', received 'Archived instructions.'\nImport into the global controller's project: the same, answer 201.",
   "reach": "An archive whose config still has the old run instructions (exported before VM-1735) is imported into a project with rules of its own, or into the global controller's project after somebody wrote rules for it.",
