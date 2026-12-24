@@ -9374,7 +9374,8 @@ log like automations (§17.11; the consumer starts at the newest event, never re
   one); the pipeline owns its cron (no separate schedule row).
 - `webhook` — `POST /api/v1/pipelines/:id/hooks` with an HMAC-SHA256 signature of the body (header
   `X-VibeMachine-Signature`, key from the vault, `webhook_secret`); the JSON body is `VIBEM_TRIGGER_JSON` (at most
-  64 KiB); a bad signature answers 401 and starts nothing.
+  64 KiB); a bad signature answers 401 and starts nothing. The editor shows the address with Copy and how to sign
+  (VM-2629).
 - `ci {workflow, branch?, conclusion?}` (VM-1845) — a CI workflow run of the project's repos completed, a rerun again
   (`git.workflow_run`, VM-1421: the host's `workflow_run` webhook, or the Actions API polled every 2.5 min for projects
   whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). Only runs

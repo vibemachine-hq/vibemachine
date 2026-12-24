@@ -166,6 +166,15 @@ export function domainTypeOf(event: { type: string; data?: unknown }): string {
   return typeof inner === 'string' && inner !== '' ? inner : event.type;
 }
 
+/**
+ * What {@link useEventListener} gets: an `activity` envelope as the event it carries, with that event's type and payload.
+ * Only a dozen types travel under their own name; a listener testing for `run.idle` never saw one (VM-2632).
+ */
+export function unwrapEvent(event: LiveEvent): LiveEvent {
+  const type = domainTypeOf(event);
+  return type === event.type ? event : { ...event, type, data: (event.data as { data?: unknown }).data };
+}
+
 export function eventsUrl(loc: Pick<Location, 'protocol' | 'host'>, sinceSeq: number | null): string {
   const scheme = loc.protocol === 'https:' ? 'wss' : 'ws';
   return `${scheme}://${loc.host}/api/v1/events${sinceSeq !== null ? `?since_seq=${sinceSeq}` : ''}`;
@@ -206,7 +215,7 @@ export function useLiveState(): LiveState {
   return useContext(LiveContext);
 }
 
-/** One message from `/api/v1/events` as a listener sees it (`EventEnvelope`, payload untyped). */
+/** One message from `/api/v1/events` as a listener sees it ({@link unwrapEvent}, payload untyped). */
 export interface LiveEvent {
   seq?: number;
   type: string;
@@ -284,11 +293,12 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
       };
       socket.onmessage = (msg) => {
         try {
-          const event = JSON.parse(String(msg.data)) as { seq?: number; type?: string };
-          if (typeof event.seq === 'number') lastSeq = event.seq;
-          if (typeof event.type !== 'string') return;
-          for (const fn of listeners) fn(event as LiveEvent);
-          refresh.touch(domainsOf(domainTypeOf(event as LiveEvent)));
+          const envelope = JSON.parse(String(msg.data)) as { seq?: number; type?: string };
+          if (typeof envelope.seq === 'number') lastSeq = envelope.seq;
+          if (typeof envelope.type !== 'string') return;
+          const event = unwrapEvent(envelope as LiveEvent);
+          for (const fn of listeners) fn(event);
+          refresh.touch(domainsOf(event.type));
         } catch {
           // not an event envelope
         }
