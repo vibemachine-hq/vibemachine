@@ -1403,7 +1403,7 @@ first and `vibem node show` all of them. The node's own log (VM-470) is separate
 *Removal (tasks VM-274/VM-275):* the owner removes a node confirmed by its name (`DELETE /nodes/:id`, `vibem node rm`,
 "Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. Its
 active runs (an offline node) and the runs kept there on a usage limit end `lost` with it and their tasks go back to
-`ready`; sleeping controller and chat sessions wake elsewhere (§10). A starting master ends such runs that an earlier
+`ready`; sleeping controller and chat sessions wake elsewhere (§10). The dialog names how many end (VM-2887). A starting master ends such runs that an earlier
 removal left without a node (VM-2330). By default
 the machine keeps its data and the node process. *Wipe the machine* (`?wipe=true`, protocol 33 `node.remove`): the
 online node answers its plan first, then — once the master hung up — kills its runs and reaps their containers, deletes
