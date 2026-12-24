@@ -52,6 +52,38 @@ function devRun(): { run: Run; secret: string } {
   });
   return { run, secret: tokens.create({ scope: `run:${run.id}` }).secret };
 }
+/** Unlike each other, so that the duplicate check has nothing to refuse. */
+const TITLES = [
+  'Export invoices as PDF',
+  'Rename the login button',
+  'Rotate nightly logs',
+  'Cache avatars',
+  'Fix dates',
+];
+
+/** At most 3 tasks per controller or chat session, for every project. */
+function guardSessions(): void {
+  mdb.repos.config.put({ guards: { controller: { tasks_created: 3 } } } as never);
+}
+
+/** A running session with the token `NodeRunDispatcher.sessionEnv` gives it. */
+function session(kind: 'chat' | 'controller' | 'global controller'): { run: Run; secret: string } {
+  const home =
+    kind === 'global controller'
+      ? mdb.repos.projects.create({ slug: 'internal', name: 'Internal', internal: true } as never)
+      : project;
+  const run = mdb.repos.runs.create({
+    project_id: home.id,
+    mode: kind === 'chat' ? 'chat' : 'controller',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  });
+  const scope =
+    kind === 'chat' ? `run:${run.id}` : kind === 'controller' ? `controller:${project.id}` : 'controller:global';
+  return { run, secret: tokens.create({ scope, name: `run ${run.id}` }).secret };
+}
 async function call(method: 'GET' | 'POST', url: string, bearer: string, payload?: object) {
   const res = await app.inject({
     method,
@@ -209,11 +241,36 @@ describe('run guards', () => {
     expect(app.guards?.counts(run.id)).toBeUndefined();
   });
 
-  it('the owner and controllers are not run-guarded', async () => {
-    for (let i = 0; i < 5; i++) {
+  it('the owner and a standing controller token are not run-guarded', async () => {
+    guardSessions();
+    const standing = tokens.create({ scope: `controller:${project.id}`, name: 'my script' }).secret;
+    for (const [i, title] of TITLES.entries()) {
       expect((await call('POST', '/projects/sync-music/tasks', owner, { title: `o${i}` })).status).toBe(201);
+      expect((await call('POST', '/projects/sync-music/tasks', standing, { title })).status).toBe(201);
     }
   });
+
+  it.each(['chat', 'controller', 'global controller'] as const)(
+    'a %s session counts against guards.controller, per 24 h (VM-2481)',
+    async (kind) => {
+      guardSessions();
+      const { run, secret } = session(kind);
+      const create = async (prefix: string) => {
+        const statuses: number[] = [];
+        for (const title of TITLES) {
+          const r = await call('POST', '/projects/sync-music/tasks', secret, { title: `${title} ${prefix}` });
+          statuses.push(r.status);
+        }
+        return statuses;
+      };
+      expect(await create('one')).toEqual([201, 201, 201, 429, 429]);
+      expect(app.guards!.counts(run.id)).toMatchObject({ tasks_created: 3, api_calls: 5 });
+      clock += 24 * 3600_000 - 1;
+      expect(await create('two')).toEqual([429, 429, 429, 429, 429]);
+      clock += 1;
+      expect(await create('three')).toEqual([201, 201, 201, 429, 429]);
+    },
+  );
 });
 
 describe('rate limits', () => {

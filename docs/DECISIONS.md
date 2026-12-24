@@ -7124,3 +7124,12 @@ now runs the checks of an ordinary start (`checkStart`, one synchronous step) fo
 that ends the run. What still changes between the plan and the start is corrected by `run.oom_retry_failed`.
 The run of a pipeline `agent` step is not retried: its pipeline follows only that run, and the step's own failure
 handling decides. A retry that carries the step would need the pipeline to follow a second run.
+
+### 2026-12-24 — Controller sessions count against `guards.controller`, per 24 hours (VM-2481)
+
+The limits existed, but only chats reached them: a controller session's token is not a run token. Its session is now found
+through the token. A controller session lives for days, so a limit per session would sooner or later stop one that does
+nothing wrong; the counts of controller and chat sessions therefore start anew every 24 hours. The defaults stay. A
+hold stays as decided in VM-1763: the owner has 15 minutes, then the session ends cleanly, and the next message or event
+starts a fresh one. Calls the owner approved are not counted when the master makes them, so a paused session cannot
+make an approval fail.
