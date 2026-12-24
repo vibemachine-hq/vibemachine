@@ -1789,18 +1789,53 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     await expect(
       level.getByRole('radio', { name: 'strict' }).or(level.getByRole('option', { name: 'strict' })),
     ).toHaveCount(1);
-    // VM-1729: the level stands for every run guard number no layer sets, so even Advanced shows none of them (the
-    // seed sets none); a number a layer sets would show as an exception. The deep link to the Basic guards.level
-    // keeps Basic, so switch to Advanced first.
+    // VM-1729, VM-2824: the level stands for every run guard number no layer sets (the seed sets none): Advanced lists
+    // them as defaults under it, without an exception. The deep link to the Basic guards.level keeps Basic.
     await page.goto(`${base()}/settings?setting=guards.level&advanced=1`);
     await settle(page);
     await expect(level).toContainText('Guard level');
-    await expect(page.locator('[data-setting^="guards.run."]')).toHaveCount(0);
+    const limits = page.getByRole('list', { name: 'Guard limits' });
+    await expect(limits.locator('[data-limit]')).toHaveCount(6);
+    await expect(limits.locator('[data-exception]')).toHaveCount(0);
     await check(page, w, info, 'vm1684-guard-level');
-    // A deep link to one number still opens its row (the way to add an exception besides the CLI).
+    // A deep link to one number shows its default.
     await page.goto(`${base()}/settings?setting=guards.run.merge.api_calls&advanced=1`);
     await settle(page);
-    await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toContainText('API calls per merge run');
+    await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toContainText('Merge runs 1,000');
+  });
+
+  await step(page, 'settings: add a gate webhook, reload, remove it at 1280 and 390 px (VM-2824)', async () => {
+    const w = watch(page);
+    const save = async () => {
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(page.getByTestId('save-bar')).toHaveCount(0);
+    };
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/settings?setting=gate_hooks`);
+      await settle(page);
+      const hooks = page.locator('[data-setting="gate_hooks"]');
+      await expect(hooks).toContainText('No webhooks (the default)');
+      await hooks.getByRole('button', { name: 'Add webhook' }).click();
+      const form = hooks.getByRole('form', { name: 'Add a gate webhook' });
+      await form.getByLabel('Gate').selectOption('publish');
+      await form.getByLabel('URL').fill('https://ci.example.com/hooks/publish');
+      await form.getByLabel('Time limit in seconds').fill('60');
+      const add = form.getByRole('button', { name: 'Add', exact: true });
+      if (width === 390) expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await check(page, w, info, `vm2824-gate-webhook-form-${width}`);
+      await add.click();
+      await save();
+      await page.reload();
+      await settle(page);
+      await expect(hooks).toContainText('https://ci.example.com/hooks/publish');
+      await expect(hooks).toContainText('Time limit 60 s');
+      await check(page, w, info, `vm2824-gate-webhook-${width}`);
+      await hooks.getByRole('button', { name: 'Remove the Publish webhook' }).click();
+      await save();
+      await expect(hooks).toContainText('No webhooks (the default)');
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
   });
 
   await step(

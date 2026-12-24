@@ -19,6 +19,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../ui/config.js';
 import { ConfigSaveBar, SettingsSubNav, useConfigEditing, type ConfigEditing } from '../../ui/ConfigEditor.js';
+import { GATE_HOOKS_KEY } from './gateHooksModel.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { configValue } from './GeneralSettings.js';
 import { CycleLiveLine, ParallelismNote } from './WorkCycle.js';
@@ -76,8 +77,11 @@ type SectionKey =
   | 'danger';
 
 /** Where each key's project value comes from (VM-1020: "set here" / "inherited" in the search). */
-function sourcesOf(rows: readonly ConfigRow[]): (path: string) => ConfigRow['source'] | undefined {
+export function sourcesOf(rows: readonly ConfigRow[]): (path: string) => ConfigRow['source'] | undefined {
   const by = new Map(rows.map((r) => [r.path, r.source]));
+  // With entries the gate webhooks have a row per field and none of their own (VM-2824).
+  const hooks = rows.filter((r) => r.path.startsWith(`${GATE_HOOKS_KEY}.`));
+  if (hooks.length) by.set(GATE_HOOKS_KEY, (hooks.find((r) => r.source === 'project') ?? hooks[0]!).source);
   return (path) => by.get(path);
 }
 

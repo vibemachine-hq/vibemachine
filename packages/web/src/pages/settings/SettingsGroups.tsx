@@ -36,6 +36,10 @@ import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { settingHome } from '../../ui/settingHomes.js';
 import { useSimple } from '../../ui/uiMode.js';
+import { GateHooks } from './GateHooks.js';
+import { isGateHookKey } from './gateHooksModel.js';
+import { GuardLimits } from './GuardLimits.js';
+import { isGuardLimitKey } from './guardLimitsModel.js';
 import { ContextLimitsTable } from './ContextLimits.js';
 import { RunAccessLadder } from './RunAccessLadder.js';
 import { useStorageUseHints } from './StorageUse.js';
@@ -300,7 +304,14 @@ export function SettingsGroups({
   // Run access (VM-1755): its keys are edited by the ladder at the top of the Safety group, not as rows there.
   const ladder = rows.some((r) => isRunAccessKey(r.path));
   const groups = groupRows(
-    rows.filter((r) => !replaced.includes(r.path) && !(ladder && isRunAccessKey(r.path))),
+    rows.filter(
+      (r) =>
+        !replaced.includes(r.path) &&
+        !(ladder && isRunAccessKey(r.path)) &&
+        // Edited by their own blocks in the Safety group (VM-2824).
+        !isGateHookKey(r.path) &&
+        !isGuardLimitKey(r.path),
+    ),
     advanced,
   );
   // The counts are of the Basic/Advanced view; the collapsed section says its own.
@@ -375,6 +386,31 @@ export function SettingsGroups({
       hints={allHints}
     />
   );
+  // The Safety rows with the gate webhooks after the gated actions and the guard limits after the level (VM-2824).
+  const safetyTable = (list: ConfigRow[]) => {
+    const parts: ReactNode[] = [];
+    let from = 0;
+    const cut = (path: string, block: ReactNode) => {
+      const at = list.findIndex((r) => r.path === path) + 1;
+      if (at === 0) return;
+      parts.push(
+        <div key={path} className={from ? 'border-t border-bd' : ''}>
+          {table(list.slice(from, at))}
+        </div>,
+        block,
+      );
+      from = at;
+    };
+    cut('gates', <GateHooks key="gate_hooks" rows={rows} editing={editing} layer={layer} inheritHref={inheritHref} />);
+    cut('guards.level', <GuardLimits key="guard_limits" rows={rows} editing={editing} layer={layer} />);
+    const rest = list.slice(from);
+    return (
+      <>
+        {parts}
+        {rest.length ? <div className={from ? 'border-t border-bd' : ''}>{table(rest)}</div> : null}
+      </>
+    );
+  };
   const metaByPath = metaLookup();
   // A Basic card's link to its group in the Advanced view (VM-1758).
   const fullHref = (group: SettingGroup) => {
@@ -617,7 +653,11 @@ export function SettingsGroups({
                   plain={simple}
                 />
               ) : list.length ? (
-                table(list)
+                advanced && group === 'safety' ? (
+                  safetyTable(list)
+                ) : (
+                  table(list)
+                )
               ) : null}
             </Card>
             {extra}
