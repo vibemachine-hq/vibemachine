@@ -34,7 +34,7 @@ export interface ExternalSecretIntegration {
 }
 
 export interface ExternalSecretsDeps {
-  /** The integration by name (case-insensitive, as names are unique ignoring case). */
+  /** The integration by name (case-insensitive, as names are unique ignoring case) or by a former name (VM-2322). */
   integration(name: string): ExternalSecretIntegration | undefined;
   /** The integration's backend with its credentials resolved (from the local vault only); undefined = no adapter. */
   backend(row: ExternalSecretIntegration): SecretBackend | undefined;
@@ -224,12 +224,18 @@ export class ExternalSecrets {
     return due.length;
   }
 
-  /** Forgets cached values (all, or those of one integration after its credential or URL changed). */
+  /**
+   * Forgets cached values (all, or those of one integration after its credential or URL changed: also the ones read
+   * under a former name of it, VM-2322).
+   */
   forget(integration?: string): void {
+    const id = integration === undefined ? undefined : this.deps.integration(integration)?.id;
     for (const ref of [...this.entries.keys()]) {
+      const named = parseExternalSecretRef(ref)?.integration;
       if (
         integration === undefined ||
-        parseExternalSecretRef(ref)?.integration.toLowerCase() === integration.toLowerCase()
+        named?.toLowerCase() === integration.toLowerCase() ||
+        (id !== undefined && named !== undefined && this.deps.integration(named)?.id === id)
       ) {
         this.entries.delete(ref);
       }

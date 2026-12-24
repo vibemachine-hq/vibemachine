@@ -60,6 +60,7 @@ import { z, type ZodType } from 'zod';
 import type { Repositories } from '../db/index.js';
 import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
+import { integrationByName } from './by-name.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
@@ -447,7 +448,7 @@ export class IntegrationService {
 
   constructor(private readonly deps: IntegrationServiceDeps) {
     this.externalSecrets = new ExternalSecrets({
-      integration: (name) => this.repo.byName(name),
+      integration: (name) => integrationByName(this.deps.repos, name),
       backend: (row) => {
         const full = this.repo.get(row.id);
         const facet = full ? this.adapter(full.provider)?.facets?.secrets : undefined;
@@ -540,14 +541,7 @@ export class IntegrationService {
       const byId = this.repo.get(ref);
       if (byId) return byId;
     }
-    const byName = this.repo.byName(ref);
-    if (byName) return byName;
-    const key = ref.toLowerCase();
-    const hit = this.deps.repos.events
-      ?.list({ type: 'integration.renamed', limit: 500 })
-      .find((e) => typeof e.data.from === 'string' && e.data.from.toLowerCase() === key);
-    const id = hit?.data.id;
-    return typeof id === 'string' ? this.repo.get(id) : undefined;
+    return integrationByName(this.deps.repos, ref);
   }
 
   /**
@@ -823,7 +817,7 @@ export class IntegrationService {
         reason: 'external_ref_not_allowed',
       });
     }
-    const target = this.repo.byName(parseExternalSecretRef(ref)!.integration);
+    const target = integrationByName(this.deps.repos, parseExternalSecretRef(ref)!.integration);
     if (!target) {
       throw HttpError.badRequest(`${ref}: no integration named ${parseExternalSecretRef(ref)!.integration}`, {
         field,
@@ -969,6 +963,8 @@ export class IntegrationService {
       this.publish('integration.created', created, actor, `integration ${created.name} added (${created.provider})`);
       return created;
     });
+    // Its name may be a former one of another backend (VM-2322): values read through that one are not its own.
+    if (row.kinds.includes('secrets')) this.externalSecrets.forget(row.name);
     return this.entry(row);
   }
 
@@ -1041,6 +1037,8 @@ export class IntegrationService {
         this.publish('integration.renamed', next, actor, `integration renamed ${row.name} → ${rename}`, {
           from: row.name,
         });
+        // The external refs that name it follow, like the references of a renamed vault secret (VM-2322).
+        if (next.kinds.includes('secrets')) this.deps.inline?.renameIntegration(row.name, rename);
       }
       const changed = Object.keys(body).filter((k) => k !== 'name');
       if (changed.length) {
@@ -1429,6 +1427,11 @@ export class IntegrationService {
         }
       }
     }
+  }
+
+  /** The external refs in stored credentials, also of disabled integrations (they follow a rename, VM-2322). */
+  *storedExternalRefs(): Generator<string> {
+    for (const r of this.repo.list()) yield* externalRefsOf(r.auth);
   }
 
   /** A vault secret was renamed: references follow (inside the rename's transaction). */

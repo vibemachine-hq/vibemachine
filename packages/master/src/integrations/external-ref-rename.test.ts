@@ -1,34 +1,30 @@
-/**
- * VM-2222: renaming a `secrets` integration (HashiCorp Vault) breaks every external secret ref that names it
- * (`vault-main:secret/app#token`): the refs stored in integration credentials, MCP servers, pipelines and node env are
- * not rewritten, and the resolver looks the integration up by its current name only (`repo.byName`).
- * Expected: SPEC §17.44.1 "renameable with the usual alias (the old name resolves through the newest
- * `integration.renamed` event)"; a renamed vault secret takes its references along too (VM-105).
- */
+// External secret refs (`<integration>:<mount>/<path>#<key>`) after their secrets integration was renamed (VM-2322): the
+// former name keeps resolving (SPEC §17.44.1). That stored refs are rewritten too: test/integration-rename-refs.test.ts.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/index.js';
-import { VaultIntegrationAdapter } from '../../../../packages/master/src/integrations/secrets-vault.js';
-import { IntegrationService } from '../../../../packages/master/src/integrations/service.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { InlineSecrets, SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { FakeVault } from '../../../../packages/master/test/fake-vault.js';
-import { ExtensionRegistry } from '../../../../packages/shared/src/index.js';
-import { FakeIntegrationAdapter } from '../../../../packages/shared/src/testing/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/index.js';
+import { VaultIntegrationAdapter } from './secrets-vault.js';
+import { IntegrationService } from './service.js';
+import { Redactor } from '../redact.js';
+import { InlineSecrets, SecretVault } from '../secrets/index.js';
+import { memoryDb } from '../../test/db.js';
+import { FakeVault } from '../../test/fake-vault.js';
+import { ExtensionRegistry } from '@vibem/shared';
+import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 
 const ROOT = 'hvs.fake-root-token-1234'; // secret-scan: allow (fake)
 const HUB_TOKEN = 'hub-token-from-vault-0001'; // secret-scan: allow (fake)
 const REF = 'vault-main:secret/app/hub#token';
 
 let db: MasterDatabase;
+let fake: FakeVault;
 let hub: FakeIntegrationAdapter;
 let vault: SecretVault;
 let service: IntegrationService;
 
 beforeEach(() => {
   db = memoryDb();
-  const fake = new FakeVault();
+  fake = new FakeVault();
   fake.tokens.set(ROOT, { name: 'root', policies: ['root'] });
   fake.put('secret/app/hub', { token: HUB_TOKEN });
   hub = new FakeIntegrationAdapter('fakehub', ['git']);
@@ -88,5 +84,32 @@ describe('renaming a secrets integration', () => {
     rename();
     const value = await vault.resolve(REF).catch((err: Error) => err.message);
     expect(value).toBe(HUB_TOKEN);
+  });
+
+  it('a changed credential drops the values read under the former name too', async () => {
+    rename();
+    expect(await vault.resolve(REF)).toBe(HUB_TOKEN);
+    const rotated = 'hub-token-from-vault-0002'; // secret-scan: allow (fake)
+    fake.put('secret/app/hub', { token: rotated });
+    expect(await vault.resolve(REF)).toBe(HUB_TOKEN); // cached
+    service.patch('vault-corp', { url: 'https://vault2.example.com:8200' }, undefined, 'owner');
+    expect(await vault.resolve(REF)).toBe(rotated);
+  });
+
+  it('an integration that takes the old name answers for it, without the values read before', async () => {
+    rename();
+    expect(await vault.resolve(REF)).toBe(HUB_TOKEN);
+    const other = 'hub-token-of-the-new-vault'; // secret-scan: allow (fake)
+    fake.put('secret/app/hub', { token: other });
+    service.create(
+      {
+        name: 'vault-main',
+        provider: 'vault',
+        url: 'https://vault3.example.com:8200',
+        auth: { method: 'token', secret: { value: ROOT } },
+      },
+      'owner',
+    );
+    expect(await vault.resolve(REF)).toBe(other);
   });
 });
