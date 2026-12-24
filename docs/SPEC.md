@@ -3884,7 +3884,9 @@ event's `data.placement`.
   `controller`, `refresh`; no model call): the owner's last messages, the controller's last answers, open inbox items,
   unfinished tasks, open milestones, what the session changed (projects, milestones, tasks it created or updated, from the activity log; task 524), for the global controller the active projects (slug, name), and recent decisions — then ends the session (`run.refreshed`). The next message
   starts a fresh session whose prompt carries that summary ("Last controller run summary") besides project state and
-  memory. Automatic: a message to an **idle** session whose context reached the refresh threshold refreshes it first;
+  memory. Messages that come at the same moment start one fresh session: the first starts it, the others find it
+  starting (VM-2373). Automatic: a message to an **idle** session whose context reached the refresh threshold
+  refreshes it first;
   a running session is never cut off mid-turn. Task VM-78: the context is the session's **current** context
   (`run.context_tokens`: the latest model call's prompt — uncached + cache read + cache write — plus its output, from
   the adapters' `context` event; a compaction resets it until the next call; sessions without it fall back to the old
