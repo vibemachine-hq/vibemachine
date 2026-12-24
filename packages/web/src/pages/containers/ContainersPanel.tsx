@@ -1274,6 +1274,13 @@ function PruneDialog({
     } else void qc.invalidateQueries({ queryKey: containersKey(scope) });
   }, [result]);
   const running = start.isPending || (jobId !== null && !done);
+  // A preview belongs to its options: with others it goes, and Preview is offered again (VM-2641).
+  const changeOptions = (change: () => void) => {
+    change();
+    setPreview(null);
+    setJobId(null);
+    start.reset();
+  };
   const nodeName = nodesOf(data).find((n) => n.id === nodeId)?.name ?? 'the node';
   const chosen = preview?.filter((i) => selected.has(i.target)) ?? [];
   const frees = pruneFrees(chosen, data);
@@ -1303,7 +1310,7 @@ function PruneDialog({
           Removes only VibeMachine-managed objects nothing uses. Unmanaged objects, data volumes, containers of running
           runs and images a run keeps stay.
         </p>
-        <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-2" disabled={running || preview !== null}>
+        <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-2" disabled={running || applied !== null}>
           <legend className="sr-only">What to clean up</legend>
           {(
             [
@@ -1316,7 +1323,7 @@ function PruneDialog({
               <input
                 type="checkbox"
                 checked={opts[k]}
-                onChange={(e) => setOpts((o) => ({ ...o, [k]: e.target.checked }))}
+                onChange={(e) => changeOptions(() => setOpts((o) => ({ ...o, [k]: e.target.checked })))}
               />
               {label}
             </label>
@@ -1324,7 +1331,7 @@ function PruneDialog({
           <select
             aria-label="Age"
             value={age}
-            onChange={(e) => setAge(e.target.value)}
+            onChange={(e) => changeOptions(() => setAge(e.target.value))}
             className="h-8 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11"
           >
             {AGE_OPTIONS.map(([v, label]) => (
