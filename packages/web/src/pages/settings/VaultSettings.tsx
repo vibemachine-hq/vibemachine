@@ -595,6 +595,13 @@ export function SecretDialog({
   // The API keeps the projects when they are left out. That is right only for a typed name that happens to exist, with
   // a scope nobody touched; otherwise what the dialog shows is sent, an empty list too (VM-2464).
   const keepsScope = !project && !replacing && !scopeTouched;
+  // The projects whose runs lose the secret with this save: said beside the button, once they are gone from Scope (VM-2565).
+  const losing =
+    project || keepsScope
+      ? []
+      : (current?.project_ids ?? [])
+          .filter((id) => !scoped.includes(id))
+          .map((id) => projects.data?.find((p) => p.id === id)?.slug ?? id.slice(-6));
   const put = useMutation({
     mutationFn: () => {
       const project_ids = project ? [...new Set([...(current?.project_ids ?? []), project.id])] : scoped;
@@ -707,8 +714,13 @@ export function SecretDialog({
           <ErrorLine className="text-[12px]">{errorMessage(put.error)}</ErrorLine>
         ) : reserved ? (
           <p className="text-[12px] text-red">{RESERVED_TEXT}</p>
-        ) : current && !replacing ? (
-          <p className="text-[12px] text-yellow">{`Replaces the stored value of ${name}.`}</p>
+        ) : losing.length || (current && !replacing) ? (
+          <p className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+            {[
+              ...(replacing ? [] : [`Replaces the stored value of ${name}.`]),
+              ...(losing.length ? [`Runs of ${andList(losing)} no longer get it.`] : []),
+            ].join(' ')}
+          </p>
         ) : null}
         <button type="submit" hidden />
       </form>
