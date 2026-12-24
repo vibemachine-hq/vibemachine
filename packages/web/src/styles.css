@@ -159,12 +159,20 @@ body {
     overflow: clip;
     overflow-clip-margin: 22px;
   }
-  /* One cut line, the control itself or a line around it (VM-2708): clipped sideways only, so the ellipsis stays and the
-     hit area reaches out above and below, also in Safari, which has no overflow-clip-margin. */
+  /* One cut line, the control itself or a line around it (VM-2708). */
   main :is(a[href], button, [role='button']).truncate:not(.vm-no-hit),
   main .truncate:has(:is(a[href], button, [role='button'])) {
-    overflow-x: clip;
-    overflow-y: visible;
+    overflow: clip;
+    overflow-clip-margin: 22px;
+  }
+  /* Safari has no overflow-clip-margin: clipped sideways only, the ellipsis stays and the hit area reaches out above and
+     below. Not used elsewhere: it would cut the side room a short link needs for 44 px. */
+  @supports not (overflow-clip-margin: 22px) {
+    main :is(a[href], button, [role='button']).truncate:not(.vm-no-hit),
+    main .truncate:has(:is(a[href], button, [role='button'])) {
+      overflow-x: clip;
+      overflow-y: visible;
+    }
   }
 }
 
