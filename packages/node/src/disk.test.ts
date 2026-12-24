@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   engineDiskDocker,
+  hostDiskFs,
   measureDisk,
   runDiskGc,
   type DiskContainer,
@@ -144,6 +148,21 @@ describe('disk accounting (task 132)', () => {
     expect(idle).toMatchObject({ items: [], over_target: false, before_mb: 1211, after_mb: 1211 });
   });
 
+  it('keeps the cache of a project with a live session, whatever its state (VM-2421)', async () => {
+    const fs = fakeFs({
+      '/d/cache/P1/npm': 100,
+      '/d/cache/P2/npm': 100,
+      '/d/workspaces/shop/sessions/R1/ws': 1,
+      '/d/workspaces/tools/sessions/R2/ws': 1,
+    });
+    const projects = [
+      { id: 'P1', slug: 'shop', state: 'inactive' as const },
+      { id: 'P2', slug: 'tools', state: 'inactive' as const },
+    ];
+    await runDiskGc(layout, fs, fakeDocker([]), { target_mb: 0, projects, active_runs: ['R1'] });
+    expect(fs.removed).toEqual(['/d/cache/P2']);
+  });
+
   it('the Nix store counts toward the total; its unreferenced paths are collected first (task 297)', async () => {
     const tree = { '/d/nix/store/a': 500, '/d/cache/P9/x': 100 };
     const fs = fakeFs(tree);
@@ -182,6 +201,77 @@ describe('disk accounting (task 132)', () => {
       { step: 'dangling_image', target: 'sha256:d', label: 'd', freed_mb: 0, error: 'conflict: in use' },
     ]);
     expect(r.over_target).toBe(true);
+  });
+});
+
+describe('an unknown size is not 0 MB (VM-2433)', () => {
+  let dir: string;
+  const PATH = process.env.PATH;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vibem-disk-'));
+    for (const d of ['bin', 'cache', 'workspaces']) mkdirSync(join(dir, d));
+  });
+  afterEach(() => {
+    process.env.PATH = PATH;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  /** Replaces `du` by a script. */
+  const du = (script: string) => {
+    writeFileSync(join(dir, 'bin', 'du'), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(dir, 'bin', 'du'), 0o755);
+    process.env.PATH = `${join(dir, 'bin')}:${PATH}`;
+  };
+  const total = `printf '52428800\\t%s\\n' "$2"`;
+  const measure = (timeoutMs?: number, docker: DiskDocker = fakeDocker([])) =>
+    measureDisk({ cache: join(dir, 'cache'), workspaces: join(dir, 'workspaces') }, hostDiskFs(timeoutMs), docker);
+
+  it('a du that finishes counts, also one that could not read some entries (exit 1)', async () => {
+    du(total);
+    expect((await measure()).total_mb).toBe(102_400);
+    // Millions of unreadable entries: its complaints do not end it.
+    du(`head -c 3000000 /dev/zero >&2; ${total}; exit 1`);
+    expect((await measure()).total_mb).toBe(102_400);
+  });
+
+  it('a du killed at its limit or without a total is no measurement', async () => {
+    du(`exec sleep 30`);
+    await expect(measure(100)).rejects.toThrow(/measuring .* took longer than/);
+    du('exit 1');
+    await expect(measure()).rejects.toThrow(/cannot measure .*: du printed no total/);
+    process.env.PATH = join(dir, 'none');
+    await expect(measure()).rejects.toThrow(/cannot measure .*ENOENT/);
+  });
+
+  it('a missing path is 0 with the real du', async () => {
+    const fs = hostDiskFs();
+    expect(await fs.du(join(dir, 'none'))).toBe(0);
+    writeFileSync(join(dir, 'cache', 'f'), Buffer.alloc(MB, 1));
+    expect(await fs.du(join(dir, 'cache'))).toBeGreaterThanOrEqual(MB);
+  });
+
+  it('no Docker means no images; a Docker that does not answer is no measurement', async () => {
+    const failing = (err: Error): DiskDocker => ({
+      images: () => Promise.reject(err),
+      containers: () => Promise.reject(err),
+      removeImage: () => Promise.resolve(),
+    });
+    const none = failing(Object.assign(new Error('connect ENOENT /var/run/docker.sock'), { code: 'ENOENT' }));
+    expect((await measure(undefined, none)).images_mb).toBe(0);
+    await expect(measure(undefined, failing(new Error('docker GET /images/json timed out')))).rejects.toThrow(
+      /timed out/,
+    );
+    // A node without Docker can still free its caches.
+    const fs = fakeFs({ '/d/cache/P9/npm': 50 });
+    await runDiskGc(layout, fs, none, { target_mb: 0, projects: [], active_runs: [] });
+    expect(fs.removed).toEqual(['/d/cache/P9']);
+  });
+
+  it('a GC reports what it removed when the disk cannot be measured afterwards', async () => {
+    const fs = fakeFs({ '/d/cache/P9/npm': 50 });
+    const real = fs.du;
+    fs.du = (p) => (fs.removed.length ? Promise.reject(new Error('too slow')) : real(p));
+    const r = await runDiskGc(layout, fs, fakeDocker([]), { target_mb: 0, projects: [], active_runs: [] });
+    expect(r).toMatchObject({ before_mb: 50, after_mb: 0, items: [{ step: 'inactive_cache', freed_mb: 50 }] });
   });
 });
 

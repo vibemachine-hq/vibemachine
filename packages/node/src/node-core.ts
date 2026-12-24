@@ -112,6 +112,7 @@ export function nodeCore(input: NodeCoreInput): NodeCore {
     ...(input.accountsDir ? { accountsDir: input.accountsDir } : {}),
     dataAccountsDir: `${dataDir.root}/accounts`,
     diskUsage: input.diskUsage ?? nodeDiskUsage(dataDir),
+    ...(log ? { log } : {}),
     runStats: runStats ? () => runStats(runPeaks) : nodeRunStats(nodeId, runPeaks),
     // GPU use and VRAM per run (task VM-191); vendor tools only run when a GPU of theirs is present.
     gpuUsage: input.gpuUsage ?? nodeGpuUsage(new DockerEngine({ timeoutMs: 15_000 }), nodeId),

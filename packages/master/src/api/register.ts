@@ -11,6 +11,7 @@ import {
 } from '@vibem/shared';
 import { validationIssues } from './validation-issues.js';
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertOneProject, authorize, resolveTargets, scopeAllows, type AccessTarget } from '../auth/authorize.js';
@@ -62,8 +63,6 @@ export interface RegisterDeps {
     Partial<Pick<Repositories, 'idempotency' | 'jobs' | 'artifacts'>>;
 }
 
-/** POST routes where `Idempotency-Key` is ignored. `uploadArtifact`, `uploadAttachment`, `importProjectFolder`: the body is a stream (not fingerprinted). */
-const NOT_IDEMPOTENT = new Set<string>(['uploadArtifact', 'uploadAttachment', 'importProjectFolder']);
 /**
  * A VibeMachine token in a response (task VM-325): the backstop for a route not marked `returnsSecret` — such a
  * response is not stored either (`redact.ts` uses the same shape).
@@ -455,7 +454,7 @@ interface IdempotencyContext {
 /**
  * `Idempotency-Key` on writes (POST, PATCH, PUT, DELETE; SPEC §17.2): replays the stored response of the same principal + key, rejects the key
  * with another request (422 `idempotency_mismatch`) or while the first request still runs (409). Undefined when the
- * header is absent or not applicable (public routes, token creation).
+ * header is absent or not applicable (reads, public routes, streamed bodies).
  */
 function idempotencyContext(
   route: RouteDef,
@@ -467,7 +466,8 @@ function idempotencyContext(
   const repo = deps.repos.idempotency;
   // Every write (VM-2004: a PATCH, PUT or DELETE whose answer got lost is retried too), never a read.
   if (header === undefined || route.method === 'GET' || !repo || !request.principal) return undefined;
-  if (NOT_IDEMPOTENT.has(route.operationId)) return undefined;
+  // A streamed body (uploads, a copy into a test machine) can't be fingerprinted before the handler reads it (VM-2412).
+  if (raw.body instanceof Readable) return undefined;
   const key = Array.isArray(header) ? header.join(',') : header;
   if (!IDEMPOTENCY_KEY.test(key)) {
     throw new HttpError(400, 'bad_request', 'Idempotency-Key must be 1–255 visible ASCII characters');

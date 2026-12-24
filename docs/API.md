@@ -134,7 +134,9 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   400). The first **successful** response is stored per credential (API token, or the owner for session/trusted
   access) + key for 24 h; a retry with the same method, path and body (key order irrelevant) gets the stored status
   and body plus `Idempotent-Replayed: true`; the key with a different request → **422 `idempotency_mismatch`**; a
-  duplicate while the first is still running → 409 `conflict`. Failed requests are not stored. Secrets are never
+  duplicate while the first is still running → 409 `conflict`. Failed requests are not stored. A streamed body
+  (artifact, attachment and folder uploads, a copy into a test machine) is not fingerprinted: the header is accepted
+  but has no effect, a repeat runs again (VM-2412). Secrets are never
   stored (task VM-325): routes whose answer carries a token or a join/bootstrap line (`returnsSecret` in the route
   registry: `POST /tokens`, `/nodes/tokens`, `/nodes/provision-tokens`, `/provisions/:id/join-token`,
   `…/push-token`, `…/test-machines/:tm/bootstrap`, `/probes/register`,

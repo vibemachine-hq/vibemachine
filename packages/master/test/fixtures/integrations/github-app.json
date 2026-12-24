@@ -90,6 +90,20 @@
     {
       "request": {
         "method": "GET",
+        "url": "{{base}}/orgs/vibem-it/installation",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":5550001,\"account\":{\"login\":\"vibem-it\",\"type\":\"Organization\"},\"app_id\":424242,\"target_type\":\"Organization\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "url": "{{base}}/app/installations/5550001",
         "body": null
       },
