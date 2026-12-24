@@ -34,12 +34,20 @@ describe('validateAttachments', () => {
       redact,
       NOW,
     );
-    expect(out.map((a) => [a.path, a.kind, a.mime])).toEqual([
+    // The name as given; the workspace path in ASCII, and the agent is told both (VM-2648).
+    expect(out[3]).toMatchObject({ name: '153012-Знімок екрана.log' });
+    expect(
+      messageWithAttachments(
+        '',
+        out.map((a) => ({ ...a, artifact_id: null })),
+      ),
+    ).toContain(`- ${out[3]!.path} (text/plain, 1 KB) — named "153012-Знімок екрана.log"`);
+    expect(out.map((a) => [a.path.replace(/-[0-9a-f]{8}(?=\.log$)/, '-<hash>'), a.kind, a.mime])).toEqual([
       ['attachments/2026-11-29/153012-image.png', 'image', 'image/png'],
       ['attachments/2026-11-29/153012-image-2.png', 'image', 'image/png'],
       ['attachments/2026-11-29/153012-photo', 'image', 'image/jpeg'],
       // Untyped text is announced as plain text (task 556).
-      ['attachments/2026-11-29/153012-attachment.log', 'file', 'text/plain'],
+      ['attachments/2026-11-29/153012-<hash>.log', 'file', 'text/plain'],
       ['attachments/2026-11-29/153012-logo.svg', 'file', 'image/svg+xml'],
     ]);
   });

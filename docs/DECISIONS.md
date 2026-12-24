@@ -7241,3 +7241,10 @@ dialogs then say so, and Save again replaces the other version knowingly.
 `failed_check {at, by, note}` is a field of its own: `checked` keeps meaning "passed" for every reader (status, CLI,
 API clients). One is set at most. Other acceptance criteria clear both, as a failure of the old ones says nothing about
 the new. Checks that failed before the upgrade are not filled in from the activity log; the next check shows.
+
+### 2026-12-24 — Attachments keep the name the user gave; only the workspace path is ASCII (VM-2648)
+
+The artifact's name (lists, downloads, chat cards) takes letters of any script. `NodeAttachment.path` stays ASCII: nodes
+check it against their own `ATTACHMENT_PATH`, and an older one would refuse the whole message. A path that loses
+letters ends in a hash of the full name, so the master, the prompt and `vibem task files` get the same file without
+storing it, and the agent is told the given name beside the path. Names stored before this stay as they are.

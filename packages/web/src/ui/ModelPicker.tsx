@@ -18,6 +18,7 @@ import {
 import { Check, ChevronDown } from 'lucide-react';
 import { useModelCatalog } from './modelCatalog.js';
 import { useMenuPlacement } from './useMenuPlacement.js';
+import { isImeKey } from './ime.js';
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 
 /** The list's height where the window has the room; else it takes what there is, on the side with more (VM-2811). */
@@ -109,6 +110,7 @@ export function ModelPicker({
     setTyped(false);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(e)) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!open) {

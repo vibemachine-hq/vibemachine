@@ -10,6 +10,7 @@ import {
   resolveConfig,
   withFullAccess,
   FULL_ACCESS_NOTE,
+  attachmentPathName,
   taskAttachmentDir,
   configModeOf,
   type ConfigOverrides,
@@ -72,7 +73,7 @@ import { recordDocChange } from '../tasks/document-review.js';
 import { devGate } from '../tasks/review-gate.js';
 
 import { stampHash } from './stamps.js';
-import { sizeLabel } from './attachments.js';
+import { givenName, sizeLabel } from './attachments.js';
 import { controllerChatTag, lastRunSummary, runTag, summaryOnRun } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
@@ -2211,10 +2212,10 @@ export interface TaskFiles {
   skipped: number;
 }
 
-/** The node attachments of a task's files: `attachments/task-<KEY>/<name>`. */
+/** The node attachments of a task's files: `attachments/task-<KEY>/<name>` (the name in ASCII). */
 export function taskFileAttachments(key: string, files: readonly TaskFile[]): NodeAttachment[] {
   return files.map((f) => ({
-    path: `${taskAttachmentDir(key)}/${f.name}`,
+    path: `${taskAttachmentDir(key)}/${attachmentPathName(f.name)}`,
     mime: f.mime,
     kind: f.kind,
     ...(f.data !== undefined ? { data: f.data } : { size: f.size }),
@@ -2231,7 +2232,7 @@ export function taskFilesNote(key: string, { files, skipped }: TaskFiles): strin
       'The owner attached these files to the task; they are in your workspace (git-excluded, not committed):',
       ...files.map(
         (f) =>
-          `- ${dir}/${f.name} (${f.mime}, ${sizeLabel(f.size)})${f.kind === 'image' ? ' — also sent to you as an image' : ''}`,
+          `- ${dir}/${attachmentPathName(f.name)} (${f.mime}, ${sizeLabel(f.size)})${givenName(f.name)}${f.kind === 'image' ? ' — also sent to you as an image' : ''}`,
       ),
     );
   }

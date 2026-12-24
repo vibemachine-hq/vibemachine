@@ -10,7 +10,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Account,
-  InboxBulkResult,
   InboxItem,
   MessageAttachment,
   InboxStatus,
@@ -101,7 +100,7 @@ import {
 import { swipeActions, type SwipeAction } from './inbox/swipe.js';
 import { SwipeRow } from './inbox/SwipeRow.js';
 import { useHeldAnswers, type HeldAnswer, type HeldAnswers } from './inbox/pending.js';
-import { useHeldBulk } from './inbox/bulk-pending.js';
+import { useHeldBulk, type BulkOutcome } from './inbox/bulk-pending.js';
 import {
   COLLAPSED_STORAGE,
   fyiAck,
@@ -930,7 +929,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const selectable = view === 'open' ? items.filter((i) => i.status === 'open') : [];
   const selection = useSelection(selectable.map((i) => i.id));
   // A confirmed bulk action is held for its undo window (VM-1055); its result arrives afterwards.
-  const [bulkResult, setBulkResult] = useState<InboxBulkResult | null>(null);
+  const [bulkResult, setBulkResult] = useState<BulkOutcome | null>(null);
   const bulk = useHeldBulk((r) => {
     setBulkResult(r);
     // What failed is selected again for Retry.

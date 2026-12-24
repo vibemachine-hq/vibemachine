@@ -29,6 +29,8 @@ describe('composerKey (task 529)', () => {
   it('never sends during an IME composition; on a touch-only device Enter is a new line', () => {
     expect(composerKey(k({ isComposing: true }), 'enter')).toBeNull();
     expect(composerKey(k({ nativeEvent: { isComposing: true } }), 'enter')).toBeNull();
+    // Safari: the composition has ended, only the key code tells (VM-2651).
+    expect(composerKey(k({ keyCode: 229, nativeEvent: { isComposing: false } }), 'enter')).toBeNull();
     expect(composerKey(k(), 'enter', true)).toBeNull();
     expect(sendHint('enter')).toMatch(/^Enter sends/);
     expect(sendHint('ctrl_enter')).toMatch(/^Ctrl\+Enter sends/);
