@@ -1,7 +1,8 @@
 // Test ports (task VM-644): freeTestPort(from) wraps around to 3101 instead of throwing at the end of the range.
 import { createServer, type Server } from 'node:net';
+import Fastify from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
-import { freeTestPort } from './ports.js';
+import { freeTestPort, listenAgain } from './ports.js';
 
 const held: Server[] = [];
 const hold = (port: number) =>
@@ -31,5 +32,39 @@ describe('freeTestPort (VM-644)', () => {
     const port = await freeTestPort(3120);
     expect(port).toBeGreaterThanOrEqual(3101);
     expect(port).toBeLessThanOrEqual(3119);
+  });
+});
+
+describe('listenAgain (VM-2982)', () => {
+  /** An app that notes its start and close hooks, like the timers of a master. */
+  const app = () => {
+    const seen: string[] = [];
+    const a = Fastify();
+    a.addHook('onReady', async () => void seen.push('ready'));
+    a.addHook('onClose', async () => void seen.push('closed'));
+    return { a, seen };
+  };
+  const taken = async () => {
+    for (;;) {
+      const port = await freeTestPort();
+      if (await hold(port)) return port;
+    }
+  };
+
+  it('a port that stays taken: the app, whose start hooks ran, is closed before the error goes on', async () => {
+    const { a, seen } = app();
+    await expect(listenAgain(a, await taken(), 0)).rejects.toThrow('EADDRINUSE');
+    expect(seen).toEqual(['ready', 'closed']);
+  });
+
+  it('waits for a port that becomes free', async () => {
+    const { a, seen } = app();
+    const port = await taken();
+    const listening = listenAgain(a, port);
+    held.splice(0).forEach((s) => s.close());
+    await listening;
+    expect(a.server.address()).toMatchObject({ port });
+    expect(seen).toEqual(['ready']);
+    await a.close();
   });
 });

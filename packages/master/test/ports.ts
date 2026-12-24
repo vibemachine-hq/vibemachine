@@ -82,3 +82,28 @@ export function listenServerOnTestPort(server: Server, host = '127.0.0.1', from?
     from,
   );
 }
+
+/**
+ * Binds a restarted master on the port it had: another vitest worker may have taken it while the master was down, so
+ * this waits up to `waitMs` for it. When the port stays taken the app is closed before the error goes on: its caller
+ * never gets it, and `listen` already ran its start hooks, so its timers would outlive the test's database (VM-2982).
+ */
+export async function listenAgain(
+  app: { listen(o: { port: number; host: string }): Promise<unknown>; close(): Promise<unknown> },
+  port: number,
+  waitMs = 15_000,
+): Promise<void> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      await app.listen({ port, host: '127.0.0.1' });
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() > until) {
+        await app.close();
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}

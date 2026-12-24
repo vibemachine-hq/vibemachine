@@ -10,6 +10,8 @@ import {
   mirrorsBody,
   mirrorStatus,
   pushLine,
+  remoteHint,
+  remoteProblem,
   repoBody,
   repoForm,
   repoHosting,
@@ -61,6 +63,37 @@ describe('repo form (task 339)', () => {
       merge_to: 'develop',
       credential: null,
     });
+  });
+
+  it('an emptied path or branch stores the default its placeholder names (VM-2555)', () => {
+    const r = { ...repo, default_branch: 'trunk', merge_to: 'develop' };
+    const f = repoForm(r);
+    expect(repoBody({ ...f, merge_to: ' ' }, r)).toEqual({ merge_to: 'trunk' });
+    expect(repoBody({ ...f, merge_to: '', default_branch: '' }, r)).toEqual({
+      merge_to: 'main',
+      default_branch: 'main',
+    });
+    expect(repoBody({ ...f, path: '' }, r)).toEqual({ path: 'app' });
+    const workspace = { ...r, name: 'workspace', role: 'workspace' as const, path: '.' };
+    expect(repoBody({ ...repoForm(workspace), path: '' }, workspace)).toEqual({});
+  });
+
+  it('an emptied remote is refused, and the hint promises a hosted repo only to a new one (VM-2555)', () => {
+    const f = { ...repoForm(repo), remote: '' };
+    expect(remoteProblem(f, repo)).toContain('A remote is required');
+    expect(remoteProblem(repoForm(repo), repo)).toBeNull();
+    expect(remoteHint(f, repo, true)).not.toContain('Empty');
+    // A repo that never had a remote can still be edited.
+    const local = { ...repo, remote: '' };
+    expect(remoteProblem(repoForm(local), local)).toBeNull();
+    expect(remoteHint(repoForm(local), local, true)).toContain('runs cannot start');
+    const fresh = repoForm(null);
+    expect(remoteProblem(fresh, null)).toBeNull();
+    expect(remoteHint(fresh, null, true)).toContain('hosted by the git provider');
+    expect(remoteHint(fresh, null, false)).toContain('Empty = no remote');
+    const reference = { ...fresh, role: 'reference' as const };
+    expect(remoteProblem(reference, null)).toContain('needs a remote');
+    expect(remoteHint(reference, null, true)).toContain('Required');
   });
 });
 
