@@ -46,7 +46,11 @@ beforeEach(() => {
         if (args.includes('push')) duringPush();
         return git(...args.map((a) => (a === SOURCE ? local('source.git') : a === MIRROR ? local('mirror.git') : a)));
       },
-      gitleaks: { version: async () => 'gitleaks v8.30.1', scan: async () => (duringScan(), '[]') },
+      gitleaks: {
+        version: async () => 'gitleaks v8.30.1',
+        scan: async () => (duringScan(), '[]'),
+        scanDir: async () => '[]',
+      },
     }),
   );
 });

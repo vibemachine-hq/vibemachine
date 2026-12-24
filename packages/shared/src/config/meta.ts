@@ -2917,7 +2917,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Largest file (MiB) a commit pushed to a public mirror may add. Every mirror push first scans the commits the ' +
         'mirror does not have yet (gitleaks, this limit, the denied paths); a finding blocks the push and opens an ' +
-        'inbox item.',
+        'inbox item. Git LFS files may be larger: up to this size their contents are scanned for secrets, larger ones ' +
+        'are not.',
       control: num(1, 10240),
       unit: 'MiB',
       effect: 'immediate',

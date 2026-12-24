@@ -62,7 +62,8 @@ Before pushing, every mirror push scans the commits the mirror does not have yet
 repo's `.gitleaks.toml` if it has one), a blob-size limit (`mirrors.max_blob_mb`, default 50 MiB) and denied paths
 (`mirrors.denied_paths`, by default core dumps, `*.pem`, `*.p12`, `*.pfx`, SSH private key names and `.env`). The
 first push to an empty mirror scans the whole history (about 9 s for 2,250 commits on a small host); later pushes
-scan only what is new.
+scan only what is new. The contents of Git LFS files that go to the mirror are scanned for secrets as well; those over
+the blob-size limit do not block the push, and the scan's summary says how many were not scanned.
 
 - Anything found blocks the push and opens "Mirror push blocked: <repo> <branch> to <mirror>" in the inbox, listing
   each finding (commit, file, rule, redacted match). Only you can answer it: **Fix and retry** files a task for a dev
