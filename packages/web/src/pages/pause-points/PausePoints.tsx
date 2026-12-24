@@ -15,6 +15,8 @@ import { api, errorMessage } from '../../lib/api.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { useSimple } from '../../ui/uiMode.js';
+import { pauseAfterLabel } from '../board/model.js';
 
 export const pausePointsKey = (projectId: string) => ['pause_point', projectId] as const;
 
@@ -155,6 +157,7 @@ export function PauseAfter({ projectId, target }: { projectId: string; target: P
   );
 }
 
+/** `target` = a task: simple mode repeats the words of its menu entry, Stop after this task (VM-2509). */
 export function PauseAfterDialog({
   projectId,
   target,
@@ -181,16 +184,17 @@ export function PauseAfterDialog({
       onClose();
     },
   });
+  const stop = useSimple() && target.kind === 'task';
   const what = target.kind === 'task' ? target.key : `milestone ${target.key}`;
   return (
     <Dialog
-      title={`Pause after ${what}`}
+      title={`${stop ? 'Stop' : 'Pause'} after ${what}`}
       onClose={onClose}
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button kind="primary" disabled={add.isPending} onClick={() => add.mutate()}>
-            Add pause point
+            {stop ? pauseAfterLabel('simple') : 'Add pause point'}
           </Button>
         </>
       }
