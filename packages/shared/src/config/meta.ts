@@ -464,8 +464,8 @@ function guardEntries(): Record<string, Entry> {
       scope: 'project',
       label: `${label} per controller session`,
       description:
-        `Runaway guard for controller and chat sessions: the most ${what} one session may make before further ` +
-        'requests are refused. Higher than for work runs because controllers plan for the whole project.',
+        `Runaway guard for controller and chat sessions: the most ${what} one session may make in 24 hours before ` +
+        'further requests are refused. Higher than for work runs because controllers plan for the whole project.',
       control: num(1),
     };
   }

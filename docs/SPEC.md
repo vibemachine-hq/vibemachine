@@ -6096,7 +6096,10 @@ health item. `guards.stop_after_refusals` (default null = never) stops a run who
 times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`; calls refused while the run is
 paused at that guard (guard holds, below) count too, and the refusal that completes the loop stops the run instead of
 pausing it (VM-1951; the hold is then settled as `end` by `system`). The run harness says: on
-`guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
+`guard_exceeded` stop filing and go on with the report. Controllers have higher limits
+(`guards.controller`, for controller and chat sessions, the global controller's too): sessions live for days, so their
+counts start anew every 24 h (`SESSION_WINDOW_MS`, VM-2481), not while the session is paused at a guard. A standing
+controller token without a session is only rate-limited. A call the owner approved counts once, when the session asks; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
 `tasks_created` counts tasks, bulk creates, cross-project requests and follow-ups; `inbox_items` counts questions and

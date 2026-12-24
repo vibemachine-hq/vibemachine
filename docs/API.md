@@ -241,7 +241,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   (`guards.rate.{run,controller,owner}`: `per_minute` refill, `burst` size) → **429 `rate_limited`** with
   `Retry-After`. Run tokens also count per run: every request (`api_calls`), task creates (incl. bulk create ops,
   cross-project requests, follow-ups), inbox items (incl. notices, controller requests, assumption cards), prompt edits and memory entries against `guards.run.<mode>` (`guards.controller` for controller/chat
-  runs); an excess → **429 `guard_exceeded`** (`details: {guard, limit, count, stopped, refused?, hint?}`). It no
+  runs, per 24 h; a controller session's `controller:` token counts for its run, a standing controller token has the
+  rate only, and a call the owner approved is not counted again when the master makes it, VM-2481); an excess → **429 `guard_exceeded`** (`details: {guard, limit, count, stopped, refused?, hint?}`). It no
   longer means the run was stopped (VM-1309): over a creating guard only that call is refused (`stopped: false`,
   `refused` = calls refused so far, `hint` what to do) and a low-urgency notice per run and guard counts them; only
   `api_calls`, or `guards.stop_after_refusals` refused creating calls in a row (off by default), stop the run
