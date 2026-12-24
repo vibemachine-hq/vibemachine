@@ -3,7 +3,7 @@
 import type { Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -138,4 +138,76 @@ it('a loop stored before the check does not refuse other edits, and can be taken
   const same = { title: 'Docs of the import', parent_id: parent.key, depends_on: [parent.key] };
   expect((await call('PATCH', `/tasks/${child.key}`, same)).status).toBe(200);
   expect((await call('PATCH', `/tasks/${child.key}`, { depends_on: [] })).status).toBe(200);
+});
+
+describe('a closed task that is opened again (VM-2943)', () => {
+  type Refusal = { error: { message: string } };
+  /** Import with the cancelled subtask Docs, which was made to depend on Import while it was cancelled. */
+  async function cancelledPair() {
+    const parent = (await add({ title: 'Import' })).body;
+    const child = (await add({ title: 'Docs', parent_id: parent.key })).body;
+    expect((await call('POST', `/tasks/${child.key}/cancel`, {})).status).toBe(200);
+    expect((await call('PATCH', `/tasks/${child.key}`, { depends_on: [parent.key] })).status).toBe(200);
+    return { parent, child };
+  }
+
+  it('is refused while it would wait for its own parent, and opens once the link is gone', async () => {
+    const { parent, child } = await cancelledPair();
+    const loop = `${child.key} waits for ${parent.key} waits for ${child.key}`;
+    const reopened = await call<Refusal>('POST', `/tasks/${child.key}/reopen`, {});
+    expect(reopened.status).toBe(400);
+    expect(reopened.body.error.message).toContain(`dependencies would form a cycle (${loop})`);
+    const set = await call<Refusal>('PATCH', `/tasks/${child.key}`, {
+      status: 'backlog',
+      reason: 'the docs are needed after all',
+    });
+    expect(set.status).toBe(400);
+    expect(set.body.error.message).toContain('cycle');
+    expect(mdb.repos.tasks.get(child.id)!.status).toBe('cancelled');
+    const both = await call('PATCH', `/tasks/${child.key}`, {
+      status: 'ready',
+      reason: 'the docs are needed after all',
+      depends_on: [],
+    });
+    expect(both.status, JSON.stringify(both.body)).toBe(200);
+    expect((await next()).task?.key).toBe(child.key);
+  });
+
+  it('a parent is refused when an open subtask waits for it', async () => {
+    const parent = (await add({ title: 'Import' })).body;
+    const child = (await add({ title: 'Docs', parent_id: parent.key })).body;
+    expect((await call('POST', `/tasks/${parent.key}/cancel`, {})).status).toBe(200);
+    expect((await call('PATCH', `/tasks/${child.key}`, { depends_on: [parent.key] })).status).toBe(200);
+    expect((await call('POST', `/tasks/${parent.key}/reopen`, {})).status).toBe(400);
+  });
+
+  it.each(['done', 'review'] as const)('a dependency that is %s holds nobody back', async (status) => {
+    const parent = (await add({ title: 'Import' })).body;
+    const base = (await add({ title: 'Schema' })).body;
+    const child = (await add({ title: 'Parser', parent_id: parent.key, depends_on: [base.key] })).body;
+    mdb.repos.tasks.update(base.id, { status, depends_on: [parent.id] });
+    mdb.repos.tasks.update(child.id, { status: 'done' });
+    expect((await call('POST', `/tasks/${child.key}/reopen`, {})).status).toBe(200);
+  });
+
+  it('the Reopen of a duplicate notice is refused too and the notice stays open', async () => {
+    const { parent, child } = await cancelledPair();
+    const item = mdb.repos.inbox.create({
+      project_id: child.project_id,
+      type: 'proposal',
+      title: `${child.key} cancelled as a duplicate`,
+      options: [
+        { key: 'keep', label: 'Keep cancelled' },
+        { key: 'reopen', label: 'Reopen' },
+      ],
+      task_ids: [child.id, parent.id],
+      dedup_key: `cancelled-duplicate:ready:${child.id}`,
+      created_by: 'system',
+    } as never);
+    const answered = await call<Refusal>('POST', `/inbox/${item.id}/answer`, { option: 'reopen' });
+    expect(answered.status, JSON.stringify(answered.body)).toBe(400);
+    expect(answered.body.error.message).toContain('cycle');
+    expect(mdb.repos.inbox.get(item.id)!.status).toBe('open');
+    expect(mdb.repos.tasks.get(child.id)!.status).toBe('cancelled');
+  });
 });

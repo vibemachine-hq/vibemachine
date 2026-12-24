@@ -479,7 +479,7 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
 - Inbox items follow their task: when a task leaves `blocked` (or is blocked again) its open `blocked` items, and
   when it leaves `verified` its open `approval` items, become `resolved` (`inbox.resolved` event) in the same
   transaction — at most one open `blocked` item per task.
-- `depends_on` may reference tasks of any project (no self-dependency, no cycles → 400; a parent's wait for its open subtasks and an asking task's for its design count too, VM-2305); `parent_id` and
+- `depends_on` may reference tasks of any project (no self-dependency, no cycles → 400; a parent's wait for its open subtasks and an asking task's for its design count too, VM-2305; the links of a closed task are free, so opening it again is refused with 400 while it would wait for itself, VM-2943); `parent_id` and
   `milestone_id` must belong to the same project. Deleting a task removes it from other tasks' `depends_on` and
   detaches its subtasks (and the tasks filed for it); keys are never reused.
 - `for_task_id` (VM-225, `vibem task add --type research --for <KEY>`; a `design` task filed for `<KEY>` also adds itself to `<KEY>`'s `depends_on`, VM-523): the asking task, same project, not the task

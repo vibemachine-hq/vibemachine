@@ -468,7 +468,11 @@ export class HistoryService {
           const link = original && original.status !== 'cancelled' ? { duplicateOf: original.id } : {};
           // On the way to the backlog `ready` is only passed: that approves nothing.
           const passing = action === 'reopen' && data.status === 'backlog' ? { passing: true } : {};
-          updated = this.opts.tasks.act(updated, action, who, note, { ...link, ...passing });
+          updated = this.opts.tasks.act(updated, action, who, note, {
+            ...link,
+            ...passing,
+            ...(planned ? { planned } : {}),
+          });
         }
         return;
       }
