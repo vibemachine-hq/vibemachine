@@ -56,6 +56,7 @@ const followup = (over: Partial<FollowupView> = {}) =>
     kind: 'merged',
     ref_id: 'T1',
     env: null,
+    pipeline_id: null,
     for: 'dev',
     status: 'waiting',
     ref: { key: 'SH-1', title: 'Schema change' },

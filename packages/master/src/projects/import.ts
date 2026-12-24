@@ -886,7 +886,9 @@ export class ProjectImporter {
         const m = map(r);
         const [, kind, ref, env] = FOLLOWUP_WHEN_PATTERN.exec(str(r.when) ?? '') ?? [];
         const when = kind && ref ? `${kind}:${ids.get(ref) ?? ref}${env ? `@${env}` : ''}` : m.when;
-        return { ...m, project_id: project.id, when };
+        // An archive from before VM-2376 has only the pipeline's name.
+        const named = m.pipeline_id ?? map(e.pipelines.find((p) => m.kind === 'deployed' && p.name === m.env)?.id);
+        return { ...m, project_id: project.id, when, pipeline_id: known(named) };
       }),
       git_links: importableLinks(e, repos).map((r) => {
         const m = map(r);

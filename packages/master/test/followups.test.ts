@@ -357,6 +357,66 @@ describe('FollowupService triggers', () => {
     expect(probed).toEqual([]);
   });
 
+  describe('deployed:<KEY>@<pipeline> when the pipeline changes meanwhile (VM-2376)', () => {
+    const waiting = () => {
+      const base = doneTask('2026-12-07T10:00:00.000Z');
+      const prod = pipeline('prod');
+      const when = `deployed:${base.key}@prod`;
+      const { followup } = service.create(projectId, { title: 'Announce it', when }, who);
+      expect(followup).toMatchObject({ status: 'waiting', env: 'prod', pipeline_id: prod.id });
+      return { prod, followup };
+    };
+    const summaries = () => mdb.repos.events.list({ type: 'followup.cancelled' }).map((e) => e.summary);
+
+    it('renamed: it still fires, and another pipeline that took the name does not count', () => {
+      const { prod, followup } = waiting();
+      mdb.repos.pipelines.update(prod.id, { name: 'release-prod' });
+      run(pipeline('prod'), '2026-12-07T11:00:00.000Z');
+      expect(service.check(projectId)).toEqual([]);
+      expect(statusOf(followup.id)).toBe('waiting');
+      run({ id: prod.id, name: 'release-prod' }, '2026-12-07T12:00:00.000Z');
+      expect(service.check(projectId).map((f) => f.id)).toEqual([followup.id]);
+    });
+
+    it('deleted: it is cancelled with a note on its task, which stays in the backlog', () => {
+      const { prod, followup } = waiting();
+      mdb.repos.pipelines.delete(prod.id);
+      service.check(projectId);
+      expect(statusOf(followup.id)).toBe('cancelled');
+      const task = mdb.repos.tasks.get(followup.task_id)!;
+      expect(task.status).toBe('backlog');
+      expect(summaries()).toEqual([`follow-up ${task.key} cancelled: pipeline prod is gone`]);
+      expect(JSON.stringify(mdb.repos.taskNotes.list(task.id))).toContain('Follow-up cancelled: pipeline prod is gone');
+    });
+
+    it('deleted after it deployed the task: it fires', () => {
+      const { prod, followup } = waiting();
+      run(prod, '2026-12-07T12:00:00.000Z');
+      mdb.repos.pipelines.delete(prod.id);
+      service.check(projectId);
+      expect(statusOf(followup.id)).toBe('fired');
+    });
+
+    it('one without a stored pipeline goes by the name; @master keeps meaning the master build', () => {
+      const base = doneTask('2026-12-07T10:00:00.000Z');
+      const old = (env: string) =>
+        mdb.repos.followups.create({
+          project_id: projectId,
+          task_id: mdb.repos.tasks.create({ project_id: projectId, title: env, created_by: 'owner' }).id,
+          kind: 'deployed',
+          ref_id: base.id,
+          env,
+          for: 'dev',
+          when: `deployed:${base.key}@${env}`,
+          created_by: 'owner',
+        });
+      const [stage, gone, master] = [old('stage'), old('nowhere'), old('master')];
+      run(pipeline('stage'), '2026-12-07T12:00:00.000Z');
+      service.check(projectId);
+      expect([stage, gone, master].map((f) => statusOf(f.id))).toEqual(['fired', 'cancelled', 'waiting']);
+    });
+  });
+
   it('deployed:<KEY> waits for a master build that contains the task, not for a pipeline (VM-1954)', async () => {
     const base = doneTask('2026-12-07T10:00:00.000Z');
     mdb.repos.tasks.update(base.id, {

@@ -38,6 +38,8 @@ export const Followup = named(
      * project (`master` = the master's own build).
      */
     env: z.string().nullable(),
+    /** The pipeline `env` named when the follow-up was created: a rename keeps it (VM-2376); null = none. */
+    pipeline_id: Ulid.nullable(),
     for: FollowupFor,
     status: FollowupStatus,
     /** The trigger as given (`merged:VM-303`). */

@@ -25,8 +25,8 @@
  *
  * Cancelled (VM-1792/1793, event `followup.cancelled`) when it can no longer be acted on: its own task was cancelled,
  * done or deleted (the owner dropped the work, or someone did it), or its trigger can never hold — the trigger task
- * was cancelled or deleted, the inbox item is gone or closed without an answer. In the second case its task stays in
- * the backlog with a note saying so.
+ * was cancelled or deleted, the inbox item is gone or closed without an answer, the named pipeline was deleted (VM-2376;
+ * a renamed one is still the same pipeline). In the second case its task stays in the backlog with a note saying so.
  */
 import {
   FOLLOWUP_WHEN_PATTERN,
@@ -76,7 +76,7 @@ export const MASTER_ENV = 'master';
 type MasterVerdict = 'contains' | 'lacks' | 'built_after' | 'foreign';
 
 /** What a follow-up waits for. */
-type Trigger = Pick<Followup, 'project_id' | 'kind' | 'ref_id' | 'env'>;
+type Trigger = Pick<Followup, 'project_id' | 'kind' | 'ref_id' | 'env' | 'pipeline_id'>;
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 
@@ -163,6 +163,7 @@ export class FollowupService {
     }
     let refId: string;
     let refLabel: string;
+    let pipelineId: string | null = null;
     if (kind === 'answered') {
       const item = this.repos.inbox.get(ref.toUpperCase()) ?? this.repos.inbox.get(ref);
       if (!item || item.project_id !== projectId) {
@@ -182,15 +183,16 @@ export class FollowupService {
           field: 'when',
         });
       }
-      if (kind === 'deployed' && env && !this.isMaster(projectId, env)) {
-        if (!this.pipelineOf(projectId, env))
+      if (kind === 'deployed' && env) {
+        pipelineId = this.pipelineNamed(projectId, env);
+        if (!pipelineId && env !== MASTER_ENV)
           throw new HttpError(400, 'validation_failed', `no pipeline ${env} in this project`, { field: 'when' });
       }
       refId = task.id;
       refLabel = task.key;
     }
     const when = `${kind}:${kind === 'answered' ? refId : refLabel}${env ? `@${env}` : ''}`;
-    if (refuse_held) this.refuseSettled({ project_id: projectId, kind, ref_id: refId, env });
+    if (refuse_held) this.refuseSettled({ project_id: projectId, kind, ref_id: refId, env, pipeline_id: pipelineId });
     const created = this.opts.db.transaction(() => {
       const description = [
         text?.trim(),
@@ -219,6 +221,7 @@ export class FollowupService {
         kind,
         ref_id: refId,
         env,
+        pipeline_id: pipelineId,
         for: target,
         when,
         created_by: who.actor,
@@ -263,12 +266,14 @@ export class FollowupService {
     if (held) throw new HttpError(409, 'conflict', `already happened: ${held.note}`, { reason: 'already_happened' });
   }
 
-  private pipelineOf(projectId: string, name: string) {
-    return this.repos.pipelines?.getByName(projectId, name);
+  private pipelineNamed(projectId: string, name: string): string | null {
+    return this.repos.pipelines?.getByName(projectId, name)?.id ?? null;
   }
 
-  private isMaster(projectId: string, env: string): boolean {
-    return env === MASTER_ENV && !this.pipelineOf(projectId, env);
+  /** The pipeline a trigger waits for (VM-2376): the one stored, else (`@master` aside) the one of that name. */
+  private pipelineOf(f: Trigger): string | null {
+    if (f.pipeline_id || !f.env || f.env === MASTER_ENV) return f.pipeline_id;
+    return this.pipelineNamed(f.project_id, f.env);
   }
 
   /**
@@ -296,7 +301,13 @@ export class FollowupService {
     }
     const trigger = this.repos.tasks.get(f.ref_id);
     if (!trigger) return `its trigger task ${f.ref_id} is gone`;
-    return trigger.status === 'cancelled' ? `${trigger.key} was cancelled` : null;
+    if (trigger.status === 'cancelled') return `${trigger.key} was cancelled`;
+    if (f.kind !== 'deployed' || !this.repos.pipelines) return null;
+    const pipelineId = this.pipelineOf(f);
+    // Neither a pipeline by name nor the master's build.
+    if (!pipelineId) return f.env && f.env !== MASTER_ENV ? `pipeline ${f.env} is gone` : null;
+    // Its runs outlive a deleted pipeline (VM-2100): one that deployed the task before still counts.
+    return this.repos.pipelines.get(pipelineId) || this.holds(f) ? null : `pipeline ${f.env} is gone`;
   }
 
   private cancel(f: Followup, why: { note: string; trigger: boolean }): void {
@@ -336,7 +347,8 @@ export class FollowupService {
     if (!task || task.status !== 'done' || !task.done_at) return null;
     if (f.kind === 'merged') return { note: `${task.key} is merged (done)` };
     const doneAt = task.done_at;
-    if (!f.env || this.isMaster(f.project_id, f.env)) {
+    const pipelineId = this.pipelineOf(f);
+    if (!pipelineId && (!f.env || f.env === MASTER_ENV)) {
       const built = this.opts.masterBuiltAt?.() ?? null;
       const builtAfter = !!built && built > doneAt;
       const commit = this.opts.masterCommit?.() ?? null;
@@ -350,9 +362,8 @@ export class FollowupService {
       if (verdict !== 'foreign') return null;
       // Not a project the master is built from: deployed by any pipeline of the project (VM-991).
     }
-    const pipelineId = f.env ? this.pipelineOf(f.project_id, f.env)?.id : undefined;
     if (f.env && !pipelineId) return null;
-    const run = this.repos.pipelineRuns?.succeededSince(f.project_id, doneAt, pipelineId);
+    const run = this.repos.pipelineRuns?.succeededSince(f.project_id, doneAt, pipelineId ?? undefined);
     return run ? { note: `${task.key} is deployed: pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
   }
 

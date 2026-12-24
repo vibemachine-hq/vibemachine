@@ -1012,7 +1012,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   node) — it is held the same way and goes in once a controller session runs (`run.started`), a node connects or at the
   queue's next retry (VM-2018; also a chat follow-up's instruction, VM-1002, and a progress card's outcome). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
-  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
+  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer, the named
+  pipeline was deleted (VM-2376; a renamed one is still the same: follow-ups, a chat's too, keep its id) (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill). `GET /projects/:id/followups` (VM-2827,
@@ -6068,6 +6069,8 @@ pausing it (VM-1951; the hold is then settled as `end` by `system`). The run har
 `guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
+`tasks_created` counts tasks, bulk creates, cross-project requests and follow-ups; `inbox_items` counts questions and
+other items, notices, controller requests and assumptions that open a card (VM-2367).
 **Soft stops (VM-1656, owner decision 2026-12-12):** every stop that is not the owner's — a guard trip, a budget stop
 (task 55), a controller's or another run's `POST /runs/:id/stop`, a pipeline step, a dormant workshop — first
 steers "stop now: commit, write the handoff and the run summary, end" into the running session and stamps the run
