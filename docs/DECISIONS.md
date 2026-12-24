@@ -7167,3 +7167,11 @@ the limits, also after a `daemon-reexec`. The script is now a file bound at `/vi
 and the command line is `/bin/sh /vibem/run.sh`. It has no `$` or `%`, so `--expand-environment=no` and the `$$`
 escaping for systemd < 254 (VM-714) are gone, and the node no longer asks for systemd's version. Environment values with
 line breaks stay unit properties: systemd escapes those correctly.
+
+### 2026-12-24 — A pinned `ci:` follow-up waits for a rerun in progress (VM-2893)
+
+A run id pins a run, not an attempt, so the failure recorded before "Re-run failed jobs" answered the follow-up at once.
+Before a completion older than the follow-up counts, the master now asks the host whether the run is queued or running
+again, and waits for that attempt if so. A host that cannot be read is asked three times, 2.5 min apart; then the
+recorded completion counts, as before. Once a rerun is known, a host that is away no longer ends the wait. At the
+follow-up's expiry the session gets the recorded attempt with a note that the run is still being run again.

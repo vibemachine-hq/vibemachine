@@ -101,6 +101,18 @@ describe.each(['controller', 'chat'] as const)('a sleeping %s session', (mode) =
     expect(await write(mode)).toEqual({ refused: null, freshSessions: 1 });
   });
 
+  it('the replaced session itself takes no further message: it is ended, not unreachable (VM-2886)', async () => {
+    const { id } = mdb.repos.runs.list({ status: 'idle' })[0]!;
+    mdb.repos.nodes.delete(gone.id);
+    await write(mode);
+    const old = mdb.repos.runs.get(id) as Run;
+    expect(old.node_id).toBeNull();
+    await expect(svc.input(old, 'and now?', 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      message: `run ${id} is ${old.status}; only running or idle sessions take input`,
+    });
+  });
+
   it('its account was removed, the message goes to a fresh session too', async () => {
     const old = accounts.create(
       { provider: 'claude', name: 'claude-old', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },

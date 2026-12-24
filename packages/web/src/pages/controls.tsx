@@ -297,11 +297,12 @@ export function Dialog({
         // node dialog pushed its buttons off a phone screen).
         className={`relative flex max-h-full w-full flex-col ${wide ? 'max-w-[860px]' : 'max-w-[420px]'} rounded-lg border border-bd bg-s1 text-tx shadow-lg outline-none`}
       >
-        <header className="flex shrink-0 items-center justify-between border-b border-bd px-4 py-2.5">
-          <h2 id={id} className="text-[14px] font-[650] text-tx">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-bd px-4 py-2.5">
+          {/* A title names things: a long unbroken name wraps instead of running out of the dialog (VM-2896). */}
+          <h2 id={id} className="min-w-0 text-[14px] font-[650] [overflow-wrap:anywhere] text-tx">
             {title}
           </h2>
-          <button type="button" aria-label="Close" onClick={requestClose} className="text-tx3 hover:text-tx">
+          <button type="button" aria-label="Close" onClick={requestClose} className="shrink-0 text-tx3 hover:text-tx">
             <X size={16} aria-hidden="true" />
           </button>
         </header>

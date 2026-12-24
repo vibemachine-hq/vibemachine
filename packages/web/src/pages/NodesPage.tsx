@@ -10,7 +10,7 @@
  */
 import { useNodesQuery } from '../ui/nodeDown.js';
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Device, Node, NodeGpuUsage } from '@vibem/shared';
+import type { Device, Node, NodeGpuUsage, Run } from '@vibem/shared';
 import { clearNodeRemoving, markNodeRemoving, nodeQueryEnabled } from './node-removal.js';
 import {
   isTestNode,
@@ -56,7 +56,14 @@ import {
 } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
-import { nodesRunSummary, runKpi, runSlots, useGlobalEffectiveConfig, useRunsOverview } from '../ui/slots.js';
+import {
+  ACTIVE_RUN,
+  nodesRunSummary,
+  runKpi,
+  runSlots,
+  useGlobalEffectiveConfig,
+  useRunsOverview,
+} from '../ui/slots.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { RowMenu } from './automations/AutomationRow.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
@@ -1487,6 +1494,34 @@ export function removeBlocked(
 }
 
 /**
+ * What ends with a removed node (VM-2887; the master's onNodeRemoved): its active runs and sessions, and the runs kept
+ * there on a usage limit. Sleeping controller and chat sessions stay: they wake elsewhere. Null when nothing ends.
+ */
+export function removalEnds(runs: readonly Pick<Run, 'mode' | 'status' | 'takeover'>[]): string | null {
+  const session = (r: (typeof runs)[number]) => r.mode === 'controller' || r.mode === 'chat';
+  const ends = runs.filter((r) => ACTIVE_RUN.has(r.status) || (r.status === 'idle' && !session(r) && !r.takeover));
+  const work = ends.filter((r) => !session(r));
+  const kept = work.filter((r) => r.status === 'idle').length;
+  const sessions = ends.length - work.length;
+  const text: string[] = [];
+  if (work.length) {
+    const one = work.length === 1;
+    text.push(
+      `${plural(work.length, 'run')} on it${kept ? ` (${kept} waiting for a usage limit)` : ''} ${one ? 'ends' : 'end'} ` +
+        `as lost; ${one ? 'its' : 'their'} unfinished tasks go back to ready.`,
+    );
+  }
+  if (sessions) {
+    const one = sessions === 1;
+    text.push(
+      `${plural(sessions, 'active session')} (controller or chat) ${one ? 'ends' : 'end'} too; ` +
+        `the next message starts a fresh one.`,
+    );
+  }
+  return text.length ? text.join(' ') : null;
+}
+
+/**
  * "Remove node…" (task VM-274): confirmed by typing the node's name. The master revokes its token and deletes the
  * record. Keep data (default): the machine keeps its data and the node process until the owner stops it there. Wipe
  * (task VM-275): an online node kills its runs, deletes its data dir, config and own container; what stays (an offline
@@ -1561,6 +1596,22 @@ function RemoveNode({
   };
   const done = remove.data;
   const blocked = removeBlocked(n);
+  // Not while it is removed: the runs lose their node then and the line would vanish.
+  const onNode = useQuery({
+    queryKey: ['runs', 'node-removal', n.id],
+    queryFn: async () =>
+      (
+        await api.ops.listRuns({
+          query: { filter: { node_id: n.id, status: [...ACTIVE_RUN, 'idle'].join(',') }, limit: 500 } as never,
+        })
+      ).items as Run[],
+    enabled: open && !blocked && !remove.isPending && !done,
+  });
+  const ends = onNode.data
+    ? removalEnds(onNode.data)
+    : onNode.error
+      ? `Its runs could not be read (${errorMessage(onNode.error)}). Any still active or waiting for a usage limit end as lost; their unfinished tasks go back to ready.`
+      : null;
   return (
     <>
       {open ? (
@@ -1615,6 +1666,15 @@ function RemoveNode({
                   style={{ borderColor: toneVar('yellow') }}
                 >
                   {blocked}
+                </p>
+              ) : ends ? (
+                <p
+                  role="status"
+                  data-testid="removal-ends"
+                  className="rounded-md border-l-[3px] bg-s2 px-3 py-2 text-[13px] break-words"
+                  style={{ borderColor: toneVar('yellow') }}
+                >
+                  {ends}
                 </p>
               ) : null}
               <div className="flex flex-col gap-1.5">

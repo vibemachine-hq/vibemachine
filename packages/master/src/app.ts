@@ -519,7 +519,7 @@ import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
 import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
-import { MasterDownItems, watchdogChannel, watchdogConfig, watchdogTarget } from './inbox/master-down.js';
+import { MasterDownItems, watchdogChannel, watchdogConfig, watchdogTargets } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { keptLimitText, LimitPolicy } from './accounts/limits.js';
@@ -5735,6 +5735,8 @@ export async function buildApp({
           const nodes = nodeService;
           const ntfySource = push.ntfy && watchdogChannel(push.ntfy, () => nodes.refreshWatchdog());
           const telegramSource = watchdogChannel(telegram, () => nodes.refreshWatchdog());
+          const addedTargets =
+            integrationService && watchdogTargets(db.repos, integrationService, () => nodes.refreshWatchdog());
           nodes.watchdog = {
             config: (_nodeId, channel) =>
               watchdogConfig(
@@ -5752,9 +5754,7 @@ export async function buildApp({
                     };
                   },
                   // Added notify integrations by name (VM-1354): ntfy and Telegram, with their own credentials.
-                  ...(integrationService
-                    ? { integration: (name: string) => watchdogTarget(db.repos, integrationService, name) }
-                    : {}),
+                  ...(addedTargets ? { integration: addedTargets } : {}),
                   allowInsecure: env.nodeSecretsInsecure === true,
                 },
                 channel,
@@ -6484,7 +6484,12 @@ export async function buildApp({
           // Follow-ups (VM-1002): a time or an event of the session's project; the instruction wakes the session.
           followUps: new ChatFollowUps({
             repos: db.repos,
-            ...(ciRuns ? { ciProblem: (projectId: string) => ciRuns.problem(projectId) } : {}),
+            ...(ciRuns
+              ? {
+                  ciProblem: (projectId: string) => ciRuns.problem(projectId),
+                  ciRerun: (repoId: string, runId: string) => ciRuns.rerun(repoId, runId),
+                }
+              : {}),
           }),
           // Tables and charts (VM-1003): datasets read from usage, accounts, node history and run stats when shown.
           data: new ChatData({

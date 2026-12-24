@@ -1404,7 +1404,7 @@ first and `vibem node show` all of them. The node's own log (VM-470) is separate
 *Removal (tasks VM-274/VM-275):* the owner removes a node confirmed by its name (`DELETE /nodes/:id`, `vibem node rm`,
 "Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. Its
 active runs (an offline node) and the runs kept there on a usage limit end `lost` with it and their tasks go back to
-`ready`; sleeping controller and chat sessions wake elsewhere (§10). A starting master ends such runs that an earlier
+`ready`; sleeping controller and chat sessions wake elsewhere (§10). The dialog names how many end (VM-2887). A starting master ends such runs that an earlier
 removal left without a node (VM-2330). By default
 the machine keeps its data and the node process. *Wipe the machine* (`?wipe=true`, protocol 33 `node.remove`): the
 online node answers its plan first, then — once the master hung up — kills its runs and reaps their containers, deletes
@@ -4110,7 +4110,8 @@ event's `data.placement`.
   `ci:<workflow>[@<branch>][#<project>][:<run id>]` → `{on: ci_finished, workflow, branch?, project?, ci_run?}` (task
   VM-1421: the first run of that GitHub Actions workflow — its name or its file name like `nightly.yml` (VM-1710),
   case-insensitive, on that branch when given — that completed after it was registered, also one that was queued or
-  running then; `:<run id>` waits for that one run only, also when it completed before; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
+  running then; `:<run id>` waits for that one run only, also when it completed before — unless the host says that run is queued or
+  running again: then it waits for that attempt (VM-2893); the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
   of the project on a provider that reports workflow runs (GitHub), else 400 `invalid_spec` with the reason; the global
   controller must name the project. Only runs trusted under §6.5 qualify, including for pinned follow-ups (VM-2016).
   They become `git.workflow_run` events `{trusted: true, repo_id, repo, workflow, workflow_file?,

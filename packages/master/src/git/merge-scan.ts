@@ -41,7 +41,7 @@ import {
   type MirrorScan,
   type ScanFinding,
 } from './mirror-scan.js';
-import { credentialArgs, hostGitExec, type Creds, type GitExec } from './mirrors.js';
+import { credentialArgs, cutMiddle, hostGitExec, type Creds, type GitExec } from './mirrors.js';
 import type { ProjectGit } from './providers.js';
 import { repoCredential } from './remote-creds.js';
 import type { SshUpstream } from './ssh-bridge.js';
@@ -174,7 +174,11 @@ export class MergeSecretScan {
       failure = err instanceof Error ? err.message : String(err);
     }
     if (!scan || failure !== null) {
-      const why = `secret scan could not run: ${failure}`.slice(0, 500);
+      // One line: it stands in bold in the item.
+      const why = cutMiddle(
+        `secret scan could not run: ${(failure ?? 'unknown error').trim().replace(/\s+/g, ' ')}`,
+        500,
+      );
       this.opts.log?.(`${repo.name} ${branch}: ${why}`);
       if (!block) return { merge: true, note: why };
       if (allow.includes(notScannedFingerprint(run.id, repo.name))) {
