@@ -12,6 +12,7 @@ import { HttpError } from '../errors.js';
 import type { MemoryService } from '../memory/service.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import { NO_BROWSER_PREFIX, uiReason } from '../tasks/browser-gate.js';
+import { activeHolders, claimIds } from '../tasks/claims.js';
 import { testContinuation, type TestContinuation } from './test-continuation.js';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
@@ -661,28 +662,48 @@ export class RunSummaries {
     return answers.slice(-REFRESH_ANSWERS);
   }
 
-  /** Tasks of the run (its tasks + those it changed) still unfinished without a handoff since the run started. */
+  /**
+   * Tasks of the run (its tasks + those it changed) still unfinished without a handoff since the run started. With
+   * parallel runs (VM-2490) a task another active run works on is that run's to hand over, and on a task this run was
+   * working on when it ended only its own, the owner's or a controller's handoff counts, not one about another run.
+   */
   private enforceHandoffs(run: Run, output: string | null): string[] {
     const actor = `run:${run.id}`;
     const touched = new Set(run.task_ids);
     const wroteHandoff = new Set<string>();
+    /** Of those, not written by another run or the master (its text may be about another run, or a CI note). */
+    const wroteForIt = new Set<string>();
+    const released = new Set<string>();
     for (const e of this.opts.repos.events.list({
       project_id: run.project_id,
       type: 'task.updated',
       since: run.created_at,
       limit: 2000,
     })) {
-      const data = e.data as { task?: { id?: string }; fields?: string[] };
+      const data = e.data as { task?: { id?: string }; fields?: string[]; action?: string; run?: string };
       if (!data.task?.id) continue;
-      // Any handoff since the run started counts (the run's, the owner's, or one written here before).
-      if (data.fields?.includes('handoff')) wroteHandoff.add(data.task.id);
+      if (data.fields?.includes('handoff')) {
+        wroteHandoff.add(data.task.id);
+        if (e.actor === actor || !(e.actor === SYSTEM.actor || e.actor.startsWith('run:')))
+          wroteForIt.add(data.task.id);
+      }
+      // The run's end put it back to ready: it was working on it, also when an OOM retry holds it by now (VM-322).
+      if (data.action === 'released' && data.run === run.id) released.add(data.task.id);
       if (e.actor === actor) touched.add(data.task.id);
     }
     const written: string[] = [];
     let facts: RunFacts | undefined;
     for (const id of touched) {
       const task = this.opts.repos.tasks.get(id);
-      if (!task || wroteHandoff.has(id) || !UNFINISHED.has(task.status)) continue;
+      if (!task || !UNFINISHED.has(task.status)) continue;
+      const heldByOther = activeHolders(this.opts.repos, task).some((r) => r.id !== run.id);
+      const leftByRun =
+        released.has(id) || (task.status === 'in_progress' && !heldByOther && claimIds(run).includes(id));
+      if (heldByOther && !leftByRun) continue;
+      const has = leftByRun
+        ? wroteForIt.has(id) || !!task.handoff?.includes(automaticHandoffHead(run))
+        : wroteHandoff.has(id);
+      if (has) continue;
       facts ??= this.runFacts(run);
       this.opts.tasks.handoff(task, automaticHandoff(run, task, facts, output), SYSTEM);
       written.push(task.key);
@@ -801,6 +822,9 @@ export function lastMessages(events: readonly { kind: string; text?: unknown }[]
     });
 }
 
+/** How the automatic handoff of a run begins; tells it from one about another run (VM-2490). */
+const automaticHandoffHead = (run: Pick<Run, 'id' | 'mode'>) => `Run ${run.id} (${run.mode}) ended `;
+
 /**
  * The automatic handoff of a task its run left without one (tasks 54, VM-170): end reason, the run branch, the
  * run's commits that name the task, the files changed, the gate state and the agent's last messages.
@@ -812,7 +836,7 @@ export function automaticHandoff(
   output: string | null,
 ): string {
   const lines = [
-    `Run ${run.id} (${run.mode}) ended ${run.status}${run.reason ? ` (${run.reason})` : ''} without a handoff for ` +
+    `${automaticHandoffHead(run)}${run.status}${run.reason ? ` (${run.reason})` : ''} without a handoff for ` +
       `this task (written by VibeMachine).`,
     '',
   ];
