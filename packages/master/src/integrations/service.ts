@@ -709,6 +709,33 @@ export class IntegrationService {
     return this.scrub(text, this.secretsOf(cfg), max);
   }
 
+  /**
+   * {@link scrubFor} for a JSON answer (VM-2449): every text in it on its own, so the answer keeps its structure. A
+   * text is read together with its key, as some secrets are only known by their name.
+   */
+  scrubAnswer(answer: unknown, cfg: IntegrationConfig | undefined): unknown {
+    const scrub = (s: string) => this.scrubFor(s, cfg, Number.MAX_SAFE_INTEGER);
+    const walk = (v: unknown): unknown => {
+      if (typeof v === 'string') return scrub(v);
+      if (typeof v === 'number') {
+        // A number that is a secret as a whole; one that only contains some digits of it stays a number.
+        const text = scrub(String(v));
+        return /\d/.test(text) ? v : text;
+      }
+      if (Array.isArray(v)) return v.map(walk);
+      if (v === null || typeof v !== 'object') return v;
+      return Object.fromEntries(
+        Object.entries(v).map(([k, x]) => {
+          if (typeof x !== 'string') return [scrub(k), walk(x)];
+          const own = scrub(x);
+          const named = scrub(`${k}: ${own}`);
+          return [scrub(k), named.startsWith(`${k}: `) ? named.slice(k.length + 2) : own];
+        }),
+      );
+    };
+    return walk(answer);
+  }
+
   /** Enabled integrations a project may use (runs and roles, VM-818/821). */
   forProject(projectId: string, kind?: IntegrationKind): Integration[] {
     return this.list({ projectId }).filter((i) => i.enabled && (!kind || i.kinds.includes(kind)));

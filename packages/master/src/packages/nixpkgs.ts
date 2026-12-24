@@ -13,6 +13,7 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { pipeline } from 'node:stream/promises';
 import { JSONParser } from '@streamparser/json';
 import { NIXPKGS_REVISION } from '@vibem/shared';
 
@@ -120,7 +121,6 @@ const clean = (s: unknown) =>
 /** Streams a `packages.json` into index lines; returns the number of packages. */
 export async function writeIndex(json: AsyncIterable<Uint8Array>, file: string): Promise<number> {
   const tmp = `${file}.tmp-${process.pid}`;
-  const out = createWriteStream(tmp);
   const parser = new JSONParser({ paths: ['$.packages.*'], keepStack: false });
   let n = 0;
   let pending: string[] = [];
@@ -134,23 +134,25 @@ export async function writeIndex(json: AsyncIterable<Uint8Array>, file: string):
   parser.onError = (err) => {
     failure = err;
   };
-  try {
+  const blocks = async function* () {
     for await (const chunk of json) {
       parser.write(chunk);
       if (failure) throw failure;
       if (pending.length >= 2000) {
         const block = pending.join('');
         pending = [];
-        if (!out.write(block)) await new Promise((r) => out.once('drain', r));
+        yield block;
       }
     }
-    if (pending.length) out.write(pending.join(''));
-    await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
+    if (pending.length) yield pending.join('');
+  };
+  try {
+    // pipeline(): a write that fails (a full disk) is this call's error, not an uncaught one (VM-2442).
+    await pipeline(blocks, createWriteStream(tmp));
     if (n === 0) throw new NixpkgsError('packages.json listed no packages', 'unavailable');
     await rename(tmp, file);
     return n;
   } catch (err) {
-    out.destroy();
     await rm(tmp, { force: true });
     throw err;
   }

@@ -1000,8 +1000,8 @@ export class IntegrationOpsService {
           reason: 'integration_failed',
         });
       }
-      const text = this.deps.integrations.scrubFor(JSON.stringify(raw ?? null), cfg, Number.MAX_SAFE_INTEGER);
-      if (text.length > RESULT_MAX) {
+      const result = this.deps.integrations.scrubAnswer(JSON.parse(JSON.stringify(raw ?? null)), cfg);
+      if (JSON.stringify(result).length > RESULT_MAX) {
         throw new HttpError(502, 'unavailable', `${op.name} answered more than ${RESULT_MAX} bytes: narrow it`, {
           reason: 'result_too_large',
         });
@@ -1014,7 +1014,7 @@ export class IntegrationOpsService {
       }
       const ms = this.now() - started;
       this.audit(caller, actor, entry, projectId, 'ok', ms);
-      return { integration: row.name, op: op.name, untrusted: entry.untrusted, result: JSON.parse(text), ms };
+      return { integration: row.name, op: op.name, untrusted: entry.untrusted, result, ms };
     } catch (err) {
       const status = err instanceof HttpError ? `${err.statusCode} ${err.code}` : 'error';
       this.audit(caller, actor, entry, projectId, status, this.now() - started);

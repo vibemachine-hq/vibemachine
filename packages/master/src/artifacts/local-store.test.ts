@@ -1,23 +1,17 @@
-/**
- * VM-2222: an artifact uploaded while the disk runs full is stored cut short, and the upload answers success with the
- * full size and checksum. LocalArtifactStore.put (artifacts/local-store.ts) ignores how many bytes `fh.write` took: the
- * kernel writes what still fits and reports that count, and only the next write fails with ENOSPC.
- * Expected: put() fails and removes the partial file, as its catch block does for every other error (header comment:
- * "aborts the write and removes the partial file"). RLIMIT_FSIZE (`ulimit -f`) stands in for the full disk: the kernel
- * shortens the write that crosses it in the same way.
- */
+// An artifact uploaded while the disk runs full fails instead of being stored cut short (VM-2442). RLIMIT_FSIZE
+// (`ulimit -f`) stands in for the full disk: the kernel shortens the write that crosses it in the same way.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
-const STORE = resolve(import.meta.dirname, '../../../../packages/master/src/artifacts/local-store.ts');
+const STORE = resolve(import.meta.dirname, 'local-store.ts');
 const SIZE = 300 * 1024;
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'runx-art-'));
+  dir = mkdtempSync(join(tmpdir(), 'vibem-store-'));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -48,4 +42,7 @@ it('control: with room the whole artifact is on disk', () => {
 it('an artifact that does not fit fails instead of being stored cut short', () => {
   const r = put(100);
   expect(r).toEqual({ error: expect.any(String) as string });
+  // The partial file is gone.
+  const files = readdirSync(join(dir, 'store'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
+  expect(files).toEqual([]);
 });
