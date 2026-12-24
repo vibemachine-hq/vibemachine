@@ -342,7 +342,7 @@ export function StartRunDialog({
     >
       <div className="flex flex-col gap-2.5" data-testid="start-run">
         {task ? <p className="line-clamp-2 break-words text-tx">{task.title}</p> : null}
-        {plain ? <p className="text-tx2">{plainStart(p?.mode ?? taskStartMode(task))}</p> : null}
+        {plain && !error ? <p className="text-tx2">{plainStart(p?.mode ?? taskStartMode(task))}</p> : null}
         {plain ? null : (
           <dl className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
             <dt className="text-tx3">
