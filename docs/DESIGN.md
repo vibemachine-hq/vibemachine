@@ -350,10 +350,13 @@ palette still jumps to Activity, Jobs and History by name.
   `Composer` with the session's model · effort chip in its toolbar (the model is chosen in New chat; no per-message
   model select yet).
 - **Memory** (`Memory`): left full-text search + kind chips (State, Decisions, Facts, Run summaries, Notes) and
-  `MemoryItem` list (superseded entries greyed with pill); right `MarkdownViewer` for the ADR with History /
+  `MemoryItem` list (superseded entries struck through with a pill, not greyed); right `MarkdownViewer` for the ADR with History /
   Supersede / Edit, tags + linked tasks, export path and "Export now". VM-1018: the kind chips (All, State,
   Decisions, Facts, Summaries, Notes) toggle each kind, kept in the URL (`?kinds=`); without a choice the page opens
-  with State, Decisions and Facts and a line names the hidden kinds; a search without a choice covers every kind.
+  with State, Decisions and Facts; a search without a choice covers every kind. VM-2764: two rows above the list —
+  search and **+ New** (primary), then the chips with **More** at the end (Superseded, Stale, Due for review, Sort,
+  Export now; an accent border and a count say what is on in it). Until an entry is opened the right half shows the
+  project state (1024 px and wider). Phones keep search, kind select and ⋮ in one row.
 - **Settings › Repos & Git** (`Repos`, VM-1446, design VM-1426 artboard 08; was the Repos tab and Settings › Git;
   `?section=git` opens it): "Repositories n" with + Add repo, the git-provider line (URL, machine account, token
   state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
