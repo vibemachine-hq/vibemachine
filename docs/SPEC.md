@@ -5606,7 +5606,8 @@ rule and event seq), logs `automation.executed` / `automation.failed`, and failu
 item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). An
 action a master crash cut off is not repeated, since it may have taken effect: after the restart its execution ends as
 failed ("interrupted by a master restart") and is reported like any failure (VM-2447). No rule can loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
-`max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). Rules with a removed action are
+`max_per_hour` (default 20) skips executions beyond a rolling hour (reported once: one health item per rule while it stays at its limit, resolved
+after an hour without a skipped event or when the rule is changed or removed; VM-2475). Rules with a removed action are
 refused by the VM-991 migration (§17.45.8), never dropped silently.
 
 ### 17.12 Node deploy targets

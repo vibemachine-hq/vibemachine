@@ -36,7 +36,7 @@ describe('setup wizard: git provider choice (task VM-44)', () => {
   let logs: string;
 
   beforeEach(async () => {
-    db = memoryDb();
+    db = memoryDb(Date.now()); // logins expire by the real clock, at most 30 days after a row's created_at
     gitea = await startFakeGitea({ token: TOKEN });
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);

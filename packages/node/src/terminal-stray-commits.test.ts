@@ -31,13 +31,12 @@ afterAll(() => seeds.cleanup());
 let w: World;
 let remotes: string;
 let server: HttpGitServer;
-let port: number;
 beforeEach(async () => {
   w = await world();
   remotes = join(w.tmp, 'remotes');
   mkdirSync(remotes);
   seeds.copy(remotes, 'ws', { 'README.md': 'seed\n' });
-  port = await listenOnTestPort(async (p) => {
+  await listenOnTestPort(async (p) => {
     server = await startHttpGit(remotes, p, auth, { readOnly: { username: auth.username, password: 'read' } });
   });
 });
@@ -139,10 +138,10 @@ describe('commits made in a workspace terminal outside its branch (VM-2891)', ()
 
   it('the git server is down at the close: the checkout stays until both are pushed', async () => {
     const t = await openWithBoth();
-    await server.close();
+    server.down();
     expect(await t.shell.close()).toMatchObject({ pushed: [], kept: true });
     expect(existsSync(t.sessionDir)).toBe(true);
-    server = await startHttpGit(remotes, port, auth);
+    server.up();
     await until(() => t.reports.some((r) => !r.kept), 8000, 'salvaged');
     expect(t.reports.at(-1)).toMatchObject({ id: TERM, pushed: t.pushed, errors: [] });
     t.expectSaved();
