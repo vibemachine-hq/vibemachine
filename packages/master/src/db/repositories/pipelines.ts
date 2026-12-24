@@ -1,6 +1,6 @@
 import type { Pipeline, PipelineRules, PipelineStep, PipelineTrigger } from '@vibem/shared';
-import { and, eq, isNull } from 'drizzle-orm';
-import { pipelines } from '../schema.js';
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import { chatRequests, followups, pipelines } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 export interface PipelineInput {
@@ -28,6 +28,23 @@ export type PipelineUpdate = Partial<Omit<PipelineInput, 'project_id' | 'created
 export function pipelineRepository({ db, newId, now, history }: RepoContext) {
   const record = (p: Pipeline, op: 'create' | 'update' | 'delete') =>
     history?.({ entity: 'pipeline', entity_id: p.id, project_id: p.project_id, version: p.version, op, data: p });
+  /** Waiting follow-ups, a chat's too, name the pipeline they wait for by its current name (VM-2950). */
+  const renameInFollowups = (tx: Pick<typeof db, 'update'>, id: string, name: string) => {
+    tx.update(followups)
+      .set({ env: name, when: sql`substr(${followups.when}, 1, instr(${followups.when}, '@')) || ${name}` })
+      .where(and(eq(followups.pipeline_id, id), eq(followups.status, 'waiting')))
+      .run();
+    tx.update(chatRequests)
+      .set({ spec: sql`json_set(${chatRequests.spec}, '$.when.pipeline', ${name})` })
+      .where(
+        and(
+          eq(chatRequests.kind, 'follow_up'),
+          eq(chatRequests.state, 'pending'),
+          sql`json_extract(${chatRequests.spec}, '$.when.pipeline_id') = ${id}`,
+        ),
+      )
+      .run();
+  };
   return {
     create(input: PipelineInput): Pipeline {
       const at = now();
@@ -80,12 +97,17 @@ export function pipelineRepository({ db, newId, now, history }: RepoContext) {
     update(id: string, patch: PipelineUpdate): Pipeline | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      const row = db
-        .update(pipelines)
-        .set({ ...values, updated_at: now(), ...bump() })
-        .where(eq(pipelines.id, id))
-        .returning()
-        .get();
+      const row = db.transaction((tx) => {
+        const before = tx.select({ name: pipelines.name }).from(pipelines).where(eq(pipelines.id, id)).get();
+        const after = tx
+          .update(pipelines)
+          .set({ ...values, updated_at: now(), ...bump() })
+          .where(eq(pipelines.id, id))
+          .returning()
+          .get();
+        if (before && after && before.name !== after.name) renameInFollowups(tx, id, after.name);
+        return after;
+      });
       if (row) record(row, 'update');
       return row;
     },

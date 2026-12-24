@@ -378,6 +378,22 @@ describe('FollowupService triggers', () => {
       expect(service.check(projectId).map((f) => f.id)).toEqual([followup.id]);
     });
 
+    it('renamed: a waiting one names it by the new name, a fired one keeps what it fired on (VM-2950)', () => {
+      const { prod, followup } = waiting();
+      const key = followup.when.slice('deployed:'.length, -'@prod'.length);
+      const other = pipeline('stage');
+      const untouched = service.create(projectId, { title: 'Other', when: `deployed:${key}@stage` }, who).followup;
+      mdb.repos.pipelines.update(prod.id, { name: 'release-prod' });
+      pipeline('prod');
+      const listed = () => service.list(projectId).find((f) => f.id === followup.id);
+      expect(listed()).toMatchObject({ env: 'release-prod', when: `deployed:${key}@release-prod`, status: 'waiting' });
+      expect(mdb.repos.followups.get(untouched.id)).toMatchObject({ env: 'stage', pipeline_id: other.id });
+      run({ id: prod.id, name: 'release-prod' }, '2026-12-07T12:00:00.000Z');
+      service.check(projectId);
+      mdb.repos.pipelines.update(prod.id, { name: 'later' });
+      expect(listed()).toMatchObject({ when: `deployed:${key}@release-prod`, status: 'fired' });
+    });
+
     it('deleted: it is cancelled with a note on its task, which stays in the backlog', () => {
       const { prod, followup } = waiting();
       mdb.repos.pipelines.delete(prod.id);
