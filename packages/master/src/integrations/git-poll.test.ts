@@ -451,7 +451,10 @@ describe('IntegrationPoller (VM-859)', () => {
     gh.fail = [500];
     await p.tick();
     view = integrations.get('gh').events!;
-    expect(view).toMatchObject({ failures: 1, last_error: 'github answered 500 on GET /repos/acme/shop-app/branches' });
+    expect(view).toMatchObject({
+      failures: 1,
+      last_error: 'shop/app: github answered 500 on GET /repos/acme/shop-app/branches',
+    });
     expect(Date.parse(view.next_poll_at!) - clock).toBe(600_000);
     for (let i = 0; i < 5; i++) {
       clock = Date.parse(integrations.get('gh').events!.next_poll_at!);
