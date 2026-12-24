@@ -384,7 +384,7 @@ export class DiagnosisService {
   report(id: string, input: DiagnosisOutcomeRequest, actor: string): Diagnosis {
     const d = this.get(id);
     const at = new Date(this.now()).toISOString();
-    const ref = input.ref?.trim() || null;
+    const ref = this.refKey(input.ref);
     let updated =
       this.repos.diagnoses.update(d.id, {
         status: 'done',
@@ -404,6 +404,17 @@ export class DiagnosisService {
     }
     this.publish('diagnosis.done', updated, `failure diagnosed by ${actor}: ${updated.title}`);
     return updated;
+  }
+
+  /** The key of the task an outcome names (of any project: a bug may be filed elsewhere); 400 when there is none (VM-2930). */
+  private refKey(ref: string | undefined): string | null {
+    const given = ref?.trim();
+    if (!given) return null;
+    const task = this.repos.tasks.resolve(given);
+    if (!task) {
+      throw HttpError.badRequest(`There is no task ${given}: name an existing task or leave it out.`, { field: 'ref' });
+    }
+    return task.key;
   }
 
   private taskIds(projectId: string, facts: DiagnosisFacts, ref: string | null = null): string[] {
