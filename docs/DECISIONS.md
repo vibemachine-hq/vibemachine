@@ -6934,3 +6934,9 @@ size can be checked. The limits are fixed values, not settings. A link to the ou
 leaves links out), because in an upload it is either an attack or a file the owner would miss. The files go straight to
 the seeded branch before it is protected, so a failed push undoes the project; the CLI needs its import branch only
 because it pushes later.
+
+### 2026-12-24 — Deleting unused secrets deletes the listed ones only (VM-2836)
+
+`POST /secrets/cleanup` deleted whatever was unused at that moment, which can be more than the preview showed. It takes
+`names` now, and Settings › Secrets sends the names of its question. The master still checks each one: a secret in use
+again or made by hand stays. "Clean up now" asks nothing, because the same job runs every day with the same limits.

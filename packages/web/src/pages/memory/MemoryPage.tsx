@@ -6,12 +6,13 @@
  * "Export now" writes the docs into the workspace repo. Phones show the list, then the entry with a back button.
  * Filters and the selection live in the URL (`kinds`, `q`, `superseded`, `entry`). VM-1018: the page opens with the
  * project state, decisions and facts; run summaries and notes appear when their chip is on, a search covers every kind.
+ * VM-2837: "Replaces…" in an entry and "Clean up…" in More (`MemoryTidy.tsx`); lane and expiry under More options.
  * VM-1129: the sort orders the list (`?sort=`: created, newest first by default; title; kind; a search's best match).
  */
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Memory, MemoryExportResult, Project, ProjectState, Repo, SimilarDecision } from '@vibem/shared';
-import { Check, ChevronLeft, Download, EllipsisVertical, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import type { Memory, MemoryExportResult, Project, ProjectState, Repo, SimilarDecision, Task } from '@vibem/shared';
+import { Check, ChevronLeft, Download, EllipsisVertical, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
@@ -21,8 +22,12 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, Chip, EmptyState, ErrorLine, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
 import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
+import { useLanesById } from '../board/Lanes.js';
+import { ExpertOnly, OnDemand, useKitMode } from '../../ui/simple.js';
+import { CleanUpDialog, ReplacesDialog, useRefused } from './MemoryTidy.js';
 import { TaskChip } from '../runs/RunPage.js';
 import { shortRun } from '../runs/model.js';
+import { taskKey } from '../board/model.js';
 import { reposKey } from '../repos/ReposPage.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -32,7 +37,11 @@ import { Sheet, SHEET_LABEL, SHEET_ROW } from '../../ui/Sheet.js';
 import {
   ALL_KINDS,
   allKinds,
+  expired,
+  expiryDay,
   formOf,
+  optionsOf,
+  successorForm,
   KIND_CHIPS,
   KIND_LABEL,
   listedKinds,
@@ -132,6 +141,8 @@ export function MemoryPage({ project }: { project: Project }) {
   const wide = useMediaQuery('(min-width: 1024px)');
   const stateOpen = entryId === 'state' || (entryId === null && wide);
   const [more, setMore] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const refused = useRefused();
   const exp = useMemoryExport(project);
   const kindValue = kindSelectValue(filter);
   const shows = [
@@ -221,6 +232,19 @@ export function MemoryPage({ project }: { project: Project }) {
               <Download size={18} aria-hidden="true" className="shrink-0 text-tx2" />
               {exp.pending ? 'Exporting…' : 'Export now'}
             </button>
+            <button
+              type="button"
+              className={SHEET_ROW}
+              disabled={refused !== null}
+              title={refused ?? 'Delete old entries of a kind'}
+              onClick={() => {
+                setMore(false);
+                setCleaning(true);
+              }}
+            >
+              <Sparkles size={18} aria-hidden="true" className="shrink-0 text-tx2" />
+              Clean up…
+            </button>
             <p className={SHEET_LABEL}>Show</p>
             {shows.map((s) => (
               <ShowToggle
@@ -235,6 +259,7 @@ export function MemoryPage({ project }: { project: Project }) {
           </Sheet>
         ) : null}
         {exp.dialog}
+        {cleaning ? <CleanUpDialog project={project} onClose={() => setCleaning(false)} /> : null}
         {/* One row at every width from 768 px: the column and the chip padding are cut for it (VM-2764). */}
         <div className={`flex flex-wrap gap-1 pb-0.5 [&>button]:px-2.5 ${phone ? 'hidden' : ''}`}>
           <Chip active={filter.kinds.length === ALL_KINDS.length} onClick={() => setKinds(allKinds(filter))}>
@@ -274,6 +299,19 @@ export function MemoryPage({ project }: { project: Project }) {
                 >
                   <Download size={14} aria-hidden="true" className="shrink-0 text-tx2" />
                   {exp.pending ? 'Exporting…' : 'Export now'}
+                </button>
+                <button
+                  type="button"
+                  className={MENU_ROW}
+                  disabled={refused !== null}
+                  title={refused ?? 'Delete old entries of a kind'}
+                  onClick={() => {
+                    close();
+                    setCleaning(true);
+                  }}
+                >
+                  <Sparkles size={14} aria-hidden="true" className="shrink-0 text-tx2" />
+                  Clean up…
                 </button>
               </>
             )}
@@ -452,7 +490,6 @@ function MorePanel({ children }: { children: ReactNode }) {
 
 function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boolean; onOpen: () => void }) {
   const superseded = m.superseded_by !== null;
-  const stale = !superseded && Boolean(m.stale_at);
   return (
     <button
       type="button"
@@ -468,16 +505,30 @@ function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boole
           {m.title}
         </span>
         {superseded ? <Pill tone="gray">superseded</Pill> : null}
-        {stale ? <Pill tone="gray">stale</Pill> : null}
+        <RetiredPill memory={m} />
       </span>
       <span className="flex min-w-0 items-center gap-2 text-[11px] text-tx3">
         <span className="shrink-0" title={fullTime(m.created_at)}>
           {ago(m.created_at)}
         </span>
+        {m.until ? (
+          <span className="shrink-0" title={fullTime(m.until)}>
+            {`until ${expiryDay(m.until)}`}
+          </span>
+        ) : m.until_task_id ? (
+          <span className="shrink-0">until a task is done</span>
+        ) : null}
         {m.tags.length ? <span className="min-w-0 truncate font-mono">{m.tags.map(tagText).join(' ')}</span> : null}
       </span>
     </button>
   );
+}
+
+/** `expired` once its last valid day has passed, else `stale`; nothing for a current or a superseded entry. */
+function RetiredPill({ memory: m }: { memory: Memory }) {
+  if (m.superseded_by !== null) return null;
+  if (expired(m)) return <Pill tone="yellow">expired</Pill>;
+  return m.stale_at ? <Pill tone="gray">stale</Pill> : null;
 }
 
 /** `#tag`; a `run:<ulid>` tag in the short run id format of the runs list (`#run 1a2b3c4d`, VM-428). */
@@ -486,13 +537,12 @@ export function tagText(tag: string): string {
   return run ? `#${shortRun(run[1]!)}` : `#${tag}`;
 }
 
-/**
- * An entry outside the loaded list (deep link, a superseded one while hidden): asked by id (`filter[id]`, VM-697), so
- * an entry of any age opens; "not found" only for an id that no longer exists.
- */
-function EntryById({ id, project, onSupersede }: { id: string; project: Project; onSupersede: (m: Memory) => void }) {
-  const q = useQuery({
-    queryKey: ['memory', 'one', id],
+/** Query key of one entry by id. */
+export const entryKey = (id: string) => ['memory', 'one', id] as const;
+
+function useEntry(id: string, project: Project) {
+  return useQuery({
+    queryKey: entryKey(id),
     queryFn: async () => {
       const page = (await api.ops.listMemory({
         params: { id: project.id },
@@ -501,6 +551,42 @@ function EntryById({ id, project, onSupersede }: { id: string; project: Project;
       return page.items.find((m) => m.id === id) ?? null;
     },
   });
+}
+
+/** "Replaced by" with the entry that did it; "Supersedes" there leads back (VM-2837). */
+function ReplacedBy({ id, project }: { id: string; project: Project }) {
+  const [, setParams] = useLiveSearchParams();
+  const q = useEntry(id, project);
+  return (
+    <Note>
+      {'Replaced by '}
+      <button
+        type="button"
+        className="text-start text-blue [overflow-wrap:anywhere] hover:underline"
+        onClick={() =>
+          setParams(
+            (p) => {
+              const n = new URLSearchParams(p);
+              n.set('entry', id);
+              n.set('superseded', '1');
+              return n;
+            },
+            { replace: false },
+          )
+        }
+      >
+        {q.data?.title ?? 'a newer entry'}
+      </button>
+    </Note>
+  );
+}
+
+/**
+ * An entry outside the loaded list (deep link, a superseded one while hidden): asked by id (`filter[id]`, VM-697), so
+ * an entry of any age opens; "not found" only for an id that no longer exists.
+ */
+function EntryById({ id, project, onSupersede }: { id: string; project: Project; onSupersede: (m: Memory) => void }) {
+  const q = useEntry(id, project);
   if (q.isPending) return <Note>Loading…</Note>;
   if (!q.data) return <EmptyState title="Entry not found">{q.error ? errorMessage(q.error) : null}</EmptyState>;
   return (
@@ -532,7 +618,8 @@ function EntryView({
   onDeleted: () => void;
 }) {
   const qc = useQueryClient();
-  const [, setParams] = useLiveSearchParams();
+  const refused = useRefused();
+  const [replacing, setReplacing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const del = useMutation({
@@ -570,7 +657,7 @@ function EntryView({
               {KIND_LABEL[m.kind as MemoryKindKey] ?? m.kind}
             </Pill>
             {superseded ? <Pill tone="gray">superseded</Pill> : null}
-            {stale ? <Pill tone="gray">stale</Pill> : null}
+            <RetiredPill memory={m} />
             <span className="text-[12px] text-tx3" title={fullTime(m.created_at)}>
               {`by ${m.source} · ${ago(m.created_at)}`}
             </span>
@@ -584,6 +671,15 @@ function EntryView({
               Edit
             </Button>
             {!superseded && m.kind !== 'run_summary' ? <Button onClick={onSupersede}>Supersede</Button> : null}
+            {!superseded && m.kind !== 'run_summary' && m.kind !== 'state' ? (
+              <Button
+                disabled={refused !== null}
+                title={refused ?? 'Mark other entries as replaced by this one'}
+                onClick={() => setReplacing(true)}
+              >
+                Replaces…
+              </Button>
+            ) : null}
             {onClock ? (
               <>
                 <Button
@@ -622,28 +718,7 @@ function EntryView({
             {`Stale since ${ago(m.stale_at!)}: ${m.stale_reason ?? 'no reason given'}. Runs no longer get it; search still finds it.`}
           </Note>
         ) : null}
-        {superseded ? (
-          <Note>
-            Replaced by a newer entry.{' '}
-            <button
-              type="button"
-              className="text-blue hover:underline"
-              onClick={() =>
-                setParams(
-                  (p) => {
-                    const n = new URLSearchParams(p);
-                    n.set('entry', m.superseded_by!);
-                    n.set('superseded', '1');
-                    return n;
-                  },
-                  { replace: false },
-                )
-              }
-            >
-              Open it
-            </button>
-          </Note>
-        ) : null}
+        {superseded ? <ReplacedBy id={m.superseded_by!} project={project} /> : null}
         <SupersededList memory={m} project={project} />
         {m.body.trim() ? (
           <Markdown text={m.body} className="text-[14px]" />
@@ -654,6 +729,23 @@ function EntryView({
           <Meta label="Confirmed">
             <span title={fullTime(m.reviewed_at)}>{ago(m.reviewed_at)}</span>
           </Meta>
+        ) : null}
+        {m.until ? (
+          <Meta label="Valid until">
+            <span title={fullTime(m.until)}>{expiryDay(m.until)}</span>
+          </Meta>
+        ) : m.until_task_id ? (
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[12px] text-tx3">Valid until this task is done</span>
+            <TaskChip id={m.until_task_id} board={board} />
+          </div>
+        ) : null}
+        {m.lane_id ? (
+          <ExpertOnly>
+            <Meta label="Lane">
+              <LaneName id={m.lane_id} projectId={project.id} />
+            </Meta>
+          </ExpertOnly>
         ) : null}
         {m.tags.length ? (
           <Meta label="Tags">
@@ -687,7 +779,8 @@ function EntryView({
           </div>
         ) : null}
       </div>
-      {editing ? <EditDialog memory={m} onClose={() => setEditing(false)} /> : null}
+      {replacing ? <ReplacesDialog memory={m} project={project} onClose={() => setReplacing(false)} /> : null}
+      {editing ? <EditDialog memory={m} project={project} onClose={() => setEditing(false)} /> : null}
       {deleting ? (
         <Dialog
           title={`Delete “${m.title}”?`}
@@ -717,11 +810,92 @@ const input =
 const textarea =
   'min-h-40 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3';
 
-function FormFields({
+function LaneName({ id, projectId }: { id: string; projectId: string }) {
+  const lane = useLanesById(projectId).get(id);
+  return <span>{lane ? `${lane.key} ${lane.name}` : id}</span>;
+}
+
+/** Lane (expert mode) and expiry of an entry (VM-2837), folded until something is set. */
+function MoreOptions({
+  form,
+  set,
+  project,
+}: {
+  form: EntryForm;
+  set: <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => void;
+  project: Project;
+}) {
+  const expert = useKitMode() !== 'simple';
+  const [start] = useState(form);
+  const lanes = [...useLanesById(project.id, expert).values()].filter((l) => l.status === 'open' || l.id === form.lane);
+  // A stored task is known by its id: shown by its key.
+  const stored = useQuery({
+    queryKey: taskKey(start.untilTask),
+    enabled: start.untilTask !== '',
+    queryFn: () => api.ops.getTask({ params: { id: start.untilTask } }) as Promise<Task>,
+    staleTime: 60_000,
+  }).data;
+  const task = form.untilTask && form.untilTask === start.untilTask ? (stored?.key ?? '') : form.untilTask;
+  return (
+    <OnDemand label="More options" always open={Boolean(start.until || start.untilTask || (expert && start.lane))}>
+      <div className="flex flex-col gap-3">
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] text-tx3">Valid until (the end of that day, UTC; empty = no end)</span>
+          <input
+            type="date"
+            aria-label="Valid until"
+            value={form.until}
+            onChange={(e) => {
+              set('until', e.target.value);
+              if (e.target.value) set('untilTask', '');
+            }}
+            className={input}
+          />
+        </label>
+        {expert || start.untilTask ? (
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">Or until this task is done</span>
+            <input
+              aria-label="Valid until task"
+              value={task}
+              placeholder="Task key"
+              onChange={(e) => {
+                set('untilTask', e.target.value);
+                if (e.target.value) set('until', '');
+              }}
+              className={input}
+            />
+          </label>
+        ) : null}
+        {expert ? (
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">Lane (a decision goes stale when it closes)</span>
+            <select aria-label="Lane" value={form.lane} onChange={(e) => set('lane', e.target.value)} className={input}>
+              <option value="">None</option>
+              {lanes.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {`${l.key} ${l.name}${l.status === 'open' ? '' : ' (closed)'}`}
+                </option>
+              ))}
+              {form.lane && !lanes.some((l) => l.id === form.lane) ? (
+                <option value={form.lane}>Current lane</option>
+              ) : null}
+            </select>
+          </label>
+        ) : null}
+      </div>
+    </OnDemand>
+  );
+}
+
+export function FormFields({
   form,
   set,
   withKind,
+  project,
 }: {
+  /** Null: no lane or expiry (the project state). */
+  project: Project | null;
   form: EntryForm;
   set: <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => void;
   withKind: boolean;
@@ -761,6 +935,7 @@ function FormFields({
           className={input}
         />
       </label>
+      {project ? <MoreOptions form={form} set={set} project={project} /> : null}
     </div>
   );
 }
@@ -771,7 +946,7 @@ function conflictText(err: unknown): string {
     : errorMessage(err);
 }
 
-function EditDialog({ memory, onClose }: { memory: Memory; onClose: () => void }) {
+function EditDialog({ memory, project, onClose }: { memory: Memory; project: Project; onClose: () => void }) {
   const qc = useQueryClient();
   // The entry as it was when the dialog opened: the live one follows other writers, so comparing the form with it would
   // send their old text back as an edit, at a version that always matches (VM-2615).
@@ -804,7 +979,7 @@ function EditDialog({ memory, onClose }: { memory: Memory; onClose: () => void }
         </>
       }
     >
-      <FormFields form={form} set={set} withKind={false} />
+      <FormFields form={form} set={set} withKind={false} project={m.kind === 'state' ? null : project} />
       {save.error ? <ErrorLine className="mt-2">{conflictText(save.error)}</ErrorLine> : null}
     </Dialog>
   );
@@ -822,7 +997,7 @@ function EntryDialog({
   onSaved: (m: Memory) => void;
 }) {
   const qc = useQueryClient();
-  const [form, setForm] = useState<EntryForm>(formOf(supersedes));
+  const [form, setForm] = useState<EntryForm>(() => successorForm(supersedes));
   const set = <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   // VM-1765: a decision is offered the current decisions most like it; the ticked ones are superseded by it.
   const similar = useSimilarDecisions(project, form.kind === 'decision' ? form : null);
@@ -841,6 +1016,7 @@ function EntryDialog({
           title: form.title.trim(),
           body: form.body,
           tags: parseTags(form.tags),
+          ...optionsOf(form),
           ...(supersedes ? { task_ids: supersedes.task_ids } : {}),
           ...(replaced.length === 1
             ? { supersedes: replaced[0] }
@@ -868,7 +1044,7 @@ function EntryDialog({
       }
     >
       {supersedes ? <p className="mb-3 text-[12px] text-tx3">The old entry stays as superseded history.</p> : null}
-      <FormFields form={form} set={set} withKind={!supersedes} />
+      <FormFields form={form} set={set} withKind={!supersedes} project={project} />
       {form.kind === 'decision' && offered.length > 0 ? (
         <SimilarDecisions
           items={offered}

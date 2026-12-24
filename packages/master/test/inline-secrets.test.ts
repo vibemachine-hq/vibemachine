@@ -134,7 +134,12 @@ describe('inline secrets: git provider token (task VM-65)', () => {
     // Cleanup lists (dry run) and deletes unused auto-created secrets only.
     const dry = await api('POST', '/secrets/cleanup', { dry_run: true });
     expect(dry.json()).toEqual({ unused_secrets: ['GITEA_TOKEN_GITEA_LAN_2'], deleted_secrets: [] });
-    expect((await api('POST', '/secrets/cleanup', {})).json()).toEqual({
+    // With names (VM-2836) only those, and never one in use or made by hand.
+    const kept = await api('POST', '/secrets/cleanup', { names: ['SHARED_TOKEN', 'GITEA_TOKEN_GITEA_LAN_3', 'NOPE'] });
+    expect(kept.json()).toEqual({ unused_secrets: [], deleted_secrets: [] });
+    expect(vault.get('GITEA_TOKEN_GITEA_LAN_2')).toBeDefined();
+    expect((await api('POST', '/secrets/cleanup', { names: [] })).statusCode).toBe(400);
+    expect((await api('POST', '/secrets/cleanup', { names: ['GITEA_TOKEN_GITEA_LAN_2'] })).json()).toEqual({
       unused_secrets: [],
       deleted_secrets: ['GITEA_TOKEN_GITEA_LAN_2'],
     });

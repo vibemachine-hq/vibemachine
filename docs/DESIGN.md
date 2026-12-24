@@ -791,7 +791,7 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   with Copy buttons (version, commit, build time UTC + owner timezone, image digest, node protocol range, uptime, data
   dir size); nodes table (version, protocol, runtimes, uptime, update-available pill + Update); licence card with
   LICENSE / THIRD_PARTY.md links and licence counts.
-- **Settings → Secrets** (`Secrets`): vault info strip (one sentence: encrypted, never shown again, back up `master.key`)
+- **Settings → Secrets** (`Secrets`): vault info strip (one sentence: encrypted, never shown again, back up `master.key`) with export, import and, when there are some, "Delete N unused secrets…" (VM-2836)
   with Export / Import; table (whole name in mono with a scope pill under it only for project (blue) and system (gray)
   secrets, used by, updated, Rename / Replace / Delete), stacked rows while the card is under 768 px wide (VM-2782); **Add
   secret** drawer (env-var name rule, write-only value, scope: global stays on the master vs selected projects).

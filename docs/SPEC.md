@@ -6090,7 +6090,9 @@ Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|re
 result, attempts, max_attempts, created_by, started/ended}`. Long operations return `202 {job_id}`; `vibem job
 ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on the master or are dispatched to
 nodes; retries with backoff; idempotent by key. Details (endpoints, backoff, restart behaviour, events): API.md
-"Jobs". The first job kind on the master is `gc` (`POST /system/gc`); job runners are registered per kind.
+"Jobs". The first job kind on the master is `gc` (`POST /system/gc`); job runners are registered per kind. Settings › General › Storage and
+retention starts it with **Clean up now** (expert mode, VM-2836), follows the running one and says per kind what the
+last one removed.
 
 *Queues (tasks VM-988, VM-1130):* master jobs run in the main queue, one at a time, except kinds with a queue of their
 own: `pipeline_run` (§17.45.5) and `node.update`, which waits idle for a node's drain (up to 6 h), its update offer
