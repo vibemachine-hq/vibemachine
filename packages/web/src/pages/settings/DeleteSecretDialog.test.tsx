@@ -45,6 +45,14 @@ describe('DeleteSecretDialog', () => {
     expect(d).toMatchObject({ tick: true, blocked: true });
   });
 
+  it("a project's webhook secret: its webhooks stop until they are installed again, with a tick (VM-2564)", () => {
+    const d = render({ name: 'VIBEM_WEBHOOK_01P', webhooksOf: 'shop' });
+    expect(d.text).toContain('The webhooks of shop stop working');
+    expect(d.text).toContain('press Install webhooks');
+    expect(d.text).not.toContain('Nothing uses this secret');
+    expect(d).toMatchObject({ tick: true, blocked: true });
+  });
+
   it('a secret nothing gets, and a generated key, need no tick', () => {
     const unused = render({});
     expect(unused.text).toContain('Nothing uses this secret.');

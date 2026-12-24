@@ -41,6 +41,8 @@ export { ciTaskTitle, type CiFailure } from '../git/ci-failures.js';
 /** Vault secret of a project's webhook secret (not scoped to the project: runs never see it). */
 export const WEBHOOK_SECRET_PREFIX = 'VIBEM_WEBHOOK_';
 export const webhookSecretName = (projectId: string) => `${WEBHOOK_SECRET_PREFIX}${projectId}`;
+/** A name in the webhook secrets' namespace, any case (a system secret, VM-2564). */
+export const isWebhookSecret = (name: string) => name.toUpperCase().startsWith(WEBHOOK_SECRET_PREFIX);
 
 /** Gitea events the installed hooks send. */
 export const GITEA_WEBHOOK_EVENTS = [
