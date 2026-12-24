@@ -12,7 +12,6 @@ import {
   isProtected,
   REASON_MIN,
   type InboxBulkAction,
-  type InboxBulkResult,
   type InboxItem,
   type InboxType,
 } from '@vibem/shared';
@@ -32,7 +31,15 @@ import {
   selectionText,
   type SelectItem,
 } from './bulk.js';
-import { bulkItemLabel, sendInChunks, type BulkItemLabel, type HeldBulkActions } from './bulk-pending.js';
+import {
+  bulkItemLabel,
+  retryRequest,
+  sendInChunks,
+  type BulkItemLabel,
+  type BulkOutcome,
+  type BulkRequest,
+  type HeldBulkActions,
+} from './bulk-pending.js';
 import { useBackCloses } from '../../ui/backClose.js';
 
 /** A selection checkbox (20 px; the label names what it selects). `mixed` for a head with some cards selected. */
@@ -150,7 +157,7 @@ export function useBulkApply() {
   const qc = useQueryClient();
   return useMutation({
     // In pieces of at most INBOX_BULK_MAX ids (VM-2068).
-    mutationFn: (v: { action: InboxBulkAction; ids: string[]; reason?: string }) => sendInChunks(v),
+    mutationFn: (v: BulkRequest) => sendInChunks(v),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['inbox'] });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
@@ -186,8 +193,8 @@ export function BulkBar({
   /** The held batch (VM-1055): a confirmed action waits the bulk undo window before it is sent. */
   bulk: Pick<HeldBulkActions, 'hold' | 'held'>;
   /** The last sent batch's per-item result (kept by the inbox: it arrives after the undo window). */
-  result: InboxBulkResult | null;
-  setResult: (r: InboxBulkResult | null) => void;
+  result: BulkOutcome | null;
+  setResult: (r: BulkOutcome | null) => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState<InboxBulkAction | null>(null);
@@ -223,18 +230,15 @@ export function BulkBar({
     selection.only([]);
   };
 
-  const run = (action: InboxBulkAction, ids: string[], reason?: string) =>
-    apply.mutate(
-      { action, ids, ...(reason ? { reason } : {}) },
-      {
-        onSuccess: (r) => {
-          setResult(r);
-          setConfirm(null);
-          // What failed stays selected for Retry; the rest leaves the selection.
-          selection.only(r.results.filter((x) => x.outcome === 'failed').map((x) => x.id));
-        },
+  const retry = (failed: BulkOutcome) =>
+    apply.mutate(retryRequest(failed), {
+      onSuccess: (r) => {
+        setResult(r);
+        setConfirm(null);
+        // What failed stays selected for Retry; the rest leaves the selection.
+        selection.only(retryRequest(r).ids);
       },
-    );
+    });
 
   return (
     <div
@@ -332,12 +336,7 @@ export function BulkBar({
               <button
                 type="button"
                 className="font-semibold text-ac hover:underline max-md:min-h-11"
-                onClick={() =>
-                  run(
-                    result.action,
-                    result.results.filter((r) => r.outcome === 'failed').map((r) => r.id),
-                  )
-                }
+                onClick={() => retry(result)}
               >
                 Retry
               </button>

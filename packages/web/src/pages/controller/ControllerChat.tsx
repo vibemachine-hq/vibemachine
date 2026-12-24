@@ -301,6 +301,12 @@ export function ControllerChat({
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);
+  const taken = (r: Run) => {
+    qc.setQueryData(queryKey, r);
+    void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
+    void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
+    if (loadPending) void qc.invalidateQueries({ queryKey: pendingKey });
+  };
   const say = useMutation({
     mutationFn: async (m: { text: string; attachments: MessageAttachment[] }) => {
       const files = att.ids();
@@ -308,12 +314,7 @@ export function ControllerChat({
       sent({ text: m.text, files });
       return r;
     },
-    onSuccess: (r) => {
-      qc.setQueryData(queryKey, r);
-      void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
-      void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
-      if (loadPending) void qc.invalidateQueries({ queryKey: pendingKey });
-    },
+    onSuccess: taken,
   });
   // Stop the reply in progress (task VM-1415): the turn ends, what it wrote stays; the session waits for a message.
   const turnRunning = run?.status === 'running' && delivery?.busy === true;
@@ -995,7 +996,14 @@ export function ControllerChat({
               </button>
             ) : null}
             {loadPending ? <LimitStatus list={pending.data} /> : null}
-            {run ? <QueuedInputs run={run} /> : null}
+            {run ? (
+              <QueuedInputs
+                key={draftKey ?? scope}
+                run={run}
+                // Not through `say`: the composer keeps its own text and files.
+                {...(closed ? {} : { onSend: async (t: string) => taken(await send(t, [])) })}
+              />
+            ) : null}
             <Composer
               className="px-4 pt-3 pb-2 max-md:px-2 max-md:pt-1.5 max-md:pb-1.5"
               value={editing ? editing.text : text}

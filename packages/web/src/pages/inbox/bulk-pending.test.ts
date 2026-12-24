@@ -9,6 +9,7 @@ import {
   bulkChunks,
   bulkItemLabel,
   BulkPartialError,
+  retryRequest,
   sendAllAtOnce,
   sendInChunks,
   type BulkRequest,
@@ -264,5 +265,25 @@ describe('bulk actions above INBOX_BULK_MAX items (VM-2068)', () => {
     expect(calls.map((c) => c.length)).toEqual([200, 24, 24]);
     expect(h.held).toBeNull();
     expect(results.at(-1)).toMatchObject({ applied: 24 });
+  });
+});
+
+describe('Retry of the items a bulk action failed on (VM-2657)', () => {
+  it('sends the failed ones with the action and reason they went out with, also the second time', async () => {
+    const partly = async (b: BulkRequest): Promise<InboxBulkResult> => ({
+      ...result(b),
+      applied: b.ids.length - 1,
+      failed: 1,
+      results: b.ids.map((id) => ({ id, outcome: id === 'B' ? 'failed' : 'applied' })) as InboxBulkResult['results'],
+    });
+    const first = { action: 'resolve' as const, ids: ['A', 'B'], reason: 'not needed any more' };
+    const again = { ...first, ids: ['B'] };
+    expect(retryRequest(await sendInChunks(first, partly))).toEqual(again);
+    expect(retryRequest(await sendInChunks(again, partly))).toEqual(again);
+    expect(retryRequest(await sendAllAtOnce(first, partly))).toEqual(again);
+    expect(retryRequest(await sendInChunks({ action: 'acknowledge', ids: ['B'] }, partly))).toEqual({
+      action: 'acknowledge',
+      ids: ['B'],
+    });
   });
 });

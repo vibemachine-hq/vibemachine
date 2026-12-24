@@ -196,6 +196,22 @@ describe('task files in a run (task VM-150)', () => {
     expect(new TextDecoder().decode(get.bytes.get(saved.find((k) => k.endsWith('cart.log'))!))).toBe('badge=3\n');
     expect(get.stdout[0]).toMatch(new RegExp(`^saved attachments/task-${task.key}/\\d{6}-shot\\.png \\(screenshot, `));
 
+    // A name in another script: kept in the list and the download, the workspace file in ASCII (VM-2648).
+    const act = m.db.repos.tasks.create({ project_id: project.id, title: 'Act' } as never);
+    const pdf = { 'Договор поставки.pdf': PNG.subarray(0, 4), 'Договор возврата.pdf': PNG.subarray(0, 5) };
+    expect((await vibem(['task', 'attach', act.key, ...Object.keys(pdf)], pdf)).code).toBe(0);
+    const uni = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+    expect(await main(['task', 'files', act.key], uni)).toBe(0);
+    expect(uni.bytes.size).toBe(2);
+    for (const k of uni.bytes.keys()) expect(k).toMatch(/\/\d{6}-[0-9a-f]{8}\.pdf$/);
+    expect(uni.stdout.join('\n')).toMatch(/ — named "\d{6}-Договор поставки\.pdf"/);
+    const stored = m.db.repos.artifacts!.list({ project_id: project.id }).find((a) => a.name.includes('возврата'))!;
+    const res = await fetch(`${m.url}/api/v1/artifacts/${stored.id}/content`, {
+      headers: { authorization: `Bearer ${m.owner}` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-disposition')).toContain(`filename*=UTF-8''${encodeURIComponent(stored.name)}`);
+
     // A task without files says so; --dir picks the target.
     const empty = m.db.repos.tasks.create({ project_id: project.id, title: 'Empty' } as never);
     const none = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });

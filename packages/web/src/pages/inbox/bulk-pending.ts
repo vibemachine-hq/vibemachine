@@ -66,7 +66,24 @@ const BULK_VERB: Record<InboxBulkAction, string> = {
   discuss: 'Sent to the controller',
 };
 
-export type Send = (b: BulkRequest) => Promise<InboxBulkResult>;
+/** The result of a sent bulk action with the reason it went out with: Retry sends the same one again (VM-2657). */
+export type BulkOutcome = InboxBulkResult & { reason?: string };
+
+export type Send = (b: BulkRequest) => Promise<BulkOutcome>;
+
+/** What Retry of a result sends: the items that failed, with the same action and reason. */
+export function retryRequest(r: BulkOutcome): BulkRequest {
+  return {
+    action: r.action,
+    ids: r.results.filter((x) => x.outcome === 'failed').map((x) => x.id),
+    ...(r.reason ? { reason: r.reason } : {}),
+  };
+}
+
+const outcomeOf = (b: BulkRequest, parts: readonly InboxBulkResult[]): BulkOutcome => ({
+  ...mergeBulkResults(b.action, parts),
+  ...(b.reason ? { reason: b.reason } : {}),
+});
 
 /** One `POST /inbox/bulk` (at most `INBOX_BULK_MAX` ids). */
 const postBulk =
@@ -116,7 +133,7 @@ export async function sendInChunks(
   b: BulkRequest,
   one: Send = postBulk(api),
   size = INBOX_BULK_MAX,
-): Promise<InboxBulkResult> {
+): Promise<BulkOutcome> {
   const parts: InboxBulkResult[] = [];
   const done: string[] = [];
   for (const ids of bulkChunks(b.ids, size)) {
@@ -128,7 +145,7 @@ export async function sendInChunks(
     }
     done.push(...ids);
   }
-  return mergeBulkResults(b.action, parts);
+  return outcomeOf(b, parts);
 }
 
 const sendBulk: Send = (b) => sendInChunks(b);
@@ -141,12 +158,12 @@ export async function sendAllAtOnce(
   b: BulkRequest,
   one: Send = postBulk(leavingApi),
   size = INBOX_BULK_MAX,
-): Promise<InboxBulkResult> {
+): Promise<BulkOutcome> {
   const chunks = bulkChunks(b.ids, size);
   const settled = await Promise.allSettled(chunks.map((ids) => one({ ...b, ids })));
   const parts = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
   const failed = settled.find((r) => r.status === 'rejected');
-  if (!failed) return mergeBulkResults(b.action, parts);
+  if (!failed) return outcomeOf(b, parts);
   if (!parts.length) throw failed.reason;
   const done = chunks.filter((_, i) => settled[i]!.status === 'fulfilled').flat();
   throw new BulkPartialError(done, failed.reason);
@@ -180,7 +197,7 @@ export interface BulkHolderOptions {
   /** Every change of the held batch. */
   onChange: (b: HeldBulk | null) => void;
   /** A sent batch's result (after the lists were refreshed). */
-  onResult: (r: InboxBulkResult) => void;
+  onResult: (r: BulkOutcome) => void;
   /** After a send: refresh what it changed. */
   refresh?: () => Promise<unknown>;
 }
@@ -301,7 +318,7 @@ export class BulkHolder {
 }
 
 export function useHeldBulk(
-  onResult: (r: InboxBulkResult) => void,
+  onResult: (r: BulkOutcome) => void,
   send: Send = sendBulk,
   windowMs = BULK_UNDO_MS,
 ): HeldBulkActions {

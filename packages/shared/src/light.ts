@@ -102,5 +102,6 @@ export {
   ATTACHMENT_FILE_MAX_MB,
   attachmentMimeOf,
 } from './schemas/attachment-limits.js';
+export { attachmentPathName } from './schemas/attachment-names.js';
 export * from './schemas/follow-up-when.js';
 export { INSTALL_SCRIPT_URL, nodeInstallCommand } from './format/node-install.js';
