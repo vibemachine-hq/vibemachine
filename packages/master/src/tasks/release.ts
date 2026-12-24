@@ -97,6 +97,33 @@ export function releaseRunTasks(
   return out;
 }
 
+/**
+ * Counts the attempt {@link releaseRunTasks} left out for a run that was to be retried after an OOM kill, when that
+ * retry could not start after all (VM-2480).
+ */
+export function countReleasedAttempts(
+  deps: ReleaseDeps,
+  taskIds: readonly string[],
+  run: Pick<Run, 'id'>,
+  reason: string,
+): void {
+  for (const id of taskIds) {
+    const task = deps.repos.tasks.get(id);
+    if (!task) continue;
+    const updated = deps.repos.tasks.update(id, { attempts: task.attempts + 1 }) ?? task;
+    const event = deps.events?.publish({
+      type: 'task.updated',
+      project_id: task.project_id,
+      actor: 'system',
+      summary: `${task.key}: attempt counted (run ${run.id} was killed for memory and not retried)`,
+      task_id: id,
+      run_id: run.id,
+      data: { task: updated, action: 'attempt_counted', reason, run: run.id } as unknown as JsonObject,
+    });
+    if (event) deps.repos.history?.linkEvent('task', id, event.seq);
+  }
+}
+
 /** Run outcomes whose branch is never merged (SPEC §6.5: only succeeded, stopped and limited runs are). */
 const UNMERGED_OUTCOMES: ReadonlySet<RunStatus> = new Set(['lost', 'failed']);
 /** Modes whose tasks reach `review` with work on the run branch (a test run verifies, it holds no branch work). */

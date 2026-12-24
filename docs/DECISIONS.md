@@ -7117,6 +7117,14 @@ would open. Only a list that named nothing else becomes `dev`, since an empty sc
 A per-run maximum above what a shrunken machine has is a warning and is capped for runs; a patch is refused only for a
 maximum it sets itself or pushes out of range.
 
+### 2026-12-24 — An OOM retry is planned with the start's own checks (VM-2480)
+
+The plan looked at a node's status and memory only, so the owner was told of retries whose start was then refused. It
+now runs the checks of an ordinary start (`checkStart`, one synchronous step) for each node, in the same transaction
+that ends the run. What still changes between the plan and the start is corrected by `run.oom_retry_failed`.
+The run of a pipeline `agent` step is not retried: its pipeline follows only that run, and the step's own failure
+handling decides. A retry that carries the step would need the pipeline to follow a second run.
+
 ### 2026-12-24 — Controller sessions count against `guards.controller`, per 24 hours (VM-2481)
 
 The limits existed, but only chats reached them: a controller session's token is not a run token. Its session is now found
