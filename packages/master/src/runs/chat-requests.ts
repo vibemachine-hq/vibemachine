@@ -1147,12 +1147,24 @@ export class ChatRequests {
 
   // ── helpers ──────────────────────────────────────────────────────────────
 
+  /**
+   * Whether a follow-up past its expiry has something to fire (VM-2377): its time came before the expiry, or its event
+   * is there, while the master was down. It stays pending, so the next check fires it instead of calling it expired.
+   */
+  private followUpDue(req: ChatRequest, run: Run): boolean {
+    if (req.kind !== 'follow_up' || !this.deps.followUps) return false;
+    const spec = req.spec as ChatRequestFollowUpSpec;
+    const at = this.deps.followUps.firesAt(spec);
+    if (at !== null && at > Date.parse(req.expires_at)) return false;
+    return this.deps.followUps.outcome(spec, req.created_at, run.project_id) !== null;
+  }
+
   /** Applies expiry and the end of a chat to a pending request (stored, so it happens once). */
   private settle(req: ChatRequest, run: Run): ChatRequest {
     if (req.state !== 'pending') return req;
     let state: ChatRequestState | null = null;
     let summary = '';
-    if (Date.parse(req.expires_at) <= this.now()) {
+    if (Date.parse(req.expires_at) <= this.now() && !this.followUpDue(req, run)) {
       state = 'expired';
       summary = 'expired unanswered';
     } else if (run.mode === 'chat' && TERMINAL_RUN_STATUSES.has(run.status)) {

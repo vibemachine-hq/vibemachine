@@ -612,6 +612,49 @@ describe('follow-ups: deployed in another project (VM-1112)', () => {
   });
 });
 
+describe('follow-ups past their expiry when the master starts again (VM-2377)', () => {
+  const at = '2026-12-21T03:00:00.000Z';
+
+  it.each([
+    ['the check comes first', false],
+    ['the open chat page reads the requests first', true],
+  ])('a time two weeks ahead that passed hours ago fires: %s', async (_what, readFirst) => {
+    const chat = session();
+    const req = followUp(service(), chat, { on: 'time', at }, 'Renew the domain.');
+    clock = Date.parse('2026-12-21T07:30:00.000Z');
+    expect(Date.parse(req.expires_at)).toBeLessThan(clock);
+    const restarted = service();
+    if (readFirst) expect(restarted.get(req.id, undefined).state).toBe('pending');
+    await restarted.sweepFollowUps();
+    await restarted.sweepFollowUps();
+    expect(restarted.get(req.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+    expect(delivered.map((d) => d.text)).toEqual([expect.stringContaining(`[follow-up ${req.id} fired]`)]);
+  });
+
+  it('an event that happened fires it; one that did not, or a time after the expiry asked for, expires', async () => {
+    const svc = service();
+    const chat = session();
+    const [done, open] = [task(), task()];
+    const held = followUp(svc, chat, { on: 'task_done', task: done.key });
+    const lapsed = followUp(svc, chat, { on: 'task_done', task: open.key });
+    const short = svc.create(
+      chat.id,
+      { kind: 'follow_up', spec: { when: { on: 'time', at }, instruction: 'x' }, expires_in_s: 3600 },
+      grantOf(chat),
+      `run:${chat.id}`,
+    );
+    mdb.repos.tasks.update(done.id, { status: 'done' } as never);
+    clock = Date.parse('2026-12-22T00:00:00.000Z');
+    const restarted = service();
+    await restarted.sweepFollowUps();
+    expect([held, lapsed, short].map((r) => restarted.get(r.id, undefined).state)).toEqual([
+      'answered',
+      'expired',
+      'expired',
+    ]);
+  });
+});
+
 describe('follow-ups a session could not take (VM-2226)', () => {
   it('an open chat gets it with a later sweep, once, also after a master restart', async () => {
     const chat = session('chat', 'idle');
