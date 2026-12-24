@@ -27,6 +27,7 @@ import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 import { pipeline } from 'node:stream';
+import type { Readable } from 'node:stream';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { salvageBranch } from '@vibem/shared';
@@ -48,7 +49,7 @@ import {
 } from './receive-pack.js';
 import type { PushAncestry } from './push-ancestry.js';
 import { repoCredential } from './remote-creds.js';
-import { readBody, type ReadBody, type ReadBodyOptions } from './request-body.js';
+import { dropRest, readBody, type ReadBody, type ReadBodyOptions } from './request-body.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
 import { portsOf, size as sizeText, TransferView, type Ports } from './proxy-view.js';
@@ -459,7 +460,7 @@ async function serveLfs(
   let ref: { name: string } | undefined;
   if (!oid) {
     try {
-      const { body, over } = await readRequest(request, 1 << 20);
+      const { body, over } = await readRequest(request, reply, 1 << 20);
       const asked = JSON.parse(over ? '' : body.toString('utf8')) as {
         operation?: unknown;
         transfers?: unknown;
@@ -779,7 +780,10 @@ async function busyPushReply(
 ): Promise<void> {
   let req: ReceivePackRequest | undefined;
   try {
-    const { body } = await readRequest(request, maxBytes, { gzip: isGzip(request), keep: PUSH_COMMANDS_MAX_BYTES });
+    const { body } = await readRequest(request, reply, maxBytes, {
+      gzip: isGzip(request),
+      keep: PUSH_COMMANDS_MAX_BYTES,
+    });
     req = parseReceivePack(body);
   } catch {
     req = undefined;
@@ -1151,7 +1155,7 @@ export async function forwardUploadPack(
     retryDelayMs: 1000,
   },
 ): Promise<void> {
-  const raw = await readRequest(request, 64 << 20);
+  const raw = await readRequest(request, reply, 64 << 20);
   reply.hijack();
   const res = reply.raw;
   if (raw.over) {
@@ -1332,14 +1336,30 @@ export async function forwardUploadPack(
   }
 }
 
+/** How much more than its limit a request may send before the proxy hangs up on it instead of reading it out. */
+const DROP_REST_FACTOR = 4;
+
 /** What a refused push's ref commands may take: far more than any run's push has. */
 const PUSH_COMMANDS_MAX_BYTES = 1 << 20;
 
 const isGzip = (request: FastifyRequest) => String(request.headers['content-encoding'] ?? '') === 'gzip';
 
-/** Reads a request body up to `max` bytes; `over` = it was longer (the rest is not read). */
-const readRequest = (request: FastifyRequest, max: number, options: Omit<ReadBodyOptions, 'length'> = {}) =>
-  readBody(request.body, max, { ...options, length: request.headers['content-length'] });
+/**
+ * Reads a request body up to `max` bytes. When it is longer (`over`) the rest is read and dropped, up to
+ * {@link DROP_REST_FACTOR} times `max`, so that the client gets its answer (VM-2958); beyond that (`cut`) the connection
+ * closes with the answer.
+ */
+async function readRequest(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  max: number,
+  options: Omit<ReadBodyOptions, 'length'> = {},
+): Promise<ReadBody & { cut: boolean }> {
+  const read = await readBody(request.body, max, { ...options, length: request.headers['content-length'] });
+  const cut = read.over && !(await dropRest(request.body as Readable, max * DROP_REST_FACTOR));
+  if (cut) reply.raw.setHeader('connection', 'close');
+  return { ...read, cut };
+}
 
 /**
  * Sends a checked push (the inflated receive-pack request) upstream and streams the upstream's report back; `done`
@@ -1387,9 +1407,9 @@ async function servePush(
   const limits = push.limits(runId);
   const audit = (a: Omit<ProxyPushAudit, 'run_id' | 'project' | 'repo'>) =>
     push.onPush?.({ run_id: runId, project: found.project, repo, ...a, ...(node ? { node } : {}) });
-  let raw: ReadBody;
+  let raw: ReadBody & { cut: boolean };
   try {
-    raw = await readRequest(request, limits.maxBytes, { gzip: isGzip(request) });
+    raw = await readRequest(request, reply, limits.maxBytes, { gzip: isGzip(request) });
   } catch {
     return fail(reply, 400, 'invalid', 'the push could not be read');
   }
@@ -1430,6 +1450,8 @@ async function servePush(
   }
   if (refused.size) {
     audit({ updates, bytes: raw.size, result: 'refused', reason: [...new Set(refused.values())].join('; ') });
+    // git is still sending: it stops on an error status only, and never reads a report.
+    if (raw.cut) return fail(reply, 413, 'too_large', [...refused.values()][0]!);
     return void reply
       .code(200)
       .header('content-type', 'application/x-git-receive-pack-result')

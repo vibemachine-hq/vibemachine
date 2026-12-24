@@ -3,12 +3,14 @@
  * on the master (VM-172) and show here, pinned above the composer — dimmed, with a `queued` badge and the time sent,
  * editable and removable until the turn ends. Then they go into the session together as one input and move into the
  * message list as one bubble where the agent got them (task VM-1416: several queued messages are one group here too).
+ * A waiting `/compact` goes in on its own, in its place in the order (VM-2352).
  * A sleeping session keeps the block (VM-2631): its queue waits for the wake-up.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   chatRequestAnswerLines,
   editedMessageOf,
+  isCompactInput,
   type ChatRequest,
   type Run,
   type RunInputRecord,
@@ -142,13 +144,20 @@ function QueuedItem({ item, requests }: { item: RunInputRecord; requests: readon
   );
 }
 
+type QueueRun = Pick<Run, 'status' | 'mode' | 'session_ref' | 'provider'>;
+
 /** What the queued messages wait for: the turn's end, or the sleeping session's wake-up (VM-2631). */
-export function queuedHint(run: Pick<Run, 'status' | 'mode' | 'session_ref'>, count: number): string {
+export function queuedHint(run: QueueRun, texts: readonly string[]): string {
+  const count = texts.length;
   const one = count === 1;
+  // The command goes in as an input of its own, the messages around it at the end of a turn each (VM-2352, VM-2871).
+  const compact = texts.some((t) => isCompactInput(run.provider, t));
   if (run.status !== 'idle') {
     return one
       ? 'the agent is busy; it goes in when its turn ends.'
-      : `the agent is busy; these ${count} go in as one message, in order, when its turn ends.`;
+      : compact
+        ? `the agent is busy; these ${count} go in, in order, when its turn ends, with /compact on its own.`
+        : `the agent is busy; these ${count} go in as one message, in order, when its turn ends.`;
   }
   if (!run.session_ref) {
     // Nothing to resume: a controller starts over with the next message, a chat cannot go on (master `no_session`).
@@ -157,11 +166,11 @@ export function queuedHint(run: Pick<Run, 'status' | 'mode' | 'session_ref'>, co
   }
   return one
     ? 'the session sleeps; it goes in when the session wakes, at the latest with your next message.'
-    : `the session sleeps; these ${count} go in, in order, when it wakes, at the latest with your next message.`;
+    : `the session sleeps; these ${count} go in, in order${compact ? ' and with /compact on its own' : ''}, when it wakes, at the latest with your next message.`;
 }
 
 /** The block itself, for a session that is not over; nothing when no message waits. */
-export function QueuedInputs({ run }: { run: Pick<Run, 'id' | 'status' | 'mode' | 'session_ref'> }) {
+export function QueuedInputs({ run }: { run: QueueRun & Pick<Run, 'id'> }) {
   const runId = run.id;
   const live = LIVE_STATUSES.has(run.status) || run.status === 'idle';
   const delivery = useRunDelivery(runId, live);
@@ -172,7 +181,11 @@ export function QueuedInputs({ run }: { run: Pick<Run, 'id' | 'status' | 'mode' 
   return (
     <section aria-label="Queued messages" className="flex flex-col gap-1.5 px-4 pt-3">
       <p className="text-[12px] text-tx3">
-        <b className="font-semibold text-tx2">Queued</b> — {queuedHint(run, queued.length)}
+        <b className="font-semibold text-tx2">Queued</b> —{' '}
+        {queuedHint(
+          run,
+          queued.map((q) => q.text),
+        )}
       </p>
       <ul
         data-queued-group={queued.length}

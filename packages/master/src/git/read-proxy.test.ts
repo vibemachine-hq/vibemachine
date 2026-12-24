@@ -406,6 +406,25 @@ describe('git read proxy (task VM-236)', () => {
       expect(over.body).toMatch(/ng refs\/heads\/main .*over the limit of 8 MiB \(git\.push_max_mb\)/);
     });
 
+    it('a push far over the limit ends at once: git shows the reason, or HTTP 413 where it is cut off (VM-2958)', async () => {
+      const { dir, commit } = await session();
+      for (let i = 0; i < 12; i++) await commit(`noise-${i}.bin`, randomBytes(900_000), `noise ${i}`);
+      pushLimits.total = 4 << 20;
+      const read = await git(dir, 'push', 'origin', 'HEAD');
+      expect(read.code).not.toBe(0);
+      expect(read.out).toMatch(/\[remote rejected\].*over the limit of 4 MiB \(git\.push_max_mb\)/);
+      pushLimits.total = 1 << 20; // more than four times the limit is left: not read to its end
+      const cut = await git(dir, 'push', 'origin', 'HEAD');
+      expect(cut.code).not.toBe(0);
+      expect(cut.out).toMatch(/RPC failed/);
+      const refused = pushes.filter((p) => p.result === 'refused');
+      expect(refused.map((p) => p.reason)).toEqual([
+        expect.stringContaining('over the limit of 4 MiB'),
+        expect.stringContaining('over the limit of 1 MiB'),
+      ]);
+      expect((await upstreamLog(BRANCH)).code).not.toBe(0);
+    });
+
     it('a key filled into a template the upstream has is refused: git sends full objects, no thin deltas (VM-1271)', async () => {
       const { dir, commit } = await session();
       await mkdir(join(dir, 'deploy'), { recursive: true });

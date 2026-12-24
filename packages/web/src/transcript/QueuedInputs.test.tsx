@@ -27,7 +27,7 @@ const rec = (id: string, state: RunInputRecord['state'], extra: Partial<RunInput
   ...extra,
 });
 
-const running = { id: 'R1', status: 'running', mode: 'chat', session_ref: 'S1' } as const;
+const running = { id: 'R1', status: 'running', mode: 'chat', provider: 'claude', session_ref: 'S1' } as const;
 
 describe('ownerBlocks with delivery (task VM-173)', () => {
   it('queued left out, delivered at its delivery time with the final text, dropped marked; old events unchanged', () => {
@@ -204,6 +204,25 @@ describe('QueuedInputs (task VM-173)', () => {
     expect(queuedOf(data.items).map((i) => i.id)).toEqual(['I2', 'I3']);
   });
 
+  it('says that a waiting /compact goes in on its own, only for the command of a Claude session (VM-2871)', () => {
+    const list = (...texts: string[]): RunInputList => ({
+      busy: true,
+      items: texts.map((text, i) => rec(`I${i}`, 'queued', { text })),
+    });
+    const own = 'these 3 go in, in order, when its turn ends, with /compact on its own.';
+    const together = 'these 3 go in as one message, in order, when its turn ends.';
+    expect(render(list('one', '/compact keep the plan', 'two'))).toContain(own);
+    expect(render(list('one', 'two', '/compact'))).toContain(own);
+    expect(render(list('one', 'two', 'three'))).toContain(together);
+    expect(render(list('one', '/compacted logs', 'then /compact'))).toContain(together);
+    expect(render(list('one', '/compact', 'two'), { ...running, provider: 'codex' })).toContain(together);
+    const idle = { ...running, status: 'idle' } as const;
+    expect(render(list('one', '/compact'), idle)).toContain(
+      'these 2 go in, in order and with /compact on its own, when it wakes',
+    );
+    expect(render(list('one', 'two'), idle)).toContain('these 2 go in, in order, when it wakes');
+  });
+
   it('a sleeping session keeps its waiting messages with Edit and Remove and says what they wait for (VM-2631)', () => {
     const data: RunInputList = { busy: false, items: [rec('I2', 'queued', { text: 'Keep YouTube.' })] };
     const idle = { ...running, status: 'idle' } as const;
@@ -212,8 +231,10 @@ describe('QueuedInputs (task VM-173)', () => {
     expect(html).toContain('aria-label="Edit queued message"');
     expect(html).toContain('aria-label="Remove queued message"');
     expect(html).toContain('the session sleeps; it goes in when the session wakes');
-    expect(queuedHint({ ...idle, session_ref: null }, 1)).toMatch(/can't wake; start a new chat for it/);
-    expect(queuedHint({ ...idle, session_ref: null, mode: 'controller' }, 2)).toMatch(/starts a new one without them/);
+    expect(queuedHint({ ...idle, session_ref: null }, ['a'])).toMatch(/can't wake; start a new chat for it/);
+    expect(queuedHint({ ...idle, session_ref: null, mode: 'controller' }, ['a', 'b'])).toMatch(
+      /starts a new one without them/,
+    );
   });
 });
 

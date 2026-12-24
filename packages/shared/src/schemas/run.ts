@@ -948,6 +948,20 @@ export const RunCompactRequest = named(
 export type RunCompactRequest = z.infer<typeof RunCompactRequest>;
 
 /**
+ * Providers whose sessions compact in place on `/compact` sent as input (task VM-79): Claude Code runs slash commands
+ * from stream-json input. Codex `exec` has no compaction command over its JSON mode.
+ */
+export const COMPACT_PROVIDERS: ReadonlySet<string> = new Set(['claude']);
+
+/**
+ * Whether the session's CLI runs this input as its compaction command (VM-2352): it takes everything after `/compact`
+ * as instructions for the summary, so the command never shares an input with a message.
+ */
+export function isCompactInput(provider: string, text: string): boolean {
+  return COMPACT_PROVIDERS.has(provider) && /^\s*\/compact(?:\s|$)/.test(text);
+}
+
+/**
  * `POST /projects/:id/chats` (SPEC §10, task 80): a manual chat — a free interactive session in the project, opened
  * with its first message. Without `provider`/`model`/`effort` the `models.chat` cell of the dev provider decides (model policy); a
  * provider other than the dev profile's takes the `models.chat.<provider>` cell unless `model` is given.

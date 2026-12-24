@@ -2,7 +2,9 @@ import { activeHolders, claimIds } from '../tasks/claims.js';
 import { boundedSet } from '../bounded-map.js';
 import {
   editedMessage,
+  COMPACT_PROVIDERS,
   editedMessageOf,
+  isCompactInput,
   nodeSetting,
   OOM_CHILD_NOTE,
   parseProviderRef,
@@ -349,12 +351,6 @@ export function runLabel(run: Pick<Run, 'id' | 'mode'>): string {
 }
 
 /** Providers whose CLI reads more messages on stdin while it runs (Claude stream-json); Codex exec does not. */
-/**
- * Providers whose sessions compact in place on `/compact` sent as input (task VM-79): Claude Code runs slash commands
- * from stream-json input. Codex `exec` has no compaction command over its JSON mode.
- */
-const COMPACT_PROVIDERS: ReadonlySet<string> = new Set(['claude']);
-
 const LIVE_INPUT_PROVIDERS = new Set(
   ([new ClaudeCodeAdapter(), new CodexAdapter()] as ProviderAdapter[]).filter((a) => a.userMessage).map((a) => a.name),
 );
@@ -398,14 +394,6 @@ interface WakeMessage {
 export const QUEUED_SEPARATOR = '\n\n---\n\n';
 export function joinQueued(texts: readonly string[]): string {
   return texts.join(QUEUED_SEPARATOR);
-}
-
-/**
- * Whether the session's CLI runs this input as its compaction command (VM-2352): it takes everything after `/compact`
- * as instructions for the summary, so the command never shares an input with a message.
- */
-function isCompactInput(provider: string, text: string): boolean {
-  return COMPACT_PROVIDERS.has(provider) && /^\s*\/compact(?:\s|$)/.test(text);
 }
 
 /**
