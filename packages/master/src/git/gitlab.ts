@@ -683,13 +683,24 @@ export class GitLabProvider implements GitProvider {
 
   /**
    * The CI checks of the commit `ref` names (task VM-1367): its commit statuses, which on GitLab include every CI job
-   * of its pipelines (latest attempt only) and external statuses. A job allowed to fail does not fail the check.
+   * of its pipelines (latest attempt only) and external statuses, all of them or an error (VM-2904). A job
+   * allowed to fail does not fail the check.
    */
-  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+  async commitChecks(name: string, ref: string, opts: { partial?: boolean } = {}): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
     if (!sha) return null;
     const project = await this.projectPath(name);
-    const statuses = await this.pages<GlCommitStatus>(`${project}/repository/commits/${sha}/statuses`);
+    const path = `${project}/repository/commits/${sha}/statuses`;
+    const statuses = await this.pages<GlCommitStatus>(path);
+    if (!opts.partial && statuses.length >= LIST_PAGES * 100) {
+      const more = await this.request<GlCommitStatus[]>('GET', `${path}?per_page=100&page=${LIST_PAGES + 1}`);
+      if (more.body?.length !== 0) {
+        throw new GitProviderError(
+          'unavailable',
+          `${ref} has more than ${LIST_PAGES * 100} commit statuses on GitLab: not all of them were read`,
+        );
+      }
+    }
     return { sha, checks: statuses.map(glCheck) };
   }
 
@@ -800,7 +811,7 @@ export class GitLabProvider implements GitProvider {
   private async pages<T>(path: string, enough?: (items: T[]) => boolean): Promise<T[]> {
     const out: T[] = [];
     const sep = path.includes('?') ? '&' : '?';
-    for (let page = 1; page <= 10; page++) {
+    for (let page = 1; page <= LIST_PAGES; page++) {
       const r = await this.request<T[]>('GET', `${path}${sep}per_page=100&page=${page}`);
       const items = r.body ?? [];
       out.push(...items);
@@ -863,6 +874,9 @@ interface GlCommitStatus {
   description?: string | null;
   allow_failure?: boolean;
 }
+
+/** Pages of 100 items of a list read at most. */
+const LIST_PAGES = 10;
 
 /** GitLab's commit/job states in {@link ProviderCheck} terms (cancelled counts as pending, like GitHub's). */
 function glCheck(st: GlCommitStatus): ProviderCheck {

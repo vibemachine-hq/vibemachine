@@ -616,6 +616,22 @@ describe('GitLabProvider (VM-16)', () => {
       expect(s.calls.at(-1)!.path).toBe(`${P}/repository/commits/${TAGGED}/statuses?per_page=100&page=1`);
       expect(await provider(s.fetchFn).commitChecks('app', 'nope')).toBeNull();
     });
+
+    it('commitChecks fails when more statuses exist than were read; exactly 1000 are all (VM-2904)', async () => {
+      const read = (n: number, opts?: { partial: boolean }) => {
+        const all = Array.from({ length: n }, (_, i) => ({ name: `ci/${i}`, status: i < 1000 ? 'success' : 'failed' }));
+        const s = repo({
+          [`GET ${P}/repository/commits/${TAGGED}/statuses`]: (c) => {
+            const page = Number(new URL(c.url).searchParams.get('page'));
+            return [200, all.slice((page - 1) * 100, page * 100)];
+          },
+        });
+        return provider(s.fetchFn).commitChecks('app', 'v1.0.0', opts);
+      };
+      await expect(read(1001)).rejects.toThrow('v1.0.0 has more than 1000 commit statuses on GitLab');
+      expect((await read(1000))?.checks).toHaveLength(1000);
+      expect((await read(1001, { partial: true }))?.sha).toBe(TAGGED);
+    });
   });
 
   it('git credential is oauth2 + the token; no per-run tokens', async () => {
