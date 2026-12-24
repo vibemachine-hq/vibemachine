@@ -3,6 +3,7 @@
 import type { Artifact } from '@vibem/shared';
 import {
   ApiError,
+  attachmentPathName,
   UI_PREVIEW_ARTIFACT,
   UI_SHOT_PHASES,
   UI_SHOT_WIDTHS,
@@ -289,14 +290,18 @@ export const artifactCommands: Command[] = [
       for (const a of own) {
         const res = await raw(ctx, 'GET', `/artifacts/${encodeURIComponent(a.id)}/content`);
         const data = new Uint8Array(await res.arrayBuffer());
-        const file = `${dir}/${a.name}`;
+        // The path the run's own copy has.
+        const file = `${dir}/${attachmentPathName(a.name)}`;
         // Saving again refreshes the copy (the agent may have edited or deleted it).
         await ctx.io.writeBytes(file, data, { overwrite: true });
         saved.push({ id: a.id, name: a.name, kind: a.kind, file, size: data.byteLength });
       }
       ctx.print({ task: task.key, dir, files: saved }, () =>
         saved.length
-          ? saved.map((f) => `saved ${f.file} (${f.kind}, ${bytes(f.size)})`)
+          ? saved.map(
+              (f) =>
+                `saved ${f.file} (${f.kind}, ${bytes(f.size)})${f.file.endsWith(`/${f.name}`) ? '' : ` — named "${f.name}"`}`,
+            )
           : [`no files attached to ${task.key}`],
       );
     },

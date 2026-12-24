@@ -23,6 +23,7 @@ export {
   attachmentMimeOf,
   type AttachmentImageType,
 } from './attachment-limits.js';
+export { attachmentFileName, attachmentPathName } from './attachment-names.js';
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
@@ -111,7 +112,7 @@ export type AttachmentRef = z.infer<typeof AttachmentRef>;
 /**
  * Workspace path of a node attachment: `attachments/<YYYY-MM-DD>/<file name>` (message attachments) or
  * `attachments/task-<KEY>/<file name>` (a task's files for the run on it, protocol 26, task VM-150); no other
- * directories.
+ * directories. Always ASCII (`attachmentPathName`): older nodes refuse anything else.
  */
 export const ATTACHMENT_PATH =
   /^attachments\/(?:\d{4}-\d{2}-\d{2}|task-[A-Za-z][A-Za-z0-9]{0,19}-\d{1,9})\/[A-Za-z0-9._][A-Za-z0-9 ._()+,=@-]{0,199}$/;
@@ -154,24 +155,6 @@ export function sniffImageType(bytes: Uint8Array): AttachmentImageType | null {
     return 'image/webp';
   }
   return null;
-}
-
-/**
- * A file name safe for artifacts and the workspace: characters outside `A-Za-z0-9 ._()+,=@-` become `_`, no leading
- * dot run or dash, at most 120 characters with the extension kept; empty → `attachment`.
- */
-export function attachmentFileName(name: string): string {
-  const base = name.split(/[\\/]/).pop() ?? '';
-  let out = base.replace(/[^A-Za-z0-9 ._()+,=@-]/g, '_').replace(/^[^A-Za-z0-9_]+/, '');
-  if (!out || /^[_ ]+$/.test(out.replace(/\.[^.]*$/, ''))) {
-    const ext = /\.[A-Za-z0-9]{1,8}$/.exec(base)?.[0] ?? '';
-    out = `attachment${ext}`;
-  }
-  if (out.length > 120) {
-    const ext = /\.[A-Za-z0-9]{1,8}$/.exec(out)?.[0] ?? '';
-    out = `${out.slice(0, 120 - ext.length)}${ext}`;
-  }
-  return out.trimEnd();
 }
 
 /** Mime type matches one of `patterns` (`text/*`, `*\/*`, `application/pdf`). */
