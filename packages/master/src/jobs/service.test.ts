@@ -307,6 +307,53 @@ describe('worker timers', () => {
     expect(get(job.id).status).toBe('succeeded');
     await svc.stop();
   });
+
+  it('sleeps while the only slot is taken, also once the retry time of another job has passed (VM-2420)', async () => {
+    let armed: { fn: () => void; at: number } | undefined;
+    const svc = new JobService({
+      db,
+      now: clock,
+      backoff: { base_ms: 2000, max_ms: 60_000 },
+      timers: {
+        set: (fn, ms) => (armed = { fn, at: t + ms }),
+        clear: (h) => {
+          if (armed === h) armed = undefined;
+        },
+      },
+    });
+    /** Moves the clock and fires the due timer; returns how often it fired (at most 1000). */
+    const advance = (ms: number) => {
+      t += ms;
+      let fired = 0;
+      while (armed && armed.at <= t && fired < 1000) {
+        const { fn } = armed;
+        armed = undefined;
+        fn();
+        fired++;
+      }
+      return fired;
+    };
+    const g = gate();
+    let tries = 0;
+    svc.register('flaky', () => (++tries === 1 ? Promise.reject(new Error('x')) : Promise.resolve()));
+    svc.register('long', () => g.released);
+    svc.start();
+    const flaky = svc.enqueue({ kind: 'flaky', scope: 'global', created_by: 'owner' }).job;
+    advance(0);
+    await svc.idle(); // the first attempt failed: retry in 2 s
+    const long = svc.enqueue({ kind: 'long', scope: 'global', created_by: 'owner' }).job;
+    advance(0);
+    expect(get(long.id).status).toBe('running');
+    expect(advance(3000)).toBe(0);
+    expect(get(flaky.id).status).toBe('queued');
+    // The end of the long job arms the timer again: the overdue retry starts at once.
+    g.release();
+    await svc.idle();
+    expect(advance(0)).toBe(1);
+    await svc.idle();
+    expect(get(flaky.id).status).toBe('succeeded');
+    await svc.stop();
+  });
 });
 
 describe('activity summaries', () => {

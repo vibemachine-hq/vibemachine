@@ -408,12 +408,17 @@ export class JobService {
     }
   }
 
-  /** Arms the wake-up timer: now when work is runnable, else at the earliest backoff expiry. */
+  /**
+   * Arms the wake-up timer: now when work is runnable, else at the earliest backoff expiry. None while every slot is
+   * taken: nothing could start, and an expired backoff would fire it again and again (VM-2420); the end of a running
+   * job calls this again.
+   */
   private schedule(): void {
     if (!this.started) return;
     if (this.timer !== undefined) this.timers.clear(this.timer);
     this.timer = undefined;
-    if (this.counted() < this.limit() && this.repo.runnable(this.iso(), 1, this.opts.kinds).length > 0) {
+    if (this.counted() >= this.limit()) return;
+    if (this.repo.runnable(this.iso(), 1, this.opts.kinds).length > 0) {
       this.timer = this.timers.set(() => {
         this.timer = undefined;
         this.tick();
