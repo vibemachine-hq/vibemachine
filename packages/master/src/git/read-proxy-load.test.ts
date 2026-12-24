@@ -36,7 +36,7 @@ let upstreamPosts: {
   req: IncomingMessage;
   firstBody: Promise<number>;
   /** Answers with `size` bytes: the first KiB at once, the rest after `hold`. */
-  release(size: number, hold?: Promise<void>): void;
+  release(size: number, hold?: Promise<void>, status?: number): void;
 }[] = [];
 
 async function listenFastify(build: () => FastifyInstance): Promise<number> {
@@ -95,8 +95,8 @@ async function startScriptedUpstream(): Promise<string> {
           upstreamPosts.push({
             req,
             firstBody,
-            release: (size, hold) => {
-              res.writeHead(200, { 'content-type': 'application/x-git-upload-pack-result' });
+            release: (size, hold, status = 200) => {
+              res.writeHead(status, { 'content-type': 'application/x-git-upload-pack-result' });
               res.write(Buffer.alloc(Math.min(size, 1024), 1));
               let left = size - Math.min(size, 1024);
               const pump = () => {
@@ -541,6 +541,17 @@ describe("the run's git proxy trace (VM-1570)", () => {
     );
     // Nothing else of b, c or d: no ended line for a transfer that never ran.
     expect(lines.filter((l) => / [bcd]: .*ended/.test(l))).toEqual([]);
+  });
+
+  it('a transfer the upstream answers with an error status is no ok one (VM-2959)', async () => {
+    await startProxy(await startScriptedUpstream());
+    const a = post('a');
+    await until(() => upstreamPosts.length === 1);
+    upstreamPosts[0]!.release(0, undefined, 408);
+    expect((await a).status).toBe(408);
+    await readAll((await a).res);
+    await until(() => traced.length === 1);
+    expect(mine()).toEqual([expect.stringMatching(/^warn git proxy a: upload-pack ended: .*upstream HTTP 408/)]);
   });
 
   it('an upstream error and a client gone mid-transfer end with their outcome', async () => {
