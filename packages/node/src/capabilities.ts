@@ -574,7 +574,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         enginePurgeDocker(engine(120_000)),
         p,
       ),
-    pruneSessions: (sessions) => pruneProviderSessions(input.dataDir.path('accounts'), sessions),
+    pruneSessions: (sessions) =>
+      pruneProviderSessions(input.dataDir.path('accounts'), sessions, (dir) => input.dataDir.assertNotHostLogin(dir)),
     registryTest: input.registryTest ?? ((test) => runRegistryTest(test, dockerCliRegistry())),
     ...(input.masterCa
       ? {
