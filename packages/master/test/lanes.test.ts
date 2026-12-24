@@ -140,6 +140,28 @@ describe('independence checks', () => {
     expect(d.body.error?.details).toMatchObject({ reason: 'lane_overlap' });
   });
 
+  it('refuses a preferred node that does not exist; a stored one that is gone does not block other changes (VM-2539)', async () => {
+    const work = await task({ title: 'Work' });
+    const body = { name: 'N', tasks: [work.key], owned_paths: ['n/**'], justification: why };
+    const typo = await call('POST', L, { ...body, node: 'pi5-mastr' });
+    expect(typo.status).toBe(400);
+    expect(typo.body.error).toMatchObject({
+      code: 'validation_failed',
+      details: [{ path: 'body.node', message: 'no node named pi5-mastr' }],
+    });
+    const node = mdb.repos.nodes.create({ name: 'pi5-master', url: 'http://pi', arch: 'arm64' } as never);
+    const made = await call('POST', L, { ...body, node: node.id });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body.node).toBe('pi5-master');
+    const url = `${L}/${made.body.key}`;
+    expect((await call('PATCH', url, { node: 'pi5' })).status).toBe(400);
+    mdb.repos.nodes.delete(node.id);
+    const edit = await call('PATCH', url, { name: 'N2', node: 'pi5-master' });
+    expect(edit.body).toMatchObject({ name: 'N2', node: 'pi5-master' });
+    expect((await call('PATCH', url, { node: null })).body.node).toBeNull();
+    expect((await call('POST', `${url}/close`, {})).status).toBe(200);
+  });
+
   it('refuses overlapping owned paths, shared tasks and unfinished dependencies across lanes', async () => {
     const ui = await task({ title: 'UI', labels: ['web'] });
     const api = await task({ title: 'API' });
