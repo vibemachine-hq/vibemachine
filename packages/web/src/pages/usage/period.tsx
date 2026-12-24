@@ -4,6 +4,7 @@
  * period lives in the URL: `range` (`today`, `24h`, `7d` default, `30d`, `custom`) and for custom `from`/`to`
  * (`YYYY-MM-DD`, local days, `to` included).
  */
+import type { QueryClient } from '@tanstack/react-query';
 import { createContext, useContext } from 'react';
 import { toneVar } from '../../ui/kit.js';
 
@@ -250,15 +251,22 @@ export interface UsageWindow {
 
 /**
  * Query options that keep the numbers on screen when only the clock moved the window (VM-2701): its `since` is part of
- * the query key, so every minute is a new query without data. `rest` is what else the query asks for; another period,
- * project or grouping starts empty.
+ * the query key, so every minute is a new query. It starts with the newest numbers of the same window, already stale:
+ * they are asked for again at once and stay when that fails (VM-2910; `placeholderData` would go with the error).
+ * `rest` is what else the query asks for: another period, project or grouping does not get them.
  */
-export function movingWindow(win: UsageWindow, ...rest: unknown[]) {
+export function movingWindow<T>(client: QueryClient, win: Pick<UsageWindow, 'id'>, ...rest: unknown[]) {
   const usageWindow = win.id ? JSON.stringify([win.id, ...rest]) : null;
   return {
     meta: { usageWindow },
-    placeholderData: <T,>(prev: T | undefined, prevQuery?: { meta?: Record<string, unknown> | undefined }) =>
-      usageWindow !== null && prevQuery?.meta?.usageWindow === usageWindow ? prev : undefined,
+    initialData: (): T | undefined => {
+      if (usageWindow === null) return undefined;
+      const same = client
+        .getQueryCache()
+        .findAll({ predicate: (q) => q.meta?.['usageWindow'] === usageWindow && q.state.data !== undefined });
+      return same.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as T | undefined;
+    },
+    initialDataUpdatedAt: 0,
   };
 }
 

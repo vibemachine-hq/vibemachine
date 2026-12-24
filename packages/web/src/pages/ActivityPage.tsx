@@ -9,7 +9,7 @@ import type { ActivityEvent, Project } from '@vibem/shared';
 import { useMemo, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary, shortId, splitIds } from '../ui/format.js';
-import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
+import { Card, CardHeader, Chip, EmptyState, Note, Pill, QueryRefreshError, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
@@ -575,13 +575,16 @@ export function ActivityFeed({
   );
 
   if (q.isPending) return <Note>Loading activity…</Note>;
-  if (q.isError) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
+  if (q.isError && !q.data) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
+  // The Dashboard says it once for the whole page (VM-2910).
+  const failed = compact ? null : <QueryRefreshError what="the activity" q={q} />;
   const events = simple ? live.items.filter(shownInSimple).slice(0, compact ? shown : undefined) : live.items;
   if (events.length === 0) {
     return compact ? (
       <Note>No activity yet.</Note>
     ) : (
       <div className="px-4 pb-6">
+        {failed}
         {onClearFilters ? (
           <EmptyState title="No activity matches these filters">
             <button type="button" className="text-blue hover:underline" onClick={onClearFilters}>
@@ -598,6 +601,7 @@ export function ActivityFeed({
   }
   return (
     <div className="relative min-w-0" {...live.hoverProps}>
+      {failed}
       <HeldItems count={live.held} onShow={live.release} />
       {groupByDay(events).map((g) => (
         <section key={g.day} aria-label={g.day} className="min-w-0">

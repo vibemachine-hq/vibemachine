@@ -190,7 +190,7 @@ export function FlakyTestsCard({ projectId, now = Date.now }: { projectId: strin
           {`Flaky tests · last ${FLAKY_TREND_DAYS} days`}
         </span>
         <span className="min-w-0 text-[12px] text-tx2">
-          {q.error ? errorMessage(q.error) : w ? flakySummary(w) : '…'}
+          {w ? flakySummary(w) : q.error ? errorMessage(q.error) : '…'}
         </span>
       </button>
       {open && w ? (

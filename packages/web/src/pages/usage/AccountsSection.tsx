@@ -5,7 +5,7 @@
  * range with the periods the account was at its limit.
  */
 import { EntityLink } from '../../ui/EntityLink.js';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   planLabel,
   type AccountUsage,
@@ -18,6 +18,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { AccountDot } from '../../ui/accountColors.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { movingWindow } from './period.js';
 import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
 import { capacityLabel, resetLabel } from '../AccountsPage.js';
 import { OnDemand, useKitMode } from '../../ui/simple.js';
@@ -434,10 +435,13 @@ function AccountBlock({ a, stepS, axis, now }: { a: AccountUsage; stepS: number;
 }
 
 export function AccountsSection({ query, slug = '' }: { query: AccountUsageQuery; slug?: string }) {
+  const client = useQueryClient();
   const q = useQuery({
     queryKey: accountUsageKey(query),
     queryFn: () => api.ops.getAccountUsage({ query }) as Promise<AccountUsageReport>,
     refetchInterval: query.until ? false : 60_000,
+    // Custom days up to today end now: the end moves with the clock, the days (`slug`) stay.
+    ...movingWindow<AccountUsageReport>(client, query.until && slug ? { id: slug } : {}, 'accounts'),
   });
   const now = Date.now();
   const simple = useKitMode() === 'simple';
@@ -457,7 +461,7 @@ export function AccountsSection({ query, slug = '' }: { query: AccountUsageQuery
         }
         wrap
       />
-      {q.error ? (
+      {q.error && !q.data ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
         <Note>Loading…</Note>

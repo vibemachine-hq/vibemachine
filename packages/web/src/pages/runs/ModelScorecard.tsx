@@ -61,7 +61,7 @@ export function ModelScorecardCard({ projectId }: { projectId: string }) {
           {`Models · last ${SCORECARD_DAYS} days`}
         </span>
         <span className="min-w-0 text-[12px] text-tx2">
-          {q.error ? errorMessage(q.error) : q.data ? scorecardSummary(q.data) : '…'}
+          {q.data ? scorecardSummary(q.data) : q.error ? errorMessage(q.error) : '…'}
         </span>
       </button>
       {open && q.data ? (
