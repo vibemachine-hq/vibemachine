@@ -2485,7 +2485,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
     const rules = page.locator('[data-setting="model_policy.rules"]');
     await expect(rules).toBeInViewport();
     // Rule 3 is the built-in size S rule (the research/design rules became model table rows, VM-1957).
-    const model = rules.getByRole('combobox', { name: 'Model policy rules 3: model' });
+    const model = rules.getByRole('combobox', { name: 'Model rules 3: model' });
     await expect(model).toHaveValue('claude-sonnet-5-6');
     await model.fill('opus-5-5');
     await expect(rules.getByRole('option', { name: /claude-opus-5-5/ })).toBeVisible();

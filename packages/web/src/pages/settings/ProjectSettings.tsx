@@ -348,6 +348,15 @@ function General({
       (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
     enabled: !plain,
   });
+  const modelTable = (embedded: boolean) => (
+    <ModelTable
+      rows={rows}
+      editing={editing}
+      layer="project"
+      rulesHref={`${base}?setting=model_policy.rules`}
+      embedded={embedded}
+    />
+  );
   return (
     <div className="flex flex-col gap-3">
       <Card>
@@ -451,15 +460,9 @@ function General({
             ),
           }}
           // The model table (VM-1676): cells this project sets are marked, with Reset to inherited.
+          subgroupLeads={{ models: modelTable(true) }}
           extras={{
-            agents: (
-              <ModelTable
-                rows={rows}
-                editing={editing}
-                layer="project"
-                rulesHref={`${base}?setting=model_policy.rules`}
-              />
-            ),
+            agents: (advanced) => (advanced ? null : modelTable(false)),
             // The event x channel table (VM-1734), as on the platform page (VM-1758).
             notifications: <NotificationTableCard rows={rows} editing={editing} />,
           }}

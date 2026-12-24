@@ -478,16 +478,13 @@ describe('global settings (task 326)', () => {
 
   it('How agents work: models, then a Task types block for research and design, no research/design modes (VM-1841)', () => {
     const html = render('/settings?advanced=1');
-    // The models are the model table (VM-1676), under the group's card.
+    // The models are the model table (VM-1676), first in the group's card (VM-2780).
     expect(html).toContain('data-testid="model-table"');
     const at = html.indexOf('data-subgroup="task_types"');
     expect(at).toBeGreaterThan(0);
-    expect(html.indexOf('data-testid="model-table"')).toBeGreaterThan(at);
-    // Up to the next subgroup or the model table under the card, whichever comes first.
-    const ends = [html.indexOf('data-subgroup=', at + 1), html.indexOf('data-testid="model-table"')].filter(
-      (i) => i > at,
-    );
-    const block = html.slice(at, Math.min(...ends));
+    expect(html.split('data-testid="model-table"')).toHaveLength(2);
+    expect(html.indexOf('data-testid="model-table"')).toBeLessThan(at);
+    const block = html.slice(at, html.indexOf('data-subgroup=', at + 1));
     expect(block).toContain('>Task types<');
     expect(block).toContain('data-testid="subgroup-note-task_types"');
     expect(block).toContain('Research and design tasks are dev work');
