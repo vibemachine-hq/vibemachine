@@ -2004,7 +2004,7 @@
   "priority": "3",
   "where": "packages/master/src/git/provider-sync.ts:404 (syncPull sets the link to closed), :289 (a pass lists open links only) and :237-246 (candidates: a repo without an open link is not looked at); nothing sets a pull request's link back to open. By reading only: packages/master/src/runs/merge.ts:1526-1529 takes a link up again by its number and leaves it closed as well.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/hook-pr-reopened-ignored.test.ts"
+   "packages/master/src/git/provider-sync-reopened.test.ts"
   ],
   "fail": "1 failed, 1 passed (the control: merged without the detour).\nAssertionError: expected 'closed' to be 'merged' (:70)",
   "reach": "1. A repo works with pull requests; a run has opened one and its task waits for it. 2. Somebody closes the pull request and opens it again, for example to start its checks again, and a sync runs in between: about two seconds after the webhook of the close, or at the next poll. 3. The task has gone back to ready and the link is closed for good. The sync looks at open links only, also when the webhook of the reopening starts it. 4. The pull request is merged.",

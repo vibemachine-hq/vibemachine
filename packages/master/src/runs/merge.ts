@@ -1723,8 +1723,14 @@ export class MergeService {
       const known = await this.dropForeignLinks(git, repo, remote);
       const existing = links.find(repo.id, 'pull_request', pr.number);
       const link = existing
-        ? (links.update(existing.id, { url: pr.url, title: pr.title, run_id: run.id, task_ids: run.task_ids }) ??
-          existing)
+        ? // Open now, also when the link was closed meanwhile (VM-2317).
+          (links.update(existing.id, {
+            url: pr.url,
+            title: pr.title,
+            state: pr.state,
+            run_id: run.id,
+            task_ids: run.task_ids,
+          }) ?? existing)
         : links.create({
             project_id: run.project_id,
             repo_id: repo.id,

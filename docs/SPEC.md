@@ -5642,7 +5642,10 @@ read: a review submitted after another one may have the lower id. When the pull 
 cannot be looked up, those comments wait for the next pass; notes, task moves and marks commit together (VM-2313).
 A `REQUEST_CHANGES` review sends tasks waiting on the pull
 request back to `ready` (a dev run reworks them; its pull request supersedes the old one); merged → the tasks are
-`done` (`git.pr_merged`, merge sha); closed unmerged → back to `ready` (`git.pr_closed`). No inbox item: the owner
+`done` (`git.pr_merged`, merge sha); closed unmerged → back to `ready` (`git.pr_closed`).
+A closed pull request is looked at for 14 more days (VM-2317): opened again it is followed again (`git.pr_reopened`),
+and the tasks its close sent back to `ready` wait for it once more, unless a run took them or they were moved since;
+when it is merged its tasks are done as above. No inbox item: the owner
 wrote the comments; the review view in the UI is VM-775. **Issue sync**: a new open issue goes through the intake
 rules below; when it becomes a task (`source`
 `external:<provider>`, label `issue`, description = body + link); labels map to fields — `p0`…`p3` or
