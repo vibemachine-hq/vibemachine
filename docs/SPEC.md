@@ -1287,7 +1287,9 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   (`git fetch origin <branch> && git worktree add --detach /tmp/<key>-<repo> FETCH_HEAD`, …, `git worktree remove`)
   without touching the owner's checkout; no commits on the branch → "test `<merge_to>` as it is"; a failed push says
   so (the item is still created) and the run is steered to commit and `vibem run push`. When the run's branch is
-  merged (`run.merged`), the section becomes "Now in `<base>` at `<sha>`" (event `inbox.updated`). The inbox shows it
+  merged (`run.merged`), the section becomes "Now in `<base>` at `<sha>`" (event `inbox.updated`). With several repos
+  each keeps its own line — on its branch, not pushed (with the reason), or now in `<base>` — and only the branches not
+  merged yet keep their commands (VM-2462). The inbox shows it
   as its own block with a **Copy** button for the commands. Run prompts: commit before `wait-owner`; steps refer to
   that build, not to "a main that includes …".
 - **Live answers** (task VM-141): when the owner answers an item, running work runs (dev, test, merge) that hold a
@@ -1921,7 +1923,8 @@ Layered: **global → project → mode → task** (deep merge, later wins). Stor
 (`vibem config get --effective --explain`). Writes are JSON Merge Patches per layer (API.md "Config": `null` removes an override, `{"$null": true}` stores an
 explicit `null` that turns off a key whose default is not null, e.g. quiet hours or the digest); history
 retention is config `history.retention_days` (default: tasks 90 days, everything else kept), applied by the `gc` job;
-it never removes an entity's newest record, its current version, which revert and undo by actor restore (VM-1289).
+it keeps each entity's newest record older than that: its current version when nothing was written since, which revert and
+undo by actor restore (VM-1289), else the one the first later version changed (VM-2468).
 
 ```yaml
 modes:   # Settings › Work cycle › Run limits (VM-1739) with cycle.max_hours, cluster.slice_hours, review.stale_after_hours
@@ -5179,7 +5182,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - **Database maintenance** (task VM-461, part of the danger mode epic VM-457): repairs of the master's database
   through the running master instead of raw SQLite edits. `/admin/db/*` (API.md, next to `/backups`; `vibem admin
   db …`): a copy now (`POST /admin/db/backup`: `VACUUM INTO <backups dir>/<db file>.bak-<UTC stamp>`, consistent next
-  to running writers; the newest 10 kept; `GET /admin/db/backups`); the integrity check (`integrity_check` +
+  to running writers; the newest 10 kept; `GET /admin/db/backups`; written under a temporary name and renamed when
+  complete, so a failed try is no copy and pushes none out — the same for the copy before migrations, §17.27, VM-2466); the integrity check (`integrity_check` +
   `foreign_key_check`); the migrations of this build with their state — applied, pending, out of order (pending although
   a newer one is applied, VM-455) — and applied rows no entry matches, and applying the pending ones; a node's stored
   status with a reason (a stuck cordon, a node left `draining`); the secret scan (every text column of every table
@@ -5189,12 +5193,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   PRAGMAs and INSERT/UPDATE/DELETE/REPLACE/CREATE/DROP/ALTER — PRAGMA settings, ATTACH/DETACH, VACUUM, ANALYZE,
   REINDEX and transaction control are refused before the statement is even compiled): reads by default (rows redacted, 200 rows,
   at most 1000), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
-  reports the rows it would change. Every repair (migrations, node status, a SQL write) takes a copy first and refuses
+  reports the rows it would change, with the rows foreign keys delete along with them, per table (`removed`), and the
+  tables whose references are cleared (`cleared`; VM-2466). Every repair (migrations, node status, a SQL write) takes a copy first and refuses
   without one (an in-memory database); every action is audited as event `db.maintenance` (action, what, the copy;
   statements redacted, never values). Who: the owner; the global controller only in danger mode (routes tagged
   `database`, on `ALLOW_ALL_NEVER_TAGS`, so `allow_all` never opens them); credential tables are refused to it in SQL
   (403); its SQL write is destructive — it waits for the owner's confirmation (§10, task 147), whose item shows the
-  statement and the dry run ("Dry run (rolled back): N rows would change"), and is repeated with `--confirm <item>`.
+  statement and the dry run ("Dry run (rolled back): N rows would change (deleted: tasks 5, projects 1)"), and is repeated with `--confirm <item>`.
   **In the UI** (task VM-2835, expert mode, owner): Settings › Diagnostics › Database has the integrity check, the copies
   with Copy now, the pending migrations with Apply and the secret scan; a node's page has "Set status…" with a reason in
   its menu. The actions block the master while they run, so the result of the last run of each (or its error) is kept in
@@ -7653,9 +7658,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   of its own). Root comes only from a provisioning probe on the machine, which the owner starts with the bootstrap
   line (409 `no_probe` says so); VibeMachine installs no standing root helper. The machine's probe (here and for §17.37
   inspect and fix) is the connected one named like the node; one that only has the node's name as its host name counts
-  only when nothing points to another machine (VM-2437): not while a machine is set up through it, in a run's test
-  machine, named like another node, of another architecture, or when several probes or nodes have that host name. The
-  409 names a probe that was not taken. The node is cordoned while the plan runs
+  only with evidence that it is the same machine (VM-2437): the node is connected and one of its network addresses
+  (bridges and link-local ones aside) is also the probe's. It never counts while a machine is set up through it, in a
+  run's test machine, named like another node, of another architecture, or when several probes or nodes have that host
+  name. The 409 names a probe that was not taken; a fix or inspection can still name it with `--probe`. The node is cordoned while the plan runs
   (no new runs); with runs active the call waits up to `drain_wait_s` (≤ 1800) for them, else 409 `runs_active`
   (status restored, the approval stays usable); sleeping sessions and runs kept on a usage limit are not active, as for a
   drain (VM-2358). The controller session that made the call is not waited for either (VM-2890), also when the approval
@@ -8598,19 +8604,25 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 - **Events: webhooks or polling (task VM-859, owner 2026-12-06)**. A master on a LAN gets no webhooks from github.com,
   gitlab.com, Bitbucket Cloud or Codeberg, and the owner wants no tunnel. Git integrations of `github`, `gitlab`,
   `bitbucket`, `gitea` and `forgejo` therefore have setting `events`: `webhook` (deliveries only), `poll` (always
-  poll) or `auto` (default: webhooks while they arrive — a project whose last authenticated delivery is older than
-  24 h, or that has none since the master started, is polled). Every `settings.poll_seconds` (30–86400; default the
+  poll) or `auto` (default: webhooks while they arrive, counted **per repo** — a repo whose own last authenticated
+  delivery is older than 24 h, or that has none since the master started, is polled, also while other repos of its
+  project deliver, VM-2461). Every `settings.poll_seconds` (30–86400; default the
   global `integrations.poll_seconds`, 300; 0 = never) the master makes one pass per integration over the repos of the
   projects whose git provider it is: the branch list (paged, at most 10 pages) and the most recently updated
   issue/pull request (GitHub issues; GitLab issues and merge requests; Bitbucket pull requests; Gitea/Forgejo pull
   requests and issues `since` the last check), each a **conditional request** (`If-None-Match`/`If-Modified-Since`; a
   304 answers the cached body and costs no GitHub rate limit). Moved, new or deleted branches become `repo.pushed`
   (`data.via: poll`) like a push webhook — run branches, VibeMachine's own recent merges and a head a webhook already
-  reported are skipped, and so is a webhook delivery that comes after the pass that reported its push (VM-2227); the
+  reported are skipped, as is a webhook delivery that comes after the pass that reported its push (VM-2227); the
   first pass after a start only records the heads, and so does one after a pause of over 7 days. After a shorter pause
   (webhooks arrived meanwhile) own merges and reported pushes are looked up as far back as the last heads read
-  (VM-2290). A changed issue or pull request asks the
-  provider sync (§17.13) for a pass soon, as an issue webhook does. Every answer's rate-limit headers (`X-RateLimit-*`,
+  (VM-2290). A branch list of more than 10 pages is **cut** (VM-2461): a branch it does not show is neither deleted nor
+  new, only `merge_to` and the default branch are then asked for by name, and the integration's card and `vibem
+  integration show` name the repo (`events.branch_lists_cut`). In a complete list of several pages a missing branch is
+  asked for by name before it counts as deleted (at most 20 per pass, the others wait). The repo's path at the server is
+  its remote's without the path the server is served below (Gitea/Forgejo: the last two segments; GitLab: without the
+  path of the integration's address, else the project whose clone URL is the remote). A changed issue or pull request
+  asks the provider sync (§17.13) for a pass soon, as an issue webhook does. Every answer's rate-limit headers (`X-RateLimit-*`,
   `RateLimit-*`, Bitbucket's `X-RateLimit-NearLimit`) are the integration's **budget**, shown on its card and in
   `vibem integration show`; under 10 % left it raises one `health` item `integration-budget:<id>` and polls nothing
   until the reset, leaving the rest for merges and pull requests. A 429 (or a 403 with nothing left) waits for

@@ -322,6 +322,12 @@ export const integrationCommands: Command[] = [
           ],
           ['poll error', i.events?.last_error ? oneLine(i.events.last_error, 300) : undefined],
           [
+            'branches cut',
+            i.events?.branch_lists_cut?.length
+              ? `${oneLine(i.events.branch_lists_cut.join(', '), 300)} (only the first 10 pages, the merge and the default branch are watched)`
+              : undefined,
+          ],
+          [
             'api budget',
             i.events?.rate_limit
               ? `${i.events.rate_limit.remaining ?? '?'} of ${i.events.rate_limit.limit ?? '?'} left${i.events.rate_limit.reset_at ? `, resets ${i.events.rate_limit.reset_at}` : ''}${i.events.rate_limit.low ? ' (LOW: polling waits for the reset)' : ''}`

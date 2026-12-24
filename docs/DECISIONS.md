@@ -1362,7 +1362,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - **2026-11-30 — Diagnose with controller through the probe and the existing confirmations (task VM-30).** The
   diagnostic session is the global controller's own session: `POST /diagnose` (owner) sends it a brief (subject,
   related self-test results, node state, recent events, log tail); no separate node-scoped session kind. Root access to
-  a machine goes only through its provisioning probe (matched by name, by hostname only when it cannot be another machine (VM-2437), a diagnostic probe session per call,
+  a machine goes only through its provisioning probe (matched by name, by hostname only with a network address of the connected node (VM-2437), a diagnostic probe session per call,
   every command audited as `probe.exec`): `POST /diagnostics/inspect` runs reading commands only (the provisioning
   inspection allowlist) without approval; `POST /diagnostics/fix` is a destructive route, so the owner approves the
   exact plan via the task-147 confirmation (409 → inbox → repeat with `X-Vibem-Confirm`). A step the provisioning guard
@@ -7096,3 +7096,14 @@ The provisioning probe pings the master every 30 s itself, instead of waiting fo
 WebSocket server answers pings, so this works with older masters too. The master pings its probes the same way. Each
 side ends the connection after three pings without a word. Pings are counted, not clock time, so that a machine back
 from suspend does not drop a live connection and the command running on it.
+
+### 2026-12-24 — The git poller counts webhook deliveries per repo and never guesses from a cut list (VM-2461)
+
+This replaces "`auto` decides per project" of 2026-12-07 (VM-859). A working webhook makes polling needless, but a hook
+is set per repo: a repo added later, one whose hook could not be created and every reference repo has none, and nobody
+saw its pushes while another repo of the project delivered. `auto` now polls each repo without a delivery of its own in
+24 h. A quiet repo with a working hook is therefore polled too; those requests are conditional and mostly free.
+
+A branch list longer than 10 pages is cut. Deletions and creations are not reported from it, because a branch may only
+have moved past the last page and a false "created" of the merge branch starts a deploy. `merge_to` and the default
+branch are asked for by name, so their pushes are always seen; for the others the limit stays, and the card says so.

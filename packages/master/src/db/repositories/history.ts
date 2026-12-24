@@ -131,14 +131,15 @@ export function historyRepository({ db, now, actor }: RepoContext & { actor?: ()
     },
 
     /**
-     * Retention: removes an entity type's records older than `before`, except each entity's newest one (VM-1289): it is
-     * the current version, which the next write's revert and undo-by-actor restore. Returns how many.
+     * Retention: removes an entity type's records older than `before`, except each entity's newest of them: its version
+     * at that time. It is the current one of an entity not written since, which the next write's revert and undo-by-actor
+     * restore (VM-1289), else what the first later version changed (VM-2468). Returns how many.
      */
     purge(entity: HistoryEntity, before: string): number {
       const newest = db
         .select({ seq: max(entityHistory.seq) })
         .from(entityHistory)
-        .where(eq(entityHistory.entity, entity))
+        .where(and(eq(entityHistory.entity, entity), lt(entityHistory.at, before)))
         .groupBy(entityHistory.entity_id);
       return db
         .delete(entityHistory)
