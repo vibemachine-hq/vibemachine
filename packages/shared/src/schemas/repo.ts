@@ -657,6 +657,13 @@ export type GitRemoteTestResult = z.infer<typeof GitRemoteTestResult>;
 /** `SHA256:<base64>` fingerprint of an SSH key, as `ssh-keygen -l` prints it. */
 const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/, 'expected SHA256:<base64> (ssh-keygen -l)');
 
+/** `POST /known-hosts/:host/accept`: the keys to pin, all of `pending_fingerprints`; 409 when others are pending. */
+export const KnownHostAccept = named(
+  'KnownHostAccept',
+  z.object({ fingerprints: z.array(SshFingerprint).min(1).max(20).optional() }),
+);
+export type KnownHostAccept = z.infer<typeof KnownHostAccept>;
+
 /** `POST /secrets/ssh-key` (VM-2176): a new ed25519 key pair; the private key goes to the vault under `name`. */
 export const SshKeyGenerate = named(
   'SshKeyGenerate',

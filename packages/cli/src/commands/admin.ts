@@ -1169,7 +1169,7 @@ export const adminCommands: Command[] = [
               (h) =>
                 `${h.host}  ${h.fingerprints.join(' ')}` +
                 (h.pending_fingerprints
-                  ? `  CHANGED → ${h.pending_fingerprints.join(' ')} (vibem git known-hosts accept ${h.host})`
+                  ? `  CHANGED → ${h.pending_fingerprints.join(' ')} (vibem git known-hosts accept ${h.host} --fingerprint ${h.pending_fingerprints.join(',')})`
                   : ''),
             ),
       );
@@ -1180,8 +1180,20 @@ export const adminCommands: Command[] = [
     summary: 'pin the changed host key of an SSH host (check the fingerprint with the server owner first)',
     args: [{ name: 'host', required: true }],
     write: true,
+    options: {
+      fingerprint: {
+        type: 'string',
+        multiple: true,
+        value: '<SHA256:…>',
+        description: 'the fingerprints you checked (all the changed ones); fails when the host offers others by now',
+      },
+    },
     async run(ctx) {
-      const h = await ctx.call('acceptKnownHost', { params: { host: ctx.arg('host') as string } });
+      const fingerprints = ctx.listValues('fingerprint');
+      const h = await ctx.call('acceptKnownHost', {
+        params: { host: ctx.arg('host') as string },
+        ...(fingerprints.length ? { body: { fingerprints } } : {}),
+      });
       ctx.print(h, () => [`${h.host} pinned: ${h.fingerprints.join(' ')}`]);
     },
   },

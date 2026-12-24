@@ -323,6 +323,7 @@ import {
   GitWebhookInstall,
   GitWebhookInstallResult,
   KnownHost,
+  KnownHostAccept,
   Repo,
   RepoCreate,
   RepoPatch,
@@ -1197,10 +1198,11 @@ const coreRoutes = defineRoutes({
   acceptKnownHost: {
     method: 'POST',
     path: '/known-hosts/:host/accept',
-    summary: 'Pin the pending (changed) host key of an SSH host; 409 when nothing is pending',
+    summary: 'Pin the pending (changed) host key of an SSH host; 409 when nothing or another fingerprint is pending',
     tags: ['repos'],
     scopes: [O],
     params: z.object({ host: described(NonEmptyString, 'known_hosts pattern: host or [host]:port (URL-encoded)') }),
+    body: KnownHostAccept,
     response: KnownHost,
   },
   deleteKnownHost: {
