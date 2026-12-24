@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cronInWords, runbookInputs, scheduleActionText } from './SchedulesSection.js';
+import { createTaskAction, cronInWords, runbookInputs, scheduleActionText } from './SchedulesSection.js';
 
 describe('schedules UI (task 104)', () => {
   it('says common expressions in words', () => {
@@ -26,6 +26,17 @@ describe('schedules UI (task 104)', () => {
     expect(scheduleActionText({ kind: 'event' })).toBe('fire schedule.fired');
     expect(scheduleActionText({ kind: 'runbook', runbook_id: 'x' }, 'Debloat TV')).toBe('run runbook “Debloat TV”');
     expect(scheduleActionText({ kind: 'runbook', runbook_id: 'x' })).toBe('run a runbook');
+  });
+
+  it('keeps the priority of the task to create, 0 included (VM-2577)', () => {
+    expect(createTaskAction(' Update deps ', ' all ', '0')).toEqual({
+      kind: 'create_task',
+      title: 'Update deps',
+      description: 'all',
+      priority: 0,
+    });
+    expect(createTaskAction('Update deps', '', '')).toEqual({ kind: 'create_task', title: 'Update deps' });
+    expect(createTaskAction(' ', 'all', '1')).toBeNull();
   });
 
   it("collects the picked runbook's inputs and names missing required ones (task 460)", () => {
