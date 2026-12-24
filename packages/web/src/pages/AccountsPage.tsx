@@ -965,7 +965,7 @@ const FIX_CLS =
 function useAccountActions(a: Account, ctx: RowCtx) {
   const refresh = useRefreshLimits(a, ctx.now);
   const login = useCheckLogin(a);
-  const { test, result } = useAccountTest(a.id);
+  const test = useAccountTest(a.id);
   const integrated = useIntegrations().data?.some((i) => i.id === a.id) ?? false;
   const [replacing, setReplacing] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -974,14 +974,14 @@ function useAccountActions(a: Account, ctx: RowCtx) {
     edit: () => ctx.rename(a),
     refresh: { pending: refresh.pending, run: refresh.ask },
     check: login.can ? { pending: login.pending, run: login.run } : null,
-    test: integrated ? { pending: test.isPending, run: () => test.mutate() } : null,
+    test: integrated ? { pending: test.pending, run: test.run } : null,
     replace,
     markWorking: () => setMarking(true),
   });
   const busy = [
     refresh.pending ? 'Asking the provider…' : null,
     login.pending ? 'Checking the login…' : null,
-    test.isPending ? 'Testing…' : null,
+    test.pending ? 'Testing…' : null,
   ].filter(Boolean);
   const labels = replaceLabels(a);
   return {
@@ -1011,7 +1011,7 @@ function useAccountActions(a: Account, ctx: RowCtx) {
         ) : null}
         {refresh.outcome}
         {login.outcome}
-        {test.isPending ? null : <AccountTestResult result={result} />}
+        {test.pending ? null : <AccountTestResult result={test.result} />}
       </>
     ),
   };

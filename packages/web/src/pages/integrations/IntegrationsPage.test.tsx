@@ -17,6 +17,7 @@ import {
 import { renderBothModes } from '../../ui/renderModes.js';
 import {
   cardHealthError,
+  currentTest,
   INTEGRATION_TABS,
   presetLabel,
   removalBlockers,
@@ -447,6 +448,32 @@ describe('integrations model (VM-1037)', () => {
       'Deploy',
     ]);
     expect(roleLabel('some_future_role')).toBe('some future role');
+  });
+
+  it('a pressed Test counts until the integration is changed or tested again (VM-2561)', () => {
+    const tested = (tested_at: string, ok = false) => ({
+      ok,
+      reachable: true,
+      version: null,
+      identity: null,
+      capabilities: [],
+      missing_scopes: [],
+      error: ok ? null : 'not a Jira site',
+      tested_at,
+    });
+    const [t1, t2] = ['2026-12-24T10:00:00.000Z', '2026-12-24T10:05:00.000Z'];
+    const failed = { result: tested(t1), version: 1, before: null };
+    // The list is not refetched yet, then holds this very test.
+    expect(currentTest(failed, { version: 1, last_test: null })).toBe(failed.result);
+    expect(currentTest(failed, { version: 1, last_test: tested(t1) })).toBe(failed.result);
+    // Edited, and tested again (from the dialog, another tab, the CLI).
+    expect(currentTest(failed, { version: 2, last_test: tested(t1) })).toBeNull();
+    expect(currentTest(failed, { version: 1, last_test: tested(t2, true) })).toBeNull();
+    // A request that failed has no time of its own: the next stored test replaces it.
+    const refused = { result: 'The master is not reachable.', version: 1, before: t1 };
+    expect(currentTest(refused, { version: 1, last_test: tested(t1) })).toBe(refused.result);
+    expect(currentTest(refused, { version: 1, last_test: tested(t2) })).toBeNull();
+    expect(currentTest(null, base)).toBeNull();
   });
 
   it('a card prints a failure once: the health error hides while the fresh test says the same (VM-1250)', () => {

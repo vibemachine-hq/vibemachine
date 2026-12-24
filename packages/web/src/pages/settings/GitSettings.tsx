@@ -127,7 +127,8 @@ function ProvidersCard() {
   const q = useGitProviders();
   const [editing, setEditing] = useState<GitProviderEntry | null>(null);
   const [removing, setRemoving] = useState<GitProviderEntry | null>(null);
-  const [tested, setTested] = useState<Record<string, GitProviderInfo | string>>({});
+  // Each result with the entry's version it was for: an edited provider drops it (VM-2561).
+  const [tested, setTested] = useState<Record<string, { version: number; result: GitProviderInfo | string }>>({});
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
     void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
@@ -138,12 +139,12 @@ function ProvidersCard() {
     onSuccess: refresh,
   });
   const test = useMutation({
-    mutationFn: testProvider,
-    onSettled: async (r, err, name) => {
+    mutationFn: (g: GitProviderEntry) => testProvider(g.name),
+    onSettled: async (r, err, { name, version }) => {
       void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
       // Awaited: the result line shows with the gaps this test found, never green first.
       await qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
-      setTested((t) => ({ ...t, [name]: r ?? errorMessage(err) }));
+      setTested((t) => ({ ...t, [name]: { version, result: r ?? errorMessage(err) } }));
     },
   });
   const [open, setOpen] = useState<string | null>(null);
@@ -207,7 +208,8 @@ function ProvidersCard() {
           </div>
           <ul className="divide-y divide-bd" aria-label="Git providers">
             {list.map((g) => {
-              const t = tested[g.name];
+              const last = tested[g.name];
+              const t = last?.version === g.version ? last?.result : undefined;
               const mirror = mirrorOf(integrations, g.name);
               const gaps = providerGaps(mirror);
               const events = mirror?.enabled ? mirror.events : null;
@@ -346,11 +348,11 @@ function ProvidersCard() {
                           <div className="flex min-w-0 flex-col items-start gap-2">
                             <Button
                               label={`Test ${g.name}`}
-                              disabled={test.isPending && test.variables === g.name}
-                              onClick={() => test.mutate(g.name)}
+                              disabled={test.isPending && test.variables.name === g.name}
+                              onClick={() => test.mutate(g)}
                             >
                               <PlugZap size={14} aria-hidden="true" />
-                              {test.isPending && test.variables === g.name ? 'Testing…' : 'Test'}
+                              {test.isPending && test.variables.name === g.name ? 'Testing…' : 'Test'}
                             </Button>
                             {t && typeof t !== 'string' ? (
                               <>

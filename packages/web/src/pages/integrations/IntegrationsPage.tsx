@@ -46,7 +46,7 @@ import { McpForAgents } from './McpForAgents.js';
 import { PermissionsList } from './PermissionsList.js';
 import { EFFECTIVE_CONFIG_KEY, RouteAfterAdd } from './RouteAfterAdd.js';
 import { ROLE_USE, UsedFor } from './UsedFor.js';
-import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
+import { INTEGRATIONS_KEY, useIntegrations, useIntegrationTest } from './query.js';
 import {
   addedNotify,
   allowedText,
@@ -319,18 +319,12 @@ function IntegrationCard({
 }) {
   const qc = useQueryClient();
   const [removing, setRemoving] = useState(false);
-  const [result, setResult] = useState<IntegrationTestResult | string | null>(null);
+  const test = useIntegrationTest(i.id, i);
+  const { result } = test;
   const resultText = result === null ? null : typeof result === 'string' ? result : testLine(result);
   // A test that could not tell (VM-2703) keeps its reason on the card, in grey: the pill only says "not checked".
   const untold = result === null && i.last_test?.not_tested ? i.last_test.error : null;
   const healthError = cardHealthError(i.health, i.enabled, resultText);
-  const refresh = () => void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
-  const test = useMutation({
-    mutationFn: () => api.ops.testIntegration({ params: { ref: i.id } }) as Promise<IntegrationTestResult>,
-    onSuccess: (r) => setResult(r),
-    onError: (err) => setResult(errorMessage(err)),
-    onSettled: refresh,
-  });
   // The switch shows the requested state at once (a controlled checkbox would otherwise snap back until the refetch
   // lands) and falls back to the server's state once the list is fresh again, also after a refused PATCH.
   const [wanted, setWanted] = useState<boolean | null>(null);
@@ -502,9 +496,9 @@ function IntegrationCard({
           Enabled
         </label>
         <span className="flex gap-1">
-          <Button label={`Test ${i.name}`} disabled={test.isPending} onClick={() => test.mutate()}>
+          <Button label={`Test ${i.name}`} disabled={test.pending} onClick={test.run}>
             <PlugZap size={14} aria-hidden="true" />
-            {test.isPending ? 'Testing…' : 'Test'}
+            {test.pending ? 'Testing…' : 'Test'}
           </Button>
           {fixed ? null : (
             <>
