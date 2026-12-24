@@ -257,7 +257,7 @@ export function UpdateAllPackagesButton({ disabled = false }: { disabled?: boole
     <>
       {queued !== null ? (
         <span className="text-[12px] text-tx2" role="status">
-          {`Updating packages on ${plural(queued, 'node')} — each node's Overview shows the result.`}
+          {`Updating packages on ${plural(queued, 'node')} — each node's Tools tab shows the result.`}
         </span>
       ) : null}
       <Button
@@ -272,7 +272,7 @@ export function UpdateAllPackagesButton({ disabled = false }: { disabled?: boole
       {open ? (
         <StepsDialog
           title="Update packages on all nodes"
-          intro="Every connected ready node brings its software up to date; each node's Overview shows what it did."
+          intro="Every connected ready node brings its software up to date; each node's Tools tab shows what it did."
           pending={start.isPending}
           error={start.error ? errorMessage(start.error) : null}
           onClose={() => setOpen(false)}

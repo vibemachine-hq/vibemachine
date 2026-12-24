@@ -7,12 +7,15 @@ import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { INTEGRATIONS_KEY } from '../integrations/query.js';
 import {
+  afterSave,
+  fieldState,
   httpRegistryHost,
   REGISTRY_ROLE,
   registryKindOf,
   registryNamespaceOf,
   RegistrySettings,
   registryUrlOf,
+  typed,
   VERDICT,
 } from './RegistrySettings.js';
 
@@ -210,5 +213,23 @@ describe('Settings › Registry: the registry role picks a row (VM-206, Settings
     expect(registryKindOf({ provider: 'vibemachine' })).toBe('builtin');
     expect(registryKindOf({ provider: 'gitea' })).toBe('gitea');
     expect(registryKindOf({ provider: 'ghcr' })).toBe('external');
+  });
+});
+
+describe('the built-in registry changed elsewhere while its fields are open (VM-2646)', () => {
+  it('a field nobody edited follows the entry; an edited one stays and says what is stored now', () => {
+    expect(fieldState(null, 'team-a')).toEqual({ value: 'team-a', changed: false, newer: false });
+    const edit = typed(typed(null, 'team-', ''), 'team-b', 'team-a'); // the entry changed between two keys
+    expect(fieldState(edit, '')).toEqual({ value: 'team-b', changed: true, newer: false });
+    expect(fieldState(edit, 'team-a')).toEqual({ value: 'team-b', changed: true, newer: true });
+    expect(fieldState(edit, 'team-b')).toEqual({ value: 'team-b', changed: false, newer: false });
+  });
+
+  it('a saved edit is gone; what was typed while saving stays, over the saved value', () => {
+    const edit = typed(null, 'team-b ', '');
+    expect(afterSave(edit, 'team-b ')).toBeNull();
+    const later = afterSave(typed(edit, 'team-bc', ''), 'team-b ');
+    expect(fieldState(later, 'team-b')).toEqual({ value: 'team-bc', changed: true, newer: false });
+    expect(afterSave(null, 'team-b')).toBeNull();
   });
 });

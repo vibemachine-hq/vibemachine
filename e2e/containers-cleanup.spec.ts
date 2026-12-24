@@ -182,13 +182,19 @@ test('containers: clean up', async ({ page }, info) => {
       const items = dialog.getByRole('list', { name: 'Clean up items' });
       await expect(items.getByRole('listitem')).toHaveCount(3);
       await expect(items.getByRole('listitem').filter({ hasText: 'vibem-project-shop:k1' })).toContainText('1.2 GB');
+      // Another age drops the list and offers Preview again (VM-2641).
+      await dialog.getByRole('combobox', { name: 'Age' }).selectOption('');
+      await expect(items).toHaveCount(0);
+      await dialog.getByRole('combobox', { name: 'Age' }).selectOption('7');
+      await dialog.getByRole('button', { name: 'Preview' }).click();
+      await expect(items.getByRole('listitem')).toHaveCount(3);
       // The owner keeps the volume.
       await items.getByRole('checkbox', { name: 'Remove volume vibem-test-shop-db' }).uncheck();
       await expect(dialog.getByTestId('prune-summary')).toHaveText('2 of 3 items selected, frees ≈ 1.2 GB');
       await shot(page, info, 'containers1019-preview');
       await dialog.getByRole('button', { name: 'Remove 2 selected items' }).click();
       await expect(dialog).toContainText('Removed 2 items.');
-      expect(bodies[1]).toMatchObject({ dry_run: false, older_than_days: 7, only: ['c-old', 'sha256:k1'] });
+      expect(bodies[2]).toMatchObject({ dry_run: false, older_than_days: 7, only: ['c-old', 'sha256:k1'] });
       await expect(items.getByRole('listitem')).toHaveCount(2);
       await shot(page, info, 'containers1019-removed');
       await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
