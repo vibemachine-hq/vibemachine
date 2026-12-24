@@ -3703,7 +3703,8 @@ event's `data.placement`.
   `sleep infinity`, label `vibem.share`) with one read-write mount of the project's sessions dir and the shared node
   mounts, and runs each session as a `docker exec` of the run entrypoint in it (own worktree cwd, own session dir,
   secrets on stdin as before). The holder's memory and pids limits are the sum of its live sessions' (container
-  update); a stop sends INT to the session's process and then KILL to every process of that run id in the holder;
+  update); a stop sends INT to the session's process and then KILL to every process of that run id in the holder
+  (also when the session ended by itself, VM-2396: its background processes go with it);
   the exit code comes from the exec; the holder is removed when its last session ends. A session falls back to a
   container of its own when its mounts, devices, egress rules, root shell, Docker-in-run or session files do not fit
   the live holder. Known limits: run control (pause, live limit changes), run-monitor stats, terminals and tunnels
