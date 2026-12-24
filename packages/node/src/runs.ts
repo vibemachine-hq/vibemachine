@@ -3255,7 +3255,7 @@ export class RunExecutor {
   }
 
   /** After a result of a live-input session: close stdin when every message was answered (task 316). */
-  private settleInput(entry: ActiveRun): void {
+  private settleInput(entry: ActiveRun, now = this.now()): void {
     const input = entry.input;
     if (!input?.open) return;
     if (input.quiet) clearTimeout(input.quiet);
@@ -3265,7 +3265,7 @@ export class RunExecutor {
       if (interactive.idle) clearTimeout(interactive.idle);
       interactive.idle = undefined;
       if (input.results < input.written) return;
-      interactive.idleSince = this.now();
+      interactive.idleSince = now;
       if (interactive.sleep && input.jobs.size === 0) {
         this.letGo(entry);
         return;
@@ -3283,7 +3283,6 @@ export class RunExecutor {
       // VM-213: a wake-up or a still-running background job is pending — the session is alive and starts another turn
       // by itself, so stdin stays open for steer and a graceful stop until then (bounded). VM-338: only jobs that did
       // not complete yet count, at most `holdMs` after the result, and not after the run summary.
-      const now = this.now();
       const until = input.summarized ? 0 : holdUntil(input, now);
       if (until > now) {
         const job = [...input.jobs].at(-1);
@@ -4388,13 +4387,15 @@ export class RunExecutor {
       });
       // What a re-adopted session waits for (VM-2287), known before its input is looked at.
       const waits = adoption?.state.waits;
+      // One look at the clock: a wake-up due now is still ahead when its hold is set below (VM-2898).
+      const takenOver = this.now();
       if (launched?.stdinOpen && handle.write) entry.input = liveInput(1);
       // A re-adopted session with a stdin relay takes input again (VM-1673): where its messages and results stood.
       else if (adoption?.state.stdinOpen && handle.write)
         entry.input = {
           ...liveInput(adoption.state.written ?? 1),
           results: adoption.state.results,
-          ...restoredWaits(waits, this.now()),
+          ...restoredWaits(waits, takenOver),
           open: !!run.interactive || !waits?.closed,
         };
       // Without one its stdin is closed (VM-1661): it finishes its turn; its result arms the exit timer.
@@ -4402,7 +4403,7 @@ export class RunExecutor {
         entry.input = {
           ...liveInput(1),
           results: adoption.state.results,
-          ...restoredWaits(waits, this.now()),
+          ...restoredWaits(waits, takenOver),
           open: false,
         };
       if (run.interactive && entry.input) {
@@ -4426,7 +4427,7 @@ export class RunExecutor {
       // A re-adopted session that had answered everything (VM-1673): its hold, idle or end timers again, as after a
       // result — unless it was in a turn it started itself (VM-2287), whose own result sets them.
       if (adoption && handle.write && entry.input && entry.input.results >= entry.input.written && !waits?.turn) {
-        if (entry.input.open) this.settleInput(entry);
+        if (entry.input.open) this.settleInput(entry, takenOver);
         else this.armLeftover(entry);
       }
       // A resumed session keeps its id even before the CLI reports it again (VM-1677: kept again on a limit).

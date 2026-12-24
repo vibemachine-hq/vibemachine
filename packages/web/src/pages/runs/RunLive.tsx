@@ -831,14 +831,17 @@ function BrowserCard({ project }: { project: Project }) {
     onSettled: () => void qc.invalidateQueries({ queryKey: ['browsers'] }),
   });
   const list = sessions.data ?? [];
-  if (list.length === 0 && !sessions.error && !close.error) return null;
+  if (list.length === 0 && !(sessions.error && !sessions.data) && !close.error) return null;
   return (
     <Card>
       <CardHeader title="Browser session" right={<span className="font-mono">{list.length}</span>} />
-      {sessions.error ? (
+      {sessions.error && !sessions.data ? (
         <p className="px-4 py-2.5 text-[12px] text-tx3">{`Unavailable: ${errorMessage(sessions.error)}`}</p>
       ) : (
         <ul className="divide-y divide-bd">
+          {sessions.error ? (
+            <li className="px-4 py-1.5 text-[12px] text-tx3">{`Not refreshed: ${errorMessage(sessions.error)}`}</li>
+          ) : null}
           {list.map((b) => (
             <li key={b.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
               <span className="min-w-0 flex-1 truncate font-mono" title={b.browser ?? undefined}>

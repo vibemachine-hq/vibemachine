@@ -6,18 +6,27 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../lib/api.js';
+import { ActivityFeed, activityKey, ActivityPage } from './ActivityPage.js';
 import { BoardPage } from './board/BoardPage.js';
 import { boardKey, taskKey } from './board/model.js';
 import { TaskPage } from './board/TaskPage.js';
 import { ContainersPanel, containersKey } from './containers/ContainersPanel.js';
+import { DASH_KEYS, DashboardPage } from './DashboardPage.js';
 import { HistoryPage } from './HistoryPage.js';
 import { JOBS_KEY, jobLogsKey, JobsPage } from './JobsPage.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './memory/model.js';
 import { PipelineRunsList, PipelineRunView, runKey as pipelineRunKey, runsKey } from './pipelines/PipelineRuns.js';
 import { pipelineKey, PipelinesPage, pipelinesKey } from './pipelines/PipelinesPage.js';
+import { CycleMetricsCard, cycleStatsKey } from './runs/CycleMetrics.js';
+import { FlakyTestsCard, flakyKey } from './runs/FlakyTests.js';
 import { runLogKey, RunLogView } from './runs/RunLog.js';
 import { runKey, RunPage } from './runs/RunPage.js';
+import { RunsPage } from './runs/RunsPage.js';
+import { runsListKey } from './runs/model.js';
+import { accountUsageKey } from './usage/AccountsSection.js';
+import { nodeUsageKey } from './usage/NodesSection.js';
+import { UsagePage } from './UsagePage.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -120,6 +129,18 @@ const pipelineRun = {
 };
 const memory = { id: 'M1', version: 1, project_id: P, kind: 'decision', title: 'Use SQLite', body: 'x', tags: [] };
 const memoryKey = memoryListKey(P, parseMemoryFilter(new URLSearchParams()));
+const event = {
+  id: 'E1',
+  ts: now,
+  type: 'config.updated',
+  actor: 'owner',
+  project_id: null,
+  run_id: null,
+  task_id: null,
+  node_id: null,
+  summary: 'Shop settings changed',
+  data: {},
+};
 const pages = '/projects/shop/automation/pipelines';
 
 const away = new ApiError(503, 'unavailable', 'Master away.');
@@ -231,6 +252,22 @@ const cases: Case[] = [
     keeps: 'aria-label="Versions"',
   },
   {
+    name: 'activity',
+    key: activityKey({ types: [], limit: 100 }),
+    data: { pages: [{ items: [event], next_cursor: null }], pageParams: [undefined] },
+    el: <ActivityPage />,
+    what: 'the activity',
+    keeps: 'Shop settings changed',
+  },
+  {
+    name: 'activity without events',
+    key: activityKey({ types: [], limit: 100 }),
+    data: { pages: [{ items: [], next_cursor: null }], pageParams: [undefined] },
+    el: <ActivityPage />,
+    what: 'the activity',
+    keeps: 'No activity yet',
+  },
+  {
     name: 'containers',
     key: containersKey({ nodeId: 'N1' }),
     data: { containers: [], images: [], volumes: [] },
@@ -273,6 +310,94 @@ function render(c: Case, error: Error | null, data: unknown = c.data) {
   );
 }
 
+/** Pages of many queries (VM-2910): every one with data fails to refresh, the page keeps all of it and says so once. */
+const manyCases: { name: string; el: ReactElement; data: [readonly unknown[], unknown][]; keeps: string[] }[] = [
+  {
+    name: 'dashboard',
+    el: <DashboardPage />,
+    data: [
+      [DASH_KEYS.runs, [{ ...run, status: 'running', ended_at: null }]],
+      [DASH_KEYS.inbox, [{ id: 'I1', type: 'approval', title: 'Deploy v1.2', status: 'open', created_at: now }]],
+      [DASH_KEYS.nodes, [{ id: 'N1', name: 'pi5', status: 'ready', capacity: { max_runs: 3 } }]],
+      [
+        DASH_KEYS.accounts,
+        [
+          {
+            id: 'A1',
+            name: 'claude-main',
+            provider: 'claude',
+            state: 'ok',
+            priority: 1,
+            usage_windows: { five_hour: { window_start: null } },
+          },
+        ],
+      ],
+      [DASH_KEYS.doneToday, 4],
+    ],
+    keeps: ['aria-label="Today at a glance"', 'Deploy v1.2', 'pi5', 'claude-main'],
+  },
+  {
+    name: 'usage',
+    el: <UsagePage />,
+    data: [
+      [accountUsageKey({ range: '7d' }), { accounts: [], step_s: 3600 }],
+      [nodeUsageKey({ range: '7d' }), { nodes: [], step_s: 3600 }],
+    ],
+    keeps: ['No accounts yet.', 'No nodes yet.'],
+  },
+  {
+    name: 'runs',
+    el: <RunsPage project={project} />,
+    data: [
+      [runsListKey(P, { group: 'all', mode: null }), { pages: [{ items: [run] }], pageParams: [undefined] }],
+      [flakyKey(P), { items: [] }],
+    ],
+    keeps: ['no flaky tests'],
+  },
+];
+
+describe('a failed background refresh of a page with many queries (VM-2910)', () => {
+  const renderMany = (c: (typeof manyCases)[number], error: Error | null) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    for (const [key, data] of c.data) {
+      qc.setQueryData(key, data);
+      if (error) qc.getQueryCache().build(qc, { queryKey: key }).setState({ status: 'error', error });
+    }
+    return renderToString(
+      <QueryClientProvider client={qc}>
+        <StaticRouter location="/">{c.el}</StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it.each(manyCases)('$name: every card stays, one line says so', (c) => {
+    const fresh = renderMany(c, null);
+    expect(fresh).not.toContain('Master away.');
+    const html = renderMany(c, away);
+    expect(html).toContain('Could not refresh this page: Master away.');
+    expect(html.split('Master away.')).toHaveLength(2);
+    for (const text of c.keeps) {
+      expect(fresh).toContain(text);
+      expect(html).toContain(text);
+    }
+  });
+
+  it('a summary card without data shows the error, with data its summary', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    qc.setQueryData(flakyKey(P), { items: [] });
+    for (const queryKey of [flakyKey(P), cycleStatsKey(P)])
+      qc.getQueryCache().build(qc, { queryKey }).setState({ status: 'error', error: away });
+    const html = (el: ReactElement) =>
+      renderToString(
+        <QueryClientProvider client={qc}>
+          <StaticRouter location="/">{el}</StaticRouter>
+        </QueryClientProvider>,
+      );
+    expect(html(<FlakyTestsCard projectId={P} />)).not.toContain('Master away.');
+    expect(html(<CycleMetricsCard projectId={P} />)).toContain('Master away.');
+  });
+});
+
 describe('a failed background refresh (VM-2575)', () => {
   it.each(cases)('$name: the content stays, with one line that says so', (c) => {
     expect(render(c, null)).not.toContain('Could not refresh');
@@ -286,6 +411,13 @@ describe('a failed background refresh (VM-2575)', () => {
     const html = render(c, away, null);
     expect(html).toContain('Master away.');
     expect(html).not.toContain('Could not refresh');
+  });
+
+  it('the Dashboard feed keeps its rows without a line of its own (VM-2914)', () => {
+    const feed = cases.find((x) => x.name === 'activity')!;
+    const html = render({ ...feed, key: activityKey({ limit: 8 }), el: <ActivityFeed compact /> }, away);
+    expect(html).toContain(feed.keeps);
+    expect(html).not.toContain('Master away.');
   });
 
   it('a pipeline, pipeline run or run that is gone (404) is not kept', () => {

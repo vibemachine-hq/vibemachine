@@ -1,7 +1,7 @@
 // Polling fallback of cloud git integrations (task VM-859): conditional requests (ETag → 304), branch moves as
 // repo.pushed, activity → a provider sync pass, the rate-limit budget with its health item, backoff, and the switch
 // between webhooks and polling through settings alone. A fake GitHub API stands in for the provider.
-import { ExtensionRegistry } from '@vibem/shared';
+import { EXAMPLE_RUN_ID, ExtensionRegistry } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -176,7 +176,7 @@ describe('IntegrationPoller (VM-859)', () => {
     expect(syncs).toEqual([]);
 
     // An outside push, a new branch, a run branch and a new comment.
-    gh.branches = { main: sha('b'), feature: sha('c'), 'vibem/run-1': sha('d') };
+    gh.branches = { main: sha('b'), feature: sha('c'), [`vibem/run-${EXAMPLE_RUN_ID}`]: sha('d') };
     gh.issue = { id: 1, updated_at: '2026-12-07T12:07:00Z' };
     clock += 300_000;
     expect(await p.pollIntegration(row())).toBe(2);
@@ -187,6 +187,21 @@ describe('IntegrationPoller (VM-859)', () => {
     expect(syncs).toEqual([projectId]);
     // The token never shows up in the view.
     expect(JSON.stringify(integrations.get('gh'))).not.toContain(TOKEN);
+  });
+
+  it('run branches of a code repo are told by the workspace repo’s pattern (VM-2932)', async () => {
+    mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'ws',
+      role: 'workspace',
+      agent_branch_pattern: '{run}-team',
+    });
+    const p = poller();
+    await p.tick();
+    gh.branches = { ...gh.branches, [`${EXAMPLE_RUN_ID}-team`]: sha('b'), 'my-team': sha('c') };
+    clock += 300_000;
+    expect(await p.pollIntegration(row())).toBe(1);
+    expect(pushed().map((e) => e.branch)).toEqual(['my-team']);
   });
 
   it('skips heads a webhook already reported and VibeMachine’s own merges', async () => {

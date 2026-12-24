@@ -9,14 +9,15 @@
  * most expensive tasks, with Tokens, the spend on failed work, the cost per finished task and the per-day chart in one
  * Details fold. Nodes, Average run, Cache reads, the run list, Where the money goes, Run ends and the CSV buttons are expert only.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, RunGroup, RunStats, UsageReport } from '@vibem/shared';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
-import { Card, CardHeader, Chip, Kpi, Note, SCROLL_FADE, toneVar } from '../ui/kit.js';
-import { useProjectMap, useProjects } from '../ui/projects.js';
+import { Card, CardHeader, Chip, errorWithoutData, Kpi, Note, SCROLL_FADE, toneVar } from '../ui/kit.js';
+import { PageRefreshError } from '../ui/PageRefreshError.js';
+import { PROJECTS_KEY, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountsSection } from './usage/AccountsSection.js';
 import { EfficiencyDetails, EfficiencySection, TasksDoneKpi } from './usage/EfficiencySection.js';
 import { NodesSection } from './usage/NodesSection.js';
@@ -215,6 +216,7 @@ function useUsageReport(
   byAccount: boolean,
   enabled = true,
 ) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: ['usage', 'page', win.since, win.until, by, project, byAccount],
     queryFn: async () =>
@@ -227,12 +229,13 @@ function useUsageReport(
         } as never,
       })) as UsageReport,
     refetchInterval: win.until ? false : 60_000,
-    ...movingWindow(win, by, project, byAccount),
+    ...movingWindow<UsageReport>(client, win, by, project, byAccount),
     enabled,
   });
 }
 
 function useStats(win: UsageWindow, project: string | null, enabled = true) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: ['runs', 'stats', 'usage-page', 'project', win.since, win.until, project],
     queryFn: async () =>
@@ -240,7 +243,7 @@ function useStats(win: UsageWindow, project: string | null, enabled = true) {
         query: { group_by: 'project_id', ...windowQuery(win), ...(project ? { project } : {}) } as never,
       })) as RunStats,
     refetchInterval: win.until ? false : 60_000,
-    ...movingWindow(win, 'project', project),
+    ...movingWindow<RunStats>(client, win, 'project', project),
     enabled,
   });
 }
@@ -342,6 +345,9 @@ export function ProjectScopeNote({
 
 // ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** The queries behind the page's one "could not refresh" line (VM-2910). */
+const REFRESHED = [['usage'], ['runs', 'stats', 'usage-page'], PROJECTS_KEY];
+
 export function UsagePage() {
   const [params, setParams] = useLiveSearchParams();
   const simple = useKitMode() === 'simple';
@@ -367,10 +373,12 @@ export function UsagePage() {
       { replace: true },
     );
   const projectList = useProjects();
+  const listError = errorWithoutData(projectList);
   // VM-2085: no per-project request before the list knows the slug, none at all for a slug it lacks (a stale link).
-  const scope = projectScope(project, projectList.data, projectList.error);
+  const scope = projectScope(project, projectList.data, listError);
   const ready = scope !== 'loading' && scope !== 'unknown';
   const totals = useStats(period, project, ready);
+  const totalsError = errorWithoutData(totals);
   const sum = totals.data ? sumGroups(totals.data.groups) : null;
   const prevTotals = useStats(prev, project, ready);
   const prevSum = prevTotals.data ? sumGroups(prevTotals.data.groups) : null;
@@ -431,24 +439,25 @@ export function UsagePage() {
           <ProjectScope
             project={project}
             projects={projectList.data}
-            error={projectList.error}
+            error={listError}
             onChange={(slug) => set('project', slug)}
           />
         </div>
+        <PageRefreshError keys={REFRESHED} />
         <p className="-mt-1 text-[12px] text-tx3" data-testid="usage-period">
           {`${period.key === 'today' ? 'Today' : period.key === 'custom' ? period.label : `Last ${period.label}`} · ${comparable ? `changes compared with ${vs}` : `no data for ${vs}`}`}
         </p>
         <ProjectScopeNote
           project={project}
           projects={projectList.data}
-          error={projectList.error}
+          error={listError}
           onClear={() => set('project', null)}
         />
         {/* The note above is the whole page for a slug that is no project; the list loading is one line (VM-2085). */}
         {scope === 'loading' ? <Note>Loading…</Note> : null}
         {ready && simple ? (
           <>
-            {totals.error ? <Note tone="red">{errorMessage(totals.error)}</Note> : null}
+            {totalsError ? <Note tone="red">{errorMessage(totalsError)}</Note> : null}
             <div className="grid grid-cols-3 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
               <Kpi
                 label="Cost"
@@ -474,7 +483,7 @@ export function UsagePage() {
             <UsageChart
               report={report.data}
               prevReport={prevReport.data}
-              error={report.error}
+              error={errorWithoutData(report)}
               metric={metric}
               onMetric={(m) => set('metric', m === 'cost' ? null : m)}
               split={false}
@@ -516,7 +525,7 @@ export function UsagePage() {
           </>
         ) : ready ? (
           <>
-            {totals.error ? <Note tone="red">{errorMessage(totals.error)}</Note> : null}
+            {totalsError ? <Note tone="red">{errorMessage(totalsError)}</Note> : null}
             <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
               <Kpi
                 label="Cost"
@@ -591,7 +600,7 @@ export function UsagePage() {
             <UsageChart
               report={report.data}
               prevReport={prevReport.data}
-              error={report.error}
+              error={errorWithoutData(report)}
               metric={metric}
               onMetric={(m) => set('metric', m === 'cost' ? null : m)}
               split={split}
@@ -838,7 +847,7 @@ function Breakdown({ win, project }: { win: UsageWindow; project: string | null 
   return (
     <Card>
       <CardHeader title="Breakdown" />
-      {stats.error ? (
+      {stats.error && !stats.data ? (
         <Note tone="red">{errorMessage(stats.error)}</Note>
       ) : !stats.data ? (
         <Note>Loading…</Note>

@@ -3,10 +3,10 @@
  * filters in the URL, cursor paging ("Load more"). Desktop: a table (status, mode, run, node, account, model,
  * started, duration, tokens, cost); below 1024 px: cards. Live through the `runs` event domain.
  */
-import { CycleMetricsCard } from './CycleMetrics.js';
+import { CycleMetricsCard, cycleStatsKey } from './CycleMetrics.js';
 import { FailuresCard } from './Failures.js';
-import { FlakyTestsCard } from './FlakyTests.js';
-import { ModelScorecardCard } from './ModelScorecard.js';
+import { FlakyTestsCard, flakyKey } from './FlakyTests.js';
+import { ModelScorecardCard, scorecardKey } from './ModelScorecard.js';
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
@@ -17,16 +17,7 @@ import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SortTh, statusRank, useTableSort, type SortColumns } from '../../ui/sort.js';
 import { HeldItems, useLiveList } from '../../ui/liveList.js';
-import {
-  Card,
-  EmptyState,
-  Note,
-  Pill,
-  QueryRefreshError,
-  RunPlacePills,
-  RunStatusPill,
-  StatusPill,
-} from '../../ui/kit.js';
+import { Card, EmptyState, Note, Pill, RunPlacePills, RunStatusPill, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
@@ -69,6 +60,7 @@ import { AccountDot } from '../../ui/accountColors.js';
 import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { PageRefreshError } from '../../ui/PageRefreshError.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 
 type RunsPageData = { items: Run[]; next_cursor?: string | null };
@@ -295,7 +287,10 @@ export function RunsPage({ project }: { project: Project }) {
         </p>
       ) : null}
 
-      <QueryRefreshError what="the runs" q={q} />
+      {/* Once for the list and the cards below it (VM-2910). */}
+      <PageRefreshError
+        keys={[['runs', 'list', project.id], cycleStatsKey(project.id), scorecardKey(project.id), flakyKey(project.id)]}
+      />
       {q.error && !q.data ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : q.isPending ? (
