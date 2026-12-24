@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ActivityEvent, Automation, AutomationExecution } from '@vibem/shared';
+import { healthEpisode, type ActivityEvent, type Automation, type AutomationExecution } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -380,8 +380,25 @@ describe('automations API + outbox (task 159)', () => {
       await app.outbox!.idle();
       expect(failures()).toHaveLength(0);
       expect(db.repos.inbox.get(failureId)?.context).toMatch(/Recovered after .*: it succeeded again\./);
+
+      // It fails again later: the same item comes back with a counter, counts on, and the next success finds it too
+      // (VM-2401).
+      const fires = async (code: number, title: string) => {
+        status = code;
+        expect((await api('POST', '/projects/beta/tasks', { title })).statusCode).toBe(201);
+        await app.outbox!.idle();
+        return failures().map((i) => [i.id, i.title]);
+      };
+      expect(await fires(500, 'Task A')).toEqual([[failureId, 'Automation hook-fail failed (2×)']]);
+      const since = healthEpisode(failures()[0]!).since;
+      expect(await fires(500, 'Task B')).toEqual([[failureId, 'Automation hook-fail failed (3 times)']]);
+      expect(healthEpisode(failures()[0]!)).toMatchObject({ count: 2, since });
+      expect(await fires(200, 'Task C')).toEqual([]);
+      expect(await fires(500, 'Task D')).toEqual([[failureId, 'Automation hook-fail failed (3×)']]);
+      expect(await fires(200, 'Task E')).toEqual([]);
       const log = (await api('GET', `/automations/${rule.id}/executions`)).json().items as AutomationExecution[];
-      expect(log.map((e) => e.status).sort()).toEqual(['failed', 'failed', 'failed', 'succeeded']);
+      expect(log.filter((e) => e.status === 'failed')).toHaveLength(6);
+      expect(log.filter((e) => e.status === 'succeeded')).toHaveLength(3);
     } finally {
       await new Promise<void>((done) => server.close(() => done()));
     }
