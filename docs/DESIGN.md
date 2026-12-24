@@ -386,7 +386,8 @@ palette still jumps to Activity, Jobs and History by name.
   branch, short sha (green), changed files · when.
 - **Project · Runs** (`RunsPage.tsx`, VM-2757): filter row (All · Live · Succeeded · Failed · Stopped, mode, count), the
   runs, then the statistics cards. A row starts with the task's title in normal text; mode, lane and run id stand in
-  grey under it. Below 1024 px cards; a table narrower than 950 px leaves out Model, Tasks and Tokens.
+  grey under it. Below 1024 px cards; a table that would get wider than its card (measured)
+  leaves out Model, Tasks and Tokens, so it never scrolls sideways.
 - **Project · Runs · Work cycle** (`CycleMetrics.tsx`, VM-1649, proposal VM-1592 §7/§8; no Insights page exists, so
   it sits below the list on the Runs tab, not for workshops): one card "Work cycle · last 7 days", collapsed to a summary
   line (per-task merge conflict rate — run-end before per-task merges —, review → verified median, cycle time) with a
