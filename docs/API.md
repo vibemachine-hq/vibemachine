@@ -76,7 +76,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   - `?limit=` 1–500 (default 100 for the owner, **25** for run and controller tokens) and `?cursor=` (the previous
     page's `next_cursor`; `null` on the last page). Pagination is keyset over a stable sort (tasks by key number,
     projects/tokens by creation, secrets by name, history newest version first, activity newest seq first), so
-    items inserted or deleted while paging never shift a page. A malformed cursor → 400.
+    items inserted or deleted while paging never shift a page. A malformed cursor → 400. A memory search (`?q=`) is
+    paged in the order its first page had, whatever is saved meanwhile (VM-2498).
   - `?filter[<field>]=<value>` and `?filter[<field>][<op>]=<value>` on the fields each list declares (OpenAPI
     `filter` deepObject parameter). Operators by field kind: text `eq|ne|contains` (case-insensitive substring),
     enums/booleans `eq|ne`, numbers/timestamps `eq|ne|gt|gte|lt|lte`, arrays `eq` (any element) / `ne` (no
