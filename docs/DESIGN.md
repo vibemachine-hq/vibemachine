@@ -277,7 +277,8 @@ No emoji in UI.
     request and the reason shows as a red line above the board for a few seconds): pointer drag — the card lifts into
     a preview that follows the pointer (shadow, 1.5° tilt, accent ring) while the original stays at 40 %; legal zones
     get a dashed accent outline, the zone under the pointer an accent fill and a dashed insertion slot, refused zones
-    fade to 50 % with the reason as tooltip; columns and the page auto-scroll near their edges; Esc cancels. Touch:
+    fade to 50 % with the reason as tooltip; the whole column takes a card, beside its zones
+    the nearest one gets it (VM-2723); columns and the page auto-scroll near their edges; Esc cancels. Touch:
     long-press (350 ms) starts the drag, an earlier move scrolls as usual; on phones the switcher tabs are drop
     targets. Keyboard: a focused card moves with Alt+←/→ (previous/next column) and Alt+↑/↓ (across the To do
     divider) and keeps focus. Every card has a ⋮ "Move to…" menu listing only the legal destinations (any status,

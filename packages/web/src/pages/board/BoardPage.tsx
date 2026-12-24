@@ -1696,6 +1696,8 @@ function Column({
     <section
       aria-label={`${column.label} (${count})`}
       data-column={column.id}
+      // The whole column takes a card (VM-2723): beside its zones the nearest one gets it.
+      data-drop-area
       className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 max-md:scroll-mt-12 max-md:rounded-none max-md:border-0 max-md:bg-transparent md:min-w-[200px] [[data-wrapped]>&]:h-[min(560px,70vh)] md:flex-[1_1_200px] ${over ? 'border-ac' : 'border-bd'}`}
     >
       {/* Phones (VM-1628): one column of groups, each under a plain one-line header. */}
