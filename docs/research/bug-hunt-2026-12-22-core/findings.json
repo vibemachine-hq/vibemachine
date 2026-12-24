@@ -1518,8 +1518,8 @@
   "verification": "\n1. Rewrote the repro to use the real runbook service and the real run service instead of a stub. The question opens, the answer is refused with the paused-project message, and the same steps in an active project start the session. Read the sibling for scheduled runbooks, which VM-2019 fixed; the device path was left out. Stays at 3: it needs a paused project and a device trigger, and there is a workaround.\n2. Rewrote the repro to go through the API of a real master: run the schedule, answer the question, then save an unrelated setting, save a setting of another project, or restart. All three lose the 24 hours; the earlier version called the recalculation directly. This service keeps no other state in memory. Stays at 3: it needs a postponed question and a change within a day, and the regular time still comes.",
   "dup_check": "\n1. `vibem task similar` over all tasks and the December bug list: VM-2019 (done) made the rule and fixed scheduled runbooks only. No open task.\n2. `vibem task similar` over all tasks and the December bug list: nothing on the postponed question; VM-2039 and VM-2019 (done) touch the same service. No open task.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-device-runbook-run-now-paused.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-snooze-lost.test.ts"
+   "packages/master/test/runbook-run-now-paused.test.ts",
+   "packages/master/test/schedule-snooze.test.ts"
   ],
   "paths": [
    "packages/master/src/runbooks/service.ts",
@@ -1976,8 +1976,8 @@
   "size": "S",
   "where": "packages/master/src/git/receive-pack.ts:310 findSecret, called by checkPush (:387): it tests the whole file against the patterns and never looks at the line. The other two scans drop marked lines (packages/master/src/git/mirror-scan.ts:34 hasAllowMarker, used at :322 for the merge scan and the mirror scan). The same check serves pushes of agents and of nodes (packages/master/src/git/read-proxy.ts:1155 servePush).",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/git-push-check-ignores-marker.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/git-push-check-ignores-marker-node.test.ts"
+   "packages/master/src/git/push-allow-marker.test.ts",
+   "packages/master/test/push-allow-marker-node.test.ts"
   ],
   "fail": "Push check: 1 failed, 1 passed (the control: an unmarked token is refused).\nAssertionError: expected [ Array(1) ] to deeply equal [] (received \"refused by the push checks: auth.test.ts: looks like a secret (rule github-token)\")\nThe node's push, a real git push against the real proxy: 1 failed, 1 passed (the control).\nAssertionError: expected { pushed: false, …(1) } to deeply equal { pushed: true, reason: undefined } (reason: \"refused by the push checks: auth.test.ts: looks like a secret (rule github-token)\")",
   "reach": "1. An agent writes a test with a fake token in the shape of a real one (a GitHub or AWS key, a JWT, a private key) and adds the comment `secret-scan: allow (fake)`, as the platform's run prompt says. 2. Its `git push` is refused, and so is every later push of the branch, because the commit stays in it. 3. In a project on a GitHub App or with an SSH remote `vibem run push` and the push after the run go through the same check and are refused as well. With other git access the node pushes directly and is not checked.",

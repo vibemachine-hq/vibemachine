@@ -1,18 +1,15 @@
-// VM-2222: "Ask again in 24 h" on a scheduled runbook's question is lost with the next config change or master restart:
-// app.ts calls `ScheduleService.recompute` on every `config.changed` event and at start, which puts `next_run_at` back
-// on the cron time, days later.
-// Expected: SPEC §17.34 "Ask again in 24 h (the schedule's next fire moves to 24 h from now unless its regular time is
-// sooner; the cron cadence resumes after it)". Through the API of a real master.
+// "Ask again in 24 h" on a scheduled runbook's question survives a config change and a master restart (task VM-2298,
+// SPEC §17.34). Through the API of a real master.
 import type { InboxItem, Schedule } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
 
 const HOUR = 3_600_000;
 let mdb: MasterDatabase;
