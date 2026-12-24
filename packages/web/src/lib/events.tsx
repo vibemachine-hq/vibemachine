@@ -117,9 +117,9 @@ export function domainsOf(type: string): string[] {
     task: ['milestones', 'lanes'],
     milestone: ['tasks'],
     // Archiving or trashing a project drops it from the pinned list (task 539).
-    project: ['preferences', 'scheduler', 'next-mode'],
+    project: ['preferences', 'scheduler', 'next-mode', 'secrets'],
     // The scheduler line reads `GET /scheduler` (VM-2050: its own root, so a run event does not refetch all config).
-    config: ['scheduler'],
+    config: ['scheduler', 'secrets'],
     // A lane decides which task runs next (VM-2550).
     lane: ['tasks', 'scheduler'],
     // A repo's mirror runs are jobs with a list of their own.
@@ -128,6 +128,11 @@ export function domainsOf(type: string): string[] {
     prompt: ['rules', 'harness'],
     // A set or deleted secret changes what pipelines and projects still miss.
     secret: ['pipelines', 'projects'],
+    // What names a secret changes who uses it and what a project still misses (VM-2559); so do `project` and `config`.
+    repo: ['secrets'],
+    git_provider: ['secrets'],
+    mcp: ['secrets'],
+    automation: ['secrets'],
     // Runbook schedules name their runbook.
     runbook: ['schedules'],
   };

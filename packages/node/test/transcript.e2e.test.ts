@@ -15,7 +15,7 @@ import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { FileTranscriptStore } from '../../master/src/transcripts/index.js';
 import { memoryDb } from '../../master/test/db.js';
-import { freeTestPort } from '../../master/test/ports.js';
+import { freeTestPort, listenAgain } from '../../master/test/ports.js';
 import { NodeAgent, TranscriptSpool, joinMaster, nodeHello } from '../src/index.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -40,17 +40,9 @@ async function startMaster(db: MasterDatabase, tokens: TokenService, store: File
     git: new FakeGitProvider(),
     transcripts: store,
   });
-  // The restart must come back on the same port; another vitest worker may hold it for a moment (task VM-713).
-  const until = Date.now() + 15_000;
-  for (;;) {
-    try {
-      await app.listen({ port, host: '127.0.0.1' });
-      return app;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() > until) throw err;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
+  // The restart must come back on the same port.
+  await listenAgain(app, port);
+  return app;
 }
 
 describe('run transcripts over the node channel (task 39)', () => {
