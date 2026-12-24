@@ -657,14 +657,14 @@ export function TaskFormDialog({
                 <Row
                   label="Paths"
                   htmlFor={f('paths')}
-                  hint="Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart."
+                  hint="Repo paths it will change, one per line or separated by commas; globs work. Parallel dev runs keep overlapping tasks apart."
                 >
                   <textarea
                     id={f('paths')}
                     value={form.paths}
                     onChange={(e) => set('paths', e.target.value)}
                     rows={2}
-                    placeholder="src/**, docs/*.md"
+                    placeholder={'src/**\ndocs/*.md'}
                     className={`${textarea} resize-y font-mono`}
                   />
                 </Row>

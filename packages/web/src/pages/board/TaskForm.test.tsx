@@ -55,7 +55,7 @@ describe('new task paths placeholder (VM-1860)', () => {
         />
       </QueryClientProvider>,
     );
-    expect(html).toContain('placeholder="src/**, docs/*.md"');
+    expect(html).toContain('placeholder="src/**\ndocs/*.md"');
     expect(html).not.toContain('packages/web/src/pages/**');
   });
 });
