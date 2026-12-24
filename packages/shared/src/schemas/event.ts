@@ -92,21 +92,25 @@ export const ACTIVITY_PAGE = { default: 100, max: 500 } as const;
  * `GET /activity`, newest first. Paged by `cursor` (or the older `before_seq`); filtered by the shorthands below
  * (the log is paged in the database, so it takes no `filter[…]`).
  */
+/** A comma list of event types or type prefixes (`task` = `task` + `task.*`). */
+const ActivityTypes = z
+  .string()
+  .max(500)
+  .transform((s) =>
+    s
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean),
+  )
+  .pipe(z.array(z.string().regex(ACTIVITY_TYPE_PATTERN, 'invalid activity type')).max(20));
+
 export const ActivityListQuery = listQuery(
   {},
   {
     project: z.string().max(64).optional(),
-    type: z
-      .string()
-      .max(500)
-      .transform((s) =>
-        s
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean),
-      )
-      .pipe(z.array(z.string().regex(ACTIVITY_TYPE_PATTERN, 'invalid activity type')).max(20))
-      .optional(),
+    type: ActivityTypes.optional(),
+    /** Leaves these types or prefixes out (VM-2505: simple mode's Dashboard feed has no system events). */
+    without: ActivityTypes.optional(),
     since: z.iso.datetime().optional(),
     /** `ts < until` (task 385: time-range filter of the Activity page). */
     until: z.iso.datetime().optional(),

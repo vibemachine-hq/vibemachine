@@ -947,7 +947,10 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const bundling = show === 'all' && view === 'open';
   // Phones (VM-1631, design VM-1598 §4): one toolbar row (Needs me · FYI · All + Filters); the rest in a sheet.
   const phone = useMediaQuery(PHONE_QUERY);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  // The phone's sheet and simple mode's desktop row open on their own: an open row is no reason for the sheet to pop up
+  // when the mode or the width changes (VM-2504).
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [filterRow, setFilterRow] = useState(false);
   // Simple mode (VM-2202): no type chips, header counts or Select; sort and status sit behind the Filter button at
   // every width (a sheet on phones, a row under the toolbar on desktops).
   const simple = useKitMode() === 'simple';
@@ -1264,7 +1267,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             type="button"
             aria-haspopup="dialog"
             aria-label={filterCount ? `Filter and sort (${filterCount} on)` : 'Filter and sort'}
-            onClick={() => setFiltersOpen(true)}
+            onClick={() => setSheetOpen(true)}
             className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2"
           >
             <SlidersHorizontal size={16} aria-hidden="true" />
@@ -1293,12 +1296,12 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               {scope ? null : projectSelect}
               <button
                 type="button"
-                aria-expanded={filtersOpen}
+                aria-expanded={filterRow}
                 aria-controls="inbox-filter-row"
                 aria-label={sortStatusCount ? `Filter and sort (${sortStatusCount} on)` : 'Filter and sort'}
-                onClick={() => setFiltersOpen((o) => !o)}
+                onClick={() => setFilterRow((o) => !o)}
                 className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 ${
-                  filtersOpen ? 'border-tx3 bg-s2 text-tx' : 'border-bd text-tx2'
+                  filterRow ? 'border-tx3 bg-s2 text-tx' : 'border-bd text-tx2'
                 }`}
               >
                 <SlidersHorizontal size={14} aria-hidden="true" /> Filter
@@ -1310,7 +1313,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               </button>
             </div>
           </div>
-          {filtersOpen ? (
+          {filterRow ? (
             <div
               id="inbox-filter-row"
               className="flex min-w-0 flex-wrap items-center justify-end gap-2"
@@ -1355,7 +1358,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           ) : null}
         </>
       )}
-      {filtersOpen && (phone || !simple) ? (
+      {phone && sheetOpen ? (
         <Sheet
           title="Filter and sort"
           label="Filter and sort"
@@ -1364,7 +1367,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               Reset
             </button>
           }
-          onClose={() => setFiltersOpen(false)}
+          onClose={() => setSheetOpen(false)}
         >
           <div className="flex flex-col gap-3 px-4 pb-3">
             {scope ? null : (
@@ -1403,7 +1406,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                 type="button"
                 className={SHEET_ROW}
                 onClick={() => {
-                  setFiltersOpen(false);
+                  setSheetOpen(false);
                   selection.start();
                 }}
               >

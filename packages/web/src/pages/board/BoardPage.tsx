@@ -271,10 +271,14 @@ export function useMoveTask(projectId: string) {
   });
 }
 
-/** Column set, density and collapsed columns, remembered in localStorage (`vm-board`). */
-function useBoardPrefs(): [BoardPrefs, (p: BoardPrefs) => void] {
+/**
+ * Column set, density and collapsed columns, remembered in localStorage (`vm-board`). A change names only its own
+ * fields, so what simple mode shows instead of the stored choice is never saved over it (VM-2503).
+ */
+function useBoardPrefs(): [BoardPrefs, (change: Partial<BoardPrefs>) => void] {
   const [prefs, setPrefs] = useState(() => parsePrefs(globalThis.localStorage?.getItem(PREFS_KEY)));
-  const save = (p: BoardPrefs) => {
+  const save = (change: Partial<BoardPrefs>) => {
+    const p = { ...prefs, ...change };
     setPrefs(p);
     try {
       globalThis.localStorage?.setItem(PREFS_KEY, JSON.stringify(p));
@@ -685,7 +689,7 @@ function Toolbar({
   /** Blocked + waiting tasks (the chip's count). */
   stuck: number;
   prefs: BoardPrefs;
-  setPrefs: (p: BoardPrefs) => void;
+  setPrefs: (change: Partial<BoardPrefs>) => void;
   onNew: () => void;
   /** The lanes strip: in the Filters sheet on phones (VM-1628). */
   lanes: ReactNode;
@@ -1158,7 +1162,7 @@ function ViewSheetButton({
   view: BoardView;
   set: (key: string, value: string | null) => void;
   prefs: BoardPrefs;
-  setPrefs: (p: BoardPrefs) => void;
+  setPrefs: (change: Partial<BoardPrefs>) => void;
   extra?: ReactNode;
 }) {
   const views = useBoardViews(view);
@@ -1214,7 +1218,7 @@ function ViewSheetButton({
                   value={prefs.density}
                   options={['comfortable', 'compact']}
                   labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
-                  onChange={(density) => setPrefs({ ...prefs, density })}
+                  onChange={(density) => setPrefs({ density })}
                 />
               </>
             )}
@@ -1229,7 +1233,7 @@ function ViewSheetButton({
 }
 
 /** The Kanban's column set (Simple / Classic): Board settings on desktops, the Filters sheet on phones. */
-function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: BoardPrefs) => void }) {
+function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (change: Partial<BoardPrefs>) => void }) {
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Columns</span>
@@ -1238,7 +1242,7 @@ function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
         value={prefs.columns}
         options={['simple', 'classic']}
         labels={{ simple: 'Simple', classic: 'Classic' }}
-        onChange={(columns) => setPrefs({ ...prefs, columns })}
+        onChange={(columns) => setPrefs({ columns })}
       />
       <span className="text-[12px] text-tx3">
         {prefs.columns === 'simple'
@@ -1249,7 +1253,7 @@ function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
   );
 }
 
-function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: BoardPrefs) => void }) {
+function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (change: Partial<BoardPrefs>) => void }) {
   const [open, setOpen] = useState(false);
   const isPhone = useMediaQuery(PHONE_QUERY);
   const sheet = usePhoneSheetStyle(isPhone && open);
@@ -1284,7 +1288,7 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
               value={prefs.columns}
               options={['simple', 'classic']}
               labels={{ simple: 'Simple', classic: 'Classic' }}
-              onChange={(columns) => setPrefs({ ...prefs, columns })}
+              onChange={(columns) => setPrefs({ columns })}
             />
             <span className="text-[12px] text-tx3">
               {prefs.columns === 'simple'
@@ -1299,13 +1303,13 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
               value={prefs.density}
               options={['comfortable', 'compact']}
               labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
-              onChange={(density) => setPrefs({ ...prefs, density })}
+              onChange={(density) => setPrefs({ density })}
             />
           </div>
           {prefs.collapsed.length ? (
             <button
               type="button"
-              onClick={() => setPrefs({ ...prefs, collapsed: [] })}
+              onClick={() => setPrefs({ collapsed: [] })}
               className="h-8 self-start rounded-md px-1 text-[12px] text-blue hover:underline"
             >
               {`Expand ${prefs.collapsed.length} collapsed column${prefs.collapsed.length === 1 ? '' : 's'}`}
@@ -1336,7 +1340,7 @@ function Kanban({
   tasks: Task[];
   filter: BoardFilter;
   prefs: BoardPrefs;
-  setPrefs: (p: BoardPrefs) => void;
+  setPrefs: (change: Partial<BoardPrefs>) => void;
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
   onOpen: (t: Task) => void;
@@ -1369,7 +1373,8 @@ function Kanban({
     : all;
   const [chosen, setChosen] = useState<string | null>(null);
   const active = phoneColumn(views, chosen);
-  const inView = useGroupInView(isPhone, views.map((v) => v.column.id).join('|'));
+  const marked = useGroupInView(isPhone, views.map((v) => v.column.id).join('|')) ?? active;
+  const tabs = useMarkedTabInView(marked);
   const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
   // Phones (VM-1629): the card's ⋮ and a long press released on the spot open its Move/Run sheet.
   const [menuFor, setMenuFor] = useState<Task | null>(null);
@@ -1432,6 +1437,7 @@ function Kanban({
       className="flex min-h-60 flex-col gap-2"
     >
       <div
+        ref={tabs}
         role="tablist"
         aria-label="Board columns"
         // The page's sticky line on phones (VM-1627): the column tabs stay at the top of #main (inside its 12 px
@@ -1443,8 +1449,8 @@ function Kanban({
             key={v.column.id}
             type="button"
             role="tab"
-            aria-selected={v.column.id === (inView ?? active)}
-            tabIndex={rovingTabIndex(views, i, (x) => x.column.id === (inView ?? active))}
+            aria-selected={v.column.id === marked}
+            tabIndex={rovingTabIndex(views, i, (x) => x.column.id === marked)}
             onClick={() => {
               setChosen(v.column.id);
               if (v.column.target === 'done' && phoneDone === 'folded') setPhoneDone('latest');
@@ -1458,8 +1464,8 @@ function Kanban({
             }}
             // Phones show one column: a card dragged onto a tab moves to that column.
             data-drop-zone={v.column.id}
-            className={`inline-flex h-11 min-w-0 max-md:rounded-md flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
-              v.column.id === (inView ?? active) ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
+            className={`inline-flex h-11 min-w-max max-md:rounded-md flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
+              v.column.id === marked ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
             } ${
               dragging && dnd.drag?.hit?.zone === v.column.id && dropFor(dragging, v.column)?.ok
                 ? 'bg-ac/15 outline-2 outline-ac'
@@ -1486,7 +1492,7 @@ function Kanban({
             phoneDone={isPhone && v.column.target === 'done' ? phoneDone : null}
             setPhoneDone={setPhoneDone}
             collapsed={!isPhone && prefs.collapsed.includes(v.column.id)}
-            onToggle={() => setPrefs(toggleCollapsed(prefs, v.column.id))}
+            onToggle={() => setPrefs({ collapsed: toggleCollapsed(prefs.collapsed, v.column.id) })}
             dragging={dragging}
             hit={dnd.drag?.hit ?? null}
             placeholderHeight={Math.min(dnd.drag?.height ?? 40, 96)}
@@ -1577,6 +1583,19 @@ function useGroupInView(on: boolean, key: string): string | null {
     };
   }, [on, key]);
   return on ? id : null;
+}
+
+/** Phones: more column tabs than fit (Classic) scroll sideways; the marked one is kept in view. The page never moves. */
+function useMarkedTabInView(marked: string | undefined): RefObject<HTMLDivElement | null> {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const tab = row.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!row.current || !tab) return;
+    const [r, t] = [row.current.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (t.left < r.left) row.current.scrollLeft -= r.left - t.left;
+    else if (t.right > r.right) row.current.scrollLeft += t.right - r.right;
+  }, [marked]);
+  return row;
 }
 
 /** Column geometry of the desktop board (px): `md:min-w-[200px]`, the collapsed `w-11`, `gap-3`. */
