@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
+import { ENTITY_HIT, EntityLink, type EntityRef } from '../../ui/EntityLink.js';
 import { EmptyState, ErrorLine, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
 import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../../ui/LoadOlder.js';
 import { useProjectMap } from '../../ui/projects.js';
@@ -285,6 +285,21 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
             </>
           ) : null}
         </dd>
+        {run.status === 'waiting_approval' ? (
+          <>
+            <dt className="text-tx3">Approval</dt>
+            <dd className="min-w-0 break-words text-yellow" data-testid="waiting-approval">
+              waits for your approval:{' '}
+              {run.approval_item_id ? (
+                <EntityLink to={{ kind: 'inbox', id: run.approval_item_id }} className={ENTITY_HIT}>
+                  open the approval card
+                </EntityLink>
+              ) : (
+                'see the inbox'
+              )}
+            </dd>
+          </>
+        ) : null}
         {ownStartApproved(run, pipeline.data) ? (
           <>
             <dt className="text-tx3">Approval</dt>

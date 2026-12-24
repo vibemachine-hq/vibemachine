@@ -133,6 +133,26 @@ describe('pipeline runs link their entities (VM-2162)', () => {
     expect(out).not.toContain('>Project</dt>');
   });
 
+  it('a run that waits for approval says so and links its card (VM-2727)', () => {
+    const page = (extra: object) => {
+      const c = new QueryClient();
+      c.setQueryData(PROJECTS_KEY, [project]);
+      c.setQueryData(runKey(run.id), { ...run, status: 'waiting_approval', ...extra });
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location={`${base}/deploy/runs/${run.id}`}>
+            <PipelineRunView base={base} name="deploy" runId={run.id} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    const waiting = page({ approval_item_id: '01JCARD000000000000000001' });
+    expect(waiting).toContain('waits for your approval');
+    expect(waiting).toContain('href="/inbox?item=01JCARD000000000000000001"');
+    expect(page({ approval_item_id: null })).toContain('see the inbox');
+    expect(page({ status: 'queued' })).not.toContain('waits for your approval');
+  });
+
   it('a disabled pipeline starts no run: Run and Rerun are off and say why (VM-2583)', () => {
     const page = (enabled: boolean, sub: string) => {
       const c = new QueryClient();

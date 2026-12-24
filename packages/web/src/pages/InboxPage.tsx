@@ -17,6 +17,7 @@ import type {
   InboxType,
   Node,
   Project,
+  PipelineRunDetail,
   UiMode,
   Urgency,
 } from '@vibem/shared';
@@ -51,7 +52,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { glossaryDescription } from '../ui/Glossary.js';
-import { api, ApiError, errorMessage } from '../lib/api.js';
+import { api, ApiError, errorMessage, isNotFound } from '../lib/api.js';
 import { listInboxAll, type InboxList } from '../lib/inbox.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { Markdown } from '../transcript/markdown.js';
@@ -2455,6 +2456,47 @@ function runRef(info: ProjectInfo | null, id: string): EntityRef | null {
   return { kind: 'run', project: info.slug, id, ...(info.internal ? { mode: 'controller' } : {}) };
 }
 
+/** The pipeline run an approval card waits for (`dedup_key` `pipeline-run:<id>`, VM-2727); null on other items. */
+export function pipelineRunOf(item: Pick<InboxItem, 'gate' | 'dedup_key'>): string | null {
+  const m = item.gate === 'pipeline' ? /^pipeline-run:([0-9A-HJKMNP-TV-Z]{26})$/.exec(item.dedup_key ?? '') : null;
+  return m ? m[1]! : null;
+}
+
+/** The pipeline and the run of an approval card as links; a run that is gone is plain text. */
+function PipelineOfCard({ runId, item, info }: { runId: string; item: InboxItem; info: ProjectInfo | null }) {
+  // The same cache entry as the run's page (`runKey` in pipelines/PipelineRuns.tsx).
+  const run = useQuery({
+    queryKey: ['pipelines', 'run', runId],
+    queryFn: async () => (await api.ops.getPipelineRun({ params: { id: runId } })) as PipelineRunDetail,
+  });
+  // The master titles the card `Run pipeline <name>?`: the name until (or without) the run.
+  const name = run.data?.pipeline_name ?? /^Run pipeline (\S+)\?$/.exec(item.title)?.[1];
+  if (!name) return null;
+  const exists = item.project_id === null || !!info?.exists;
+  const project = item.project_id === null ? null : info?.slug;
+  return (
+    <span className="min-w-0 break-words" data-testid="pipeline-of-card">
+      pipeline{' '}
+      <EntityLink
+        to={{ kind: 'pipeline', project, name }}
+        exists={exists}
+        className={`font-mono text-tx2 ${ENTITY_HIT}`}
+      >
+        {name}
+      </EntityLink>
+      {' · run '}
+      <EntityLink
+        to={{ kind: 'pipeline', project, name, run: runId }}
+        exists={exists && !isNotFound(run.error)}
+        className={`font-mono text-tx2 ${ENTITY_HIT}`}
+        title={runId}
+      >
+        {runId.slice(-8).toLowerCase()}
+      </EntityLink>
+    </span>
+  );
+}
+
 /** `created_by` with a run id (`run:<id>`) as a link to that run (VM-2160); anything else as text. */
 function CreatedBy({ by, info }: { by: string; info: ProjectInfo | null }) {
   const m = /^run:([0-9A-HJKMNP-TV-Z]{26})$/i.exec(by);
@@ -2632,6 +2674,7 @@ function DetailCard({
   const canAnswer = (option !== null || text.trim() !== '') && !(needsText(item, option) && !text.trim());
   // The master's machine markers are not for people (VM-2608).
   const context = hideMarkers(item.context);
+  const pipelineRun = pipelineRunOf(item);
   // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
   const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(context) : null;
 
@@ -2795,7 +2838,8 @@ function DetailCard({
               </EntityLink>
             </span>
           ) : null}
-          {simple ? null : (
+          {pipelineRun ? <PipelineOfCard runId={pipelineRun} item={item} info={info} /> : null}
+          {simple || pipelineRun ? null : (
             <span className="min-w-0 break-words" data-testid="created-by">
               by <CreatedBy by={item.created_by} info={info} />
             </span>

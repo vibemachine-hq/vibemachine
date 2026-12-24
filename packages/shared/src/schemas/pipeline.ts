@@ -758,10 +758,14 @@ export const PipelineRun = named(
 );
 export type PipelineRun = z.infer<typeof PipelineRun>;
 
-/** `GET /pipeline-runs/:id`: the run with every step's log (redacted tail). */
+/** `GET /pipeline-runs/:id`: the run with every step's log (redacted tail) and the card it waits for. */
 export const PipelineRunDetail = named(
   'PipelineRunDetail',
-  PipelineRun.extend({ logs: z.record(z.string(), z.string()) }),
+  PipelineRun.extend({
+    logs: z.record(z.string(), z.string()),
+    /** The open inbox item a `waiting_approval` run waits for (VM-2727); absent/null = none. */
+    approval_item_id: Ulid.nullable().optional(),
+  }),
 );
 export type PipelineRunDetail = z.infer<typeof PipelineRunDetail>;
 

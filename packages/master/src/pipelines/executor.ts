@@ -37,6 +37,7 @@ import {
   type JsonObject,
   type Pipeline,
   type PipelineRun,
+  type PipelineRunDetail,
   type PipelineRunRequest,
   type PipelineRunStatus,
   type PipelineRunStep,
@@ -120,6 +121,8 @@ export interface PipelineRunServiceDeps {
 export interface PipelineApprovals {
   open(run: PipelineRun, plan: string): void;
   close(run: PipelineRun, note: string): void;
+  /** The id of the open card of a run, null without one. */
+  cardId?(runId: string): string | null;
 }
 
 const defaultSleep = (ms: number, signal: AbortSignal) =>
@@ -369,9 +372,10 @@ export class PipelineRunService {
     return run;
   }
 
-  detail(id: string, caller: PipelineCaller): PipelineRun & { logs: Record<string, string> } {
+  detail(id: string, caller: PipelineCaller): PipelineRunDetail {
     const run = this.get(id, caller);
-    return { ...run, logs: this.runs.logs(run.id) };
+    const card = run.status === 'waiting_approval' ? this.deps.approvals?.cardId?.(run.id) : null;
+    return { ...run, logs: this.runs.logs(run.id), approval_item_id: card ?? null };
   }
 
   list(ref: string, projectRef: string | undefined, caller: PipelineCaller): PipelineRun[] {
