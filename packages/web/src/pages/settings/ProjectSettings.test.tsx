@@ -326,8 +326,8 @@ describe('project settings (task 70)', () => {
     expect(html).toMatch(/<button[^>]*>Unarchive<\/button>/);
     expect(html).not.toContain('Archive…');
     expect(html).toContain('Unarchive makes it active again.');
-    // The header's button beside Run now (the label is screen-reader text on phones).
-    expect(html).toContain('title="Unarchive the project: it becomes active again"');
+    // The banner under the header has the button too (VM-2716).
+    expect(html).toMatch(/aria-label="Project archived"(?:(?!<\/section>).)*<button[^>]*>Unarchive<\/button>/);
   });
 
   it('Prompts: option groups with provenance, live preview blocks, versions (task 143)', () => {
