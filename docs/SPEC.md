@@ -3719,7 +3719,8 @@ event's `data.placement`.
   CLI `--confirm`) runs once (API.md "Owner confirmation"). Since task VM-1035 the owner's Approve executes the stored
   call at once (the master replays it as the caller, once, unchanged, within 30 min) and puts the result on the card;
   the controller is not woken: its waiting CLI call (`--approval-wait`, default 120 s) prints the result, otherwise it
-  gets the outcome as context with the owner's next message (`GET /confirmations/:id`). Destructive: archive project, remove repo/volume, applied
+  gets the outcome as context with the owner's next message (`GET /confirmations/:id`), in the global controller chat
+  whose session made the call (the main chat when that one is closed, VM-2362). Destructive: archive project, remove repo/volume, applied
   prune/disk GC, MCP catalog changes. The global controller also manages the MCP catalog and node tools, prune and
   disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
   automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58)
