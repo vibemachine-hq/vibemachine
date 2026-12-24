@@ -931,6 +931,11 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     await check(page, w, info, 'memory-replaced-by');
     await entry.getByRole('button', { name: kept.title }).click();
     await expect(entry.getByRole('heading', { name: kept.title })).toBeVisible();
+    // Notes are not in the default list, so the entry is open by its link only: deleting it closes it (VM-2610).
+    await entry.getByRole('button', { name: 'Delete entry' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page).not.toHaveURL(/entry=/);
+    await expect(page.getByText('Entry not found')).toHaveCount(0);
   });
   await step(
     page,
