@@ -9,6 +9,7 @@ import type { Account, ApiToken, ApiTokenCreated, Project, Secret } from '@vibem
 import { Copy, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
+import { forgetNewToken, keepNewToken, useNewTokens } from '../../lib/newTokens.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
@@ -745,19 +746,23 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
     queryFn: async () => (await api.ops.listTokens({ query: { limit: 200 } })).items as ApiToken[],
   });
   const projects = useProjects();
-  const [created, setCreated] = useState<ApiTokenCreated | null>(null);
+  const created = useNewTokens();
   const [revoking, setRevoking] = useState<ApiToken | null>(null);
   const [renaming, setRenaming] = useState<ApiToken | null>(null);
-  const [copied, copy, resetCopied] = useCopied();
   const revoke = useMutation({
     mutationFn: (id: string) => api.ops.deleteToken({ params: { id } }),
     onSuccess: (_r, id) => {
-      setRevoking(null);
+      setRevoking((t) => (t?.id === id ? null : t));
       // A revoked token's shown-once value is useless now: drop its banner (task 401).
-      setCreated((c) => (c?.token.id === id ? null : c));
+      forgetNewToken(id);
       void qc.invalidateQueries({ queryKey: ['tokens'] });
     },
   });
+  // One mutation serves every row: each dialog starts without the error of the one before (VM-2590).
+  const askRevoke = (t: ApiToken | null) => {
+    revoke.reset();
+    setRevoking(t);
+  };
   // Run, node and join tokens are minted by the system; the owner manages owner and controller tokens here.
   const shown = (q.data ?? []).filter((t) => t.scope === 'owner' || t.scope.startsWith('controller:'));
   const scopeLabel = (s: string) => tokenScopeLabel(s, projects.data ?? []);
@@ -769,26 +774,9 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           phone="hidden"
           right={<span className="max-md:hidden">run and node tokens are issued automatically and not listed</span>}
         />
-        {created ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-bd bg-[color-mix(in_srgb,var(--ac)_8%,transparent)] px-4 py-2.5">
-            <span className="text-[13px] font-semibold">{`Copy “${created.token.name}” now — shown once:`}</span>
-            <input
-              id="new-token-secret"
-              aria-label="New token"
-              readOnly
-              value={created.secret}
-              onFocus={(e) => e.currentTarget.select()}
-              className="h-8 min-w-0 flex-1 basis-60 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11"
-            />
-            <Button label="Copy token" onClick={() => copy(created.secret, 'new-token-secret')}>
-              <Copy size={14} aria-hidden="true" />
-              {copied ? 'Copied' : 'Copy'}
-            </Button>
-            <Button square label="Dismiss" onClick={() => setCreated(null)}>
-              <X size={14} aria-hidden="true" />
-            </Button>
-          </div>
-        ) : null}
+        {created.map((t) => (
+          <NewTokenBanner key={t.token.id} created={t} />
+        ))}
         {q.error ? (
           <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
         ) : !q.data ? (
@@ -851,7 +839,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
                         <Button square label={`Rename ${t.name || 'token'}`} onClick={() => setRenaming(t)}>
                           <Pencil size={13} aria-hidden="true" />
                         </Button>
-                        <Button kind="danger" onClick={() => setRevoking(t)}>
+                        <Button kind="danger" onClick={() => askRevoke(t)}>
                           Revoke
                         </Button>
                       </span>
@@ -867,8 +855,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
         <CreateTokenDialog
           onClose={() => onCreating(false)}
           onCreated={(t) => {
-            setCreated(t);
-            resetCopied();
+            keepNewToken(t);
             onCreating(false);
           }}
         />
@@ -877,10 +864,10 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
       {revoking ? (
         <Dialog
           title={`Revoke “${revoking.name}”?`}
-          onClose={() => setRevoking(null)}
+          onClose={() => askRevoke(null)}
           actions={
             <>
-              <Button onClick={() => setRevoking(null)}>Cancel</Button>
+              <Button onClick={() => askRevoke(null)}>Cancel</Button>
               <Button kind="danger" disabled={revoke.isPending} onClick={() => revoke.mutate(revoking.id)}>
                 Revoke
               </Button>
@@ -891,6 +878,33 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           {revoke.error ? <ErrorLine className="mt-2">{errorMessage(revoke.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
+    </div>
+  );
+}
+
+/** The value of a new token, shown until it is dismissed: the master never shows it again. */
+function NewTokenBanner({ created }: { created: ApiTokenCreated }) {
+  const [copied, copy] = useCopied();
+  const { id, name } = created.token;
+  const field = `new-token-${id}`;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-bd bg-[color-mix(in_srgb,var(--ac)_8%,transparent)] px-4 py-2.5">
+      <span className="min-w-0 text-[13px] font-semibold [overflow-wrap:anywhere]">{`Copy “${name}” now — shown once:`}</span>
+      <input
+        id={field}
+        aria-label={`New token ${name}`}
+        readOnly
+        value={created.secret}
+        onFocus={(e) => e.currentTarget.select()}
+        className="h-8 min-w-0 flex-1 basis-60 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11 max-md:basis-40"
+      />
+      <Button label={`Copy token ${name}`} onClick={() => copy(created.secret, field)}>
+        <Copy size={14} aria-hidden="true" />
+        {copied ? 'Copied' : 'Copy'}
+      </Button>
+      <Button square label={`Dismiss ${name}`} onClick={() => forgetNewToken(id)}>
+        <X size={14} aria-hidden="true" />
+      </Button>
     </div>
   );
 }
