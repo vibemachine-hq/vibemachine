@@ -474,10 +474,13 @@ function RunTaskLine({
     <span className={`flex min-w-0 items-baseline gap-1.5 text-[13px] text-tx ${className}`} data-testid="run-task">
       <EntityLink
         to={{ kind: 'task', project: slug, key: task.key }}
-        className={wrap ? 'line-clamp-2 min-w-0 [overflow-wrap:anywhere]' : 'min-w-0 truncate'}
+        className={wrap ? 'min-w-0' : 'min-w-0 truncate'}
         title={task.title}
       >
-        <span className="font-mono text-[11px] text-tx3">{task.key}</span> {task.title}
+        {/* Clamped inside the link: a clamp on the link itself cuts its 44 px hit area (VM-2708). */}
+        <span className={wrap ? 'line-clamp-2 [overflow-wrap:anywhere]' : undefined}>
+          <span className="font-mono text-[11px] text-tx3">{task.key}</span> {task.title}
+        </span>
       </EntityLink>
       {task.more > 0 ? <span className="shrink-0 text-[11px] text-tx3">{`+${task.more} more`}</span> : null}
     </span>
@@ -798,7 +801,7 @@ function RunCard({
   return (
     <li className={`overflow-hidden rounded-lg border border-bd bg-s1 ${fresh ? 'vm-fade-in' : ''}`}>
       {/* The whole card opens the run (task 534's row pattern), so the node and account inside can be links (VM-2156). */}
-      <div {...rowProps()} className={`${ROW} flex flex-col gap-1 px-3 py-2`}>
+      <div {...rowProps()} className={`${ROW} flex flex-col gap-1 px-3 py-2 max-md:py-2.5`}>
         {task ? (
           <>
             <span className="flex min-w-0 items-baseline gap-2">
