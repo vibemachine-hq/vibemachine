@@ -587,8 +587,10 @@ export class AccountService {
     });
   }
 
-  delete(account: Account, actor: string): void {
-    this.atomic(() => {
+  /** Deletes the account; returns the names of the secrets that went with it. */
+  delete(account: Account, actor: string): string[] {
+    return this.atomic(() => {
+      const deleted: string[] = [];
       // Deleting it clears `account_id` of its runs: sessions that may still be resumed remember it (VM-2330).
       for (const status of ['queued', 'starting', 'running', 'idle'] as const) {
         for (const run of this.opts.repos.runs.list({ status })) {
@@ -601,7 +603,7 @@ export class AccountService {
       // A secret the account created for itself (task 527) goes with it unless another account uses it.
       const s = account.secret;
       if (s?.startsWith(ACCOUNT_SECRET_PREFIX) && !this.opts.repos.accounts.list().some((a) => a.secret === s)) {
-        this.opts.vault?.delete(s);
+        if (this.opts.vault?.delete(s)) deleted.push(s);
       }
       this.opts.events?.publish({
         type: 'account.deleted',
@@ -609,6 +611,7 @@ export class AccountService {
         summary: `account ${account.name} deleted`,
         data: { id: account.id, name: account.name },
       });
+      return deleted;
     });
   }
 
