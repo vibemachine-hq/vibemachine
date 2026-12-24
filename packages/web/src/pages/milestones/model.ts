@@ -8,6 +8,7 @@
 import type { MilestoneCreate, MilestonePatch, MilestoneView, Task, TaskStatus } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 import type { Tone } from '../../ui/kit.js';
+import { criteriaText, parseCriteria, sameCriteria } from '../../ui/criteria.js';
 
 export type MilestoneClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -233,20 +234,14 @@ export interface MilestoneForm {
   /** Create only; empty = the master picks the next `M<n>`. */
   key: string;
   title: string;
-  /** One criterion per line. */
+  /** One criterion per line, its further lines indented (`criteriaText`). */
   acceptance: string;
 }
 
 export const EMPTY_MILESTONE_FORM: MilestoneForm = { key: '', title: '', acceptance: '' };
 
-const lines = (s: string) =>
-  s
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-
 export function milestoneFormOf(m: MilestoneView): MilestoneForm {
-  return { key: m.key, title: m.title, acceptance: m.acceptance.join('\n') };
+  return { key: m.key, title: m.title, acceptance: criteriaText(m.acceptance) };
 }
 
 /** Client-side checks (the master validates again). `existing` = keys in use, for new milestones. */
@@ -265,7 +260,7 @@ export function createMilestoneBody(f: MilestoneForm, ms: readonly MilestoneView
   const body: MilestoneCreate = { title: f.title.trim() };
   const key = f.key.trim().toUpperCase();
   if (key) body.key = key;
-  const acc = lines(f.acceptance);
+  const acc = parseCriteria(f.acceptance);
   if (acc.length) body.acceptance = acc;
   if (ms.length) body.order = Math.max(...ms.map((m) => m.order)) + 1;
   return body;
@@ -275,8 +270,8 @@ export function createMilestoneBody(f: MilestoneForm, ms: readonly MilestoneView
 export function milestonePatchBody(before: MilestoneForm, after: MilestoneForm): MilestonePatch {
   const p: MilestonePatch = {};
   if (after.title.trim() !== before.title.trim()) p.title = after.title.trim();
-  const acc = lines(after.acceptance);
-  if (acc.join('\n') !== lines(before.acceptance).join('\n')) p.acceptance = acc;
+  const acc = parseCriteria(after.acceptance);
+  if (!sameCriteria(acc, parseCriteria(before.acceptance))) p.acceptance = acc;
   return p;
 }
 

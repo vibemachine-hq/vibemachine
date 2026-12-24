@@ -47,6 +47,7 @@ import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { CRITERIA_HINT } from '../../ui/criteria.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
@@ -472,7 +473,7 @@ function DrawerBody({
                 >
                   {m.checked ? <Check size={11} /> : null}
                 </span>
-                <span className="min-w-0">{a}</span>
+                <span className="min-w-0 whitespace-pre-wrap">{a}</span>
               </li>
             ))}
           </ul>
@@ -708,8 +709,8 @@ export function MilestoneFormDialog({
           />
           <p className="text-[11px] text-tx3">
             {base.m?.checked || base.m?.failed_check
-              ? 'One criterion per line. Changing them clears the last check.'
-              : 'One criterion per line; a test run checks them.'}
+              ? `${CRITERIA_HINT} Changing them clears the last check.`
+              : `${CRITERIA_HINT} A test run checks them.`}
           </p>
         </div>
         {!base.m && all.length ? (
