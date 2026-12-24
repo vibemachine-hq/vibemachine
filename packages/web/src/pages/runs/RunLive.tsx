@@ -37,6 +37,7 @@ import {
   limitSource,
   runDuration,
   timeLimit,
+  monitorPollMs,
   type MonitorProcess,
 } from './model.js';
 
@@ -137,9 +138,14 @@ function LiveBody({
     queryKey: monitorKey(run.id),
     queryFn: () => api.ops.getRunMonitor({ params: { id: run.id } }) as Promise<RunMonitor>,
     enabled: running,
-    refetchInterval: (q) => (q.state.error ? false : 5000),
+    refetchInterval: (q) => monitorPollMs(q.state.error, 5000),
+    // The next poll is the retry.
     retry: false,
   });
+  // Without any answer so far each poll clears the error while it runs: the last one keeps the notice from flickering.
+  const [lastError, setLastError] = useState<unknown>(null);
+  if (monitor.error && monitor.error !== lastError) setLastError(monitor.error);
+  const monitorError = monitor.error ?? (monitor.data ? null : lastError);
   const snap = useRunTranscript(run.id, true);
   // `facts` is mutated in place; the snapshot object changes with every update.
   const inputs = useOwnerInputs(run.id);
@@ -179,9 +185,9 @@ function LiveBody({
         <div className="flex min-w-0 flex-col gap-3 max-lg:order-1" aria-label="Run monitor">
           {!running ? (
             <Note>{`The run is ${run.status}; the monitor starts when it runs.`}</Note>
-          ) : monitor.error ? (
+          ) : monitorError ? (
             // VM-617: a failed request keeps the cards (limits from the run, '–' for live values) under a notice.
-            <MonitorFailed run={run} project={project} error={monitor.error} stale={monitor.data ?? null} />
+            <MonitorFailed run={run} project={project} error={monitorError} stale={monitor.data ?? null} />
           ) : !monitor.data ? (
             <Note>Loading…</Note>
           ) : (

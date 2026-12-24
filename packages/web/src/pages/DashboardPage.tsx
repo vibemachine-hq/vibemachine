@@ -52,7 +52,7 @@ import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { PROJECTS_KEY, runHref, useProjectMap } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
-import { shortRun } from './runs/model.js';
+import { monitorPollMs, shortRun } from './runs/model.js';
 import {
   ACTIVE_RUN,
   GLOBAL_EFFECTIVE_KEY,
@@ -560,10 +560,10 @@ function RunCard({
   const monitor = useQuery({
     queryKey: ['runs', 'monitor', run.id],
     queryFn: () => api.ops.getRunMonitor({ params: { id: run.id } }),
-    // Only for running runs on a node that reports (task 327); after an error (409: the node is not connected) the
-    // card stops asking instead of logging a failed request every 15 s.
+    // Only for running runs on a node that reports (task 327); while the node is not connected (409) the card asks
+    // seldom instead of logging a failed request every 15 s, other failures are tried again (VM-2722).
     enabled: run.status === 'running' && nodeReports(node),
-    refetchInterval: (q) => (q.state.error ? false : 15_000),
+    refetchInterval: (q) => monitorPollMs(q.state.error, 15_000),
     retry: false,
   });
   const prog = runProgress(run, limitMin);
