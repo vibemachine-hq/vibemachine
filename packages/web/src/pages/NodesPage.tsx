@@ -30,6 +30,7 @@ import { ApiError, api, errorMessage, isNotFound } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, fullTime, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
+import { TestMachinesCard } from './TestMachinesList.js';
 import { JoinTokensCard } from './JoinTokensCard.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
@@ -829,6 +830,7 @@ function NodeDetail() {
             <section aria-label="Docker" className="min-w-0">
               <ContainersPanel nodeId={n.id} card="Docker" />
             </section>
+            <NodeTestMachines node={n} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <NodeUpdateCard node={n} />
@@ -2032,6 +2034,20 @@ function GpusCard({ node }: { node: Node }) {
         } (gpu.enforce_vram: ${enforce ?? 'warn'}). Max shared runs and projects: Devices & GPUs.`}
       </p>
     </Card>
+  );
+}
+
+/** The test machines on the node, of every run (VM-2829): expert mode. */
+function NodeTestMachines({ node }: { node: Node }) {
+  const projects = useProjectMap();
+  const simple = useSimple();
+  if (simple) return null;
+  const projectOf = (run: string) => node.runs_resources?.runs?.find((r) => r.run_id === run)?.project_id;
+  return (
+    <TestMachinesCard
+      scope={{ node: node.id }}
+      runLink={(run) => runHref(projects.get(projectOf(run) ?? ''), run) ?? null}
+    />
   );
 }
 

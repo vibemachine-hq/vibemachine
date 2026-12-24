@@ -435,6 +435,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   uncordonNode: { operationId: 'uncordonNode', method: 'POST', path: '/nodes/:id/uncordon', body: false },
   drainNode: { operationId: 'drainNode', method: 'POST', path: '/nodes/:id/drain', body: false },
   getTestMachines: { operationId: 'getTestMachines', method: 'GET', path: '/runs/:id/test-machines', body: false },
+  getNodeTestMachines: { operationId: 'getNodeTestMachines', method: 'GET', path: '/nodes/:id/test-machines', body: false },
   createTestMachine: { operationId: 'createTestMachine', method: 'POST', path: '/runs/:id/test-machines', body: true },
   execTestMachine: { operationId: 'execTestMachine', method: 'POST', path: '/runs/:id/test-machines/:tm/exec', body: true },
   copyIntoTestMachine: { operationId: 'copyIntoTestMachine', method: 'PUT', path: '/runs/:id/test-machines/:tm/files', body: false },

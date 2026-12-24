@@ -30,6 +30,7 @@ import { startOfToday } from './DashboardPage.js';
 import { TrashList, useTrash } from './settings/DeleteProject.js';
 import { DEFAULT_TEMPLATE_NAME } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
+import { ImportFolderDialog } from './projects/ImportFolder.js';
 import { ImportProjectDialog } from './projects/ProjectArchive.js';
 import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
@@ -292,16 +293,17 @@ export function ProjectsPage() {
       )}
       {creating === 'product' && <NewProjectDialog onClose={() => setCreating(null)} />}
       {creating === 'workshop' && <NewWorkshopDialog onClose={() => setCreating(null)} />}
+      {creating === 'folder' && <ImportFolderDialog onClose={() => setCreating(null)} />}
       {creating === 'import' && <ImportProjectDialog onClose={() => setCreating(null)} />}
     </div>
   );
 }
 
-type NewKind = 'product' | 'workshop' | 'import';
+type NewKind = 'product' | 'workshop' | 'folder' | 'import';
 
 /**
- * "+ New ▾" (task 331, DESIGN `NewWorkshop`): Project or Workshop, or a project archive from another master (VM-773);
- * importing a folder is a CLI command.
+ * "+ New ▾" (task 331, DESIGN `NewWorkshop`): Project or Workshop, a folder as a workshop (VM-2834), or a project
+ * archive from another master (VM-773).
  */
 function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
   const [open, setOpen] = useState(false);
@@ -347,10 +349,11 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
       </button>
       {open &&
         (simple ? (
-          // Simple mode (VM-2204): plain descriptions, the archive import under More options, no CLI hint.
+          // Simple mode (VM-2204): plain descriptions, the archive import under More options.
           <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
             {item('product', 'Project', 'Software project: agents plan, build and test it')}
             {item('workshop', 'Workshop', 'Chat workspace: ask an agent for one-off jobs')}
+            {item('folder', 'Import a folder', 'Your files become a workshop')}
             {more ? (
               item('import', 'Restore an exported project…', 'a project exported from another install')
             ) : (
@@ -369,11 +372,8 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
           <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
             {item('product', 'Project', 'repos, backlog, autonomous loop')}
             {item('workshop', 'Workshop', 'chat-first, ad-hoc or rare work')}
+            {item('folder', 'Import a folder', 'your files as a workshop')}
             {item('import', 'Import an archive', 'a project exported from a master')}
-            <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">
-              Import a folder as a workshop:{' '}
-              <code className="font-mono text-tx2">vibem project import-folder &lt;folder&gt;</code>
-            </p>
           </div>
         ))}
     </div>

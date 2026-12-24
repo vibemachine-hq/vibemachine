@@ -5160,6 +5160,17 @@ const nodeRoutes = defineRoutes({
     params: IdParams,
     response: TestMachineList,
   },
+  getNodeTestMachines: {
+    method: 'GET',
+    path: '/nodes/:id/test-machines',
+    summary:
+      'The test machines on a node, of every run (VM-2829); a node that is not connected or could not answer is in ' +
+      '`errors`. Remove one through its run: DELETE /runs/:run_id/test-machines/:tm',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: TestMachineList,
+  },
   createTestMachine: {
     method: 'POST',
     path: '/runs/:id/test-machines',

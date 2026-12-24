@@ -76,6 +76,8 @@ const ROOT: Record<string, string> = {
   secret: 'secrets',
   skill: 'skills',
   template: 'templates',
+  // The test machine lists of a run and a node (VM-2829).
+  test_machine: 'test-machines',
   token: 'tokens',
 };
 

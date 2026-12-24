@@ -7220,6 +7220,9 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   host's configuration. One top folder is the import's root and gives the name; `__MACOSX/` is dropped. The files are
   committed on top of the seeded workspace while the project is created, with the git provider's own credential, so a
   failure leaves no project behind. `dry_run=true` stops after the checks: no project, commit or memory entry.
+  Web UI (VM-2834): Projects › New › **Import a folder** takes an archive (chosen or dropped) or, on a desktop, a folder,
+  which the browser packs into a `.tar.gz` without its `.git`. A dry run lists what is taken and left out, then a name
+  and Import; the workshop opens. An upload shows its progress and can be cancelled until it is sent.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
@@ -8116,7 +8119,10 @@ only privileged containers a run can obtain.
   and the self-test raise no items about it. The Nodes list hides test nodes by default ("Show test machines (n)",
   `?test=1`), and Start run does not offer them; their removal resolves their items (VM-326).
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
-  later); a UI beyond the Activity events and the test node's pill.
+  later).
+- **UI (VM-2829, expert mode)**: the run page's Details tab lists the run's machines (name, node, memory, expiry) and
+  the node page's System tab those of every run on the node (`GET /nodes/:id/test-machines`, owner and global controller), both with Remove
+  after a confirmation.
 
 ### 17.44 Integrations (task VM-816, owner 2026-12-06; planned, milestones M13–M20)
 
