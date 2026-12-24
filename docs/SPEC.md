@@ -5217,8 +5217,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   starting, running, idle — idle controllers/chats resume their session) and of every run linked to an open task (not
   done/cancelled); finished transcripts still plain (the master stopped before finalising) are compressed. Every other
   run's transcript is deleted (`transcript_ref` → null), and its node deletes the provider session files the platform
-  created for it in the node's account dir (`sessions.prune`, proto 31: Claude's `projects/<cwd>/<session>.jsonl`, its
-  subagent dir and todos; Codex rollouts) — `session_ref` → null once the node confirmed, else asked again on the
+  created for it in the node's account dirs (`sessions.prune`, proto 31: Claude's `projects/<cwd>/<session>.jsonl`, its
+  subagent dir, todos, file history and session env; Codex rollouts; searched by session id in every account dir, since
+  a run may have moved to another account or used a login made by hand, VM-2333) — `session_ref` → null once the node
+  confirmed that nothing of the session is left, else asked again on the
   next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
   The first `gc` after an update to VM-2280 also applies the current redaction once to every stored transcript and its
   search index (recorded in `data_migrations`; repeated on the next pass when a transcript could not be written).
