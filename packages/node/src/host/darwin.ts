@@ -46,6 +46,7 @@ import {
   sudoersDropIn,
   type HostCommandResult,
 } from './runtime.js';
+import { removeTree } from '../remove-tree.js';
 
 /** Where a session's process starts. */
 export interface DarwinSpawnOptions {
@@ -275,7 +276,7 @@ export class DarwinHostRuntime implements Runtime {
     const unit = hostUnitName(spec.runId);
     const dir = this.runDir(unit);
     await this.killLeftover(unit);
-    await rm(dir, { recursive: true, force: true });
+    await removeTree(dir);
     const home = join(dir, 'home');
     const tmp = join(dir, 'tmp');
     const bin = join(dir, 'bin');
@@ -406,7 +407,7 @@ export class DarwinHostRuntime implements Runtime {
     const done = (async (): Promise<RuntimeExit> => {
       const res = await closed;
       if (spec.fullAccess) await this.revokeSudo(unit);
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      await removeTree(dir).catch(() => undefined);
       await rm(join(this.statesDir(), `${unit}.json`), { force: true }).catch(() => undefined);
       const signal = res.signal ?? undefined;
       const signo = signal ? (constants.signals as Record<string, number>)[signal] : undefined;
@@ -595,7 +596,7 @@ export class DarwinHostRuntime implements Runtime {
     for (const u of orphans) {
       await this.killLeftover(u.id);
       await this.revokeSudo(u.id);
-      await rm(this.runDir(u.id), { recursive: true, force: true }).catch(() => undefined);
+      await removeTree(this.runDir(u.id)).catch(() => undefined);
       await rm(join(this.statesDir(), `${u.id}.json`), { force: true }).catch(() => undefined);
       this.opts.log?.(`host runtime: removed orphan session ${u.id}`);
     }

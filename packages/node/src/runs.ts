@@ -292,7 +292,7 @@ export interface RunExecutorOptions {
     ): Promise<void>;
     release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
     /** Removes session dirs of sessions not in `active` (node start, task 274). */
-    reapSessions?(active: ReadonlySet<string>): Promise<string[]>;
+    reapSessions?(active: ReadonlySet<string>, failed?: (id: string, err: Error) => void): Promise<string[]>;
     /** Removes the old shared repo mirrors no session borrows from any more (node start, VM-955). */
     removeLegacyMirrors?(): Promise<string[]>;
   };
@@ -974,6 +974,7 @@ export class RunExecutor {
             ...this.salvaging,
             ...this.salvageTimers.keys(),
           ]),
+          (id, err) => this.opts.log?.(`removing leftover session dir ${id} failed: ${err.message}`),
         )
         .catch((err: Error) => {
           this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);

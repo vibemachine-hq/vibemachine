@@ -9,10 +9,11 @@
  * Other volumes are never touched (CLAUDE.md rule 2). A native install (no container) stops and exits; its service unit
  * stays for the owner to disable.
  */
-import { readdir, rm } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { NodeRemoveResult } from '@vibem/shared';
 import { VIBEM_LABELS } from '@vibem/shared/node';
+import { removeTree } from './remove-tree.js';
 
 export interface SelfRemoveDocker {
   json<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T>;
@@ -25,7 +26,7 @@ export interface SelfRemoveFs {
 
 export const hostRemoveFs: SelfRemoveFs = {
   readdir: (dir) => readdir(dir),
-  rm: (path) => rm(path, { recursive: true, force: true, maxRetries: 2 }),
+  rm: (path) => removeTree(path, { maxRetries: 2 }),
 };
 
 export interface SelfRemoveOptions {
