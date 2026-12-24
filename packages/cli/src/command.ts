@@ -126,6 +126,11 @@ export function isShow(cmd: Command): boolean {
   return !cmd.list && (last === 'show' || last === 'get');
 }
 
+/** A typed number, NaN for a blank value: `Number('')` is 0, so an unset shell variable would count as 0 (VM-2293). */
+export function numberOf(raw: string): number {
+  return raw.trim() === '' ? NaN : Number(raw);
+}
+
 export const WRITE_OPTIONS: Record<string, OptionSpec> = {
   'if-version': { type: 'string', value: '<n>', description: 'fail with a conflict unless the entity is at version n' },
 };

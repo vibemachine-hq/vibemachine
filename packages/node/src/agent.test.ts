@@ -507,4 +507,30 @@ describe('a master that drops the channel right after the welcome (VM-630)', () 
     expect(sent.at(-1)).toMatchObject({ type: 'run.exit', run_id: '01JQ00000000000000000000B2' });
     agent.stop();
   });
+
+  it('answers a stop sent after the welcome only after the queued exits (VM-2288: the master relies on it)', async () => {
+    vi.useFakeTimers();
+    const sent: { type: string; request_id?: string }[] = [];
+    const { agent, sockets } = flappy(sent, []);
+    const run_id = '01JQ00000000000000000000B2';
+    agent.reportRun({ type: 'run.exit', run_id, at: new Date().toISOString(), outcome: 'success' } as never);
+    agent.start();
+    const socket = sockets[0]!;
+    socket.readyState = 1;
+    socket.onopen?.({});
+    const stop = (request_id: string) =>
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'run.stop', request_id, run_id, reason: 'stopped by owner' }),
+      });
+    stop('at-hello');
+    await vi.advanceTimersByTimeAsync(0);
+    welcome(socket);
+    stop('later');
+    await vi.advanceTimersByTimeAsync(0);
+    const order = sent.flatMap((m) =>
+      m.type === 'command.result' ? [m.request_id] : m.type === 'run.exit' ? ['exit'] : [],
+    );
+    expect(order).toEqual(['at-hello', 'exit', 'later']);
+    agent.stop();
+  });
 });

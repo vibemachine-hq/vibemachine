@@ -995,7 +995,6 @@ export const runCommands: Command[] = [
     path: ['controller', 'chat', 'ls'],
     summary:
       "the global controller's open chats (VM-2117): id, main, state (working / active / sleeping), last activity, title",
-    list: true,
     async run(ctx) {
       const r = await ctx.call('getControllerChats', {});
       ctx.print(r, () => [
@@ -1525,9 +1524,9 @@ export function stopLine(r: Run): string {
       (f.delivered === false ? ' — the session takes no live input: its next `vibem next` tells it' : '')
     );
   }
-  // A stop that reached no node (VM-2014): it waits for the node to reconnect, then the node stops the session.
+  // A stop no node took (VM-2014, VM-2288): sent again when the node is back and every 30 s, then it stops the session.
   if (r.stamps?.stop_pending && (r.status === 'running' || r.status === 'starting')) {
-    return `${r.id} stopping: the node is not connected; the stop is sent when it is back`;
+    return `${r.id} stopping: the node is not connected or did not answer; the stop is sent again`;
   }
   return `${r.id} ${r.status === 'running' || r.status === 'starting' ? 'stopping (the node stops the session)' : runState(r)}`;
 }

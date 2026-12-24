@@ -199,11 +199,14 @@ export interface RunDispatcher {
   mergeEnded?(run: Run): void;
   /** Takeover (task 81): interrupts the run on its node, keeping the session resumable (`idle`). */
   takeover?(run: Run, reason: string): Promise<void>;
-  /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
+  /**
+   * Asks the node to stop the run's session; the node reports the exit. False = the node has no such session; a
+   * rejection = no answer (not connected, a timeout), which says nothing about the session (VM-2288).
+   */
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
   /**
-   * Whether the node's channel is up now (VM-2014): a stop that failed on a connected node (it has no such session)
-   * ends the run; one that failed on a disconnected node waits for it. Absent = not known (treated as disconnected).
+   * Whether the node's channel is up now (VM-2014): a stop that a connected node refused (it has no such session)
+   * ends the run; one it did not get or answer waits. Absent = not known (treated as disconnected).
    */
   nodeConnected?(nodeId: string): boolean;
   /** Manual control on the run's node (task 184); the node's new control state. */
@@ -1325,7 +1328,7 @@ export class RunService {
       }
       return ended;
     }
-    const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => false);
+    const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => null);
     // The session may have gone idle while the stop was on its way (its turn ended first; task VM-93): the idle
     // report could not know about the stop, so the run would stay resumable — end it now, an idle one has no process.
     const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
@@ -1335,13 +1338,14 @@ export class RunService {
       this.dispatcher.mergeEnded?.(ended);
       return ended;
     }
-    // The node is only disconnected (VM-2014; past the unreachable grace its runs are lost already): the stop waits
-    // for it, so the node still interrupts the run, pushes what was committed and the run merges as usual.
+    // The node is only disconnected (VM-2014; past the unreachable grace its runs are lost already) or did not answer
+    // (VM-2288): the stop waits for it, so the node still interrupts the run, pushes what was committed and the run
+    // merges as usual.
     if (
       !delivered &&
       now.node_id &&
       now.status === 'running' &&
-      this.dispatcher.nodeConnected?.(now.node_id) !== true
+      (delivered === null || this.dispatcher.nodeConnected?.(now.node_id) !== true)
     ) {
       return this.pendStop(now, reason, actor, kill);
     }
@@ -1648,7 +1652,7 @@ export class RunService {
     this.opts.runLog?.record(run.id, {
       step: 'session',
       state: 'info',
-      output: `Stop not delivered: the node is not connected; it is sent when the node is back (${reason})`,
+      output: `Stop not delivered: the node is not connected or did not answer; it is sent again (${reason})`,
     });
     return this.opts.repos.runs.update(run.id, {
       reason,
@@ -1660,16 +1664,19 @@ export class RunService {
    * Sends a stop that waited for the run's node (VM-2014): when the node reports the session again and on the 30 s
    * tick. A soft stop's window is over by then, so it is a kill (the session had its wrap-up turn). True when the node
    * took it; the pending stop is cleared then and the run ends with the node's exit and the stop's reason.
+   *
+   * A node that has no such session ends the run here, since nothing will report its exit. Not so with `atHello`
+   * (VM-2288): the stop goes out before `welcome`, and the node sends the exits it queued only after that, so the
+   * session it "does not have" may be one whose exit is on its way. The tick's stop is answered after those exits.
    */
-  async deliverPendingStop(run: Run): Promise<boolean> {
+  async deliverPendingStop(run: Run, atHello = false): Promise<boolean> {
     const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     const pending = fresh.stamps?.stop_pending;
     if (!pending || !this.dispatcher || ENDED_RUN_STATUSES.has(fresh.status)) return false;
     const kill = pending.kill || !!fresh.stamps.soft_stop;
-    const delivered = await this.dispatcher.stop(fresh, pending.reason, kill).catch(() => false);
+    const delivered = await this.dispatcher.stop(fresh, pending.reason, kill).catch(() => null);
     if (!delivered) {
-      // The node is back but has no such session: nothing will report the exit.
-      if (fresh.node_id && this.dispatcher.nodeConnected?.(fresh.node_id) === true) {
+      if (delivered === false && !atHello && fresh.node_id && this.dispatcher.nodeConnected?.(fresh.node_id) === true) {
         const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
         if (!ENDED_RUN_STATUSES.has(now.status)) {
           this.end(now, 'stopped', `${pending.reason} (not running on its node)`, pending.actor);

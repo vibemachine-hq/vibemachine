@@ -1267,7 +1267,7 @@ export async function buildApp({
           ...(gitProviders ? { legacyGit: (name: string) => gitProviders.get(name) } : {}),
           projectGitName: (projectId: string) => {
             try {
-              return projectGit.forProject(projectId).name;
+              return projectGit.nameFor(projectId);
             } catch {
               return undefined;
             }

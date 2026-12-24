@@ -76,10 +76,11 @@ describe('the credential at a repo remote (VM-2429)', () => {
           .map(() => f.replaceAll('\\', '/')),
       )
       .sort();
-    // A new reader of a repo goes through `repoCredential`. These four check the remote themselves:
+    // A new reader of a repo goes through `repoCredential`. These five check the remote themselves:
     expect(direct).toEqual([
       'api/git.ts', // a remote the provider says it hosts, before its project exists
       'app.ts', // a remote given as a provider ref (`inspectRemote`)
+      'projects/folder-import.ts', // pushes into the workspace repo the provider just provisioned (`fill`)
       'projects/history.ts', // pushes into a repo the provider just provisioned
       'runs/dispatch.ts', // node credentials, only for repos with provider access
     ]);

@@ -6056,7 +6056,10 @@ usual with the stop's reason. A stop (any, the owner's too) that finds the node 
 for an update, or not reconnected yet after a master restart — keeps the run running with the stop pending
 (`stamps.stop_pending {reason, actor, kill, at}`, VM-2014) and goes out when the node reports the session again or on
 the next 30 s tick, as a kill when a soft stop's window is over; a node that stays away past the unreachable grace
-loses its runs as before. A run that ends by itself in the window is not stopped again. Guards keep refusing during
+loses its runs as before. A stop a connected node does not answer waits the same way. The run's own exit decides
+(VM-2288): a node that answers the stop at its reconnect with "no such session" may still have the run's exit queued
+(§3.3, it follows the `welcome`), so only the same answer to a later tick's stop ends the run without an exit. A run
+that ends by itself in the window is not stopped again. Guards keep refusing during
 the window: creating calls stay refused, and after an `api_calls` trip only 30 plain calls pass (`WIND_DOWN_CALLS`,
 enough for handoffs, reviews and the summary). A run that is not running on a node, or whose session takes no live
 input (Codex, scripted sessions), is stopped at once — still through its node, so its commits are pushed. The owner's
@@ -8684,7 +8687,7 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 /integrations/:ref/mcp`, `vibem integration mcp`) and the generated MCP entry. The capabilities are
 `integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
 `integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
-project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
+project's current git provider (its record, not its kind) counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
 `vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|wait|logs|jobs|checks` over the git ops
 `ci.runs`, `ci.run`, `ci.logs` (VM-1382: a run's failed or named jobs with their highlights and last lines), `ci.jobs` and
 `ci.checks` (VM-1769: a run's jobs; the checks of a branch, tag or commit), `repo.rulesets` (`vibem repo rulesets`) and
