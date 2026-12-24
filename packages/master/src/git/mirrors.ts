@@ -26,6 +26,9 @@
  * size, denied paths). Findings fail the job at once and open a "mirror push blocked" item (gate `mirror_scan`, owner
  * only) with fix-and-retry / allow-once / false-positive actions. Under `push_public` an auto push is a scan-only job
  * first; the approval is asked after a clean scan and its card shows it.
+ *
+ * Git LFS (task VM-2967, `mirror-lfs.ts`): the contents the pushed commits point to are copied to the mirror's LFS server
+ * before the push; a mirror without LFS refuses commits that bring such files.
  */
 import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -56,6 +59,8 @@ import {
   type GitleaksRunner,
   type MirrorScan,
 } from './mirror-scan.js';
+import { LfsUpstream } from './lfs-upstream.js';
+import { copyLfsContents, MirrorWithoutLfs, rangePointers } from './mirror-lfs.js';
 import { parseCredential, repoCredential } from './remote-creds.js';
 import type { ProjectGit } from './providers.js';
 import { reviewMoves } from './ref-events.js';
@@ -205,6 +210,8 @@ export interface MirrorPushOptions {
   sshSource?: (repo: Repo) => SshUpstream;
   /** Key dirs and ssh program of SSH sources. */
   ssh?: SshGitOptions;
+  /** Git LFS servers of the source and the mirror (VM-2967); the default asks http(s) remotes only. */
+  lfs?: LfsUpstream;
 }
 
 /** The pre-push scan settings of a project (task VM-869); defaults when the stored config is invalid. */
@@ -304,6 +311,7 @@ class PermanentFailure extends Error {
 export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
   const run = opts.exec ?? hostGitExec;
   const scanner = opts.gitleaks ?? hostGitleaks();
+  const lfs = opts.lfs ?? new LfsUpstream();
   return async ({ job, params, log, signal }) => {
     // A cancel (or the master's shutdown) ends the git or gitleaks process at work and lets no further one start.
     const stopped = () => new Error(`stopped before the push to the mirror (${String(signal.reason)})`);
@@ -482,6 +490,34 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     if (params.await_approval === true) {
       log(`clean: waiting for the owner's approval (${MIRROR_GATE})`);
       return { status: 'awaiting_approval', ...base, scan: scanJson };
+    }
+    // Before the refs (VM-2967): the mirror never holds a pointer whose contents are still on their way.
+    const pointers = await unlessStopped(() => rangePointers(exec, cache, sha, exclude, signal));
+    if (pointers.length) {
+      const upstream = (url: string, creds: Creds) => ({
+        url,
+        project: repo.project_id,
+        ...(creds
+          ? { authorization: `Basic ${Buffer.from(`${creds.username}:${creds.password}`).toString('base64')}` }
+          : {}),
+      });
+      await step(`Git LFS files of ${refLabel(branch)} for mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
+        unlessStopped(() =>
+          copyLfsContents({
+            lfs,
+            source: viaSsh ? { ssh: opts.sshSource!(repo), project: repo.project_id } : upstream(repo.remote, source),
+            mirror: upstream(mirror.url, target),
+            files: pointers,
+            signal,
+            log,
+          }),
+        ),
+      ).catch((err: Error) => {
+        // Trying again changes nothing.
+        if (err.cause instanceof MirrorWithoutLfs)
+          throw new PermanentFailure(err.message, { status: 'no_lfs', ...base, scan: scanJson });
+        throw err;
+      });
     }
     log(`push ${refLabel(branch)} (${sha.slice(0, 12)}) to mirror ${mirror.name} ${mirror.url}`);
     // Without the signal: a push that is cut off may have arrived or not, one that ends says so.

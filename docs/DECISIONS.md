@@ -7191,3 +7191,10 @@ the master's host and port. This hit container runs too, not only host runs. And
 `http.curloptResolve`: host runs now use the master's own address when its certificate names it, which works with any
 git version, and keep the pinned name otherwise. A relay on the node would have covered an address outside the
 certificate as well, but it is one more server with run tokens; the owner can add the address to `VIBEM_PUBLIC_HOSTS`.
+
+### 2026-12-24 — A mirror push copies Git LFS contents before the refs (VM-2967)
+
+The master streams each file from the source's LFS server to the mirror's and keeps no copy. A mirror without LFS refuses
+the push, by file name, as the runs' proxy does. Contents the source itself lacks do not hold a push back: a project whose
+`.lfsconfig` names another server has a complete mirror, since the clone reads the same file, and contents lost long ago
+would otherwise block the mirror for good. The job's log names them.
