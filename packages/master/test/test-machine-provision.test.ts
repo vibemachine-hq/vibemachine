@@ -5,15 +5,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  defaultWebSocketFactory,
-  joinMaster,
-  NodeAgent,
-  nodeHello,
-  ProbeClient,
-  type ProbeRunFn,
-  type TestMachineHandler,
-} from '@vibem/node';
+import { joinMaster, NodeAgent, nodeHello, ProbeClient, type ProbeRunFn, type TestMachineHandler } from '@vibem/node';
 import type {
   Node,
   NodeTestMachine,
@@ -33,6 +25,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { NodeTls } from '../src/tls/node-tls.js';
+import { probeWebSocket } from './probe-ws.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
 
@@ -185,7 +178,7 @@ function probeClient(token: string, run: ProbeRunFn, hostname: string) {
       networkInterfaces: () => ({}),
       now: () => Date.now(),
     },
-    connect: defaultWebSocketFactory,
+    connect: probeWebSocket,
     register: async (master, body) => {
       const res = await fetch(`${master}/api/v1/probes/register`, {
         method: 'POST',

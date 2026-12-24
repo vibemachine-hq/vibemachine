@@ -130,6 +130,12 @@ const WITH_ID: readonly ProjectArchiveEntity[] = [
   'runs',
 ];
 
+/**
+ * An imported schedule has not fired on this master, and its archived next time may have passed (VM-2414): the import's
+ * event makes `ScheduleService.recompute()` give it its next time from now.
+ */
+export const NEVER_FIRED = { next_run_at: null, last_run_at: null, last_status: null, last_error: null } as const;
+
 /** What decides whether a repo's pull request mode and issue sync work on a git provider. */
 type ModeProvider = Pick<GitProvider, 'name' | 'capabilities' | 'listIssues'>;
 
@@ -872,7 +878,7 @@ export class ProjectImporter {
         const run = known(m.last_run_id);
         return { ...m, project_id: project.id, last_run_id: run, last_run_at: run ? m.last_run_at : null };
       }),
-      schedules: e.schedules.map((r) => ({ ...map(r), project_id: project.id })),
+      schedules: e.schedules.map((r) => ({ ...map(r), ...NEVER_FIRED, project_id: project.id })),
       pause_points: e.pause_points.map((r) => ({ ...map(r), project_id: project.id })),
       task_notes: e.task_notes
         .map((r) => {

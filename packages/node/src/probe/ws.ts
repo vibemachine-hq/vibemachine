@@ -4,13 +4,13 @@
  * (task 504), where `import.meta.url` does not exist.
  */
 import { WebSocket, type ClientOptions } from 'ws';
-import type { WebSocketFactory, WebSocketLike } from '../agent.js';
+import type { ProbeWebSocket, ProbeWebSocketFactory } from './client.js';
 
-export function probeWebSocketFactory(ca: string): WebSocketFactory {
+export function probeWebSocketFactory(ca: string): ProbeWebSocketFactory {
   return (url, headers) =>
     new WebSocket(url, {
       headers,
       ca,
       checkServerIdentity: (() => undefined) as unknown as ClientOptions['checkServerIdentity'],
-    }) as unknown as WebSocketLike;
+    }) as unknown as ProbeWebSocket;
 }

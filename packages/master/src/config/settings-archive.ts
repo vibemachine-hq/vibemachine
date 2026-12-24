@@ -36,7 +36,7 @@ import * as t from '../db/schema.js';
 import type { EventBus } from '../events/bus.js';
 import type { IntegrationService } from '../integrations/service.js';
 import { pipelineSecrets } from '../projects/export.js';
-import { configChanges, deepMerge } from '../projects/import.js';
+import { configChanges, deepMerge, NEVER_FIRED } from '../projects/import.js';
 import { splitRuleExtras } from '../prompts/rules-migration.js';
 import type { PromptService } from '../prompts/service.js';
 import type { ConfigService } from './service.js';
@@ -222,7 +222,7 @@ export class SettingsArchiver {
       ['skills', t.skills, (r) => ({ ...r, project_id: null })],
       ['mcp_servers', t.mcpCatalog, (r) => ({ ...r, scope: 'global', project_id: null, builtin: false })],
       ['automations', t.automations, (r) => ({ ...r, project_id: null })],
-      ['schedules', t.schedules, (r) => ({ ...r, project_id: null })],
+      ['schedules', t.schedules, (r) => ({ ...r, ...NEVER_FIRED, project_id: null })],
       ['pipelines', t.pipelines, (r) => ({ ...r, project_id: null, enabled: false })],
     ];
     const inserts: [SQLiteTable, Row][] = [];

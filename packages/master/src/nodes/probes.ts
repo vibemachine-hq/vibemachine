@@ -26,12 +26,18 @@ import type { ProvisionService } from './provision.js';
 
 export const PROBE_SECRET_PREFIX = 'vbm_probe_';
 const HELLO_TIMEOUT_MS = 10_000;
+/** Every probe connection is pinged this often; one silent for {@link MAX_SILENT_PINGS} pings is ended (VM-2434). */
+const PING_MS = 30_000;
+const MAX_SILENT_PINGS = 3;
 /** Extra wait for a result beyond the command's own timeout (the probe kills it at its timeout). */
 const RESULT_GRACE_MS = 15_000;
 
 export interface ProbeSocket {
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  ping(): void;
+  terminate(): void;
+  on(event: 'pong', listener: () => void): unknown;
   on(event: 'message', listener: (data: unknown) => void): unknown;
   on(event: 'close', listener: () => void): unknown;
 }
@@ -163,7 +169,17 @@ export class ProbeService {
       if (!helloDone) socket.close(PROBE_WS_CLOSE.noHello, 'no hello');
     }, this.opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS);
     deadline.unref?.();
+    // A connection that died without a close (power, network change, a router) must not show as connected (VM-2434).
+    let silent = 0;
+    const ping = setInterval(() => {
+      if (silent >= MAX_SILENT_PINGS) return void socket.terminate();
+      silent += 1;
+      socket.ping();
+    }, PING_MS);
+    ping.unref?.();
+    socket.on('pong', () => (silent = 0));
     socket.on('message', (raw) => {
+      silent = 0;
       let msg: ProbeToMasterMessage;
       try {
         msg = ProbeToMasterMessage.parse(JSON.parse(String(raw)));
@@ -218,6 +234,7 @@ export class ProbeService {
     });
     socket.on('close', () => {
       clearTimeout(deadline);
+      clearInterval(ping);
       if (this.sockets.get(probeId) !== socket) return;
       this.sockets.delete(probeId);
       // Commands in flight lose their result with the connection.

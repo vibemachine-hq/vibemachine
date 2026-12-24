@@ -31,6 +31,7 @@ import {
   sleepAfterMinutes,
   warnBefore,
 } from './dispatch.js';
+import { measuredMemory } from './memory-stats.js';
 import { RunLogService } from './run-log.js';
 import { RunService } from './service.js';
 
@@ -702,24 +703,6 @@ describe('NodeRunDispatcher', () => {
     expect(seg(1400, true)).toMatchObject({ peak_memory_mb: 1400, oom: true });
     // A lighter later segment keeps the highest peak and the OOM.
     expect(seg(300)).toMatchObject({ peak_memory_mb: 1400, oom: true, limit_mb: 3072 });
-    // A work run's single exit is stored as reported (no merge with anything earlier).
-    const dev = mkRun({
-      status: 'running',
-      resources_used: { peak_memory_mb: 5000, limit_mb: 4096, oom: true },
-    } as never);
-    dispatcher.onExit(nodeId, {
-      type: 'run.exit',
-      run_id: dev.id,
-      outcome: 'succeeded',
-      reason: 'done',
-      exit_code: 0,
-      oom: false,
-      killed: false,
-      at: '2026-12-06T10:00:00.000Z',
-      peak_memory_mb: 700,
-      limit_mb: 4096,
-    });
-    expect(mdb.repos.runs.get(dev.id)!.resources_used).toMatchObject({ peak_memory_mb: 700, oom: false });
   });
 
   it('a push the node refused for a huge file or core dump raises one inbox item and notes the handoff (VM-675)', async () => {
@@ -1347,6 +1330,30 @@ describe('work runs kept on a usage limit (VM-1677)', () => {
     const blind = mdb.repos.runs.update(mkRun().id, { status: 'running' } as never) as Run;
     exit(blind.id, { session_kept: true });
     expect(mdb.repos.runs.get(blind.id)).toMatchObject({ status: 'limited' });
+  });
+
+  it('a run resumed after a limit keeps the highest peaks and any OOM of its parts (VM-2436)', async () => {
+    runs.setDispatcher(dispatcher);
+    const limitedThenResumed = async () => {
+      const run = mdb.repos.runs.update(mkRun().id, { status: 'running', session_ref: 'S1' } as never) as Run;
+      const first = { peak_memory_mb: 6000, limit_mb: 8192, pids_peak: 900, pids_limit: 4096, pids_refused: 2 };
+      exit(run.id, { ...first, oom: true, session_kept: true });
+      expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'idle', resources_used: { ...first, oom: true } });
+      await runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'The usage limit reset; go on.', 'system');
+      mdb.repos.runs.update(run.id, { status: 'running' });
+      // The last part is short, in a new container measured from zero.
+      const last = { peak_memory_mb: 300, limit_mb: 8192, pids_peak: 40, pids_limit: 2048, pids_refused: 0 };
+      exit(run.id, { ...last, outcome: 'succeeded', reason: 'done', exit_code: 0 });
+      return mdb.repos.runs.get(run.id)!;
+    };
+    expect(await limitedThenResumed()).toMatchObject({
+      status: 'succeeded',
+      resources_used: { peak_memory_mb: 6000, oom: true, pids_peak: 900, pids_limit: 2048, pids_refused: 2 },
+    });
+    // The default limit of the mode covers what such runs needed (VM-974).
+    for (let i = 0; i < 4; i++) await limitedThenResumed();
+    const measured = measuredMemory(mdb.repos.runs.list({ project_id: project.id }), 'dev');
+    expect(measured?.limit_mb).toBeGreaterThanOrEqual(6000);
   });
 
   it('RunService.resumeLimited: the same session on its account, or moved with the old node login named', async () => {

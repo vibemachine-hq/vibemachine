@@ -1,13 +1,10 @@
-// VM-2222 (core bug hunt 2026-12-22): a provisioning probe whose connection dies without a close (the master loses
-// power, the Wi-Fi or VPN changes, a router drops the entry) never notices and never connects again. It sends nothing
-// by itself, asks for no answer and has no time limit for silence. Expected: "Reconnects with back-off"
-// (probe/client.ts, SPEC section 17.36), as the node agent does (heartbeat.ack and livenessTimeoutMs in agent.ts).
+// A probe connection that dies without a close (the master loses power, the network changes, a router drops the entry)
+// is noticed by its silence and opened again (VM-2434); one whose pings are answered stays.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { WebSocketLike } from '../../../../packages/node/src/agent.js';
-import { ProbeClient } from '../../../../packages/node/src/probe/client.js';
+import { ProbeClient, type ProbeWebSocket } from './client.js';
 
 let dir: string;
 beforeEach(() => {
@@ -20,15 +17,24 @@ afterEach(() => {
 });
 
 /** A socket whose other end is gone: it stays open, takes what is sent and never answers. */
-class SilentSocket implements WebSocketLike {
+class SilentSocket implements ProbeWebSocket {
   readyState = 1;
-  onopen: WebSocketLike['onopen'] = null;
-  onmessage: WebSocketLike['onmessage'] = null;
-  onclose: WebSocketLike['onclose'] = null;
-  onerror: WebSocketLike['onerror'] = null;
+  onopen: ProbeWebSocket['onopen'] = null;
+  onmessage: ProbeWebSocket['onmessage'] = null;
+  onclose: ProbeWebSocket['onclose'] = null;
+  onerror: ProbeWebSocket['onerror'] = null;
   send(): void {}
-  ping(): void {}
-  on(): void {}
+  pings = 0;
+  /** The master answers pings (a live connection). */
+  answers = false;
+  private readonly pong: (() => void)[] = [];
+  ping(): void {
+    this.pings += 1;
+    if (this.answers) for (const l of this.pong) l();
+  }
+  on(event: 'ping' | 'pong', listener: () => void): void {
+    if (event === 'pong') this.pong.push(listener);
+  }
   close(code = 1000): void {
     this.readyState = 3;
     this.onclose?.({ code, reason: '' });
@@ -74,4 +80,14 @@ it('a connection that has been silent for an hour is opened again', async () => 
   await vi.advanceTimersByTimeAsync(3_600_000);
   expect(sockets.length).toBeGreaterThan(1);
   client.stop();
+});
+
+it('a quiet connection whose pings are answered stays open; stop() ends the pings', async () => {
+  const { client, sockets } = await probe();
+  sockets[0]!.answers = true;
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(sockets.length).toBe(1);
+  expect(sockets[0]!.pings).toBeGreaterThan(100);
+  client.stop();
+  expect(vi.getTimerCount()).toBe(0);
 });

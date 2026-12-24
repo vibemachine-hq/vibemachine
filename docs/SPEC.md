@@ -1666,8 +1666,9 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   null included; a measured request never exceeds a set limit, a measured limit never cuts a set request). The measured
   limit is capped at the node's per-run max like any limit, an OOM retry still raises it, and the run's
   `resources.notes` say `memory request X MB, limit Y MB measured from N <mode> runs (p50 … / p95 … MB × 1.25)`.
-  Controller/chat sessions report a peak on every segment's `run.exit` (idle → resumed); the master keeps the highest
-  peak and any OOM, and idle sessions count in the stats with the peak so far. `GET /projects/:id/memory-stats` rows are
+  Sessions of several parts report a peak on every part's `run.exit` (controllers and chats idle → resumed; work runs
+  resumed after a usage limit or a take-over, VM-2436); the master keeps the highest peaks (memory, processes) and any
+  OOM, and idle sessions count in the stats with the peak so far. `GET /projects/:id/memory-stats` rows are
   per mode over that mode's newest `last` runs with the mode's `suggestion` (the default its runs get); `vibem run
   memory` shows it as `default req/limit MB`.
 - **Pids per run** (task VM-758): the cgroup pids controller counts threads too, and at `resources.limits.pids` a new
@@ -5915,8 +5916,9 @@ like any archived prompt, VM-2294), retired keys their successors (`migrateConfi
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
 repo=url`), external remotes stay. Live state does not travel: in-progress tasks go back to ready, waiting ones to
-blocked, and an active project arrives paused. Stays on the source (task VM-1541, explicitly): inbox items, events,
-pipeline runs, usage, chat requests (they belong to live sessions), config-sync state (the first sync on the target
+blocked, an active project arrives paused, and schedules (here and in §17.16.1) arrive without their last fire and wait
+for their next time after the import, however old the archive is (VM-2414). Stays on the source
+(task VM-1541, explicitly): inbox items, events, pipeline runs, usage, chat requests (they belong to live sessions), config-sync state (the first sync on the target
 takes the database side), fired or cancelled follow-ups, `answered:` follow-ups (their inbox item stays) and pull
 request/issue links of repos provisioned anew or given another remote. Travels and is re-created (VM-1541): task notes
 (on their task, signed as before), project pipelines with the names of their secrets (values never; they arrive
@@ -7539,7 +7541,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   registration) wins over an older state, and the bootstrap line itself stops an earlier probe and removes its state;
   when the master rejects the saved secret the probe registers again with a token, or exits 78 saying a new bootstrap
   line is needed. It never ends by itself while it waits: failed connections are retried with back-off and logged
-  (code, reason, error; the same text at most once a minute) — task VM-176. It holds `WS /probes/ws` over the pinned
+  (code, reason, error; the same text at most once a minute) — task VM-176. Probe and master ping each other every
+  30 s; the side that hears nothing for three pings ends the connection, so one that died without a close is opened
+  again and does not show as connected (VM-2434). It holds `WS /probes/ws` over the pinned
   CA, reports an inventory (OS,
   kernel, CPU/RAM/swap, filesystems, block devices, GPUs + NVIDIA driver, KVM, desktop (display manager), SSH,
   Docker/Podman/Nix, network) and runs commands as root (argv or `sh -c` script, own process group, killed at the
