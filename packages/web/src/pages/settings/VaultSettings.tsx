@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, ApiToken, ApiTokenCreated, Project, Secret } from '@vibem/shared';
 import { Copy, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { readSecrets } from '../../lib/secrets.js';
 import { forgetNewToken, keepNewToken, useNewTokens } from '../../lib/newTokens.js';
@@ -16,6 +16,7 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
+import { SecretName } from '../../ui/SecretName.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { SecretsTransferButtons } from './SecretsTransfer.js';
 import { UnusedSecretsButton } from './UnusedSecrets.js';
@@ -74,16 +75,6 @@ export const GENERATED_SECRETS: Record<string, { label: string; uses: string; ro
     rotate: 'The master generates a new key on next use. Answer buttons in notifications already sent stop working.',
   },
 };
-
-/** A secret's whole name, breaking after an underscore where it does not fit (VM-2782). */
-function SecretName({ name }: { name: string }) {
-  return name.split(/(?<=_)/).map((part, i) => (
-    <Fragment key={i}>
-      {i ? <wbr /> : null}
-      {part}
-    </Fragment>
-  ));
-}
 
 /** Accounts that name a secret (the "Used by" column). */
 export function usedBy(

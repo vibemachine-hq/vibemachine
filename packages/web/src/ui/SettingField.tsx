@@ -1536,6 +1536,19 @@ export function SettingInput({
       );
       break;
     case 'select':
+      // A stored `on`/`off` is a switch like every other yes or no (VM-2814).
+      if (isOnOff(c)) {
+        widget = (
+          <Toggle
+            on={value === 'on'}
+            label={label}
+            onChange={(v) => onChange(v ? 'on' : 'off')}
+            disabled={disabled}
+            danger={meta.risk === 'dangerous'}
+          />
+        );
+        break;
+      }
       widget = (
         <Choice
           value={String(value ?? '')}
@@ -1858,6 +1871,9 @@ export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
   );
 }
 
+/** A select of just `on` and `off` (`cluster.scheduler`): shown as a switch. */
+const isOnOff = (c: SettingControl): boolean => c.kind === 'select' && c.options.join() === 'on,off';
+
 export type SettingEdit = { kind: 'set'; value: unknown; invalid?: string } | { kind: 'reset' };
 
 /**
@@ -2108,7 +2124,13 @@ export function SettingField({
                 ctx={ctx}
                 disabled={!!row.env_override || saving}
               />
-              {own && !edit && lower && showValue(lower.value) !== showValue(row.value) ? (
+              {/* A switch has one other state: its old one needs no mention (VM-2814). */}
+              {own &&
+              !edit &&
+              lower &&
+              !isOnOff(meta.control) &&
+              meta.control.kind !== 'switch' &&
+              showValue(lower.value) !== showValue(row.value) ? (
                 <span
                   className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
                   title={`${lower.source} value`}
@@ -2124,7 +2146,7 @@ export function SettingField({
         <div className="max-w-[72ch] text-[12px] text-tx3 empty:hidden">{hint ?? derivedHint(row.path, value)}</div>
       ) : null}
       {/* Who changed it in this layer and when, with Revert (VM-1751; only inside a Settings page's provider). */}
-      <FieldChangeLine path={row.path} />
+      <FieldChangeLine path={row.path} hasReset={own && !readOnly} />
       {dangling.length ? (
         <DanglingRefs refs={dangling} value={value} onRemove={change} disabled={readOnly || !!row.env_override} />
       ) : null}

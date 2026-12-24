@@ -1587,6 +1587,13 @@ export const taskCommands: Command[] = [
       until: { type: 'string', value: '<iso|10m|2h|1d>', description: 'end of the range (default now)' },
       yes: { type: 'boolean', description: 'confirm dangerous permission grants in restored config (owner only)' },
       apply: { type: 'boolean', description: 'apply the plan (default: preview only)' },
+      plan: {
+        type: 'string',
+        value: '<plan>',
+        description:
+          'with --apply: undo exactly what the preview that printed this plan showed, nothing recorded after it; ' +
+          'without it --apply takes everything in the range now',
+      },
     },
     async run(ctx) {
       const actor = ctx.str('actor');
@@ -1594,16 +1601,30 @@ export const taskCommands: Command[] = [
       if (!actor) throw new UsageError('missing --actor', ctx.command);
       if (!since) throw new UsageError('missing --since', ctx.command);
       const until = timeArg(ctx, 'until');
-      const res = await ctx.call('undoHistory', {
-        body: {
-          actor,
-          since,
-          ...(until ? { until } : {}),
-          dry_run: !ctx.flag('apply'),
-          ...(ctx.flag('yes') ? { confirm_danger: true } : {}),
-        },
-      });
-      ctx.print(res, () => {
+      const plan = ctx.str('plan');
+      if (plan !== undefined && !ctx.flag('apply')) throw new UsageError('--plan belongs to --apply', ctx.command);
+      if (plan !== undefined && !/^\d+\.[0-9a-f]+$/.test(plan)) {
+        throw new UsageError('--plan takes the plan a preview printed', ctx.command);
+      }
+      const res = await ctx
+        .call('undoHistory', {
+          body: {
+            actor,
+            since,
+            ...(until ? { until } : {}),
+            dry_run: !ctx.flag('apply'),
+            ...(ctx.flag('yes') ? { confirm_danger: true } : {}),
+            ...(plan !== undefined ? { plan } : {}),
+          },
+        })
+        .catch((err: unknown) => {
+          const reason = err instanceof ApiError && (err.details as { reason?: unknown } | undefined)?.reason;
+          if (!(err instanceof ApiError) || reason !== 'plan_changed') throw err;
+          const text = `${err.message}: preview again (without --plan and --apply) and apply the new plan`;
+          throw new ApiError(err.status, err.code, text, err.details);
+        });
+      // The range as absolute times: a relative one (10m) would be another range when the plan is applied.
+      ctx.print({ ...res, since, ...(until ? { until } : {}) }, () => {
         const lines = res.items.map((i) =>
           line(
             i.action,
@@ -1616,7 +1637,16 @@ export const taskCommands: Command[] = [
           ),
         );
         if (lines.length === 0) lines.push(`nothing to undo for ${clean(actor)}`);
-        else if (res.dry_run) lines.push('(preview; run again with --apply)');
+        else if (res.dry_run) {
+          const who = /^[\w:.@-]+$/.test(actor) ? actor : `'${clean(actor).replaceAll("'", `'\\''`)}'`;
+          const range = `--since ${since}${until ? ` --until ${until}` : ''}`;
+          const yes = ctx.flag('yes') ? ' --yes' : '';
+          lines.push(
+            line(`plan ${res.plan}`, `since ${since}`, until && `until ${until}`),
+            '(preview; to undo exactly this, run:)',
+            `vibem history undo --actor ${who} ${range} --plan ${res.plan} --apply${yes}`,
+          );
+        }
         return lines;
       });
     },
