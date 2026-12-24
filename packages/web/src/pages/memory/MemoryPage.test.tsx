@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './model.js';
-import { exportBlocked, SimilarDecisions, StateEditor, supersededKey, tagText } from './MemoryPage.js';
+import { entryKey, exportBlocked, SimilarDecisions, StateEditor, supersededKey, tagText } from './MemoryPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -111,6 +111,19 @@ describe('fact review (VM-1764)', () => {
   });
 });
 
+describe('expiry (VM-2837)', () => {
+  const expiring = (until: string) => fact({ until, title: 'Freeze until the release' });
+  it('the list shows the day; one that has passed is marked expired', () => {
+    const ahead = render('/projects/shop/memory', [expiring('2099-12-31T23:59:59.999Z')]);
+    expect(ahead).toContain('until 31 Dec 2099');
+    expect(ahead).not.toContain('>expired<');
+    const past = render('/projects/shop/memory?stale=1', [expiring('2020-01-31T23:59:59.999Z')]);
+    expect(past).toContain('until 31 Jan 2020');
+    expect(past).toContain('>expired<');
+    expect(render('/projects/shop/memory', [fact({ until_task_id: 'T1' })])).toContain('until a task is done');
+  });
+});
+
 describe('memory tab (task 69)', () => {
   it('lists entries with kind pills, the pinned state and superseded ones with a pill', () => {
     const html = render('/projects/shop/memory');
@@ -141,7 +154,9 @@ describe('memory tab (task 69)', () => {
 
   it('a superseded entry links to its replacement', () => {
     const html = render('/projects/shop/memory?entry=M0');
-    expect(html).toContain('Replaced by a newer entry');
+    expect(html.replaceAll('<!-- -->', '')).toMatch(/Replaced by <button[^>]*>a newer entry<\/button>/);
+    const named = render('/projects/shop/memory?entry=M0', entries, (c) => c.setQueryData(entryKey('M1'), entries[0]));
+    expect(named).toMatch(/<button[^>]*>Use SQLite with WAL<\/button>/);
     expect(html).not.toContain('>Supersede</button>');
   });
 

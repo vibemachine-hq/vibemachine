@@ -13,12 +13,10 @@ import { ErrorLine, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { boardKey, loadBoard, STATUS_LABEL } from './model.js';
+import { SearchPick } from './SearchPick.js';
 
 const field =
   'w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:min-h-11';
-
-/** How many matches the task search lists. */
-const MATCHES = 6;
 
 /** The tasks a cancelled one may double, by key or title: never itself nor a cancelled one; open ones first. */
 export function duplicateChoices(all: readonly Task[], task: Pick<Task, 'id'>, query: string): Task[] {
@@ -53,13 +51,12 @@ export function CancelTaskDialog({
 }) {
   const id = useId();
   const [note, setNote] = useState('');
-  const [query, setQuery] = useState(initialQuery);
   const [pick, setPick] = useState<Task | null>(initialPick);
   const board = useQuery({
     queryKey: boardKey(task.project_id),
     queryFn: ({ signal }) => loadBoard(task.project_id, undefined, signal),
   });
-  const found = duplicateChoices(board.data ?? [], task, query);
+  const entry = (t: Task) => ({ id: t.id, lead: t.key, title: t.title, end: <StatusPill status={t.status} /> });
   return (
     <Dialog
       title={`Cancel ${task.key}?`}
@@ -79,66 +76,20 @@ export function CancelTaskDialog({
           <label htmlFor={`${id}-dup`} className="text-[12px] text-tx2">
             Duplicate of (optional)
           </label>
-          {pick ? (
-            <div
-              className="flex min-w-0 items-center gap-2 rounded-md border border-bd bg-bg px-2.5 py-1.5 text-[13px]"
-              data-testid="duplicate-pick"
-            >
-              <span className="shrink-0 font-mono text-[12px] text-tx3">{pick.key}</span>
-              <span className="min-w-0 flex-1 truncate" title={pick.title}>
-                {pick.title}
-              </span>
-              <button
-                type="button"
-                id={`${id}-dup`}
-                aria-label={`Not a duplicate of ${pick.key}`}
-                className="shrink-0 text-blue hover:underline max-md:min-h-11 max-md:px-2"
-                onClick={() => setPick(null)}
-              >
-                Change
-              </button>
-            </div>
-          ) : (
-            <>
-              <input
-                id={`${id}-dup`}
-                type="search"
-                autoComplete="off"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Task key or words of its title"
-                className={`${field} h-9`}
-              />
-              {board.error && !board.data ? (
-                <ErrorLine className="text-[12px]">{`Could not load the tasks: ${errorMessage(board.error)}`}</ErrorLine>
-              ) : !query.trim() ? null : !board.data ? (
-                <p className="text-[12px] text-tx3">Loading the tasks…</p>
-              ) : found.length ? (
-                <ul aria-label="Matching tasks" className="flex flex-col">
-                  {found.slice(0, MATCHES).map((t) => (
-                    <li key={t.id}>
-                      <button
-                        type="button"
-                        onClick={() => setPick(t)}
-                        className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded px-1.5 text-start text-[13px] hover:bg-s2 max-md:min-h-11"
-                      >
-                        <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
-                        <span className="min-w-0 flex-1 truncate" title={t.title}>
-                          {t.title}
-                        </span>
-                        <StatusPill status={t.status} />
-                      </button>
-                    </li>
-                  ))}
-                  {found.length > MATCHES ? (
-                    <li className="px-1.5 text-[12px] text-tx3">{`${found.length - MATCHES} more: type more of the title`}</li>
-                  ) : null}
-                </ul>
-              ) : (
-                <p className="text-[12px] text-tx3">No open or done task matches.</p>
-              )}
-            </>
-          )}
+          <SearchPick
+            id={`${id}-dup`}
+            pick={pick ? entry(pick) : null}
+            onPick={(found) => setPick(board.data?.find((t) => t.id === found) ?? null)}
+            search={(q) => duplicateChoices(board.data ?? [], task, q).map(entry)}
+            loaded={!!board.data}
+            error={board.error}
+            what="tasks"
+            placeholder="Task key or words of its title"
+            changeLabel={pick ? `Not a duplicate of ${pick.key}` : undefined}
+            none="No open or done task matches."
+            initialQuery={initialQuery}
+            testId="duplicate-pick"
+          />
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor={`${id}-note`} className="text-[12px] text-tx2">

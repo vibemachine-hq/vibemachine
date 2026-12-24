@@ -5,7 +5,8 @@
  * and offers to reload. Under the type: which run mode takes it (VM-1618) and, for a side mode, a hint when the text
  * asks for code changes (no block). The run profile (VM-1913): account, model, effort and fallback of its dev runs.
  * Closing it with changed fields asks first (VM-2529). The fields scroll between the header and the bottom row; the
- * ones most tasks leave alone sit under More fields, which counts what is set there (VM-2745).
+ * ones most tasks leave alone sit under More fields, which counts what is set there (VM-2745). Expert mode, new tasks
+ * (VM-2827): Start in › Later, when… makes it a follow-up, another Project makes it a request there.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -28,8 +29,13 @@ import { useNodesQuery } from '../../ui/nodeDown.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { taskHref } from '../../ui/TaskRef.js';
 import { useSimple } from '../../ui/uiMode.js';
-import { Button, Segmented } from '../controls.js';
+import { useMe } from '../../auth/AuthGate.js';
+import { EntityLink } from '../../ui/EntityLink.js';
+import { useProjectMap } from '../../ui/projects.js';
+import { Button, Dialog, Segmented } from '../controls.js';
 import { useDiscardGuard } from '../DiscardGuard.js';
+import { bulkRefusal } from './bulkTasks.js';
+import { LaterFields, RequestFields } from './Later.js';
 import {
   boardKey,
   createTask,
@@ -45,6 +51,7 @@ import {
   priorityOption,
   requirementsBody,
   routeSentence,
+  settledEvent,
   TASK_MODES,
   TASK_TYPES,
   TEST_RUN_LABEL,
@@ -265,6 +272,7 @@ export function TaskFormDialog({
   onClose,
   onSaved,
   openMore = false,
+  initial = EMPTY_FORM,
 }: {
   project: Project;
   /** null = new task. */
@@ -275,6 +283,8 @@ export function TaskFormDialog({
   onSaved: (t: Task) => void;
   /** Start with More fields open (an invalid field there opens it too). */
   openMore?: boolean;
+  /** What a new task's form opens with. */
+  initial?: TaskForm;
 }) {
   const client = useQueryClient();
   const modes = useProjectModes(project.id);
@@ -283,9 +293,10 @@ export function TaskFormDialog({
   const keyOf = (tid: string) => all.find((t) => t.id === tid)?.key;
   const [base, setBase] = useState<{ task: Task | null; form: TaskForm }>(() => ({
     task,
-    form: task ? formOf(task, keyOf) : EMPTY_FORM,
+    form: task ? formOf(task, keyOf) : initial,
   }));
   const [form, setForm] = useState<TaskForm>(base.form);
+  const [filed, setFiled] = useState<Task | null>(null);
   const [invalid, setInvalid] = useState<{ field: FormField; message: string } | null>(null);
   const title = useRef<HTMLTextAreaElement>(null);
   // Always open: title, description, acceptance, type, priority, size and milestone; "More fields" opens the rest
@@ -318,13 +329,21 @@ export function TaskFormDialog({
     mutationFn: ({ form: f, allowDuplicate }: { form: TaskForm; allowDuplicate?: boolean }) =>
       base.task ? editTask(base.task, base.form, f) : createTask(project.id, f, undefined, allowDuplicate),
     onSuccess: (t) => {
-      client.setQueryData<Task[]>(boardKey(project.id), (l) => upsert(l, t));
+      const elsewhere = t.project_id !== project.id;
+      if (!elsewhere) client.setQueryData<Task[]>(boardKey(project.id), (l) => upsert(l, t));
       client.setQueryData(taskKey(t.key), t);
       void client.invalidateQueries({ queryKey: ['tasks'] });
       void client.invalidateQueries({ queryKey: ['milestones'] });
-      onSaved(t);
+      // A request lives in the other project (VM-2827): this board cannot open it, so the dialog links it.
+      if (elsewhere) setFiled(t);
+      else onSaved(t);
     },
   });
+  const projects = useProjectMap();
+  // Who may not change tasks here sees why instead of a refused request (VM-2827).
+  const refusal = bulkRefusal(useMe().data?.scope);
+  const settled = settledEvent(save.error);
+  const request = !base.task && form.to_project !== '';
   const conflict = save.error instanceof ApiError && save.error.code === 'version_conflict';
   // Open tasks the new one looks like (task VM-1021): listed, and "Create anyway" repeats with allow_duplicate.
   const duplicates = duplicateCandidates(save.error);
@@ -359,6 +378,9 @@ export function TaskFormDialog({
     setForm((f) => ({ ...f, [k]: v }));
     // Editing the field at fault clears its error; the next submit validates again.
     if (invalid?.field === k || (k === 'requirements' && invalid?.field.startsWith('req_'))) setInvalid(null);
+    if (k === 'later' && invalid?.field.startsWith('later_')) setInvalid(null);
+    // The answer about the old event says nothing about the new one.
+    if ((k === 'later' || k === 'status') && settled) save.reset();
   };
   const f = (name: string) => `${id}-${name}`;
   const fieldId: Record<FormField, string> = {
@@ -368,6 +390,8 @@ export function TaskFormDialog({
     req_labels: 'req-labels',
     req_gpus: 'req-gpus',
     req_vram: 'req-vram',
+    later_task: 'later-task',
+    later_item: 'later-item',
   };
   const errorOf = (field: FormField) => (invalid?.field === field ? invalid.message : null);
   const invalidProps = (field: FormField) =>
@@ -442,6 +466,24 @@ export function TaskFormDialog({
     </Row>
   );
 
+  if (filed) {
+    const to = projects.get(filed.project_id);
+    return (
+      <Dialog title="Request filed" onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>
+        <p className="text-[13px]" data-testid="request-filed">
+          <EntityLink
+            to={to ? { kind: 'task', project: to.slug, key: filed.key } : null}
+            className="inline-flex items-center max-md:min-h-11"
+          >
+            {`${filed.key} ${filed.title}`}
+          </EntityLink>
+          {` is now a task of ${to?.name ?? 'the other project'}.`}
+          {form.ref_task ? ` ${form.ref_task} waits until it is done.` : ''}
+        </p>
+      </Dialog>
+    );
+  }
+
   return (
     <div
       ref={root}
@@ -514,7 +556,7 @@ export function TaskFormDialog({
               className={textarea}
             />
           </Row>
-          {simple ? (
+          {simple || request ? (
             <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">{priorityField}</div>
           ) : (
             <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
@@ -532,16 +574,19 @@ export function TaskFormDialog({
               {milestoneField}
             </div>
           )}
-          <button
-            type="button"
-            aria-expanded={more}
-            onClick={() => setMore(!more)}
-            className="inline-flex min-h-9 items-center gap-1 self-start text-[13px] text-blue hover:underline max-md:min-h-11"
-          >
-            <ChevronRight size={14} aria-hidden="true" className={more ? 'rotate-90' : ''} />
-            {setCount ? `More fields · ${setCount} set` : 'More fields'}
-          </button>
-          {more ? (
+          {request ? null : (
+            <button
+              type="button"
+              aria-expanded={more}
+              onClick={() => setMore(!more)}
+              className="inline-flex min-h-9 items-center gap-1 self-start text-[13px] text-blue hover:underline max-md:min-h-11"
+            >
+              <ChevronRight size={14} aria-hidden="true" className={more ? 'rotate-90' : ''} />
+              {setCount ? `More fields · ${setCount} set` : 'More fields'}
+            </button>
+          )}
+          {/* A request has none of these; the Project field below stays where it is. */}
+          {more && !request ? (
             <>
               {simple ? (
                 <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
@@ -702,17 +747,45 @@ export function TaskFormDialog({
                   </p>
                 </div>
               ) : null}
-              {!base.task ? (
-                <div className="flex flex-col gap-1">
+            </>
+          ) : null}
+          {(more || request) && !base.task ? (
+            <>
+              {shows('to_project') ? (
+                <RequestFields
+                  id={id}
+                  form={form}
+                  onProject={(p) => set('to_project', p)}
+                  onAsking={(key) => set('ref_task', key)}
+                  project={project}
+                  all={all}
+                  refusal={refusal}
+                />
+              ) : null}
+              {request ? null : (
+                <div className="flex min-w-0 flex-col gap-1">
                   <span className="text-[12px] text-tx2">Start in</span>
                   <Segmented
                     label="Start in"
                     value={form.status}
-                    options={['ready', 'backlog'] as const}
-                    labels={simple ? { ready: 'Ready to start', backlog: 'Not ready yet' } : undefined}
+                    options={
+                      shows('later') ? (['ready', 'backlog', 'later'] as const) : (['ready', 'backlog'] as const)
+                    }
+                    labels={simple ? { ready: 'Ready to start', backlog: 'Not ready yet' } : { later: 'Later, when…' }}
+                    {...(refusal ? { unavailable: { later: refusal } } : {})}
                     onChange={(s) => set('status', s)}
                   />
                 </div>
+              )}
+              {!request && shows('later') && form.status === 'later' ? (
+                <LaterFields
+                  id={id}
+                  value={form.later}
+                  onChange={(v) => set('later', v)}
+                  project={project}
+                  all={all}
+                  invalid={invalid}
+                />
               ) : null}
             </>
           ) : null}
@@ -745,6 +818,23 @@ export function TaskFormDialog({
                   </Button>
                 </div>
               </div>
+            ) : settled ? (
+              <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="event-settled">
+                <p className="break-words text-yellow">{settled}</p>
+                <p>There is nothing to wait for. You can file it as a normal task that is ready now.</p>
+                <div>
+                  <Button
+                    disabled={save.isPending}
+                    onClick={() => {
+                      const now: TaskForm = { ...form, status: 'ready' };
+                      setForm(now);
+                      save.mutate({ form: now });
+                    }}
+                  >
+                    File a normal task
+                  </Button>
+                </div>
+              </div>
             ) : save.error ? (
               <p role="alert" className="text-[13px] text-red">
                 {conflict ? 'The task changed while you were editing. ' : errorMessage(save.error)}
@@ -761,7 +851,7 @@ export function TaskFormDialog({
           {/* The shared Button styles (VM-424): the same Cancel / primary pair as every other dialog. */}
           <Button onClick={requestClose}>Cancel</Button>
           <Button kind="primary" type="submit" disabled={save.isPending}>
-            {save.isPending ? 'Saving…' : base.task ? 'Save' : 'Create task'}
+            {save.isPending ? 'Saving…' : base.task ? 'Save' : request ? 'File request' : 'Create task'}
           </Button>
         </footer>
       </form>

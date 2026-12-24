@@ -5,6 +5,10 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import type {
+  CrossProjectRequestResult,
+  FollowupCreate,
+  FollowupCreated,
+  FollowupView,
   GpuRequest,
   InboxItem,
   LaneView,
@@ -682,7 +686,13 @@ export interface TaskForm {
   parent: string;
   max_attempts: number;
   /** Create only. */
-  status: 'ready' | 'backlog';
+  status: 'ready' | 'backlog' | 'later';
+  /** Create only, `status` later (VM-2827): what it waits for and who gets it then. */
+  later: LaterForm;
+  /** Create only (VM-2827): the id of another project that gets it as a request; '' = this one. */
+  to_project: string;
+  /** With `to_project`: the key of the task that waits for the request, or empty. */
+  ref_task: string;
   /** Account, model and effort of the task's dev runs (VM-1913). */
   run_profile: RunProfileForm;
   /** What the node of its runs must have (VM-2826). */
@@ -690,6 +700,20 @@ export interface TaskForm {
   /** Its research or design run may file ready tasks (VM-2826). */
   allow_tasks: boolean;
 }
+
+/** A follow-up's trigger as the inputs hold it (VM-2827). */
+export interface LaterForm {
+  event: FollowupView['kind'];
+  /** Task key (merged, deployed). */
+  task: string;
+  /** Pipeline name (deployed); '' = any deploy. */
+  pipeline: string;
+  /** Inbox item id (answered). */
+  item: string;
+  for: FollowupView['for'];
+}
+
+const EMPTY_LATER: LaterForm = { event: 'merged', task: '', pipeline: '', item: '', for: 'dev' };
 
 /** `requirements` as the inputs hold them. */
 export interface RequirementsForm {
@@ -734,6 +758,9 @@ export const EMPTY_FORM: TaskForm = {
   parent: '',
   max_attempts: 3,
   status: 'ready',
+  later: EMPTY_LATER,
+  to_project: '',
+  ref_task: '',
   run_profile: EMPTY_PROFILE,
   requirements: EMPTY_REQUIREMENTS,
   allow_tasks: false,
@@ -856,6 +883,9 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     parent: t.parent_id ? (keyOf(t.parent_id) ?? t.parent_id) : '',
     max_attempts: t.max_attempts,
     status: t.status === 'backlog' ? 'backlog' : 'ready',
+    later: EMPTY_LATER,
+    to_project: '',
+    ref_task: '',
     run_profile: profileFormOf(t.run_profile),
     requirements: requirementsFormOf(t.requirements),
     allow_tasks: t.allow_tasks ?? false,
@@ -864,18 +894,25 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
 
 /** Client-side checks before a request (the master validates again). Returns an error message or null. */
 /** The form field a validation problem belongs to (VM-418: the error shows at that field). */
-export type FormField = 'title' | 'labels' | 'max_attempts' | 'req_labels' | 'req_gpus' | 'req_vram';
+export type FormField =
+  'title' | 'labels' | 'max_attempts' | 'req_labels' | 'req_gpus' | 'req_vram' | 'later_task' | 'later_item';
 
 /** The first validation problem with its field, or null. */
 export function formProblem(f: TaskForm): { field: FormField; message: string } | null {
   const title = f.title.trim();
   if (!title) return { field: 'title', message: 'The title is required.' };
   if (title.length > 200) return { field: 'title', message: 'The title is at most 200 characters.' };
+  // A request has none of the fields below; what they held before the project was chosen is not sent.
+  if (f.to_project) return null;
   if (labelList(f.labels).some((l) => l.length > 50))
     return { field: 'labels', message: 'Labels are at most 50 characters each.' };
   if (!Number.isInteger(f.max_attempts) || f.max_attempts < 1)
     return { field: 'max_attempts', message: 'Max attempts must be 1 or more.' };
-  return requirementsProblem(f.requirements);
+  const req = requirementsProblem(f.requirements);
+  if (req || f.status !== 'later') return req;
+  if (f.later.event === 'answered')
+    return f.later.item ? null : { field: 'later_item', message: 'Pick the inbox item to wait for.' };
+  return f.later.task ? null : { field: 'later_task', message: 'Pick the task to wait for.' };
 }
 
 export function validateForm(f: TaskForm): string | null {
@@ -889,7 +926,7 @@ export function createBody(f: TaskForm): TaskCreate {
     priority: f.priority,
     ...(f.size !== 'M' ? { size: f.size } : {}),
     mode: f.mode,
-    status: f.status,
+    status: f.status === 'ready' ? 'ready' : 'backlog',
     source: 'owner',
     owner_review: f.owner_review,
   };
@@ -914,6 +951,38 @@ export function createBody(f: TaskForm): TaskCreate {
   // Ticked for a research task that then became another type: the box is gone, so is its answer.
   if (f.allow_tasks && FILES_TASKS_TYPES.has(f.type)) body.allow_tasks = true;
   return body;
+}
+
+/** The body of a follow-up (VM-2827): the task's fields and its trigger; refused when the event is over. */
+export function followupBody(f: TaskForm): FollowupCreate {
+  const { status: _status, source: _source, ...task } = createBody(f);
+  const { event, task: key, pipeline, item } = f.later;
+  const when = event === 'answered' ? item : `${key}${event === 'deployed' && pipeline ? `@${pipeline}` : ''}`;
+  return { ...task, when: `${event}:${when}`, for: f.later.for, refuse_held: true };
+}
+
+/** Statuses of a task that may wait for a request (master `REQUEST_WAIT_FROM`). */
+export const REQUEST_ASKING: ReadonlySet<TaskStatus> = new Set(['backlog', 'ready', 'in_progress']);
+
+/** The body of a request to another project (VM-2827). */
+export function requestBody(f: TaskForm) {
+  const acceptance = lines(f.acceptance);
+  return {
+    to_project: f.to_project,
+    title: f.title.trim(),
+    priority: f.priority,
+    ...(f.description.trim() ? { description: f.description } : {}),
+    ...(acceptance.length ? { acceptance } : {}),
+    ...(f.ref_task ? { ref_task: f.ref_task } : {}),
+  };
+}
+
+/** What a follow-up waits for, in words: "Waits until SH-1 is merged". */
+export function followupText(f: Pick<FollowupView, 'kind' | 'env' | 'ref'>): string {
+  if (f.kind === 'answered') return `Waits until “${f.ref?.title ?? 'a deleted inbox item'}” is answered`;
+  const task = f.ref?.key ?? 'a deleted task';
+  if (f.kind === 'merged') return `Waits until ${task} is merged`;
+  return `Waits until ${task} is deployed${f.env ? ` by ${f.env}` : ''}`;
 }
 
 /** Only the fields the form changed (PATCH semantics); empty object = nothing to save. */
@@ -955,6 +1024,9 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
 // ── Flows (what the screen calls; tests drive them against a fake master) ───────────────────────────────────────
 
 export const boardKey = (projectId: string) => ['tasks', 'board', projectId] as const;
+
+/** The waiting follow-ups of a project (VM-2827). */
+export const followupsKey = (projectId: string) => ['tasks', 'followups', projectId] as const;
 
 /** The open lanes of a project (`useLanes`). */
 export const lanesKey = (projectId: string) => ['lanes', projectId] as const;
@@ -998,15 +1070,34 @@ export async function loadBoard(
   return out;
 }
 
-/** `allowDuplicate`: create it after a `possible_duplicate` warning (task VM-1021). */
-export function createTask(
+/**
+ * Creates what the form asks for: a task, a follow-up (`status` later) or a request to another project (VM-2827), whose
+ * task lives there. `allowDuplicate`: create it after a `possible_duplicate` warning (task VM-1021).
+ */
+export async function createTask(
   projectId: string,
   form: TaskForm,
   client: BoardClient = defaultApi,
   allowDuplicate = false,
 ): Promise<Task> {
+  if (form.to_project) {
+    const r = await client.ops.createRequest({ params: { id: projectId }, body: requestBody(form) });
+    return (r as CrossProjectRequestResult).request;
+  }
+  if (form.status === 'later') {
+    const r = await client.ops.addFollowup({ params: { id: projectId }, body: followupBody(form) });
+    return (r as FollowupCreated).task;
+  }
   const body = { ...createBody(form), ...(allowDuplicate ? { allow_duplicate: true } : {}) };
   return client.ops.createTask({ params: { id: projectId }, body }) as Promise<Task>;
+}
+
+/** Why a follow-up was refused (VM-2827): its event already happened or never can; null for any other error. */
+export function settledEvent(err: unknown): string | null {
+  const e = err as { code?: unknown; message?: string; details?: { reason?: unknown } } | null;
+  const reason = e?.code === 'conflict' ? e.details?.reason : undefined;
+  if (reason !== 'already_happened' && reason !== 'cannot_happen') return null;
+  return `${(e?.message ?? '').replace(/^./, (c) => c.toUpperCase())}.`;
 }
 
 /** An open task a new one looks like (`possible_duplicate` details, task VM-1021). */
@@ -1408,6 +1499,8 @@ export const FORM_FIELDS = [
   'requirements',
   'allow_tasks',
   'status',
+  'later',
+  'to_project',
 ] as const;
 export type FormFieldKey = (typeof FORM_FIELDS)[number];
 
@@ -1420,6 +1513,8 @@ const EXPERT_FORM_FIELDS: ReadonlySet<FormFieldKey> = new Set([
   'run_profile',
   'requirements',
   'allow_tasks',
+  'later',
+  'to_project',
 ]);
 
 /** The full form's fields in `mode` (the short form of simple mode is Title, Description, Acceptance and Priority). */
@@ -1437,6 +1532,7 @@ const OPEN_FORM_FIELDS: Record<UiMode, readonly FormFieldKey[]> = {
 export function moreFieldsSet(form: TaskForm, mode: UiMode, isNew: boolean): number {
   const isSet = (k: FormFieldKey): boolean => {
     if (k === 'status') return isNew && form.status !== EMPTY_FORM.status; // Start in: new tasks only.
+    if (k === 'later') return false; // Counted by Start in.
     if (k === 'run_profile') return profileBody(form.run_profile) !== null;
     if (k === 'requirements') return !sameRequirements(form.requirements, EMPTY_REQUIREMENTS);
     const key = k === 'milestone' ? 'milestone_id' : k;

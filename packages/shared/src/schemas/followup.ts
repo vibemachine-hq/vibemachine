@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { listQuery } from '../api/list.js';
 import { BodyText, TitleText, Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
-import { Task } from './task.js';
+import { Task, TaskCreate } from './task.js';
 
 /**
  * Deferred follow-ups (task VM-887, SPEC §4.3 "Follow-ups"): "do X when Y". A follow-up is a task in
@@ -48,16 +49,43 @@ export const Followup = named(
 );
 export type Followup = z.infer<typeof Followup>;
 
+/** A follow-up as listed (task VM-2827): with what it waits for by name. */
+export const FollowupView = named(
+  'FollowupView',
+  Followup.extend({
+    /** The trigger task's key and title, or the inbox item's title (`key` null); null when it is gone. */
+    ref: z.object({ key: z.string().nullable(), title: z.string() }).nullable(),
+  }),
+);
+export type FollowupView = z.infer<typeof FollowupView>;
+
+/** `GET /projects/:id/followups` (task VM-2827). */
+export const FollowupListQuery = listQuery(
+  { status: 'enum', kind: 'enum', task_id: 'string', ref_id: 'string', created_at: 'time' },
+  { status: FollowupStatus.optional() },
+);
+export type FollowupListQuery = z.input<typeof FollowupListQuery>;
+
 /** `POST /projects/:id/followups` (task VM-887). */
 export const FollowupCreate = named(
   'FollowupCreate',
-  z.object({
+  // The other fields of the task (VM-2827): the owner and controllers; a run sends title and description only.
+  TaskCreate.omit({
+    status: true,
+    source: true,
+    untrusted: true,
+    external_url: true,
+    allow_duplicate: true,
+    not_duplicate: true,
+  }).extend({
     title: TitleText,
     description: BodyText.optional(),
     /** `merged:<KEY>` · `deployed:<KEY>[@<pipeline>]` · `answered:<inbox id>`. */
     when: z.string().regex(FOLLOWUP_WHEN_PATTERN, 'merged:<KEY>, deployed:<KEY>[@<pipeline>] or answered:<inbox id>'),
     /** `dev` (default): the task becomes ready; `controller`: a message to the project controller. */
     for: FollowupFor.optional(),
+    /** 409 `conflict` instead of a follow-up when the event already happened or never can (VM-2827). */
+    refuse_held: z.boolean().optional(),
   }),
 );
 export type FollowupCreate = z.input<typeof FollowupCreate>;

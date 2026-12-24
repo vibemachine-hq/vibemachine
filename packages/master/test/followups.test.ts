@@ -1,7 +1,7 @@
 // Deferred follow-ups (task VM-887, VM-803 T-followups, SPEC §4.3 "Follow-ups"): `vibem followup --when
 // merged:|deployed:|answered:` files a backlog task nobody is asked about before its trigger; then it becomes ready,
 // or a message to the project controller with --for controller. Event followup.fired.
-import type { ActivityEvent, FollowupCreated, Project, Repo, RunMode, Task } from '@vibem/shared';
+import type { ActivityEvent, FollowupCreated, FollowupView, Project, Repo, RunMode, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -149,6 +149,69 @@ describe('follow-ups through the API', () => {
     expect(mdb.repos.tasks.get(fu.body.task.id)!.status).toBe('ready');
     const notes = mdb.repos.taskNotes!.list(fu.body.task.id).map((n) => n.text);
     expect(notes.some((t) => t.includes('eu: closest to users'))).toBe(true);
+  });
+
+  it('lists what waits by name; refuse_held answers 409 for an event that happened or never can (VM-2827)', async () => {
+    const mk = (title: string, status: Task['status']) =>
+      mdb.repos.tasks.create({ project_id: project.id, title, created_by: 'owner', status });
+    const base = mk('Schema change', 'review');
+    const url = `/projects/${project.id}/followups`;
+    const fu = await call('POST', url, {
+      title: 'Drop the old column',
+      when: `merged:${base.key}`,
+      for: 'controller',
+      refuse_held: true,
+      type: 'chore',
+      priority: 1,
+      acceptance: ['The column is gone'],
+      labels: ['db'],
+    });
+    expect(fu.status, JSON.stringify(fu.body)).toBe(201);
+    expect(fu.body.task).toMatchObject({
+      status: 'backlog',
+      type: 'chore',
+      priority: 1,
+      acceptance: ['The column is gone'],
+      labels: ['followup', 'db'],
+    });
+    // A run names title and description only: the type gate of side runs does not apply to follow-ups.
+    const run = runToken('dev');
+    const refused = await call('POST', url, { title: 'x', when: `merged:${base.key}`, allow_tasks: true }, run.token);
+    expect(refused.status).toBe(403);
+
+    type List = { items: FollowupView[] };
+    const waiting = await call<List>('GET', `${url}?status=waiting`, undefined, run.token);
+    expect(waiting.body.items).toMatchObject([
+      { task_id: fu.body.task.id, kind: 'merged', for: 'controller', ref: { key: base.key, title: 'Schema change' } },
+    ]);
+
+    // The event happened: nothing is created, the caller files a normal task instead.
+    expect((await call<Task>('POST', `/tasks/${base.key}/done`, {})).body.status).toBe('done');
+    const count = mdb.repos.tasks.list(project.id).length;
+    const held = await call<{ error: { details: { reason: string } } }>('POST', url, {
+      title: 'Too late',
+      when: `merged:${base.key}`,
+      refuse_held: true,
+    });
+    expect(held.status).toBe(409);
+    expect(held.body.error).toMatchObject({ code: 'conflict', details: { reason: 'already_happened' } });
+    const q = await call<{ id: string }>('POST', '/inbox', {
+      type: 'question',
+      project_id: project.id,
+      title: 'Which region?',
+      options: [{ key: 'eu', label: 'EU' }],
+    });
+    mdb.repos.inbox.update(q.body.id, { status: 'resolved' });
+    const never = await call<{ error: { details: { reason: string } } }>('POST', url, {
+      title: 'Never',
+      when: `answered:${q.body.id}`,
+      refuse_held: true,
+    });
+    expect(never.status).toBe(409);
+    expect(never.body.error.details.reason).toBe('cannot_happen');
+    expect(mdb.repos.tasks.list(project.id)).toHaveLength(count);
+    expect((await call<List>('GET', `${url}?status=waiting`)).body.items).toEqual([]);
+    expect((await call<List>('GET', url)).body.items).toHaveLength(1);
   });
 
   it('every role may file one; a config layer can deny followup.create', async () => {

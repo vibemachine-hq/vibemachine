@@ -6908,6 +6908,14 @@ preview (`GET /tasks/:id/revert`) instead of a diff computed in the browser: whi
 The "no node can meet this" warning of the task form is computed in the browser from the node list, by the placement
 rules moved to `packages/shared/src/node-fit.ts`; offline, full or busy nodes count as able, because that passes.
 
+### 2026-12-24 — Follow-ups can be listed, and the form refuses an event that is over (VM-2827)
+
+The board has to say what a waiting follow-up waits for, and nothing listed them: `GET /projects/:id/followups` joins the
+name of the trigger, so the browser needs no lookup per card. A follow-up whose event already holds still fires at once
+for the CLI and runs, which rely on it; the form sends `refuse_held` and gets a 409, because an owner who picks a merged
+task by mistake wants a normal task. Follow-ups take the task's other fields from the owner and controllers only: the type
+gate of research and design runs does not apply to follow-ups, so a run keeps to title and description.
+
 ### 2026-12-24 — "What runs may push" names remotes, not branches (VM-2831)
 
 The task asked for "Allowed branches" and "Denied branches", but `push_allow` and `push_deny` hold names of git remotes,
@@ -6926,3 +6934,9 @@ size can be checked. The limits are fixed values, not settings. A link to the ou
 leaves links out), because in an upload it is either an attack or a file the owner would miss. The files go straight to
 the seeded branch before it is protected, so a failed push undoes the project; the CLI needs its import branch only
 because it pushes later.
+
+### 2026-12-24 — Deleting unused secrets deletes the listed ones only (VM-2836)
+
+`POST /secrets/cleanup` deleted whatever was unused at that moment, which can be more than the preview showed. It takes
+`names` now, and Settings › Secrets sends the names of its question. The master still checks each one: a secret in use
+again or made by hand stays. "Clean up now" asks nothing, because the same job runs every day with the same limits.

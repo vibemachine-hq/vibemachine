@@ -151,7 +151,7 @@ export function registerSecretRoutes(
   });
   registerRoute(api, routes.cleanupSecrets, deps, ({ body, principal }) => {
     if (!inline) return { unused_secrets: [], deleted_secrets: [] };
-    const unused = inline.allUnused();
+    const unused = body.names ? inline.unused(body.names) : inline.allUnused();
     if (body.dry_run) return { unused_secrets: unused, deleted_secrets: [] };
     const deleted = atomic(() => inline.deleteUnused(unused, actorOf(principal)));
     return { unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };

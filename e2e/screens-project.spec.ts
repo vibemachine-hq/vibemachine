@@ -824,6 +824,35 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     await expect(form.getByRole('textbox', { name: 'Definition of done' })).toHaveValue(`${text}\ndone`);
     await check(page, w, info, 'project-details');
   });
+
+  await step(page, 'memory: an entry is marked as replaced by another, links lead both ways (VM-2837)', async () => {
+    const w = watch(page);
+    // Runs at 1280 and 390 px: entries of their own.
+    const add = async (title: string) => {
+      const data = { kind: 'note', title: `${title} ${info.project.name}`, body: 'zephyr' };
+      const r = await page.request.post(`${base()}/api/v1/projects/sync-music/memory`, { data });
+      expect(r.ok(), await r.text()).toBe(true);
+      return (await r.json()) as { id: string; title: string };
+    };
+    const old = await add('Sync every hour');
+    const kept = await add('Sync every night');
+    await page.goto(`${base()}/projects/sync-music/memory?entry=${kept.id}`);
+    await settle(page);
+    const entry = page.getByRole('region', { name: 'Entry', exact: true });
+    await entry.getByRole('button', { name: 'Replaces…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Replaces…' });
+    await dialog.getByRole('searchbox', { name: 'Search entries to replace' }).fill(old.title);
+    await dialog.getByRole('checkbox', { name: `Replace ${old.title}` }).check();
+    await check(page, w, info, 'memory-replaces');
+    await dialog.getByRole('button', { name: 'Replace 1 entry' }).click();
+    await expect(dialog).toBeHidden();
+    await entry.getByTestId('memory-supersedes').getByRole('button', { name: old.title }).click();
+    await expect(entry.getByRole('heading', { name: old.title })).toBeVisible();
+    await expect(entry).toContainText(`Replaced by ${kept.title}`);
+    await check(page, w, info, 'memory-replaced-by');
+    await entry.getByRole('button', { name: kept.title }).click();
+    await expect(entry.getByRole('heading', { name: kept.title })).toBeVisible();
+  });
   await step(
     page,
     'project header at 1280 and 390 px: one row, the name only in the top bar; simple mode has no phase line in its details (VM-2198, VM-2756)',

@@ -187,7 +187,7 @@ import {
 } from '../schemas/dbmaint.js';
 import { NeedsMeList } from '../schemas/needs-me.js';
 import { InboxAnswerRequest, InboxBulkRequest, InboxBulkResult, InboxCreate, NoticeCreate } from '../schemas/inbox.js';
-import { FollowupCreate, FollowupCreated } from '../schemas/followup.js';
+import { FollowupCreate, FollowupCreated, FollowupListQuery, FollowupView } from '../schemas/followup.js';
 import { DIAGNOSIS_KINDS, DIAGNOSIS_STATUSES, Diagnosis, DiagnosisOutcomeRequest } from '../schemas/diagnosis.js';
 import { DIAGNOSIS_OUTCOMES } from '../constants.js';
 import {
@@ -1967,6 +1967,17 @@ const coreRoutes = defineRoutes({
     body: InboxCreate,
     response: InboxItem,
     status: 201,
+  },
+  listFollowups: {
+    method: 'GET',
+    path: '/projects/:id/followups',
+    summary:
+      "The project's deferred follow-ups, oldest first, with the task or inbox item each waits for (task VM-2827)",
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: FollowupListQuery,
+    response: listOf(FollowupView),
   },
   addFollowup: {
     method: 'POST',
