@@ -105,6 +105,11 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     git(ws.dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     await wm.push('p', 'A', r, branch);
     expect(await paths(true)).toEqual([proposal, 'src/app.ts']);
+    // Names git would quote are given as they are (VM-2282).
+    await writeFile(join(ws.dir, 'grüße "neu".md'), 'x');
+    git(ws.dir, 'add', '-A');
+    commit(ws.dir, 'commit', '-qm', 'Odd name');
+    expect(await paths(false)).toContain('grüße "neu".md');
   });
 
   it('prepares a session: workspace + code worktrees on the run branch, reference detached, nested repos excluded', async () => {
@@ -271,6 +276,7 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
       ['C1', 'core.123'],
       ['C2', 'packages/x/core'],
       ['C3', 'tsc.core'],
+      ['C4', 'küche/"x"/core'], // a name git would quote (VM-2282)
     ] as const) {
       await session(id, { [name]: 'ELF' });
       await expect(strict.push('p', id, r, `vibem/run-${id}`)).rejects.toThrow(
@@ -1092,6 +1098,11 @@ describe('node-side merges (task 333)', () => {
     });
     expect(head(bare, 'main')).toBe(ff);
     expect(branches(bare)).toEqual(['main']);
+    // The same merge again, its first answer lost (VM-2265): the commit tells that it is done.
+    const lost = { head: 'vibem/run-1', base: 'main', title: 'Merge 1', deleteHead: true };
+    expect(await wm.mergeBranch('p', r, { ...lost, sha: ff })).toEqual({ status: 'up_to_date' });
+    expect(await wm.mergeBranch('p', r, { ...lost, sha: 'f'.repeat(40) })).toMatchObject({ status: 'missing' });
+    expect(await wm.mergeBranch('p', r, lost)).toMatchObject({ status: 'missing' });
 
     // Diverged without conflicts → merge commit by VibeMachine with both parents.
     const side = commitOn(bare, 'vibem/run-2', { 'b.txt': 'b2\n' }, 'main');

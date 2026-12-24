@@ -274,6 +274,22 @@ describe('scanRange (VM-869)', () => {
     expect(scan.allowed).toBe(1);
   });
 
+  it('names paths as they are: letters, quotes and tabs git would quote (VM-2282)', async () => {
+    const first = await commit({ 'app.txt': 'one\n' });
+    await commit({ 'küche/.env': 'A=1\n' });
+    await commit({ 'größe.bin': Buffer.alloc(1024 * 1024 + 10, 2) });
+    const tip = await commit({ 'schlüssel/a"b.pem': 'x\n', 'tab\there/.env': 'B=1\n', '\nline/.env': 'C=1\n' });
+    const scan = await scanRange({ ...base, gitleaks: fakeGitleaks().runner, repoDir: work, tip, exclude: [first] });
+    const files = (rule: string) => scan.findings.filter((f) => f.rule === rule).map((f) => f.file);
+    // A name with control characters is shown on one line.
+    expect(files(RULE_DENIED_PATH).sort()).toEqual(
+      ['"\\nline/.env"', '"tab\\there/.env"', 'küche/.env', 'schlüssel/a"b.pem'].sort(),
+    );
+    expect(files(RULE_BLOB_SIZE)).toEqual(['größe.bin']);
+    const env = scan.findings.find((f) => f.file === 'küche/.env')!;
+    expect(env.fingerprint).toBe(`${git('-C', work, 'rev-parse', `${tip}~2`)}:küche/.env:${RULE_DENIED_PATH}`);
+  });
+
   describe('merge commits (VM-2277)', () => {
     const TOKENS = ['tRv7LsW2nB', 'uSw8MtX3pC'].map((end) => ['gl', 'pat-', 'Zx81kQmP04', end].join(''));
     const as = (...args: string[]) => git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args);

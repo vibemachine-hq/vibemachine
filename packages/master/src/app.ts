@@ -3117,6 +3117,10 @@ export async function buildApp({
   // The credential of a generic remote for a node-side merge (task 333): like session secrets, only over TLS/loopback.
   const mergeCredentials = (repo: Repo, nodeId: string): { username: string; password: string } | null => {
     if (!repo.credential || !secretVault) return null;
+    // Without a connection nothing is known about the channel: the node is away, not insecure (VM-2265).
+    if (nodeService && !nodeService.connected(nodeId)) {
+      throw HttpError.conflict('the node is not connected', { reason: 'node_unavailable' });
+    }
     if (nodeService && !nodeService.channelSecure(nodeId) && env.nodeSecretsInsecure !== true) {
       throw new HttpError(
         403,
@@ -3375,6 +3379,7 @@ export async function buildApp({
                     credentials: mergeCredentials(repo, run.node_id ?? ''),
                     ...(input.identity ? { git_identity: input.identity } : {}),
                   }),
+            nodeConnected: (nodeId) => nodeService.connected(nodeId),
             identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           })),
         })
@@ -3978,6 +3983,8 @@ export async function buildApp({
       packageSync.onConnected(nodeId);
       // Messages held for a controller asleep on this node, or with no node to start on (VM-2226).
       runService?.nodeConnected();
+      // Run merges that wait for this node (VM-2265).
+      runMerges?.nodeConnected(nodeId);
     };
     if (bus) {
       const off = bus.subscribe((event) => {
@@ -4071,6 +4078,8 @@ export async function buildApp({
   // Before the node sockets close (VM-2258): an interrupted step still gets its `script.stop`, and its run ends as
   // interrupted instead of taking the lost connection for a failed step (a retry or rollback beside the running deploy).
   app.addHook('preClose', async () => pipelineJobs?.stop());
+  // Also before them (VM-2265): a run merge its node is cut off from keeps its mark for the next master process.
+  app.addHook('preClose', async () => runMerges?.close());
   app.addHook('preClose', async () => nodeService?.stop());
   app.decorate('nodes', nodeService);
   // Per-run preview origins (tasks 253, 271): routes on the root instance for `<run>-<port>.<suffix>`; the suffix is

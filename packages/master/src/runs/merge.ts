@@ -201,6 +201,14 @@ const MERGE_OUTCOME_EVENTS = [
 ];
 /** An unmarked run (ended before the pending mark existed) counts only this long after its end. */
 const RECOVER_UNMARKED_MS = 48 * 3_600_000;
+/** How long a run merge waits for its node to come back before it fails visibly (VM-2265). */
+export const MERGE_NODE_WAIT_MS = 15 * 60_000;
+
+/** The run's node is offline, or its connection was lost during the merge (`NodeService` error reasons). */
+function nodeAway(err: unknown): boolean {
+  const reason = (err as { details?: { reason?: unknown } } | null)?.details?.reason;
+  return reason === 'node_unavailable' || reason === 'node_disconnected';
+}
 
 export interface RepoMerge {
   repo: string;
@@ -253,6 +261,10 @@ export interface MergeServiceOptions {
    * mirror of the run's node and pushes `base` with the remote credential. Without it those repos are not merged.
    */
   nodeMerge?: (run: Run, repo: Repo, input: Omit<MergeBranchInput, 'repo'>) => Promise<MergeBranchResult>;
+  /** Whether a node is connected now: a merge its connection was lost under runs again at once if it is back. */
+  nodeConnected?: (nodeId: string) => boolean;
+  /** Overrides {@link MERGE_NODE_WAIT_MS} (tests). */
+  nodeWaitMs?: number;
   /**
    * The project's commit identity (task VM-1337, config `git.identity`): author and committer of the merge commits
    * the master, the built-in provider or a node writes. Read per merge, so a change applies to the next one.
@@ -303,6 +315,19 @@ interface Again {
   repos: readonly string[];
   allow: readonly string[];
   approved: boolean;
+  /** The rest of a merge that waited for its node (VM-2265): the repos its earlier tries settled. */
+  settled?: readonly string[];
+  /** With `settled`: the merge at the run's end (repos merged on review are announced with it). */
+  runEnd?: boolean;
+}
+
+/** A run merge waiting for its node (VM-2265); its mark on the run survives a restart. */
+interface WaitingMerge {
+  run: Run;
+  again: Again;
+  /** When it runs a last time and fails visibly if the node is still away (epoch ms). */
+  deadline: number;
+  timer: NodeJS.Timeout;
 }
 
 /** A repo whose branch is held for the owner (task VM-856). */
@@ -324,6 +349,9 @@ export class MergeService {
   private readonly queue = new Map<string, Promise<unknown>>();
   /** Ids of workspace terminals being merged (not runs: no run link on their events). */
   private readonly terminals = new Set<string>();
+  /** Merges waiting for their node by the id of their mark (VM-2265). */
+  private readonly waiting = new Map<string, WaitingMerge>();
+  private closed = false;
 
   constructor(private readonly opts: MergeServiceOptions) {}
 
@@ -360,14 +388,94 @@ export class MergeService {
    * merge ran: a master restart in between queues it again ({@link recoverPending}).
    */
   private queueMerge(run: Run, again?: Again): Promise<RepoMerge[]> {
-    const id = this.markPending(run, again);
+    return this.runMarked(run, this.markPending(run, again), again);
+  }
+
+  /**
+   * Queues a marked merge. Repos whose node is away wait for it (VM-2265): the mark stays, cut down to them, and the
+   * merge runs again when the node is back, or a last time at `deadline`. Everything else settles the mark.
+   */
+  private runMarked(run: Run, id: string | null, again?: Again, deadline?: number): Promise<RepoMerge[]> {
     return this.enqueue(run.project_id, async () => {
+      const away: string[] = [];
+      // A master that shuts down cuts off its nodes: never the last try.
+      const mayWait = () =>
+        id !== null && !!run.node_id && (this.closed || deadline === undefined || Date.now() < deadline);
+      let out: RepoMerge[] = [];
       try {
-        return await this.merge(run, again);
+        out = await this.merge(run, again, (repo) => mayWait() && away.push(repo) > 0);
+        return out;
       } finally {
-        if (id) this.clearPending(run.id, id);
+        // Only merges past the holds for untrusted input and the pre-merge gate get as far as the node.
+        const rest: Again = {
+          repos: away,
+          allow: again?.allow ?? [],
+          approved: true,
+          settled: [...(again?.settled ?? []), ...out.map((m) => m.repo)],
+          runEnd: !again || again.runEnd === true,
+        };
+        if (id && !(away.length && this.waitForNode(run, id, rest, deadline))) this.clearPending(run.id, id);
       }
     });
+  }
+
+  /** Keeps the mark for the rest of a merge until the run's node is back; false = the run or its mark is gone. */
+  private waitForNode(run: Run, id: string, again: Again, since?: number): boolean {
+    const pending = (this.opts.repos.runs.get(run.id) as Run | undefined)?.stamps?.merge_pending;
+    if (!pending?.some((p) => p.id === id)) return false;
+    const mark = {
+      id,
+      repos: [...again.repos],
+      allow: [...again.allow],
+      approved: again.approved,
+      settled: [...(again.settled ?? [])],
+      run_end: again.runEnd === true,
+    };
+    this.opts.repos.runs.update(run.id, {
+      stamps: { merge_pending: pending.map((p) => (p.id === id ? { ...mark, at: p.at } : p)) },
+    });
+    if (this.closed) return true;
+    const waitMs = this.opts.nodeWaitMs ?? MERGE_NODE_WAIT_MS;
+    const deadline = since ?? Date.now() + waitMs;
+    const timer = setTimeout(() => this.resume(id), Math.max(0, deadline - Date.now()));
+    timer.unref();
+    this.waiting.set(id, { run, again, deadline, timer });
+    if (since === undefined) {
+      this.opts.runLog?.record(run.id, {
+        step: 'merge',
+        state: 'warn',
+        detail:
+          `${again.repos.join(', ')}: the run's node is not connected; the merge runs when it is back ` +
+          `(it fails after ${Math.round(waitMs / 60_000)} min)`,
+      });
+    }
+    if (run.node_id && this.opts.nodeConnected?.(run.node_id)) this.resume(id);
+    return true;
+  }
+
+  /** Queues a waiting merge again. */
+  private resume(id: string): void {
+    const w = this.waiting.get(id);
+    if (!w || this.closed) return;
+    clearTimeout(w.timer);
+    // Queued before it stops waiting, so the project stays `busy`.
+    const done = this.runMarked(w.run, id, w.again, w.deadline);
+    this.waiting.delete(id);
+    void done.catch((err: unknown) =>
+      this.opts.log?.('a run merge that waited for its node failed', { run_id: w.run.id, error: String(err) }),
+    );
+  }
+
+  /** A node connected: the merges waiting for it run now (VM-2265). */
+  nodeConnected(nodeId: string): void {
+    for (const [id, w] of [...this.waiting]) if (w.run.node_id === nodeId) this.resume(id);
+  }
+
+  /** The master shuts down: merges cut off from their node from now on keep their mark for the next process. */
+  close(): void {
+    this.closed = true;
+    for (const w of this.waiting.values()) clearTimeout(w.timer);
+    this.waiting.clear();
   }
 
   private markPending(run: Run, again?: Again): string | null {
@@ -418,14 +526,16 @@ export class MergeService {
       if (!MERGED_OUTCOMES.has(run.status)) continue;
       const pending = run.stamps?.merge_pending ?? [];
       for (const p of pending) {
-        const again = p.repos ? { repos: p.repos, allow: p.allow ?? [], approved: p.approved === true } : undefined;
-        void this.enqueue(run.project_id, async () => {
-          try {
-            return await this.merge(run, again);
-          } finally {
-            this.clearPending(run.id, p.id);
-          }
-        }).catch((err: unknown) =>
+        if (this.waiting.has(p.id)) continue;
+        const again = p.repos
+          ? {
+              repos: p.repos,
+              allow: p.allow ?? [],
+              approved: p.approved === true,
+              ...(p.settled ? { settled: p.settled, runEnd: p.run_end === true } : {}),
+            }
+          : undefined;
+        void this.runMarked(run, p.id, again).catch((err: unknown) =>
           this.opts.log?.('recovered run merge failed', { run_id: run.id, error: String(err) }),
         );
         queued++;
@@ -486,9 +596,12 @@ export class MergeService {
     return this.queueMerge(run, { repos: [repo], allow, approved: true });
   }
 
-  /** Whether merges of the project are queued or running (task VM-183: a concurrent test session waits for them). */
+  /**
+   * Whether merges of the project are queued, running or waiting for their node (task VM-183: a concurrent test
+   * session waits for them).
+   */
   busy(projectId: string): boolean {
-    return this.queue.has(projectId);
+    return this.queue.has(projectId) || [...this.waiting.values()].some((w) => w.run.project_id === projectId);
   }
 
   /** Waits for queued merges (tests). */
@@ -496,7 +609,8 @@ export class MergeService {
     await Promise.all([...this.queue.values()]);
   }
 
-  private async merge(run: Run, again?: Again): Promise<RepoMerge[]> {
+  /** `wait` takes a repo whose node is away (VM-2265): true = it is merged later and not in the answer. */
+  private async merge(run: Run, again?: Again, wait?: (repo: string) => boolean): Promise<RepoMerge[]> {
     const { repos } = this.opts;
     const git = this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git;
     if (!MERGED_OUTCOMES.has(run.status)) return [];
@@ -513,6 +627,7 @@ export class MergeService {
     // The pre-merge gate (VM-1702): untrusted input holds first; an approved merge (the owner's card) is not gated again.
     const gate = again?.approved || this.terminals.has(run.id) || sources.length ? [] : await this.gateReasons(fresh);
     const held: Held[] = [];
+    let waits = false;
     for (const repo of repos.repos.list(project.id)) {
       if (again && !again.repos.includes(repo.name)) continue;
       const branch = fresh.branches?.[repo.name];
@@ -566,9 +681,15 @@ export class MergeService {
       try {
         const identity = this.opts.identity?.(run.project_id);
         const input = { head: branch, base: repo.merge_to, title, deleteHead: true, ...(identity ? { identity } : {}) };
-        const r = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
+        const r = generic
+          ? await this.mergeOnNode(fresh, repo, input, commits[0]?.sha)
+          : await mergeBranch!({ repo: remote!, ...input });
         result = r.status === 'refused' ? { status: 'error', message: r.message, refused: true } : r;
       } catch (err) {
+        if (generic && nodeAway(err) && wait?.(repo.name)) {
+          waits = true;
+          continue;
+        }
         result = { status: 'error', message: err instanceof Error ? err.message : String(err) };
       }
       const merge: RepoMerge = { repo: repo.name, branch, base: repo.merge_to, result };
@@ -615,11 +736,14 @@ export class MergeService {
     }
     if (held.length) out.push(...(await this.hold(fresh, held, sources, gate)));
     this.markLanded(fresh, out);
-    this.publishIntegrated(fresh, out, again ? [] : this.mergedOnReview(fresh));
+    // Repos still wait for their node (VM-2265): this merge is announced once, after its last repo.
+    if (waits) return out;
+    const all = again?.settled?.length ? [...this.settledBefore(fresh, again.settled), ...out] : out;
+    this.publishIntegrated(fresh, all, again && !again.runEnd ? [] : this.mergedOnReview(fresh));
     const ok = (m: RepoMerge) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status);
-    if (out.length > 0 && out.every(ok) && !this.terminals.has(run.id)) {
+    if (out.length > 0 && all.every(ok) && !this.terminals.has(run.id)) {
       try {
-        this.opts.onMerged?.(fresh, [...new Set(out.map((m) => m.base))]);
+        this.opts.onMerged?.(fresh, [...new Set(all.map((m) => m.base))]);
       } catch (err) {
         this.opts.log?.('resuming lanes after a merge failed', {
           run_id: run.id,
@@ -628,6 +752,41 @@ export class MergeService {
       }
     }
     return out;
+  }
+
+  /**
+   * A merge on the run's node. A run branch that is gone although the merge branch has the run's newest commit was
+   * merged before: the node finished while the master went down, so its answer was lost (VM-2265).
+   */
+  private async mergeOnNode(
+    run: Run,
+    repo: Repo,
+    input: Omit<MergeBranchInput, 'repo'>,
+    newest: string | undefined,
+  ): Promise<MergeBranchResult> {
+    const nodeMerge = this.opts.nodeMerge!;
+    const r = await nodeMerge(run, repo, input);
+    if (r.status !== 'missing' || !newest || isSshRemote(repo.remote)) return r;
+    try {
+      const again = await nodeMerge(run, repo, { ...input, sha: newest });
+      return again.status === 'up_to_date' ? again : r;
+    } catch (err) {
+      // A node too old for a commit keeps the first answer; one that went away is waited for.
+      if (nodeAway(err)) throw err;
+      return r;
+    }
+  }
+
+  /** The outcomes of the repos a merge settled before it waited for its node: the newest event of each (VM-2265). */
+  private settledBefore(run: Run, names: readonly string[]): RepoMerge[] {
+    const newest = new Map<string, RepoMerge>();
+    const events =
+      this.opts.repos.events?.list({ run_id: run.id, types: MERGE_OUTCOME_EVENTS, limit: 1000, order: 'asc' }) ?? [];
+    for (const e of events) {
+      const m = e.data as unknown as RepoMerge | null;
+      if (m?.result && names.includes(m.repo)) newest.set(m.repo, m);
+    }
+    return [...newest.values()];
   }
 
   /** Records the repos whose run-end merge reached the merge branch (`stamps.landed_repos`, VM-2736). */

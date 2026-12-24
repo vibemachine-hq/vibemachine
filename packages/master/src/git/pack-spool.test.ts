@@ -1,5 +1,5 @@
 // The git read proxy's pack spool (VM-1917): a few MiB in memory, the rest in a private temp file that goes afterwards.
-import { existsSync, mkdtempSync, readdirSync, statSync, truncateSync, WriteStream } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, statSync, truncateSync, writeFileSync, WriteStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
@@ -102,6 +102,22 @@ describe('PackSpool (VM-1917)', () => {
     expect(spool.write(Buffer.from('d'))).toBe(true);
     spool.discard();
     await gone(dir);
+  });
+
+  it('a directory that cannot be created fails the spool like a failed write (VM-2281)', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'vibem-spool-')), 'file');
+    writeFileSync(file, '');
+    const spool = new PackSpool(join(file, 'spool'), 4);
+    const errors: string[] = [];
+    spool.onError((err) => errors.push(err.message));
+    expect(spool.write(Buffer.from('0123'))).toBe(true);
+    expect(spool.write(Buffer.from('45'))).toBe(true);
+    expect(errors).toEqual([expect.stringContaining('ENOTDIR')]);
+    await new Promise<void>((resolve) => spool.onDrain(resolve));
+    expect((await spool.finish())?.message).toContain('ENOTDIR');
+    // Not even the memory part: the pack is short.
+    expect(await collect(spool)).toEqual({ ok: false, body: Buffer.alloc(0), sent: 0 });
+    spool.discard();
   });
 
   it('a writer paused for backpressure is woken when the file fails, never left waiting (VM-1971)', async () => {

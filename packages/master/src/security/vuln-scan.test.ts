@@ -76,6 +76,7 @@ beforeAll(async () => {
   for (const [name, files] of [
     ['app', { 'web/package-lock.json': LOCK, 'README.md': 'hi', 'node_modules/x/package-lock.json': LOCK }],
     ['plain', { 'README.md': 'no lockfiles' }],
+    ['names', { 'küche/package-lock.json': LOCK }],
   ] as const) {
     git('init', '--quiet', '--bare', '-b', 'main', join(root, `${name}.git`));
     const work = join(tmp, `w-${name}`);
@@ -126,7 +127,7 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
-function repo(name: 'app' | 'plain') {
+function repo(name: 'app' | 'plain' | 'names') {
   return mdb.repos.repos.create({
     project_id: projectId,
     name,
@@ -169,6 +170,12 @@ describe('vuln_scan job (VM-1134)', () => {
     expect(notices[0]).toContain('- **minimist 1.2.0** (`package-lock.json`): critical CVE-2021-44906; fixed in 1.2.6');
     expect(notices[0]).toContain('**lodash 4.17.15**');
     expect(notices[0]!.length).toBeLessThanOrEqual(4000);
+  });
+
+  it('finds a lockfile below a folder with a non-ASCII name (VM-2282)', async () => {
+    const res = await runner()(ctx(repo('names').id));
+    expect(res).toMatchObject({ lockfiles: ['küche/package-lock.json'], findings: 5 });
+    expect(scanned.map((s) => s.files)).toEqual([['küche/package-lock.json']]);
   });
 
   it('tasks mode files one bug task per package, critical at priority 0', async () => {

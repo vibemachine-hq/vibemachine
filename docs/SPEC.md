@@ -3043,8 +3043,9 @@ dev|test|merge] [--global]`.
   windows, account}`; `account.limits_refreshed` is audited. One refresh per account at a time (409 `busy`).
   **Login check** (VM-2208): an expired or revoked subscription login used to show only when a run failed to
   authenticate with it. Every 6 h (first 10 min after start) the master proves each enabled Claude/Codex account that
-  is not `invalid` with calls that spend **no** limits, skipping a login a session or check proved within 3 h: a vault
-  API key with the provider's model list (as on save); a vault Claude setup token with `GET
+  is not `invalid` with calls that spend **no** limits, skipping a login a successful session or a check proved within 3 h: a vault
+  API key with the provider's model list (as on save, but a 403 or a 401 naming a missing scope is `unchecked`: a
+  restricted key may run models without listing them, VM-2289); a vault Claude setup token with `GET
   api.anthropic.com/api/oauth/usage` (OAuth bearer; 2xx or a scope 403 `permission_error` = accepted, 401
   `authentication_error` = refused); a node login with `account.auth_check` to each connected node that holds it and
   sends `hello.capabilities.account_auth_check` (additive, no protocol bump). The node reads the login's credential
@@ -7038,7 +7039,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   merge **on the master** (task VM-963): the same steps in a throwaway bare repo under `<data>/ssh-merge/` with the
   deploy key (0600 in a 0700 dir, removed afterwards) and the bridge's locked-down ssh options; `git.merge` has no SSH
   field any more. A `merge_to` that moved between fetch and push is refused
-  by the remote (no force) and reported as `run.merge_failed`; an offline node too. Conflict-branch cleanup (task
+  by the remote (no force) and reported as `run.merge_failed`. A run merge whose node is offline or disconnects during it
+  (a master restart cuts off every node) waits: `stamps.merge_pending` stays on the run with the repos left, tests of the
+  project wait as for a running merge, and it runs when the node is back; after 15 minutes (counted anew by a restarted
+  master) it fails as `run.merge_failed` (VM-2265). A merge on review and a workspace terminal's do not wait.
+  A run branch that is gone while `merge_to` has the run's newest commit counts as merged. Conflict-branch cleanup (task
   300) stays provider-only — on generic remotes the old conflicting branch is kept. PR mode (§17.13) requires a provider with
   `pullRequests`.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.
