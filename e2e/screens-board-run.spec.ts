@@ -318,6 +318,40 @@ test(
       await expect(meter.locator('[data-tick="critical"]')).toHaveAttribute('style', /left: ?95%/);
       await check(page, w, info, 'vm1681-run-context');
     });
+    await step(page, 'a run held at a limit offers both answers on its page (VM-2829)', async () => {
+      type R = Item & { mode: string; status: string; stamps?: Record<string, unknown> };
+      const shop = await api<Item>(page, '/projects/shop');
+      const running = (await api<{ items: R[] }>(page, `/runs?project=${shop.id}&limit=50`)).items.find(
+        (r) => r.status === 'running' && r.mode !== 'controller' && r.mode !== 'chat',
+      )!;
+      expect(running, LIVE_SHOP_RUN).toBeTruthy();
+      const now = Date.now();
+      const guard_hold = {
+        guard: 'tasks_created',
+        limit: 50,
+        count: 50,
+        max: 100,
+        who: 'controller',
+        at: new Date(now).toISOString(),
+        until: new Date(now + 15 * 60_000).toISOString(),
+      };
+      await page.unroute(`**/api/v1/runs/${running.id}`);
+      await page.route(`**/api/v1/runs/${running.id}`, async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const res = await route.fetch();
+        const run = (await res.json()) as R;
+        await route.fulfill({ response: res, json: { ...run, stamps: { ...run.stamps, guard_hold } } });
+      });
+      await page.goto(`${base()}/projects/shop/runs/${running.id}`);
+      await settle(page);
+      const banner = page.getByRole('region', { name: 'Paused at a limit' });
+      await expect(banner).toContainText('Tasks created, 50 of 50');
+      await expect(banner).toContainText('at most 500');
+      await expect(banner.getByRole('button', { name: 'Let it go on (up to 100)' })).toBeEnabled();
+      await expect(banner.getByRole('button', { name: 'End it cleanly' })).toBeEnabled();
+      await check(page, w, info, 'vm2829-guard-hold');
+      await page.unroute(`**/api/v1/runs/${running.id}`);
+    });
     await step(
       page,
       'failed and lost runs explain themselves: reason without a log, red lost pill, Log tab and Diagnose (VM-390, VM-400)',

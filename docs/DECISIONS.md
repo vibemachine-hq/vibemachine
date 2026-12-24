@@ -6915,3 +6915,22 @@ name of the trigger, so the browser needs no lookup per card. A follow-up whose 
 for the CLI and runs, which rely on it; the form sends `refuse_held` and gets a 409, because an owner who picks a merged
 task by mistake wants a normal task. Follow-ups take the task's other fields from the owner and controllers only: the type
 gate of research and design runs does not apply to follow-ups, so a run keeps to title and description.
+
+### 2026-12-24 — "What runs may push" names remotes, not branches (VM-2831)
+
+The task asked for "Allowed branches" and "Denied branches", but `push_allow` and `push_deny` hold names of git remotes,
+and only `origin` has an effect. A branch typed there would look protected and change nothing, so the Edit repo dialog
+says "Allowed remotes" and "Denied remotes" and refuses what cannot be a remote's name. Branches need no rule: a run
+pushes only its own branch (owner decision 2026-12-06, VM-806), and the example branch shows that. The branch name of
+runs is editable on the workspace repo only, because that pattern names the branch in every repo of the project.
+
+### 2026-12-24 — A folder is imported by upload with the CLI's checks (VM-2833)
+
+The checks and the commit of `vibem project import-folder` moved to `@vibem/shared/import-folder`; the master unpacks the
+archive to its data dir and runs them there, because `.gitignore` is git's to read. A dry run therefore unpacks too, but
+removes it with the request and creates nothing; the real import uploads the archive again instead of keeping it staged.
+The zip and tar readers are our own: the master image has no `unzip`, and both tools write before the paths, links and
+size can be checked. The limits are fixed values, not settings. A link to the outside refuses the archive (the CLI only
+leaves links out), because in an upload it is either an attack or a file the owner would miss. The files go straight to
+the seeded branch before it is protected, so a failed push undoes the project; the CLI needs its import branch only
+because it pushes later.

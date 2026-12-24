@@ -374,7 +374,7 @@ palette still jumps to Activity, Jobs and History by name.
   state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
   (wrapping); "default → merge target · path"; "direct · n mirrors"; Edit, Remove (not on the workspace repo) and a
   chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
-  credential, push rules, the integration segmented `direct | pull request` with issue sync, and the mirrors. Below:
+  credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, and the mirrors. Below:
   reviews, the SSH deploy key and the **Commit identity** card.
 - **PR review** (`PRReview`): breadcrumb project / task / PR #, status pills (awaiting review, checks passed);
   title + branch line; three panes: `FileList`, diff with an inline draft comment, right column with
@@ -804,7 +804,7 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   tool/nix/mcp), category groups, rows (name, ★, description, source tag, size, preinstall `Switch`); "Installed on
   nodes" table (tool × node versions — outdated in yellow, missing as —, policy select per tool, pin source) and a
   notify-policy update card (Install / Skip); footnote on session version stability and rollback.
-- **New → Workshop** (`NewWorkshop`): "+ New ▾" menu (Product / Workshop / Import folder…) over the Projects list
+- **New → Workshop** (`NewWorkshop`): "+ New ▾" menu (Project / Workshop / Import a folder / Import an archive) over the Projects list
   (kind pill product blue / workshop teal, dormant pill); dialog: one-sentence textarea (accent border), derived name
   line, attached repos rows (URL, target path, ref, ✕, + Add repo), device hint, Create & start chat.
 - **Workshop page** (`Workshop`): header with workshop + dormant pills, last visit/device/node meta, Promote to

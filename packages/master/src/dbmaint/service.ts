@@ -8,6 +8,7 @@
  * - SQL is one statement of an allowed kind (`./sql-guard.ts`: no PRAGMA settings, ATTACH, VACUUM or transaction
  *   control): reads only unless `read_only: false`; a write can be dry-run (rolled back) and, from a
  *   controller, runs only with the owner's confirmation, whose item shows the statement and the dry run's row count.
+ * - what each action last did (result or error) is kept in memory for a page that was reloaded meanwhile (VM-2835).
  * Who may call: the owner, and the global controller in danger mode (routes tagged `database`, never `allow_all`).
  */
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -17,6 +18,7 @@ import type {
   DbBackup,
   DbBackupList,
   DbIntegrity,
+  DbMaintenanceLast,
   DbMigrations,
   DbRepairResult,
   DbSecretScan,
@@ -73,6 +75,13 @@ const quoteId = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
 export class DbMaintenance {
   private readonly now: () => number;
+  private readonly lastRuns: DbMaintenanceLast = {
+    integrity: null,
+    backup: null,
+    migrations: null,
+    node_status: null,
+    scan: null,
+  };
 
   constructor(private readonly opts: DbMaintenanceOptions) {
     this.now = opts.now ?? Date.now;
@@ -80,6 +89,35 @@ export class DbMaintenance {
 
   private get prefix(): string {
     return `${this.opts.dbName}.bak-`;
+  }
+
+  /**
+   * What each action last did since the master started. The actions block the master, so this answers once a running one
+   * has ended.
+   */
+  last(): DbMaintenanceLast {
+    return { ...this.lastRuns };
+  }
+
+  /** Runs an action and keeps how it ended for {@link last}. */
+  private remember<K extends keyof DbMaintenanceLast>(
+    action: K,
+    run: () => NonNullable<NonNullable<DbMaintenanceLast[K]>['result']>,
+  ): NonNullable<NonNullable<DbMaintenanceLast[K]>['result']> {
+    const started = this.now();
+    const keep = (error: string | null, result: unknown) => {
+      const ended = this.now();
+      const entry = { at: new Date(ended).toISOString(), ms: Math.max(0, ended - started), error, result };
+      this.lastRuns[action] = entry as DbMaintenanceLast[K];
+    };
+    try {
+      const result = run();
+      keep(null, result);
+      return result;
+    } catch (err) {
+      keep(this.opts.redactor.redactString(err instanceof Error ? err.message : String(err)).slice(0, 500), null);
+      throw err;
+    }
   }
 
   /** The copies, newest first. */
@@ -101,6 +139,10 @@ export class DbMaintenance {
 
   /** A consistent copy now (`VACUUM INTO`, safe next to running writers), then prunes old copies. */
   backup(actor: string, reason = 'manual'): DbBackup {
+    return this.remember('backup', () => this.takeCopy(actor, reason));
+  }
+
+  private takeCopy(actor: string, reason: string): DbBackup {
     const dir = this.opts.backupDir;
     if (!dir) throw HttpError.conflict('this master has no database file to copy (in-memory database)');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -122,6 +164,10 @@ export class DbMaintenance {
   }
 
   integrity(): DbIntegrity {
+    return this.remember('integrity', () => this.checkIntegrity());
+  }
+
+  private checkIntegrity(): DbIntegrity {
     const sqlite = this.opts.sqlite;
     const integrity = (sqlite.pragma('integrity_check') as { integrity_check: string }[])
       .map((r) => r.integrity_check)
@@ -142,9 +188,13 @@ export class DbMaintenance {
 
   /** Applies pending (also out-of-order) migrations after a copy; refused when nothing is pending. */
   applyMigrations(actor: string): DbRepairResult {
+    return this.remember('migrations', () => this.applyPending(actor));
+  }
+
+  private applyPending(actor: string): DbRepairResult {
     const { pending } = this.migrations();
     if (pending.length === 0) throw HttpError.conflict('no pending migrations');
-    const backup = this.backup(actor, `before migrations ${pending.join(', ')}`);
+    const backup = this.takeCopy(actor, `before migrations ${pending.join(', ')}`);
     const result = runMigrations(this.opts.sqlite, this.opts.migrationsDir);
     const what = `applied migrations ${result.applied.join(', ')}${
       result.outOfOrder.length ? ` (out of order: ${result.outOfOrder.join(', ')})` : ''
@@ -155,10 +205,14 @@ export class DbMaintenance {
 
   /** Repairs a node's stored status (a stuck cordon, a node left `draining`) after a copy, with the reason. */
   setNodeStatus(ref: string, status: NodeStatus, reason: string, actor: string): DbRepairResult {
+    return this.remember('node_status', () => this.repairNodeStatus(ref, status, reason, actor));
+  }
+
+  private repairNodeStatus(ref: string, status: NodeStatus, reason: string, actor: string): DbRepairResult {
     const repos = this.opts.repos;
     const node = (repos.nodes.get(ref) ?? repos.nodes.getByName(ref)) as Node | undefined;
     if (!node) throw HttpError.notFound(`node ${ref.slice(0, 64)} not found`);
-    const backup = this.backup(actor, `before node ${node.name} status ${status}`);
+    const backup = this.takeCopy(actor, `before node ${node.name} status ${status}`);
     repos.nodes.update(node.id, { status, ...(status === 'cordoned' ? { cordon_reason: 'owner' } : {}) } as never);
     const what = `node ${node.name}: status ${node.status} → ${status} (${reason})`;
     this.audit(actor, 'node_status', what, {
@@ -173,6 +227,10 @@ export class DbMaintenance {
 
   /** Every TEXT column of every table, scanned for token-shaped values (the redactor's patterns and vault values). */
   scanSecrets(actor: string): DbSecretScan {
+    return this.remember('scan', () => this.scan(actor));
+  }
+
+  private scan(actor: string): DbSecretScan {
     const sqlite = this.opts.sqlite;
     const tables = (
       sqlite
@@ -272,7 +330,7 @@ export class DbMaintenance {
       const changes = this.dryRun(stmt);
       return { read_only: false, dry_run: true, columns: [], rows: [], truncated: false, changes, backup: null };
     }
-    const backup = this.backup(actor, 'before a SQL write');
+    const backup = this.takeCopy(actor, 'before a SQL write');
     const info = sqlite.transaction(() => stmt.run())();
     this.audit(actor, 'sql_write', `write: ${this.shown(input.statement)} (${info.changes} rows)`, {
       statement: this.shown(input.statement),

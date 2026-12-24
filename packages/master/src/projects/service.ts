@@ -205,6 +205,11 @@ export class ProjectService {
        * provisioning failure.
        */
       history?: ReadonlyMap<string, (cloneUrl: string, git: GitProvider) => Promise<void>>;
+      /**
+       * Adds commits to the seeded workspace before its branch is protected (folder import, VM-2833). Needs a provider
+       * with repos (409 otherwise); a failure undoes the project like any provisioning failure.
+       */
+      fill?: (target: { project: Project; remote: string; branch: string }, git: GitProvider) => Promise<void>;
     } = {},
   ): Promise<Project> {
     const templates = this.opts.templates;
@@ -229,6 +234,9 @@ export class ProjectService {
       name: input.git_provider ?? this.opts.git.name,
       git: this.opts.git,
     };
+    if (opts.fill && !provider.git.capabilities.repos) {
+      throw HttpError.conflict(`the git provider ${provider.name} hosts no repos: there is nowhere to put the files`);
+    }
     for (const r of planned) {
       await refuseProviderRemote(r.remote, actor, provider.git, trusted);
       // Provider refs become the provider's clone URL before anything is saved (task VM-48).
@@ -308,6 +316,7 @@ export class ProjectService {
                   .map((x) => ({ name: x.name, role: x.role, path: x.path ?? x.name })),
               }),
             });
+            await opts.fill?.({ project, remote: remote.cloneUrl, branch: r.default_branch ?? 'main' }, git);
           }
           // After seeding (the seed commit goes to the default branch): only the master may push it from now on.
           // A failure does not undo the project: the master retries on its next start (and logs it there).

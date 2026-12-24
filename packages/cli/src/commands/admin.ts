@@ -16,6 +16,8 @@ import {
   deployKeyPage,
   EXPLICIT_NULL,
   genericRemoteInfo,
+  IMPORT_MAX_FILE_MB,
+  IMPORT_MAX_FILE_MB_LIMIT,
   integrationAlias,
   isSshRemoteUrl,
   overrideAtPath,
@@ -697,13 +699,13 @@ export const adminCommands: Command[] = [
     },
     async run(ctx) {
       const folder = resolve(ctx.arg('folder') as string);
-      const maxRaw = ctx.str('max-file-mb') ?? '10';
+      const maxRaw = ctx.str('max-file-mb') ?? String(IMPORT_MAX_FILE_MB);
       const maxFileMb = Number(maxRaw);
-      if (!Number.isFinite(maxFileMb) || maxFileMb <= 0 || maxFileMb > 100) {
-        throw new UsageError('--max-file-mb must be a number from 0 to 100', ctx.command);
+      if (!Number.isFinite(maxFileMb) || maxFileMb <= 0 || maxFileMb > IMPORT_MAX_FILE_MB_LIMIT) {
+        throw new UsageError(`--max-file-mb must be a number from 0 to ${IMPORT_MAX_FILE_MB_LIMIT}`, ctx.command);
       }
       // Loaded on use: git/child_process stay out of every other command's start-up (perf budget cli_cold_ms).
-      const { commitAndPush, disposePlan, planImport, summaryOf } = await import('../import-folder.js');
+      const { commitAndPush, disposePlan, planImport, summaryOf } = await import('@vibem/shared/import-folder');
       const plan = await planImport(folder, { maxFileMb }).catch((err: unknown) => {
         throw new UsageError((err as Error).message, ctx.command);
       });

@@ -1,6 +1,7 @@
 /** Split from screens.spec.ts (VM-1428): the project area. */
 import { expect, loadMs, test, type Page } from './fixtures.js';
 import { join } from 'node:path';
+import { zip } from '../packages/master/test/folder-archives.js';
 import { watch, openProjectStatus, settle, check, api, SHOTS, base, type Item } from './helpers.js';
 
 /** A former test as one step of its flow; the routes it played back end with it (VM-1436). */
@@ -180,6 +181,39 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       }
     },
   );
+
+  await step(page, 'repos: the push rules of a repo are edited and kept (VM-2831)', async () => {
+    const w = watch(page);
+    const repo = `ruled-${info.project.name}`;
+    const created = await page.request.post(`${base()}/api/v1/projects/shop/repos`, {
+      data: { name: repo, remote: `https://git.example.test/team/${repo}.git` },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    try {
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      const dialog = page.getByRole('dialog');
+      await page.getByRole('button', { name: `Edit ${repo}` }).click();
+      await dialog.getByLabel('Example branch').fill('main');
+      await expect(dialog.getByRole('status')).toContainText('No. Runs push only their own branch');
+      // A branch is no remote: refused at the field, nothing to save.
+      await dialog.getByLabel('Denied remotes').fill('release/*');
+      await expect(dialog.getByRole('alert')).toContainText('not branches');
+      await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await dialog.getByLabel('Denied remotes').fill('');
+      await dialog.getByLabel('Allowed remotes').fill('origin');
+      await expect(dialog.getByRole('status')).toContainText('The git server decides');
+      await check(page, w, info, 'vm2831-push-rules');
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toHaveCount(0);
+      await page.reload();
+      await settle(page);
+      await page.getByRole('button', { name: `Edit ${repo}` }).click();
+      await expect(dialog.getByLabel('Allowed remotes')).toHaveValue('origin');
+    } finally {
+      await page.request.delete(`${base()}/api/v1/projects/shop/repos/${repo}`);
+    }
+  });
 
   await step(page, 'repos: adding an empty remote shows its warning', async () => {
     const w = watch(page);
@@ -1103,6 +1137,43 @@ test('workshop: automations and schedules', async ({ page }, info) => {
       expect(w.problems).toEqual([]);
     },
   );
+
+  await step(page, 'New: a zip is checked, imported and opens as a workshop (VM-2834)', async () => {
+    const w = watch(page);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects`);
+      await settle(page);
+      await page.getByRole('button', { name: /^New/ }).first().click();
+      await page.getByRole('menuitem', { name: /^Import a folder/ }).click();
+      const dialog = page.getByRole('dialog', { name: 'Import a folder' });
+      await expect(dialog.getByRole('button', { name: 'Choose a folder' })).toBeVisible({ visible: width > 768 });
+      await dialog.getByLabel('Archive file').setInputFiles({
+        name: 'tv.zip',
+        mimeType: 'application/zip',
+        buffer: zip([
+          { path: 'TV/README.md', data: '# TV' },
+          { path: 'TV/.env', data: 'TOKEN=x' },
+        ]),
+      });
+      const preview = dialog.getByTestId('folder-preview');
+      await expect(preview).toContainText('1 file, 1 KB will be imported.');
+      await expect(preview.getByRole('listitem')).toHaveText(['.envlooks like a secret']);
+      await expect(dialog.getByLabel('Name')).toHaveValue('TV');
+      await check(page, w, info, `import-folder-${width}`);
+      const slug = `imported-folder-${width}`;
+      await dialog.getByLabel('Name').fill(`Imported folder ${width}`);
+      await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/projects/${slug}`));
+      await settle(page);
+      await expect(page.getByText(`Imported folder ${width}`).first()).toBeVisible();
+      // The other tests of this worker count the seeded projects.
+      await page.goto(`${base()}/projects`);
+      const gone = await page.request.delete(`${base()}/api/v1/projects/${slug}`, { data: { confirm: slug } });
+      expect(gone.ok()).toBe(true);
+    }
+    expect(w.problems).toEqual([]);
+  });
 });
 
 // VM-69: adding a repo whose remote is empty shows the master's warnings until dismissed; the form never autofills

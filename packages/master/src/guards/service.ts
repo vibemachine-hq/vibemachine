@@ -17,6 +17,7 @@
  */
 import {
   DEFAULT_CONFIG,
+  GUARD_OWNER_RAISE_FACTOR,
   NOTICE_TTL_DAYS,
   resolveConfig,
   type Config,
@@ -81,7 +82,7 @@ type GuardDecision = NonNullable<Run['stamps']['guard_decisions']>[number];
  * times), the owner ten times; under `strict` only the owner decides.
  */
 export function guardRaiseMax(limit: number, level: Config['guards']['level'], who: 'controller' | 'owner'): number {
-  const factor = who === 'owner' ? 10 : level === 'loose' ? 4 : 2;
+  const factor = who === 'owner' ? GUARD_OWNER_RAISE_FACTOR : level === 'loose' ? 4 : 2;
   return limit * factor;
 }
 

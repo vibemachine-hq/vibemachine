@@ -14,6 +14,7 @@ export function registerDbMaintenanceRoutes(api: FastifyInstance, deps: Register
   registerRoute(api, routes.createDbBackup, deps, ({ body, principal }) =>
     db.backup(actorOf(principal), body?.reason || 'manual'),
   );
+  registerRoute(api, routes.getDbMaintenanceLast, deps, () => db.last());
   registerRoute(api, routes.getDbIntegrity, deps, () => db.integrity());
   registerRoute(api, routes.getDbMigrations, deps, () => db.migrations());
   registerRoute(api, routes.applyDbMigrations, deps, ({ principal }) => db.applyMigrations(actorOf(principal)));

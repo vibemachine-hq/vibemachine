@@ -710,7 +710,7 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 ### 4.2 Repo (N per project)
 `id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in
 the workspace; workspace repo = "."), default_branch, readonly (bool), push_allow[] (remote names), push_deny[],
-agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_branch), provider_access (bool, read-only)`.
+agent_branch_pattern (default "vibem/run-{run}"; `{run}` once, the workspace repo's names the branch in every repo), merge_to (default default_branch), provider_access (bool, read-only)`.
 - Remote check on add/change (task VM-69): for an http(s) remote the master runs `git ls-remote --symref` (the repo's
   own credential, or the provider's for provider refs; 15 s; failures add nothing). Without `default_branch` the
   remote's HEAD branch is used (else `main`). The answer carries `warnings` (never stored): `remote_empty` or
@@ -5139,6 +5139,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `database`, on `ALLOW_ALL_NEVER_TAGS`, so `allow_all` never opens them); credential tables are refused to it in SQL
   (403); its SQL write is destructive — it waits for the owner's confirmation (§10, task 147), whose item shows the
   statement and the dry run ("Dry run (rolled back): N rows would change"), and is repeated with `--confirm <item>`.
+  **In the UI** (task VM-2835, expert mode, owner): Settings › Diagnostics › Database has the integrity check, the copies
+  with Copy now, the pending migrations with Apply and the secret scan; a node's page has "Set status…" with a reason in
+  its menu. The actions block the master while they run, so the result of the last run of each (or its error) is kept in
+  the master's memory (`GET /admin/db/last`) and a page reloaded meanwhile shows it. SQL stays with the CLI.
 - **Database statistics** (task VM-1135, part 1 of VM-1065): what the master's SQLite file looks like and how it
   grows, read-only and without SQL. Every minute (with the master's own memory history, `server.ts` only) the master
   samples the file and `-wal` size, `page_size`/`page_count` and `freelist_count` (stat calls and pragmas: about 0.1 ms)
@@ -7056,7 +7060,9 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   <mirror>" (gate `mirror_reset`, raised by the master only) listing the commits a reset drops, with **Reset mirror to
   source** (pushes again with `reset_from` = the head shown) and **Leave diverged**. `reset_from` (also `vibem repo
   push-mirror … --reset <mirror sha>`) overwrites the mirror's branch with `--force-with-lease` on that head: a mirror
-  that moved since is refused with the new list. A one-way mirror (`force: true`, only `true` is stored; Repos page
+  that moved since is refused with the new list. The Repos page offers the same in expert mode (VM-2831): "Reset the
+  mirror…" on a mirror whose last push found it diverged shows both heads and the commits that are lost, and sends the
+  mirror head it showed. A one-way mirror (`force: true`, only `true` is stored; Repos page
   **One-way mirror** switch and `one-way` pill, `vibem repo mirror add|set … --force`, `set … --no-force`) resets on
   its own the same way. Every reset is logged as `repo.mirror_reset {repo, mirror, branch, sha, from, dropped,
   dropped_count, job_id}` and the job log lists the dropped commits. Tags are never reset. Setting up a public GitHub mirror:
@@ -7209,6 +7215,19 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   revokes the token. A `state` memory entry (tag `import`) records the README/notes start, the layout, file types,
   tool/device hints and what was skipped. The git history of an imported repo is not kept (it is a folder import);
   real repos are added as `code`/`reference` repos instead.
+- *Import by upload (VM-2833):* `POST /projects/import-folder` (owner only) takes the folder as a `.zip` or `.tar.gz`,
+  for a browser, which cannot push. The checks, the commit and the memory entry are the CLI's code
+  (`@vibem/shared/import-folder`); the answer also lists what `.gitignore` left out. The archive is untrusted: it is
+  unpacked below `<data>/folder-imports/` and removed with the request. An absolute path or one with `..`, a link to
+  the outside (symbolic or hard), a file below a link, a damaged or encrypted archive, and one over the limits (256 MB
+  packed, 1 GB or 100 000 entries unpacked, counted while unpacking, not as the archive claims) refuse the whole
+  archive. Links inside the folder are left out like in the CLI, a `.git` is never unpacked, and git runs without the
+  host's configuration. One top folder is the import's root and gives the name; `__MACOSX/` is dropped. The files are
+  committed on top of the seeded workspace while the project is created, with the git provider's own credential, so a
+  failure leaves no project behind. `dry_run=true` stops after the checks: no project, commit or memory entry.
+  Web UI (VM-2834): Projects › New › **Import a folder** takes an archive (chosen or dropped) or, on a desktop, a folder,
+  which the browser packs into a `.tar.gz` without its `.git`. A dry run lists what is taken and left out, then a name
+  and Import; the workshop opens. An upload shows its progress and can be cancelled until it is sent.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
@@ -8105,7 +8124,10 @@ only privileged containers a run can obtain.
   and the self-test raise no items about it. The Nodes list hides test nodes by default ("Show test machines (n)",
   `?test=1`), and Start run does not offer them; their removal resolves their items (VM-326).
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
-  later); a UI beyond the Activity events and the test node's pill.
+  later).
+- **UI (VM-2829, expert mode)**: the run page's Details tab lists the run's machines (name, node, memory, expiry) and
+  the node page's System tab those of every run on the node (`GET /nodes/:id/test-machines`, owner and global controller), both with Remove
+  after a confirmation.
 
 ### 17.44 Integrations (task VM-816, owner 2026-12-06; planned, milestones M13–M20)
 

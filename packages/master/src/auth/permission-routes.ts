@@ -184,6 +184,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getNodeHistory: 'nodes.read',
   getNodeDevices: 'nodes.inspect',
   getNodeInventory: 'nodes.inspect',
+  getNodeTestMachines: 'nodes.inspect',
   getNodeLogs: 'nodes.inspect',
   getNodeTools: 'nodes.inspect',
   getNodePackages: 'nodes.inspect',
@@ -372,6 +373,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   restoreProject: 'projects.trash',
   purgeProject: 'projects.trash',
   importProject: 'projects.admin',
+  importProjectFolder: 'projects.admin',
   createTemplate: 'projects.admin',
   deleteTemplate: 'projects.admin',
   // System

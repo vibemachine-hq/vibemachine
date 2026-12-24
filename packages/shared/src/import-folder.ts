@@ -1,15 +1,18 @@
 /**
- * `vibem project import-folder` (task 330, SPEC §17.34): turns a plain folder into a workshop's first commit without
+ * `@vibem/shared/import-folder`: the folder import of `vibem project import-folder` (task 330, SPEC §17.34) and of an
+ * uploaded archive on the master (`POST /projects/import-folder`, VM-2833), an entry of its own because it runs git
+ * (the web never loads it). It turns a plain folder into a workshop's first commit without
  * touching the folder. git runs with its own temporary `--git-dir` and the folder as `--work-tree`, so the folder's
  * `.gitignore` applies, its own `.git` (if any) is never read or written, and nothing is copied twice. Files over the
  * size cap and secret-looking files (keystores, private keys, `.env`) are skipped with a reason; the plan is printed
  * on `--dry-run`. The commit goes to a fresh `vibem/import-…` branch with an owner push token and the master merges it
- * into the protected `merge_to`.
+ * into the protected `merge_to`; the master pushes to the workspace it is just creating instead.
  */
 import { execFile } from 'node:child_process';
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
+import { DEFAULT_GIT_IDENTITY, gitIdentityEnv } from './git-identity.js';
 
 export interface PlannedFile {
   path: string;
@@ -19,6 +22,19 @@ export interface SkippedFile {
   path: string;
   reason: string;
 }
+/** How git runs: the master passes a bare environment (no host config) and a time limit, the CLI the user's own. */
+export interface ImportGit {
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}
+export interface PlanOptions {
+  maxFileMb: number;
+  git?: ImportGit;
+  /** Parent of the temporary git dir (default the OS temp dir). */
+  tmpDir?: string;
+  /** Also list what `.gitignore` leaves out (whole folders as one `dir/` entry). */
+  listIgnored?: boolean;
+}
 export interface ImportPlan {
   /** The folder (absolute). */
   source: string;
@@ -27,6 +43,7 @@ export interface ImportPlan {
   included: PlannedFile[];
   skipped: SkippedFile[];
   bytes: number;
+  git?: ImportGit;
 }
 
 /** File names that usually hold credentials: never imported (the owner copies them by hand if needed). */
@@ -43,14 +60,18 @@ export function secretLooking(path: string): boolean {
   return SECRET_NAMES.some((r) => r.test(path));
 }
 
-function git(args: readonly string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}) {
+function git(
+  args: readonly string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; git?: ImportGit } = {},
+) {
   return new Promise<string>((resolve, reject) => {
     const child = execFile(
       'git',
       args as string[],
       {
         cwd: opts.cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...opts.env },
+        env: { ...(opts.git?.env ?? process.env), GIT_TERMINAL_PROMPT: '0', ...opts.env },
+        ...(opts.git?.timeoutMs ? { timeout: opts.git.timeoutMs } : {}),
         maxBuffer: 256 * 1024 * 1024,
       },
       (err, stdout, stderr) => {
@@ -63,20 +84,23 @@ function git(args: readonly string[], opts: { cwd?: string; env?: NodeJS.Process
         else resolve(String(stdout));
       },
     );
+    // git may exit before it read the input: its exit code reports that.
+    child.stdin?.on('error', () => undefined);
     if (opts.input !== undefined) child.stdin?.end(opts.input);
   });
 }
 
 /** Lists what an import of `source` would commit (git's view: `.gitignore` applies) and what it skips, and why. */
-export async function planImport(source: string, opts: { maxFileMb: number }): Promise<ImportPlan> {
+export async function planImport(source: string, opts: PlanOptions): Promise<ImportPlan> {
   const st = await lstat(source).catch(() => null);
   if (!st?.isDirectory()) throw new Error(`${source} is not a folder`);
-  const gitDir = await mkdtemp(join(tmpdir(), 'vibem-import-'));
-  const g = (args: string[]) => git(['--git-dir', gitDir, '--work-tree', source, ...args], { cwd: source });
+  const gitDir = await mkdtemp(join(opts.tmpDir ?? tmpdir(), 'vibem-import-'));
+  const g = (args: string[]) =>
+    git(['--git-dir', gitDir, '--work-tree', source, ...args], { cwd: source, git: opts.git });
   try {
-    await git(['init', '--quiet', '--bare', gitDir]);
+    await git(['init', '--quiet', '--bare', gitDir], { git: opts.git });
     // A bare repo has no work tree by default; the explicit --work-tree above provides it.
-    await git(['--git-dir', gitDir, 'config', 'core.bare', 'false']);
+    await git(['--git-dir', gitDir, 'config', 'core.bare', 'false'], { git: opts.git });
     const out = await g(['ls-files', '--others', '--exclude-standard', '-z']);
     const entries = out.split('\0').filter(Boolean);
     const included: PlannedFile[] = [];
@@ -102,7 +126,12 @@ export async function planImport(source: string, opts: { maxFileMb: number }): P
         included.push({ path, size: s.size });
       }
     }
-    return { source, gitDir, included, skipped, bytes: included.reduce((n, f) => n + f.size, 0) };
+    if (opts.listIgnored) {
+      const ignored = await g(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']);
+      for (const path of ignored.split('\0').filter(Boolean)) skipped.push({ path, reason: 'ignored by .gitignore' });
+    }
+    const bytes = included.reduce((n, f) => n + f.size, 0);
+    return { source, gitDir, included, skipped, bytes, ...(opts.git ? { git: opts.git } : {}) };
   } catch (err) {
     await rm(gitDir, { recursive: true, force: true });
     throw err;
@@ -121,12 +150,9 @@ export interface PushTarget {
   base: string;
   /** Where to push. */
   branch: string;
-  /** Author and committer (VM-1337: the project's `git.identity` from the push token); default {@link IMPORT_DEFAULT_IDENTITY}. */
+  /** Author and committer (VM-1337: the project's `git.identity` from the push token); default {@link DEFAULT_GIT_IDENTITY}. */
   identity?: { name: string; email: string };
 }
-
-/** `git.identity`'s default, for a master that sends no identity with the push token (VM-1337). */
-export const IMPORT_DEFAULT_IDENTITY = { name: 'VibeMachine agent', email: 'agent@vibemachine.invalid' } as const;
 
 /**
  * Commits the planned files on top of the remote's `base` (its seeded files stay unless the folder replaces them) and
@@ -134,20 +160,18 @@ export const IMPORT_DEFAULT_IDENTITY = { name: 'VibeMachine agent', email: 'agen
  */
 export async function commitAndPush(plan: ImportPlan, target: PushTarget, message: string): Promise<string> {
   const auth = Buffer.from(`${target.username}:${target.token}`).toString('base64');
-  const who = target.identity ?? IMPORT_DEFAULT_IDENTITY;
   const env = {
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'http.extraHeader',
     GIT_CONFIG_VALUE_0: `Authorization: Basic ${auth}`,
     // The project's commit identity from the push token (VM-1337); an older master sends none.
-    GIT_AUTHOR_NAME: who.name,
-    GIT_AUTHOR_EMAIL: who.email,
-    GIT_COMMITTER_NAME: who.name,
-    GIT_COMMITTER_EMAIL: who.email,
+    ...gitIdentityEnv(target.identity ?? DEFAULT_GIT_IDENTITY),
+    // File names are names, not patterns: a file called `*` must not add the files the plan left out.
+    GIT_LITERAL_PATHSPECS: '1',
   };
   const base = ['--git-dir', plan.gitDir, '--work-tree', plan.source];
   const g = (args: string[], input?: string) =>
-    git([...base, ...args], { cwd: plan.source, env, ...(input !== undefined ? { input } : {}) });
+    git([...base, ...args], { cwd: plan.source, env, git: plan.git, ...(input !== undefined ? { input } : {}) });
   let parent: string | null;
   try {
     await g(['fetch', '--quiet', '--no-tags', target.remote, `+refs/heads/${target.base}:refs/remotes/origin/base`]);
@@ -180,7 +204,7 @@ export function hintsOf(files: readonly PlannedFile[]): string[] {
 }
 
 /** Markdown memory summary: the README's start, the top-level layout, what was skipped, hints. */
-export async function summaryOf(plan: ImportPlan): Promise<string> {
+export async function summaryOf(plan: ImportPlan, name = basename(plan.source)): Promise<string> {
   const readme = plan.included.find((f) => /^readme(\.md|\.txt)?$/i.test(f.path));
   const notes = plan.included.filter((f) => /^(notes?|todo|howto)[\w.-]*\.(md|txt)$/i.test(f.path)).slice(0, 3);
   const top = new Map<string, { files: number; bytes: number }>();
@@ -197,7 +221,7 @@ export async function summaryOf(plan: ImportPlan): Promise<string> {
     exts.set(e, (exts.get(e) ?? 0) + 1);
   }
   const lines = [
-    `Imported from the folder \`${basename(plan.source)}\`: ${plan.included.length} files, ${(plan.bytes / 1048576).toFixed(1)} MB` +
+    `Imported from the folder \`${name}\`: ${plan.included.length} files, ${(plan.bytes / 1048576).toFixed(1)} MB` +
       (plan.skipped.length ? `; ${plan.skipped.length} skipped.` : '.'),
     '',
   ];

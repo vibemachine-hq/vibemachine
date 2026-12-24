@@ -56,6 +56,9 @@ import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
 import { RunLogView, useRunLog } from './RunLog.js';
 import { DiagnoseButton } from '../settings/DiagnoseButton.js';
+import { GuardHoldBanner } from './GuardHold.js';
+import { RunMenu } from './RunPush.js';
+import { TestMachinesCard } from '../TestMachinesList.js';
 import { FinishingNote, runKey, StopButton, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
@@ -164,6 +167,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const takeover = parts.takeover && canTakeover(run);
   const banner = live && !run.takeover && !inStrip ? <ReadOnlyBanner run={run} takeover={takeover} /> : null;
   const session = sessionLink(run, project);
+  const menu = parts.manage && live;
   const setTab = (t: RunTab) => {
     setParams(
       (prev) => {
@@ -218,6 +222,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           session ||
           isTakenOver(run) ||
           takeover ||
+          menu ||
           (canStop(run) && tab !== 'live') ? (
             <span className="ml-auto flex flex-wrap items-center gap-2 max-md:ml-0">
               {isFailedLike(run.status) ? <DiagnoseButton subject={{ kind: 'run', id: run.id }} /> : null}
@@ -248,6 +253,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
                   {canStop(run) && tab !== 'live' ? <StopButton run={run} /> : null}
                 </>
               )}
+              {menu ? <RunMenu run={run} /> : null}
             </span>
           ) : null}
         </div>
@@ -262,6 +268,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             <GlossaryText>{`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}</GlossaryText>
           </p>
         ) : null}
+        <GuardHoldBanner run={run} />
         <FinishingNote run={run} readOnly={!canStop(run)} />
         {run.reason || run.stamps?.soft_stop ? (
           <p data-testid="run-reason" className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">
@@ -1129,6 +1136,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
   const branches = Object.entries(run.branches ?? {});
   const s = run.stamps;
   const none = noUsage(run);
+  const manage = runViewParts(useSimple() ? 'simple' : 'expert').manage;
   return (
     <div className="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
       <Card>
@@ -1176,6 +1184,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
           </dl>
         ) : null}
       </Card>
+      {manage && LIVE_STATUSES.has(run.status) ? <TestMachinesCard scope={{ run: run.id }} /> : null}
       <Card>
         <CardHeader title="Usage" />
         <dl className="py-2">
