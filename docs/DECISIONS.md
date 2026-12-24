@@ -6949,3 +6949,11 @@ whole-master ones (`placement.memory_*`, `git.push_max_*`, `mirrors.*`, `termina
 not: the project page showed them, but notifications are sent by the global table only, so they left that page and a
 project's `notify` role no longer writes a table nobody reads. Stored values are not migrated away: the owner removes
 them from the note.
+
+### 2026-12-24 — Settings › Permissions opens on what was changed (VM-2881)
+
+Owner decision 2026-12-23 (VM-2224): the page opens on "Changed from default" when something differs, and an unchanged
+cell is plain text until a click or Enter makes it a select. This replaces the matrix of about 800 selects of VM-901.
+Ours: the diff is editable, else opening on it would cost a click more for every change; kept unsaved edits open the
+matrix, because the diff shows saved values only; a project's value that equals the shipped default but not the global
+value stays a select, because it is the owner's change; the view is chosen once, so a save never switches it.

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CAPABILITIES } from '@vibem/shared/light';
 import { CONFIG_DRAFT_PREFIX } from '../../ui/drafts.js';
 import {
+  openingMode,
   pendingFromDraft,
   pendingPatch,
   pendingToDraft,
@@ -54,22 +55,42 @@ function render(p: Project | null, global: PermissionsDoc, proj: PermissionsDoc 
   );
 }
 
+/** The chosen option of the Show switcher. */
+const shown = (html: string) => /<button[^>]*aria-checked="true"[^>]*>([^<]*)</.exec(html)?.[1];
+
 describe('PermissionsSettings (task VM-901)', () => {
   it('global: a matrix of every role and capability, the danger warning, owner-only, presets', () => {
-    const html = render(null, { dev: { tasks: { cancel: 'allow' } } }, null);
+    const html = render(null, {}, null);
     expect(html).toContain('owner-only');
     expect(html).toContain('prompt-injected');
     expect(html).toContain('Apply preset…');
     for (const r of ['Dev', 'Par. test', 'Global ctrl.']) expect(html).toContain(`>${r}<`);
-    // One select per role × capability, named for screen readers.
-    expect(html).toContain('aria-label="Dev runs: tasks.cancel"');
-    expect(html).toContain('aria-label="Controller: system.manage"');
-    // The role column counts its changes; the changed cell is set here and can go back to inherit.
-    expect(html).toContain('1 changed');
-    expect(html).toContain('inherit (deny)');
+    // Nothing changed: every row, each cell plain text named for screen readers with its value, no select (VM-2881).
+    expect(shown(html)).toBe('Matrix');
+    expect(html).toMatch(/<button[^>]*aria-label="Dev runs: tasks\.cancel: deny"[^>]*>deny<\/button>/);
+    expect(html).toContain('aria-label="Controller: system.manage: allow"');
+    expect(html).not.toContain('<select aria-label="Dev runs: ');
     expect(html).not.toContain('set globally');
     // Capabilities no API check decides say why (VM-917).
     expect(html).toContain('not checked by the API: no API returns a secret value');
+  });
+
+  it('opens on what was changed, as selects that can go back to inherit (VM-2881)', () => {
+    const html = render(null, { dev: { tasks: { cancel: 'allow' } } }, null);
+    expect(shown(html)).toBe('Changed from default');
+    expect(html).toContain('1 changed');
+    expect(html).toContain('<select aria-label="Dev runs: tasks.cancel"');
+    expect(html).toContain('inherit (deny)');
+    expect(html).not.toContain('tasks.read');
+    // A project opens on it for a value set globally too: it differs from the shipped default there.
+    expect(shown(render(project, { dev: { tasks: { cancel: 'allow' } } }, {}))).toBe('Changed from default');
+  });
+
+  it('opens on every row while kept edits are unsaved: the diff would not show them (VM-2881)', () => {
+    const view = viewOf({ dev: { tasks: { cancel: 'allow' } } }, null);
+    expect(openingMode(view, 0)).toBe('changed');
+    expect(openingMode(view, 1)).toBe('matrix');
+    expect(openingMode(viewOf({}, null), 0)).toBe('matrix');
   });
 
   it('project: marks cells set in the project and set globally; inherit shows the global value', () => {
@@ -79,6 +100,11 @@ describe('PermissionsSettings (task VM-901)', () => {
     expect(html).toContain('set globally');
     // The project's deny over the global allow: back to inherit gives the global value.
     expect(html).toContain('inherit (allow)');
+    // It equals the shipped default, but not what it would inherit: still a select among the plain cells.
+    expect(shown(html)).toBe('Matrix');
+    expect(html.match(/<select aria-label="[^"]+: [a-z_.]+"/g)).toEqual([
+      '<select aria-label="Dev runs: tasks.cancel"',
+    ]);
   });
 
   it('Sources: one table role × capability with value, source and expiry, danger switches included (VM-1927)', () => {

@@ -4592,7 +4592,7 @@ routing stays in Settings.
   `/settings/permissions`) and a project's Settings › Permissions (task VM-901) show the matrix of roles ×
   capabilities: every cell is the effective value with the layer that set it (this layer, the global one under a
   project) and a mark when it differs from the shipped default; "Changed from default" lists the diff (default →
-  value, where, expiry). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
+  value, where, expiry) and is what the page opens on when there is one (VM-2881). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
   grant opens a confirmation with an expiry (1–24 h or none, `permissions_until`); presets (default, full, read-only,
   no git push) replace a role's document of the layer. Phones show one role at a time.
   **Rights table with sources** (task VM-1927, part 1 of VM-1754; VM-1928): `GET /permissions` names per controller
