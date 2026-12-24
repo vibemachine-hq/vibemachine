@@ -98,6 +98,22 @@ describe('holdInView', () => {
     expect(s.listeners.size).toBe(0);
   });
 
+  it('jumps again when the page gets longer: content below makes room for the last section (VM-2675)', () => {
+    const s = setup();
+    const main = { scrollHeight: 900 };
+    const el = Object.assign(s.el, { closest: () => main });
+    holdInView(el as unknown as Element, { block: 'start', clock: s.clock, target: s.target, quietMs: 1000 });
+    s.step(16);
+    expect(s.el.jumps).toBe(1);
+    main.scrollHeight = 1400;
+    s.step(16);
+    expect(s.el.jumps).toBe(2);
+    s.step(16);
+    expect(s.el.jumps).toBe(2);
+    s.step(1000);
+    expect(s.pending()).toBe(false);
+  });
+
   it('ends as soon as the owner takes over, when it is released, or at the cap', () => {
     const owner = setup();
     holdInView(owner.el, { clock: owner.clock, target: owner.target });
