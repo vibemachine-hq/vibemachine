@@ -1,7 +1,7 @@
 // A fetch's pack through the git read proxy when the upstream cuts its answer short (VM-1716): the proxy retries while
 // nothing went to the client, and a cut after the answer started streaming ends the client's answer instead of leaving
 // it waiting for bytes that never come.
-import { existsSync, mkdtempSync, readdirSync, statSync, WriteStream } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, statSync, writeFileSync, WriteStream } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -395,6 +395,18 @@ describe('git read proxy: a spool file that cannot be written (VM-1971)', () => 
       'status 200',
     ]);
     await gone(spoolDir);
+  });
+
+  it('a spool directory that cannot be created ends in an error answer too (VM-2281)', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'file');
+    writeFileSync(file, '');
+    const up = await startUpstream(() => false);
+    const log: string[] = [];
+    const limits = { maxBytes: 64 << 20, maxMs: 60_000, spoolDir: join(file, 'git-proxy'), memoryBytes: 1 << 20 };
+    const port = await startProxy(up.url, limits, log);
+    expect(await fetchPack(port)).toEqual({ status: 502, bytes: 0, ended: 'end' });
+    expect(up.hits).toHaveLength(3);
+    expect(log.at(-1)).toMatch(/the pack spool failed: ENOTDIR.*\(3 attempts\)/);
   });
 
   it('a disk that stays full ends in an error answer, never a short 200, and leaves no file', async () => {
