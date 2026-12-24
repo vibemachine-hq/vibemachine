@@ -30,6 +30,7 @@ import type { Runtime } from '@vibem/shared';
 import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 import type { NodeDataDir, ToolPlatform } from './data-dir.js';
 import type { ToolConformance } from './conformance.js';
+import { removeTree } from './remove-tree.js';
 
 /** One installable tool: an npm (or PyPI via uv) package with its bin, optionally a post-install step and session env. */
 export interface ToolSpec {
@@ -1142,7 +1143,7 @@ export function nativeToolInstaller(
     try {
       return await fn(home);
     } finally {
-      await rm(home, { recursive: true, force: true });
+      await removeTree(home);
     }
   };
   const download = async (url: string, to: string) => {
