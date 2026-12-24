@@ -1085,7 +1085,13 @@ export class TaskService {
     }
     const others = [...new Set([...held, ...dispatched])]
       .map((id) => repos.tasks.get(id))
-      .filter((t): t is Task => !!t && (t.status === 'in_progress' || (t.status === 'ready' && dispatched.has(t.id))));
+      .filter((t): t is Task => !!t)
+      // Not a parent back in `ready` for a new subtask (VM-247): no run can take it, its former one may still be active.
+      .filter(
+        (t) =>
+          t.status === 'in_progress' ||
+          (t.status === 'ready' && dispatched.has(t.id) && this.openSubtasks(t).length === 0),
+      );
     if (others.length === 0) return () => null;
     // The lane globs of a task in an open lane (lanes own their paths).
     const lanes = repos.lanes?.list(projectId, { status: 'open' }) ?? [];
