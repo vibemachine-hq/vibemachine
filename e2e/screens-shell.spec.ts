@@ -2565,7 +2565,7 @@ test('shell: self-update reload', async ({ page }, info) => {
         .getByRole('button', { name: 'Edit Allowed modes' })
         .click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+      await dialog.getByRole('checkbox', { name: 'chat', exact: true }).click(); // research left the node modes (VM-2471)
       served = 'fake-build-dialog';
       await askForUpdate(page);
       await expect(banner).toContainText('VibeMachine was updated');
@@ -2612,7 +2612,7 @@ test('shell: self-update reload', async ({ page }, info) => {
         .locator('[data-key="runtime.allowed_modes"]')
         .getByRole('button', { name: 'Edit Allowed modes' })
         .click();
-      await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+      await dialog.getByRole('checkbox', { name: 'chat', exact: true }).click(); // research left the node modes (VM-2471)
       await dialog.getByRole('button', { name: 'Save' }).click();
       const held = loads.n;
       served = 'fake-build-upload';
