@@ -469,8 +469,12 @@ palette still jumps to Activity, Jobs and History by name.
   Cancel), failed job card (Logs / Retry), compact rows for the rest.
 - **Usage** (no mockup, task VM-309): range chips (24 hours · 7 days · 30 days) and a project select in one row; four
   `Kpi` tiles (2×2 on the phone); one single-series bar chart (`--blue`, 4 px rounded tops, 2 px gaps, hover readout
-  above the plot, start/middle/end labels) switched between Cost and Tokens; a Breakdown card (Projects · Models ·
-  Accounts · Tasks chips, a table — the phone keeps name, runs and cost); "Most expensive runs" rows linking to runs.
+  above the plot, start/middle/end labels) switched between Cost and Tokens. Each table stands on the page once
+  (VM-2777): "Where the money goes" (chips Projects · Models · Accounts · Tasks · Modes · Lanes · Milestones, then All ·
+  Worker runs · Controllers and chats; a bar table — the phone keeps name, cost, share and change) and one "Most
+  expensive runs" list. When the previous period has no data the line under the period says so once, and the changes and
+  the Change column are left out; a "new" group is grey, never red. A single node takes the whole width; Run ends sits
+  under Per day. Simple mode has a short Breakdown by project and "Most expensive tasks" instead.
 - **Automation** (project tab, VM-1445, design VM-1426 artboard 07; replaces the Pipelines, Automations and Runbooks
   tabs): four `AutomationSection`s — Pipelines, Rules ("2 · this project", From template, + Rule), Schedules ("2 ·
   times in UTC", + Schedule), Runbooks — each a header (title, count, its add buttons, all secondary) over a card of

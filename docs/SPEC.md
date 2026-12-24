@@ -5171,8 +5171,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
   The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
   tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`; the
-  "By account" chip, `?split=account`, stacks it per account from `GET /usage?group=account`, task VM-740), a
-  breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. The Accounts page's
+  "By account" chip, `?split=account`, stacks it per account from `GET /usage?group=account`, task VM-740),
+  one spending table and the most expensive runs (below). The Accounts page's
   daily token chart (14 days) is stacked per account the same way: account colours (VM-348), a legend with the name
   and the provider, grey "deleted account" and "no account" series; `vibem usage --by-account` prints the same split.
   **Accounts** section (task VM-1008): per account its plan (VM-970), the provider-reported use of the 5 h and weekly
@@ -5208,11 +5208,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   limit (`GET /usage/accounts` `limited_runs`; per project in `vibem cycle stats`). Task, run, lane and milestone groups carry a
   `context` for links (their project; a task its title; a run its mode, status, first task and task count, lane and
   account). The Usage page's **Where the money goes** section (task VM-1009) shows them for the range: the cost split
-  between worker runs and controller/chat sessions (a stacked bar with both amounts), a bar table by project, mode,
-  lane or milestone (`?spend=`, linked to the project, the lane on the board or the milestone's tasks; all, worker runs
-  or sessions, `?kind=`) with the groups beyond 12 summed, and the most expensive tasks (worker runs) and runs (sessions
-  too) of the range with links to the task, run, lane and account. Unlike "Most expensive runs" (the newest 200 runs'
-  all-time totals) these count only the cost spent inside the range. Its **Efficiency** section (task VM-1010, `GET
+  between worker runs and controller/chat sessions (a stacked bar with both amounts), a bar table by project,
+  model, account, task, mode, lane or milestone (`?by=`, older links `?spend=`; linked to the project, account, task, the
+  lane on the board or the milestone's tasks; all, worker runs or sessions, `?kind=`) with the groups beyond 12 summed,
+  and the most expensive runs (sessions too) of the range with links to the run, task, lane and account. Both count only
+  the cost spent inside the range; they are the page's only spending table and run list (VM-2777; simple mode lists the
+  cost by project and the most expensive tasks instead). Its **Efficiency** section (task VM-1010, `GET
   /usage/efficiency` for the range): tiles for the cache-read share of all input with the dollars caching saved,
   wasted spend (share of the work cost, runs), the median cost per finished task (mean, count) and tasks done (verified,
   merged); a **Per day** card with tasks done per UTC day as bars, the cost per finished task as a trend (median of the

@@ -2,8 +2,19 @@
  * Usage per account (VM-740): the series of `GET /usage?group=account` named and coloured like the accounts
  * themselves (VM-348 palette) — the Accounts page's daily chart and the Usage page's by-account split.
  */
+import { useQuery } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
+import { api } from '../lib/api.js';
 import { AccountDot, accountColor } from './accountColors.js';
+
+/** The accounts, for names and colours on the Usage page. */
+export function useUsageAccounts() {
+  return useQuery({
+    queryKey: ['accounts', 'list'],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+    staleTime: 60_000,
+  });
+}
 
 /** One account in a per-account chart: `key` = account id, `''` = usage without an account. */
 export interface AccountSeries {
