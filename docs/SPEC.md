@@ -8479,8 +8479,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider
   `refs`). Built-in adapters `webpush` (auth `none`, no URL; sends through the push service's subscriptions and VAPID
   keys, at most two answer buttons, gone devices reported as `expired`; Test = VAPID keys readable + devices
-  subscribed), `ntfy` (URL, preset ntfy.sh, setting `topic`, auth `none`/`token`/`basic`; one JSON publish with
-  priority high 5 / normal 3 / low 2, click URL and up to three `http` actions POSTing the signed answer link) and
+  subscribed), `ntfy` (URL, preset ntfy.sh, setting `topic`, auth `none`/`token`/`basic`; one JSON publish, a
+  redirect is a failed send that names the new address (VM-2399), with priority high 5 / normal 3 / low 2, click URL and up to three `http` actions POSTing the signed answer link) and
   `telegram` (auth `token` = the bot token, setting `chat_id`; one HTML `sendMessage` with one inline button per
   action, `refs` = the message id). The built-in channels of §11 (web push and, since VM-1693, the `ntfy`/`telegram` rows themselves) keep their
   own senders: the push service reads the row's url, settings and auth and sends through the facet, so

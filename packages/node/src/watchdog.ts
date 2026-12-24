@@ -20,11 +20,13 @@ export type WatchdogHttp = (
   init: { headers: Record<string, string>; body: string },
 ) => Promise<{ status: number; body: string }>;
 
+/** A redirect is an answer like any other refusal: followed, a 301/302 would drop the message and count as sent (VM-2399). */
 export const fetchHttp: WatchdogHttp = async (url, init) => {
   const res = await fetch(url, {
     method: 'POST',
     headers: init.headers,
     body: init.body,
+    redirect: 'manual',
     signal: AbortSignal.timeout(15_000),
   });
   return { status: res.status, body: res.ok ? '' : (await res.text()).slice(0, 300) };
