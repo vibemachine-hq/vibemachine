@@ -43,6 +43,12 @@ export const browsersKey = (projectId: string) => ['browsers', 'project', projec
 
 const AGENT_MODES = new Set(['dev', 'test', 'merge', 'chat', 'controller']);
 
+const sessionName = (s: BrowserSession) => `${s.node_name} · ${s.id.slice(-6).toLowerCase()}`;
+const nameOf = (list: readonly BrowserSession[], id: string | undefined) => {
+  const s = list.find((x) => x.id === id);
+  return s ? sessionName(s) : 'the browser';
+};
+
 export function BrowserPane({ project }: { project: Project }) {
   const qc = useQueryClient();
   const sessions = useQuery({
@@ -64,10 +70,10 @@ export function BrowserPane({ project }: { project: Project }) {
   });
   const close = useMutation({
     mutationFn: (id: string) => api.ops.closeBrowser({ params: { id } }),
-    onSettled: () => {
-      setChosen(null);
-      void qc.invalidateQueries({ queryKey: ['browsers'] });
-    },
+    // Only a closed session is left; after a failure the next press must try the same one again (VM-2666).
+    onSuccess: (_, id) => setChosen((cur) => (cur === id ? null : cur)),
+    onError: (_, id) => setChosen((cur) => cur ?? id),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['browsers'] }),
   });
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -81,7 +87,9 @@ export function BrowserPane({ project }: { project: Project }) {
       )}
       {hasNode === false ? <NoReadyNode>No node is ready: browser sessions run on a node.</NoReadyNode> : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
-      {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
+      {close.error ? (
+        <Note tone="red">{`Could not close ${nameOf(list, close.variables)}: ${errorMessage(close.error)}`}</Note>
+      ) : null}
       {sessions.error ? (
         <Note tone="red">{errorMessage(sessions.error)}</Note>
       ) : !sessions.data ? (
@@ -100,7 +108,9 @@ export function BrowserPane({ project }: { project: Project }) {
                 className="h-8 max-w-[200px] min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] max-md:h-11"
               >
                 {list.map((s) => (
-                  <option key={s.id} value={s.id}>{`${s.node_name} · ${s.id.slice(-6).toLowerCase()}`}</option>
+                  <option key={s.id} value={s.id}>
+                    {sessionName(s)}
+                  </option>
                 ))}
               </select>
             ) : (

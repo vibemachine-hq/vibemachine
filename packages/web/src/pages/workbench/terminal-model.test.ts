@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   attachUrl,
+  chosenTarget,
   finalClose,
   reconnectDelay,
   resizeFrame,
@@ -64,5 +65,25 @@ describe('terminal model (task 483)', () => {
     expect(attachUrl('/a', { protocol: 'http:', host: 'pi:3100' })).toBe('ws://pi:3100/a');
     expect(JSON.parse(resizeFrame(1000, 2))).toEqual({ t: 'r', cols: 500, rows: 4 });
     expect([1000, 4404, 1006, 1011].map(finalClose)).toEqual([true, true, false, false]);
+  });
+});
+
+describe('chosenTarget: the entry the New terminal form opens (VM-2668)', () => {
+  const workspace = { value: 'workspace', label: 'Workspace · new branch' };
+  const run = { value: 'run:R1', label: 'Run 1 · dev · read-only' };
+  it('is the choice while it is listed, the first entry before one', () => {
+    expect(chosenTarget([workspace, run], null)).toEqual({ selected: workspace, gone: null });
+    const taken = { ...run, label: 'Run 1 · dev · taken over' };
+    expect(chosenTarget([workspace, taken], run)).toEqual({ selected: taken, gone: null });
+  });
+  it('falls back to the first entry when the choice left the list, and says so', () => {
+    expect(chosenTarget([workspace], run)).toEqual({
+      selected: workspace,
+      gone: '“Run 1 · dev · read-only” is not available any more. “Workspace · new branch” is chosen instead.',
+    });
+    expect(chosenTarget([], run)).toEqual({
+      selected: null,
+      gone: '“Run 1 · dev · read-only” is not available any more.',
+    });
   });
 });
