@@ -1,19 +1,23 @@
 /**
  * Workbench › Browser (task 166, SPEC §14.1, DESIGN `WbBrowser` / `BrowserFrame`): the project's built-in browser
- * session (task 165) live in the UI. Session select with node · memory · idle line, Open / Close; the agent-activity
- * banner with **Take control** / **Hand back**; page tabs (+ new tab), back / forward / reload, the URL bar, quick
- * and Screenshot (an artifact of the running run of the project, else a download). The
+ * session (task 165) live in the UI. One bar over the page (VM-2809): the agent activity, the node's name with the
+ * technical facts behind an info icon, **Take control** / **Hand back**, Full screen (a phone reads the page at its real
+ * size there), Screenshot (an artifact of the running run of the project, else a download) and a menu with Another
+ * browser and Close browser; below it page tabs (+ new tab), back / forward / reload and the URL bar. The page fills
+ * the room left in the window. The
  * live view is a CDP screencast (`Page.startScreencast`) through the master's proxy; while the owner has control,
  * clicks, wheel and keys are forwarded with `Input.dispatch*`. Agents attached to the same browser keep working
  * (they see the owner's changes); the view only watches until the owner takes control.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Artifact, BrowserSession, Project, Run } from '@vibem/shared';
-import { ArrowLeft, ArrowRight, Camera, Plus, RotateCw, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { ArrowLeft, ArrowRight, Camera, Info, Maximize2, Plus, RotateCw, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { EmptyState, Note, Pill } from '../../ui/kit.js';
+import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button } from '../controls.js';
+import { SessionMenu } from '../controller/SessionMenu.js';
 import { NoReadyNode, useHasReadyNode } from '../NoReadyNode.js';
 import { liveRunsQuery } from '../chats/ChatsPage.js';
 import {
@@ -66,49 +70,14 @@ export function BrowserPane({ project }: { project: Project }) {
   });
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {list.length > 1 ? (
-          <label className="flex items-center gap-1.5 text-[12px]">
-            <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">Session</span>
-            <select
-              aria-label="Browser session"
-              value={session?.id ?? ''}
-              onChange={(e) => setChosen(e.target.value)}
-              className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] max-md:h-11"
-            >
-              {list.map((s) => (
-                <option key={s.id} value={s.id}>{`${s.node_name} · ${s.id.slice(-6).toLowerCase()}`}</option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        {session ? (
-          <span className="min-w-0 truncate font-mono text-[12px] text-tx3" title={session.browser ?? undefined}>
-            {[
-              session.node_name,
-              session.browser?.replace(/^HeadlessChrome/, 'chromium') ?? 'chromium',
-              `${session.memory_mb} MB`,
-              session.persistent ? 'persistent profile' : 'fresh profile',
-              `idle timeout ${session.idle_minutes} min`,
-            ].join(' · ')}
-          </span>
-        ) : null}
-        <span className="flex-1" />
-        {session ? (
-          <Button kind="danger" disabled={close.isPending} onClick={() => close.mutate(session.id)}>
-            <X size={14} aria-hidden="true" />
-            Close browser
+      {session ? null : (
+        <div className="flex justify-end">
+          <Button kind="primary" disabled={open.isPending || hasNode === false} onClick={() => open.mutate()}>
+            <Plus size={14} aria-hidden="true" />
+            {open.isPending ? 'Starting…' : 'Open browser'}
           </Button>
-        ) : null}
-        <Button
-          kind={session ? 'secondary' : 'primary'}
-          disabled={open.isPending || hasNode === false}
-          onClick={() => open.mutate()}
-        >
-          <Plus size={14} aria-hidden="true" />
-          {open.isPending ? 'Starting…' : session ? 'Another browser' : 'Open browser'}
-        </Button>
-      </div>
+        </div>
+      )}
       {hasNode === false ? <NoReadyNode>No node is ready: browser sessions run on a node.</NoReadyNode> : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
       {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
@@ -117,7 +86,49 @@ export function BrowserPane({ project }: { project: Project }) {
       ) : !sessions.data ? (
         <Note>Loading…</Note>
       ) : session ? (
-        <BrowserFrame key={session.id} project={project} session={session} />
+        <BrowserFrame
+          key={session.id}
+          project={project}
+          session={session}
+          node={
+            list.length > 1 ? (
+              <select
+                aria-label="Browser session"
+                value={session.id}
+                onChange={(e) => setChosen(e.target.value)}
+                className="h-8 max-w-[200px] min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] max-md:h-11"
+              >
+                {list.map((s) => (
+                  <option key={s.id} value={s.id}>{`${s.node_name} · ${s.id.slice(-6).toLowerCase()}`}</option>
+                ))}
+              </select>
+            ) : (
+              <span className="min-w-0 truncate text-tx2">{session.node_name}</span>
+            )
+          }
+          menu={
+            <SessionMenu
+              label="Browser actions"
+              items={[
+                {
+                  label: open.isPending ? 'Starting…' : 'Another browser',
+                  icon: <Plus size={14} />,
+                  hint: 'Opens a second one beside this one',
+                  disabled: open.isPending || hasNode === false,
+                  onSelect: () => open.mutate(),
+                },
+                {
+                  label: 'Close browser',
+                  icon: <X size={14} />,
+                  hint: 'Ends it on the node, with its tabs',
+                  disabled: close.isPending,
+                  danger: true,
+                  onSelect: () => close.mutate(session.id),
+                },
+              ]}
+            />
+          }
+        />
       ) : (
         <EmptyState title="No browser open">
           Open a headless Chromium on a node for this project. Runs that start while it is open use it through their
@@ -130,7 +141,19 @@ export function BrowserPane({ project }: { project: Project }) {
 
 type Status = 'connecting' | 'live' | 'closed' | 'error';
 
-function BrowserFrame({ project, session }: { project: Project; session: BrowserSession }) {
+function BrowserFrame({
+  project,
+  session,
+  node,
+  menu,
+}: {
+  project: Project;
+  session: BrowserSession;
+  /** The node's name, or the choice between several sessions. */
+  node: ReactNode;
+  /** The rare actions: Another browser, Close browser. */
+  menu: ReactNode;
+}) {
   const qc = useQueryClient();
   const [targets, setTargets] = useState<CdpTarget[]>([]);
   const [targetId, setTargetId] = useState<string | null>(null);
@@ -140,6 +163,7 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
   const [url, setUrl] = useState('');
   const [editingUrl, setEditingUrl] = useState(false);
   const [control, setControl] = useState(false);
+  const [full, setFull] = useState(false);
   const [shot, setShot] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const cdp = useRef<CdpSession | null>(null);
@@ -340,6 +364,14 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
   };
   // Wheel needs a non-passive listener to keep the page from scrolling.
   const view = useRef<HTMLDivElement | null>(null);
+  const height = useFitHeight(view, !full);
+  useEffect(() => {
+    // While the owner drives, Escape goes to the page.
+    if (!full || control) return;
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && setFull(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [full, control]);
   useEffect(() => {
     const el = view.current;
     if (!el) return;
@@ -378,8 +410,26 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
   const agentLine = agents.length
     ? `${agents.map((r) => `${r.mode} run ${r.id.slice(-8).toLowerCase()}`).join(', ')} may use this browser`
     : 'No agent run is active in this project';
+  const drive = (
+    <Button
+      kind={control ? 'secondary' : 'primary'}
+      onClick={() => setControl((c) => !c)}
+      disabled={status !== 'live'}
+      className="max-md:flex-1 max-md:px-2"
+    >
+      {control ? 'Hand back' : 'Take control'}
+    </Button>
+  );
+  const facts = [
+    session.browser?.replace(/^HeadlessChrome/, 'chromium') ?? 'chromium',
+    `${session.memory_mb} MB of memory`,
+    session.persistent ? 'persistent profile' : 'fresh profile',
+    `closes after ${session.idle_minutes} min without use`,
+    `CDP screencast: ${status}${meta.current.deviceWidth ? `, ${Math.round(meta.current.deviceWidth)}×${Math.round(meta.current.deviceHeight)}` : ''}`,
+    control ? 'input: forwarded' : 'input: view only',
+  ];
   return (
-    <div className="flex min-w-0 flex-col">
+    <div data-fit-column className="flex min-w-0 flex-col">
       <div
         className={`flex min-w-0 flex-wrap items-center gap-2 rounded-t-lg border border-b-0 px-3 py-2 text-[12px] ${
           control
@@ -388,26 +438,57 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
               ? 'border-[color-mix(in_srgb,var(--ac)_40%,transparent)] bg-[color-mix(in_srgb,var(--ac)_12%,transparent)]'
               : 'border-bd bg-s2'
         }`}
-        role="status"
       >
         <span
           aria-hidden="true"
           className="size-2 shrink-0 rounded-full"
           style={{ background: control ? 'var(--blue)' : agents.length ? 'var(--ac)' : 'var(--tx3)' }}
         />
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1" role="status">
           <b className="font-semibold">{control ? 'You are driving' : agents.length ? 'Agent activity' : 'Watching'}</b>
           <span className="text-tx2">
             {control ? ' · clicks, scrolling and keys go to the browser; agents see your changes' : ` · ${agentLine}`}
           </span>
         </span>
-        <Button
-          kind={control ? 'secondary' : 'primary'}
-          onClick={() => setControl((c) => !c)}
-          disabled={status !== 'live'}
-        >
-          {control ? 'Hand back' : 'Take control'}
-        </Button>
+        <span className="flex max-w-[45%] min-w-0 items-center gap-1.5">
+          {node}
+          <SessionMenu
+            label="About this browser"
+            icon={<Info size={15} aria-hidden="true" />}
+            items={[]}
+            footer={
+              <ul className="flex flex-col gap-1 px-3 py-2 font-mono text-[11.5px] text-tx2">
+                {facts.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+            }
+          />
+        </span>
+        <span className="flex items-center gap-2 max-md:w-full">
+          {drive}
+          <Button
+            label="Full screen"
+            title="Full screen"
+            onClick={() => setFull(true)}
+            disabled={!frame}
+            className="max-md:flex-1 max-md:px-2 md:w-8 md:px-0"
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+            <span className="md:hidden">Full screen</span>
+          </Button>
+          <Button
+            label="Screenshot"
+            title="Screenshot"
+            onClick={() => screenshot.mutate()}
+            disabled={status !== 'live' || screenshot.isPending}
+            className="max-md:w-11 max-md:px-0"
+          >
+            <Camera size={14} aria-hidden="true" />
+            <span className="max-md:hidden">Screenshot</span>
+          </Button>
+          {menu}
+        </span>
       </div>
       <div className="flex min-w-0 flex-col overflow-hidden rounded-b-lg border border-bd bg-s1">
         <div
@@ -478,61 +559,76 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
               className={`h-8 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11 ${editingUrl ? '' : 'text-tx2'}`}
             />
           </form>
-          <Button onClick={() => screenshot.mutate()} disabled={status !== 'live' || screenshot.isPending}>
-            <Camera size={14} aria-hidden="true" />
-            Screenshot
-          </Button>
         </div>
-        <div
-          ref={view}
-          tabIndex={control ? 0 : -1}
-          aria-label="Live view of the remote browser"
-          onKeyDown={(e) => key('keyDown', e)}
-          onKeyUp={(e) => key('keyUp', e)}
-          onMouseDown={(e) => {
-            // No scroll on focus (task 451): the view is taller than the window, and a scroll here moved the page
-            // under the pointer, so the first click landed elsewhere.
-            e.currentTarget.focus({ preventScroll: true });
-            mouse('mousePressed', e);
-          }}
-          onMouseUp={(e) => mouse('mouseReleased', e)}
-          onMouseMove={(e) => mouse('mouseMoved', e)}
-          onContextMenu={(e) => control && e.preventDefault()}
-          className={`relative flex items-start justify-center bg-[#0b0d10] outline-none ${frame ? '' : 'h-[min(60vh,600px)] min-h-[240px]'} ${
-            control ? 'cursor-default ring-2 ring-blue ring-inset' : 'cursor-not-allowed'
-          }`}
-        >
-          {frame ? (
-            <img
-              ref={img}
-              src={frame}
-              alt="Live view of the remote browser"
-              draggable={false}
-              className="block h-auto max-h-[75vh] w-full object-contain object-top select-none"
-            />
-          ) : (
-            <span className="self-center px-4 text-center text-[13px] text-[#a9b1bd]">
-              {status === 'error'
-                ? 'No live view.'
-                : status === 'closed'
-                  ? 'The connection to the browser closed.'
-                  : targets.length === 0 && targetId === null
-                    ? 'Connecting…'
-                    : 'Waiting for the first frame…'}
-            </span>
-          )}
-        </div>
-      </div>
-      <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 pt-2 font-mono text-[11px] text-tx3">
-        <span>
-          {`CDP screencast · ${status}${meta.current.deviceWidth ? ` · ${Math.round(meta.current.deviceWidth)}×${Math.round(meta.current.deviceHeight)}` : ''}`}
-        </span>
-        <span>{control ? 'input: forwarded' : 'input: view only'}</span>
         {status === 'closed' ? (
-          <button type="button" className="text-blue hover:underline" onClick={() => setAttempt((n) => n + 1)}>
-            reconnect
-          </button>
+          <p role="status" className="flex items-center gap-3 border-b border-bd px-3 py-2 text-[12px] text-tx2">
+            The connection to the browser closed.
+            <button type="button" className="text-blue hover:underline" onClick={() => setAttempt((n) => n + 1)}>
+              Reconnect
+            </button>
+          </p>
         ) : null}
+        <div className={full ? 'fixed inset-0 z-50 flex flex-col bg-[#0b0d10]' : 'contents'}>
+          {full ? (
+            <div className="flex shrink-0 items-center gap-2 border-b border-bd bg-s1 px-3 py-2 text-[12px]">
+              <span className="min-w-0 flex-1 truncate font-mono text-tx2">{url}</span>
+              {drive}
+              <Button label="Leave full screen" onClick={() => setFull(false)}>
+                <X size={14} aria-hidden="true" /> Close
+              </Button>
+            </div>
+          ) : null}
+          <div
+            ref={view}
+            tabIndex={control ? 0 : -1}
+            aria-label="Live view of the remote browser"
+            onKeyDown={(e) => key('keyDown', e)}
+            onKeyUp={(e) => key('keyUp', e)}
+            onMouseDown={(e) => {
+              // No scroll on focus (task 451): the view is taller than the window, and a scroll here moved the page
+              // under the pointer, so the first click landed elsewhere.
+              e.currentTarget.focus({ preventScroll: true });
+              mouse('mousePressed', e);
+            }}
+            onMouseUp={(e) => mouse('mouseReleased', e)}
+            onMouseMove={(e) => mouse('mouseMoved', e)}
+            onContextMenu={(e) => control && e.preventDefault()}
+            onClick={() => {
+              // A phone shows the page too small to read: a tap enlarges it.
+              if (frame && !control && !full && matchMedia('(max-width: 767.98px)').matches) setFull(true);
+            }}
+            style={!full && !frame && height ? { height: height.px } : undefined}
+            className={`relative flex bg-[#0b0d10] outline-none ${
+              full ? 'min-h-0 flex-1 items-start overflow-auto' : 'items-start justify-center'
+            } ${control ? 'cursor-default ring-2 ring-blue ring-inset' : 'cursor-not-allowed'}`}
+          >
+            {frame ? (
+              <img
+                ref={img}
+                src={frame}
+                alt="Live view of the remote browser"
+                draggable={false}
+                // Full screen: the page's real size on a phone (it scrolls), the whole page on a larger window.
+                className={`block select-none ${
+                  full
+                    ? 'max-w-none shrink-0 md:size-full md:object-contain md:object-top'
+                    : 'h-auto w-full object-contain object-top'
+                }`}
+                style={full ? undefined : { maxHeight: height ? height.px : '50vh' }}
+              />
+            ) : (
+              <span className="self-center px-4 text-center text-[13px] text-[#a9b1bd]">
+                {status === 'error'
+                  ? 'No live view.'
+                  : status === 'closed'
+                    ? 'The connection to the browser closed.'
+                    : targets.length === 0 && targetId === null
+                      ? 'Connecting…'
+                      : 'Waiting for the first frame…'}
+              </span>
+            )}
+          </div>
+        </div>
       </div>
       {error ? <Note tone="red">{error}</Note> : null}
       {screenshot.error ? <Note tone="red">{errorMessage(screenshot.error)}</Note> : null}

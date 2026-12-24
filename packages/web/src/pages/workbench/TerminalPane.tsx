@@ -1,7 +1,8 @@
 /**
  * Workbench › Terminal (task 483, SPEC §14.1, DESIGN `WbTerminal` / `TerminalTabs` / `Terminal` / `ExtraKeyRow` /
- * `TerminalPhone`): the project's terminals (task 480) in tabs, a "New terminal" card (a live run's container or a
- * running container of the project), and the terminal itself — xterm.js on the always-dark terminal surface, attached
+ * `TerminalPhone`): the project's terminals (task 480) in tabs, a "New terminal" form (a live run's container or a
+ * running container of the project; a card while no terminal is open, then behind "+ New terminal" beside the tabs,
+ * VM-2809), and the terminal itself, as tall as the room left in the window — xterm.js on the always-dark terminal surface, attached
  * over the master's WebSocket. The node keeps the scrollback, so a reload or a dropped connection re-attaches with the
  * screen intact (reconnect banner with Retry now). A run's terminal is read-only until the run is taken over. Phones
  * get the extra key row (Esc, Tab, Ctrl toggle, Alt, arrows, PgUp/PgDn, Paste). xterm.js loads only on this tab.
@@ -18,7 +19,8 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { shortRun } from '../runs/model.js';
 import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
-import { Button, Toggle } from '../controls.js';
+import { useFitHeight } from '../../ui/fitHeight.js';
+import { Button, Dialog, Toggle } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import {
   attachUrl,
@@ -75,7 +77,13 @@ export function TerminalPane({ project }: { project: Project }) {
     return [...live, ...[...ended.values()].filter((t) => !ids.has(t.id))];
   }, [terminals.data, ended]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const current = list.find((t) => t.id === chosen) ?? list[0] ?? null;
+  // Opened from a run or container (`?run=`, `?container=&node=`): its terminal if there is one, else the form for it.
+  const [params] = useSearchParams();
+  const asked = askedTarget(params);
+  const askedOpen = asked ? list.find((t) => isAsked(t, asked)) : undefined;
+  const current = list.find((t) => t.id === chosen) ?? askedOpen ?? list[0] ?? null;
+  const [form, setForm] = useState<boolean | null>(null);
+  const formOpen = form ?? (asked !== null && !askedOpen);
   // The shown terminal left the list before its socket reported the end (a refetch won the race): keep it as ended.
   const shown = useRef<Terminal | null>(null);
   /** Tabs the owner closed: they never come back as ended. */
@@ -100,6 +108,7 @@ export function TerminalPane({ project }: { project: Project }) {
   const adopt = (t: Terminal) => {
     qc.setQueryData<Terminal[]>(terminalsKey(project.id), (old) => [...(old ?? []).filter((x) => x.id !== t.id), t]);
     setChosen(t.id);
+    setForm(false);
   };
   const forget = (id: string) => {
     dismissed.current.add(id);
@@ -150,44 +159,56 @@ export function TerminalPane({ project }: { project: Project }) {
   });
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <section className="flex min-w-0 flex-col" aria-label="Terminals">
-          <div className="flex min-w-0 items-end gap-1 overflow-x-auto" role="tablist" aria-label="Terminal sessions">
-            {list.map((t, i) => (
-              <span
-                key={t.id}
-                className={`inline-flex h-8 max-w-[240px] min-w-[112px] flex-1 basis-0 max-md:min-w-[140px] items-center gap-1.5 rounded-t-md border border-b-0 pr-1 pl-2.5 text-[12px] max-md:h-10 ${
-                  t === current ? 'border-[#2A303A] bg-[#0B0D10] text-[#E7E9EC]' : 'border-bd bg-s2 text-tx2'
-                }`}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={t === current}
-                  tabIndex={rovingTabIndex(list, i, (x) => x === current)}
-                  onClick={() => setChosen(t.id)}
-                  className="inline-flex min-w-0 flex-1 items-center gap-1.5"
-                  title={`${tabLabel(t)} — ${t.container}`}
+      <div className={`grid min-w-0 gap-3 ${current ? '' : 'lg:grid-cols-[minmax(0,1fr)_280px]'}`}>
+        <section data-fit-column className="flex h-fit min-w-0 flex-col" aria-label="Terminals">
+          <div className="flex min-w-0 items-end gap-2">
+            <div
+              className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto"
+              role="tablist"
+              aria-label="Terminal sessions"
+            >
+              {list.map((t, i) => (
+                <span
+                  key={t.id}
+                  className={`inline-flex h-8 max-w-[300px] min-w-[112px] flex-1 basis-0 max-md:min-w-[140px] items-center gap-1.5 rounded-t-md border border-b-0 pr-1 pl-2.5 text-[12px] max-md:h-10 ${
+                    t === current ? 'border-[#2A303A] bg-[#0B0D10] text-[#E7E9EC]' : 'border-bd bg-s2 text-tx2'
+                  }`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`size-1.5 shrink-0 rounded-full ${ended.has(t.id) ? 'bg-tx3' : t.writable ? 'bg-green' : 'bg-yellow'}`}
-                  />
-                  {t.root ? <Pill tone="red">root</Pill> : null}
-                  <span className="min-w-0 truncate max-md:hidden">{tabLabel(t)}</span>
-                  <span className="min-w-0 truncate md:hidden">{shortTabLabel(t)}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Close terminal ${tabLabel(t)}`}
-                  onClick={() => (ended.has(t.id) ? forget(t.id) : close.mutate(t.id))}
-                  disabled={close.isPending}
-                  className="flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100 max-md:size-8"
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              </span>
-            ))}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={t === current}
+                    tabIndex={rovingTabIndex(list, i, (x) => x === current)}
+                    onClick={() => setChosen(t.id)}
+                    className="inline-flex min-w-0 flex-1 items-center gap-1.5"
+                    title={`${tabLabel(t)} — ${t.container}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${ended.has(t.id) ? 'bg-tx3' : t.writable ? 'bg-green' : 'bg-yellow'}`}
+                    />
+                    {t.root ? <Pill tone="red">root</Pill> : null}
+                    <span className="min-w-0 truncate max-md:hidden">{tabLabel(t)}</span>
+                    <span className="min-w-0 truncate md:hidden">{shortTabLabel(t)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Close terminal ${tabLabel(t)}`}
+                    onClick={() => (ended.has(t.id) ? forget(t.id) : close.mutate(t.id))}
+                    disabled={close.isPending}
+                    className="flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100 max-md:size-8"
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            {current ? (
+              <Button label="New terminal" className="mb-1 max-md:w-11 max-md:px-0" onClick={() => setForm(true)}>
+                <Plus size={14} aria-hidden="true" />
+                <span className="max-md:hidden">New terminal</span>
+              </Button>
+            ) : null}
           </div>
           {terminals.error ? (
             <Note tone="red">{errorMessage(terminals.error)}</Note>
@@ -219,7 +240,8 @@ export function TerminalPane({ project }: { project: Project }) {
           )}
           {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
         </section>
-        <NewTerminal project={project} onOpened={adopt} />
+        {current ? null : <NewTerminal project={project} onOpened={adopt} />}
+        {current && formOpen ? <NewTerminal project={project} onOpened={adopt} onClose={() => setForm(false)} /> : null}
       </div>
     </div>
   );
@@ -231,7 +253,33 @@ type Target =
   | { kind: 'node'; node: string }
   | { kind: 'container'; container: string; node: string };
 
-function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Terminal) => void }) {
+type Asked = { run: string } | { container: string; node: string };
+
+/** The target a run page or container row links here with. */
+function askedTarget(params: URLSearchParams): Asked | null {
+  const run = params.get('run');
+  if (run) return { run: run.toUpperCase() };
+  const container = params.get('container');
+  const node = params.get('node');
+  return container && node ? { container, node } : null;
+}
+
+function isAsked(t: Terminal, asked: Asked): boolean {
+  return 'run' in asked
+    ? t.kind === 'run' && t.run_id === asked.run
+    : t.kind === 'container' && t.container === asked.container && t.node_id === asked.node;
+}
+
+/** The form for a new terminal: a card, or a dialog when `onClose` is given (a terminal is open, VM-2809). */
+function NewTerminal({
+  project,
+  onOpened,
+  onClose,
+}: {
+  project: Project;
+  onOpened: (t: Terminal) => void;
+  onClose?: () => void;
+}) {
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const runs = useQuery({
@@ -296,11 +344,8 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
     }
     return out;
   }, [runs.data, containers.data, nodes.data, project.id]);
-  const wanted = params.get('run')
-    ? `run:${params.get('run')!.toUpperCase()}`
-    : params.get('container') && params.get('node')
-      ? `container:${params.get('node')}:${params.get('container')}`
-      : null;
+  const asked = askedTarget(params);
+  const wanted = asked && ('run' in asked ? `run:${asked.run}` : `container:${asked.node}:${asked.container}`);
   const [choice, setChoice] = useState<string | null>(null);
   const value = choice ?? (wanted && options.some((o) => o.value === wanted) ? wanted : (options[0]?.value ?? ''));
   const selected = options.find((o) => o.value === value) ?? null;
@@ -330,9 +375,8 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
     onSuccess: (t) => onOpened(t),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['terminals'] }),
   });
-  return (
-    <Card className="flex h-fit flex-col gap-2.5 p-3">
-      <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">New terminal</span>
+  const fields = (
+    <>
       <label className="flex flex-col gap-1 text-[12px]">
         <span className="text-tx2">Where</span>
         <select
@@ -386,14 +430,39 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
       </p>
       {noNode ? <NoReadyNode>No node is ready: terminals open on a node.</NoReadyNode> : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
-      <Button
-        kind="primary"
-        disabled={!selected || open.isPending || noNode}
-        onClick={() => selected && open.mutate(selected.target)}
+    </>
+  );
+  const submit = (
+    <Button
+      kind="primary"
+      disabled={!selected || open.isPending || noNode}
+      onClick={() => selected && open.mutate(selected.target)}
+    >
+      <Plus size={14} aria-hidden="true" />
+      {open.isPending ? 'Opening…' : 'Open terminal'}
+    </Button>
+  );
+  if (onClose) {
+    return (
+      <Dialog
+        title="New terminal"
+        onClose={onClose}
+        actions={
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            {submit}
+          </>
+        }
       >
-        <Plus size={14} aria-hidden="true" />
-        {open.isPending ? 'Opening…' : 'Open terminal'}
-      </Button>
+        <div className="flex flex-col gap-2.5">{fields}</div>
+      </Dialog>
+    );
+  }
+  return (
+    <Card className="flex h-fit flex-col gap-2.5 p-3">
+      <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">New terminal</span>
+      {fields}
+      {submit}
     </Card>
   );
 }
@@ -425,6 +494,7 @@ function TerminalView({
   reopen?: { pending: boolean; error: string | null; go: () => void };
 }) {
   const box = useRef<HTMLDivElement | null>(null);
+  const height = useFitHeight(box, true);
   const ws = useRef<WebSocket | null>(null);
   const xterm = useRef<{
     term: XTermInstance;
@@ -674,7 +744,8 @@ function TerminalView({
       <div
         ref={box}
         aria-label={`Terminal ${tabLabel(terminal)}`}
-        className="h-[min(62vh,560px)] min-h-[260px] min-w-0 px-2 pt-2 max-md:h-[46vh]"
+        className="h-[46vh] min-w-0 overflow-hidden px-2 pt-2"
+        style={height ? { height: height.px } : undefined}
       />
       <div className="md:hidden" role="toolbar" aria-label="Extra keys">
         {EXTRA_KEYS.map((row, i) => (
@@ -698,7 +769,8 @@ function TerminalView({
           </div>
         ))}
       </div>
-      <div className="flex items-center gap-x-3 border-t border-[#2A303A] px-3 py-1 font-mono text-[11px] text-[#8B94A1]">
+      {/* The dark theme's tones in both themes: the bar is always dark (VM-2809). */}
+      <div className="vm-dark flex items-center gap-x-3 border-t border-[#2A303A] px-3 py-1 font-mono text-[11px] text-[#8B94A1]">
         <span className="min-w-0 flex-1 truncate" title={terminal.branch ?? terminal.container}>
           {terminal.branch ? `branch ${terminal.branch}` : terminal.container}
         </span>

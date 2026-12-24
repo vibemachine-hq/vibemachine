@@ -403,10 +403,12 @@ palette still jumps to Activity, Jobs and History by name.
   browser), node + memory line, "Pop out beside run"; `BrowserFrame` with the agent-activity banner and **Take
   control** (becomes **Hand back** while the owner drives); the agent's target element is outlined in orange with an
   "agent" tag in the live view.
-  *Implemented (task 166):* session line (node · browser · memory · profile · idle timeout), Open / Another / Close
-  browser; banner "Agent activity" (live runs of the project that may use the browser) or "You are driving" with Take
-  control / Hand back; tabs (titles refresh every 5 s, close, + new tab), back / forward / reload, URL bar, Screenshot (an artifact of the project's running run, else a download); CDP screencast through
-  the master's proxy, view-only until the owner takes control (clicks, wheel, keys, paste forwarded). Deviations: no
+  *Implemented (task 166, VM-2809):* one bar: "Agent activity" (live runs of the project that may use the browser) or
+  "You are driving", the node's name (browser, memory, profile, idle timeout and screencast behind an info icon), Take
+  control / Hand back, Full screen (a phone shows the page at its real size there; a tap on the page opens it),
+  Screenshot (an artifact of the project's running run, else a download) and ⋯ with Another browser and Close browser;
+  tabs (titles refresh every 5 s, close, + new tab), back / forward / reload, URL bar. The page takes the room left in
+  the window, never more (`useFitHeight`, as the terminal). CDP screencast through the master's proxy, view-only until the owner takes control (clicks, wheel, keys, paste forwarded). Deviations: no
   outline of the agent's target element (CDP does not say which element an agent acts on), no "Pop out beside run",
   no Quick links (they listed environment URLs, removed with environments by VM-991).
 - **Workbench · Files** (`WbFiles`): repo + ref selects (worktree of a live run with "n uncommitted" pill, branches,
@@ -419,7 +421,9 @@ palette still jumps to Activity, Jobs and History by name.
   *Implemented (task 483):* tabs (status dot green = writable, yellow = read-only; ✕ closes), xterm.js on the dark
   surface (loaded only on this tab), reconnect banner with Retry now (the node replays the scrollback), read-only
   banner for runs not taken over, search (Ctrl+Shift+F), copy (Ctrl+Shift+C), status bar (container, cols×rows,
-  connection pill); "New terminal" offers live runs and the project's running containers (workspace and node kinds come
+  connection pill, in the dark theme's tones in both themes); the terminal fills the room left in the window. The "New
+  terminal" card shows while no terminal is open, then it is a dialog behind "+ New terminal" beside the tabs
+  (VM-2809); it offers live runs and the project's running containers (workspace and node kinds come
   with tasks 481/482). Run page and container rows link here with the target preselected.
 - **Terminal phone** (`TerminalPhone`): back + title + connection pill, session chips, terminal, `ExtraKeyRow`,
   system keyboard area.

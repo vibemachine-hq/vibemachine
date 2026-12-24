@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { buildBlocks, groupSummary, groupTools, withDays, type Block } from './model.js';
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
 import { DayDivider } from '../ui/DayDivider.js';
-import { FIT_MIN_PX, fitHeight, imageSrc, TranscriptView, usageParts } from './Transcript.js';
+import { FIT_MIN_PX, fitHeight } from '../ui/fitHeight.js';
+import { imageSrc, TranscriptView, usageParts } from './Transcript.js';
 import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
 
 const render = (blocks: Block[], opts: { live?: boolean; expanded?: string[] } = {}) =>
