@@ -58,6 +58,9 @@ import {
   moveItem,
   newStep,
   newTrigger,
+  bodyHelp,
+  bodyText,
+  parseBody,
   parseConditions,
   parseHeaders,
   parseKv,
@@ -1374,12 +1377,7 @@ function TargetFields({
   // The node or integration the target names, as a link to its page (VM-2162).
   const named = targetEntity({ [kind]: t } as PipelineTarget, pickers.nodes, pickers.integrations);
   const open = named?.exists ? <OpenEntity e={named} /> : null;
-  const text = (
-    key: string,
-    label: string,
-    placeholder = '',
-    opts: { list?: string; mono?: boolean; after?: ReactNode } = {},
-  ) => (
+  const text = (key: string, label: string, placeholder = '', opts: { list?: string; after?: ReactNode } = {}) => (
     <Row label={label}>
       <input
         aria-label={label}
@@ -1388,7 +1386,7 @@ function TargetFields({
         placeholder={placeholder}
         list={opts.list}
         onChange={(e) => setT({ [key]: e.target.value })}
-        className={`${INPUT} ${BAD} ${opts.mono === false ? '' : 'font-mono'}`}
+        className={`${INPUT} ${BAD} font-mono`}
       />
       {opts.after}
     </Row>
@@ -1590,12 +1588,8 @@ function TargetFields({
             />
           </Row>
           {t.method && !['GET', 'HEAD'].includes(String(t.method)) ? (
-            <Row label="Body">
-              <TextLines
-                label="Body"
-                value={typeof t.body === 'string' ? t.body : t.body ? JSON.stringify(t.body, null, 2) : ''}
-                onChange={(x) => setT({ body: x })}
-              />
+            <Row label="Body" help={bodyHelp(t.body, t.headers as object | undefined)}>
+              <TextLines label="Body" value={bodyText(t.body)} onChange={(x) => setT({ body: parseBody(x) })} />
             </Row>
           ) : null}
           <Row label="Expect status">
@@ -1649,7 +1643,23 @@ function TargetFields({
           {text('repo', 'Repo', "the project's only repo")}
           {text('integration', 'Integration', 'repo_host', { after: open })}
           {fields.map((k) => (
-            <Fragment key={k}>{text(k, labels[k]![0], labels[k]![1], { mono: k !== 'message' })}</Fragment>
+            <Fragment key={k}>
+              {k === 'message' ? (
+                // Several lines: a one-line input would join them (VM-2686).
+                <Row label={labels[k]![0]}>
+                  <textarea
+                    aria-label={labels[k]![0]}
+                    aria-invalid={bad(`${at}.target.${kind}.${k}`)}
+                    value={String(t[k] ?? '')}
+                    onChange={(e) => setT({ [k]: e.target.value })}
+                    rows={Math.max(2, String(t[k] ?? '').split('\n').length)}
+                    className={`${AREA} ${BAD}`}
+                  />
+                </Row>
+              ) : (
+                text(k, labels[k]![0], labels[k]![1])
+              )}
+            </Fragment>
           ))}
         </>
       );
