@@ -19,7 +19,6 @@ describe('a native install moved from root to the system user (VM-2379)', () => 
   const linux = (user: string) => {
     m = nativeMachine('linux');
     m.put('users', 'vibemachine');
-    m.put('runs', 'started by systemd');
     const first = m.install(m.bundle('1.0.0'), ['--role', 'master', '--user', user, ...m.pathArgs]);
     expect(first.status, first.out).toBe(0);
   };
