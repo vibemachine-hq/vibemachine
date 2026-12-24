@@ -265,7 +265,7 @@ export class ScheduleService {
       const s = this.repos.schedules.get(due.id);
       if (!s?.enabled || s.next_run_at !== due.next_run_at) continue;
       // Claim first: the next fire moves before the action runs, so a slow action is never fired twice.
-      this.repos.schedules.update(s.id, { next_run_at: this.nextRun(s.cron, true) });
+      this.repos.schedules.record(s.id, { next_run_at: this.nextRun(s.cron, true) });
       try {
         await this.fire(s, 'system');
         fired++;
@@ -294,7 +294,7 @@ export class ScheduleService {
         const regular = this.zone !== before && this.nextRun(s.cron, true, at - 1, before) === s.next_run_at;
         if (!regular) continue;
       }
-      if (next !== s.next_run_at) this.repos.schedules.update(s.id, { next_run_at: next });
+      if (next !== s.next_run_at) this.repos.schedules.record(s.id, { next_run_at: next });
     }
   }
 
@@ -304,7 +304,7 @@ export class ScheduleService {
     const project = s.project_id ? this.repos.projects.get(s.project_id) : null;
     // A closed project starts nothing (VM-2819: a done one too, not only an archived or trashed one).
     if (s.project_id && (!project || ['deleted', 'archived', 'done'].includes(project.status))) {
-      this.repos.schedules.update(s.id, {
+      this.repos.schedules.record(s.id, {
         last_run_at: at,
         last_status: 'skipped',
         last_error: `the project is ${project ? project.status : 'gone'}`,
@@ -313,7 +313,7 @@ export class ScheduleService {
     }
     try {
       const result = await withCorrelation({ actor }, () => this.act(s, actor));
-      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
+      this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
       try {
         this.deps.actions.resolveFailure?.(actor);
       } catch {
@@ -325,7 +325,7 @@ export class ScheduleService {
       });
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 2000);
-      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
+      this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
       this.publish('schedule.failed', s, actor, `schedule ${s.name} failed: ${message.split('\n')[0]}`, {
         by,
         error: message,
@@ -457,7 +457,7 @@ export class ScheduleService {
           s.action.inputs ?? {},
           manual ? by : `schedule:${s.id}`,
         );
-        this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
+        this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
         this.publish('schedule.fired', s, `schedule:${s.id}`, `schedule ${s.name}: runbook started (asked ${by})`, {
           by,
           result: { run_id: run.id },
@@ -465,17 +465,17 @@ export class ScheduleService {
       } else if (option === 'snooze') {
         const next = new Date(this.now() + RUNBOOK_SNOOZE_MS).toISOString();
         const regular = this.nextRun(s.cron, s.enabled);
-        this.repos.schedules.update(s.id, {
+        this.repos.schedules.record(s.id, {
           next_run_at: s.enabled && regular && regular < next ? regular : s.enabled ? next : null,
         });
         this.publish('schedule.snoozed', s, by, `schedule ${s.name}: asks again at ${next.slice(0, 16)}`);
       } else {
-        this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'skipped', last_error: `skipped by ${by}` });
+        this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'skipped', last_error: `skipped by ${by}` });
         this.publish('schedule.skipped', s, by, `schedule ${s.name}: skipped by ${by}`);
       }
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 2000);
-      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
+      this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
       this.publish('schedule.failed', s, `schedule:${s.id}`, `schedule ${s.name} failed: ${message.split('\n')[0]}`, {
         by,
         error: message,

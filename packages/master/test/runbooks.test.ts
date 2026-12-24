@@ -101,6 +101,8 @@ describe('RunbookService', () => {
     expect(service.tagsFor(run)).toEqual(['runbook', 'runbook:debloat-tv']);
     service.onRunEnded({ ...run, status: 'stopped', reason: 'chat ended' });
     expect(db.repos.runbooks.get(rb.id)!.last_run_at).not.toBeNull();
+    // A run is no edit: an open edit stays valid (VM-2578).
+    expect(db.repos.runbooks.get(rb.id)!.version).toBe(rb.version);
     const finished = db.repos.events.list({ types: ['runbook.finished'] });
     expect(finished).toHaveLength(1);
     expect(finished[0]!.summary).toBe('runbook Debloat TV: stopped (chat ended)');

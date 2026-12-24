@@ -17,6 +17,7 @@ import {
 import { CalendarClock, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
+import { REOPEN_WAY, saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { cronWeekdayNumbers, describeCron } from '../../ui/SettingField.js';
@@ -378,16 +379,21 @@ function ScheduleDialog({
             : 'Pick the runbook.'
           : 'Give it a title.'
         : null;
+  const base = useBaseVersion(schedule?.version, true);
   const save = useMutation({
     mutationFn: async () => {
       const body = { name: name.trim(), cron: cron.trim(), action: action! };
       return schedule
-        ? api.ops.patchSchedule({ params: { id: schedule.id }, body }, { ifVersion: schedule.version })
+        ? api.ops.patchSchedule({ params: { id: schedule.id }, body }, { ifVersion: base.version })
         : api.ops.createSchedule({ body: { ...body, ...(project ? { project: project.id } : {}) } });
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['schedules'] });
       onClose();
+    },
+    onError: (err) => {
+      base.failed(err);
+      void qc.invalidateQueries({ queryKey: ['schedules'] });
     },
   });
   const kinds = (Object.keys(KIND_LABELS) as Kind[]).filter((k) =>
@@ -547,7 +553,7 @@ function ScheduleDialog({
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
-          <ErrorLine>{errorMessage(save.error)}</ErrorLine>
+          <ErrorLine>{saveErrorText(save.error, REOPEN_WAY)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>

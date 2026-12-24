@@ -191,7 +191,7 @@ export class RunbookService {
       actor,
       serviceAmounts(reservation) ? { services: { reservation: reservation!, source: `runbook ${rb.name}` } } : {},
     );
-    const updated = this.repos.runbooks.update(rb.id, { last_run_id: run.id, last_run_at: null }) ?? rb;
+    const updated = this.repos.runbooks.record(rb.id, { last_run_id: run.id, last_run_at: null }) ?? rb;
     this.publish('runbook.started', updated, actor, `runbook ${rb.name} started (chat ${run.id.slice(-6)})`, {
       run_id: run.id,
     });
@@ -208,7 +208,7 @@ export class RunbookService {
   onRunEnded(run: Pick<Run, 'id' | 'status' | 'reason'>): void {
     const rb = this.repos.runbooks.byRun(run.id);
     if (!rb) return;
-    const updated = this.repos.runbooks.update(rb.id, { last_run_at: new Date(this.now()).toISOString() }) ?? rb;
+    const updated = this.repos.runbooks.record(rb.id, { last_run_at: new Date(this.now()).toISOString() }) ?? rb;
     this.publish(
       'runbook.finished',
       updated,

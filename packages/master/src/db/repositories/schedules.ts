@@ -16,6 +16,9 @@ export interface ScheduleInput {
 
 export type ScheduleUpdate = Partial<Omit<Schedule, 'id' | 'project_id' | 'created_by' | 'created_at'>>;
 
+/** What a fire leaves on a schedule: telemetry, not edits. */
+export type ScheduleFire = Pick<ScheduleUpdate, 'last_run_at' | 'last_status' | 'last_error' | 'next_run_at'>;
+
 export function scheduleRepository({ db, newId, now }: RepoContext) {
   return {
     create(input: ScheduleInput): Schedule {
@@ -76,6 +79,16 @@ export function scheduleRepository({ db, newId, now }: RepoContext) {
         .where(eq(schedules.id, id))
         .returning()
         .get();
+    },
+
+    /**
+     * Stores the outcome of a fire and the next fire time (VM-2578). Like the usage of an account (VM-2571) these are
+     * not edits: `version` stays, so a fire does not turn an open edit (`If-Match`) stale.
+     */
+    record(id: string, patch: ScheduleFire): Schedule | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      return db.update(schedules).set(values).where(eq(schedules.id, id)).returning().get();
     },
 
     delete(id: string): boolean {
