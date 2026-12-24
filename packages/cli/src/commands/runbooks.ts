@@ -227,7 +227,10 @@ export const runbookCommands: Command[] = [
       if (ins) body.inputs = ins;
       const tools = ctx.strs('tool');
       const devices = ctx.strs('device');
-      if (tools.length || devices.length) body.requires = { tools, devices };
+      // Only the list that was given: the master keeps the `requires` keys a patch leaves out (VM-2385).
+      if (tools.length || devices.length) {
+        body.requires = { ...(tools.length ? { tools } : {}), ...(devices.length ? { devices } : {}) };
+      }
       const reserve = reservation(ctx);
       if (reserve && ctx.flag('no-reserve')) {
         throw new UsageError('--reserve-* and --no-reserve exclude each other', ctx.command);

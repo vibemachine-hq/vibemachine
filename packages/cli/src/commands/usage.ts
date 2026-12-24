@@ -6,6 +6,7 @@ import type { Context } from '../context.js';
 import { UsageError, type Command } from '../command.js';
 import { line } from '../output.js';
 import { limitedRunLines } from './cycle.js';
+import { refuseOptions } from './given-options.js';
 
 const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n));
 const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
@@ -39,7 +40,12 @@ export const usageCommands: Command[] = [
       limit: { type: 'string', value: '<n>', description: 'with --group-by: most expensive groups shown (default 50)' },
     },
     async run(ctx) {
-      if (ctx.str('group-by') !== undefined) return breakdown(ctx, ctx.str('group-by')!, ctx.str('limit'));
+      if (ctx.str('group-by') !== undefined) {
+        const series = ['account', 'provider', 'model', 'by', 'by-account'];
+        refuseOptions(ctx, series, 'not with --group-by (its totals are not filtered by it)');
+        return breakdown(ctx, ctx.str('group-by')!, ctx.str('limit'));
+      }
+      refuseOptions(ctx, ['kind', 'limit'], 'only with --group-by');
       const by = ctx.str('by');
       if (by !== undefined && !['minute', 'hour', 'day'].includes(by)) {
         throw new UsageError('--by must be minute, hour or day', ctx.command);
