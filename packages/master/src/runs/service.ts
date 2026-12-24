@@ -69,14 +69,14 @@ import {
   runProfileProvider,
   runProfileKey,
 } from '@vibem/shared';
-import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
+import { isOomFailure, oomRetryRefusal, planOomRetry, type OomRetryPlan, type OomRetryRefusal } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf, isShortThrottle } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountMode, AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { newId } from '../db/ids.js';
-import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
+import { countReleasedAttempts, releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
 import { revokeRunTokenRows } from '../auth/tokens.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
@@ -449,6 +449,9 @@ export const ALREADY_ACTIVE = /is already active on this node/;
 /** The provider's answer to a resume of a conversation it no longer has (Claude Code; task VM-252, VM-1771). */
 const NO_CONVERSATION = /No conversation found/i;
 
+/** The options of {@link RunService.start}. */
+type StartOptions = NonNullable<Parameters<RunService['start']>[3]>;
+
 /**
  * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules,
  * automations and device-triggered runbooks. A paused project refuses only these; the owner, controllers and runs
@@ -784,6 +787,24 @@ export class RunService {
       pipelineStep?: RunPipelineStep;
     } = {},
   ): Promise<Run> {
+    // Attachments are checked before anything is created (task 537).
+    const attached = opts.interactive?.attachments?.length
+      ? await this.validate(project, opts.interactive.attachments, actor)
+      : [];
+    const checked = this.checkStart(project, body, actor, opts);
+    // The checks only read and compute; a dry run stops before the first side effect (task 543).
+    if (opts.dryRun) {
+      opts.onDryRun?.(checked.preview);
+      return undefined as unknown as Run;
+    }
+    return this.launch(project, actor, opts, attached, checked);
+  }
+
+  /**
+   * The checks of {@link start}, in one synchronous step: whether the run may start now, and with what (mode, model,
+   * node, account, resources). Throws the start's refusal; creates nothing. The OOM retry plans with it (VM-2480).
+   */
+  private checkStart(project: Project, body: RunStart, actor: string, opts: StartOptions) {
     const nodeCaps = opts.nodeCaps === true;
     // Start anyway on taken resources (task VM-177): the owner's call only.
     const force = body.force === true;
@@ -808,10 +829,6 @@ export class RunService {
     if (project.status !== 'active' && project.status !== 'paused') {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
-    // Attachments are checked before anything is created (task 537).
-    const attached = interactive?.attachments?.length
-      ? await this.validate(project, interactive.attachments, actor)
-      : [];
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
     const needs = interactive ? null : (this.opts.secretsHold?.(project) ?? null);
@@ -847,7 +864,11 @@ export class RunService {
     const mode: ScheduledMode = choice.mode ?? 'dev';
     if (task && !interactive) {
       const holder = activeHolders(this.opts.repos, task).find(
-        (r) => r.mode !== 'chat' && ((r.mode === 'test') === (mode === 'test') || task.status === 'in_progress'),
+        (r) =>
+          r.mode !== 'chat' &&
+          ((r.mode === 'test') === (mode === 'test') ||
+            // An OOM retry is planned while its task is still in progress for the killed run (VM-2480).
+            (task.status === 'in_progress' && !opts.oomRetry)),
       );
       if (holder)
         throw new HttpError(409, 'taken_by_run', `${task.key} is taken by ${holder.mode} run ${holder.id}`, {
@@ -1091,24 +1112,57 @@ export class RunService {
       undefined,
       profile.account,
     );
-    // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
-    if (opts.dryRun) {
-      opts.onDryRun?.({
-        mode,
-        mode_reason: choice.reason,
-        provider: profile.provider,
-        model: profile.model,
-        effort: profile.effort,
-        model_reason: profile.reason,
-        node: { id: node.id, name: node.name },
-        lane: lane ? { id: lane.id, key: lane.key, name: lane.name } : null,
-        runtime,
-        overcommit: overcommit ?? null,
-        placement: explain,
-        account: account ? { id: account.id, name: account.name } : null,
-      });
-      return undefined as unknown as Run;
-    }
+    const preview: RunPreview = {
+      mode,
+      mode_reason: choice.reason,
+      provider: profile.provider,
+      model: profile.model,
+      effort: profile.effort,
+      model_reason: profile.reason,
+      node: { id: node.id, name: node.name },
+      lane: lane ? { id: lane.id, key: lane.key, name: lane.name } : null,
+      runtime,
+      overcommit: overcommit ?? null,
+      placement: explain,
+      account: account ? { id: account.id, name: account.name } : null,
+    };
+    return {
+      preview,
+      body,
+      config,
+      cfgMode,
+      fullAccess,
+      task,
+      taskIds,
+      choice,
+      mode,
+      lane,
+      gpu,
+      runtime,
+      designVariant,
+      runProfile,
+      profile,
+      node,
+      account,
+      explain,
+      resources,
+      overcommit,
+      accountReason,
+    };
+  }
+
+  /** Creates the run {@link checkStart} allowed and dispatches it. */
+  private async launch(
+    project: Project,
+    actor: string,
+    opts: StartOptions,
+    attached: ValidatedAttachment[],
+    checked: ReturnType<RunService['checkStart']>,
+  ): Promise<Run> {
+    const { body, config, cfgMode, fullAccess, task, taskIds, choice, mode, lane, gpu, runtime } = checked;
+    const { designVariant, runProfile, profile, node, account, explain, resources, overcommit, accountReason } =
+      checked;
+    const interactive = opts.interactive;
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
     // Full machine access (task VM-36): Docker runs are container root; host runs keep `run_as` (the run user gets sudo).
     const asRoot =
@@ -4225,15 +4279,20 @@ export class RunService {
       const pending = remembered ?? this.unansweredInput(run);
       if (pending) return this.continueLost(run, pending, actor);
     }
-    // A work run killed for its memory limit starts again with more (task VM-322): decided before its tasks are
-    // released, so a retried run's tasks keep their attempts.
-    const oomPlan = this.oomRetryPlan({ ...run, status, reason });
-    // What it was working on, before the end puts it back to ready: the retry goes on with it (VM-2308).
-    const workingOn = oomPlan?.retry
+    // A work run killed for its memory limit starts again with more (task VM-322). What it was working on, before the
+    // end puts it back to ready: the retry goes on with it (VM-2308).
+    const workingOn = isOomFailure({ status, reason })
       ? claimIds(run).filter((id) => this.opts.repos.tasks.get(id)?.status === 'in_progress')
       : [];
-    const ended = this.endRecord(run, status, reason, actor, oomPlan);
-    if (oomPlan?.retry) void this.startOomRetry(ended, oomPlan, workingOn);
+    const { ended, oomPlan, released } = this.endRecord(run, status, reason, actor, workingOn);
+    if (oomPlan?.retry) {
+      void this.startOomRetry(ended, oomPlan, workingOn, released).catch((err: unknown) =>
+        this.opts.log?.('OOM retry could not be recorded', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
     this.handOverGate(ended);
     // A run that never got past setup keeps the hint on the step that failed (task VM-54).
     this.opts.runLog?.record(run.id, {
@@ -4553,18 +4612,29 @@ export class RunService {
     return ended;
   }
 
-  /** Whether and where a run that ends now is retried after an OOM kill (task VM-322); null when it is no OOM kill. */
-  private oomRetryPlan(run: Run): OomRetryPlan | null {
+  /**
+   * Whether and where a run that just ended is retried after an OOM kill (task VM-322); null when it is no OOM kill.
+   * Every node is asked with the start's own checks (VM-2480): what is planned here can start.
+   */
+  private oomRetryPlan(run: Run, workingOn: readonly string[]): OomRetryPlan | null {
     if (!isOomFailure(run)) return null;
     try {
-      const project = this.projectOf(run);
-      const setting = this.config(project).resources.oom_retry;
-      // Planned before the run is recorded as ended: its own request is no longer held (VM-1274).
+      const setting = this.config(this.projectOf(run)).resources.oom_retry;
+      // Its own request is no longer held (VM-1274).
       const active = (nodeId: string) =>
         (['queued', 'starting', 'running'] as const)
           .flatMap((s) => this.opts.repos.runs.list({ node_id: nodeId, status: s }))
           .filter((r) => r.id !== run.id);
-      return planOomRetry(run, setting, this.opts.repos.nodes.list(), active);
+      const refusal = (nodeId: string, memoryMb: number): OomRetryRefusal | null => {
+        try {
+          const { project, body, opts } = this.oomRetryStart(run, nodeId, memoryMb, workingOn);
+          this.checkStart(project, body, 'system', { ...opts, dryRun: true });
+          return null;
+        } catch (err) {
+          return oomRetryRefusal(err);
+        }
+      };
+      return planOomRetry(run, setting, this.opts.repos.nodes.list(), active, refusal);
     } catch (err) {
       this.opts.log?.('OOM retry not planned', {
         run_id: run.id,
@@ -4594,63 +4664,90 @@ export class RunService {
     );
   }
 
-  /** Starts the planned retry: same mode and task, the raised limit, on the planned node; `run.oom_retry`. */
+  /** The start of an OOM retry on a node: same mode and task, the raised limit. */
+  private oomRetryStart(run: Run, nodeId: string, memoryMb: number, workingOn: readonly string[]) {
+    const open = this.oomRetryTask(run, workingOn);
+    // A design variant (the task its run was started for) is drawn again with the killed run's profile (VM-2302).
+    const variant = this.variantOf(run);
+    const body: RunStart = {
+      // A research/design run recorded before VM-1839 is retried as the dev run that work runs in now (VM-1905).
+      mode: configModeOf(run.mode as ScheduledMode),
+      node: nodeId,
+      ...(open ? { task: open.id } : {}),
+    };
+    const opts: StartOptions = {
+      oomRetry: { of: run.id, memoryMb },
+      ...(variant && open && open.id === run.task_ids[0]
+        ? { variant: { ...variant, provider: run.provider, model: run.model, effort: run.effort as Effort } }
+        : {}),
+    };
+    return { project: this.projectOf(run), body, opts };
+  }
+
+  /**
+   * Starts the planned retry on the planned node; `run.oom_retry`. Refused after all (something changed since the
+   * plan): the tasks the end released (`released`) count their attempt and `run.oom_retry_failed` corrects what
+   * `run.ended` announced (the health item, the failure diagnosis; VM-2480).
+   */
   private async startOomRetry(
     run: Run,
     plan: Extract<OomRetryPlan, { retry: true }>,
     workingOn: readonly string[],
+    released: readonly string[],
   ): Promise<Run | null> {
+    let retry: Run;
     try {
-      const project = this.projectOf(run);
-      const open = this.oomRetryTask(run, workingOn);
-      // A design variant (the task its run was started for) is drawn again with the killed run's profile (VM-2302).
-      const variant = this.variantOf(run);
-      const retry = await this.start(
-        project,
-        {
-          // A research/design run recorded before VM-1839 is retried as the dev run that work runs in now (VM-1905).
-          mode: configModeOf(run.mode as ScheduledMode),
-          node: plan.node.id,
-          ...(open ? { task: open.id } : {}),
-        },
-        'system',
-        {
-          oomRetry: { of: run.id, memoryMb: plan.newLimitMb },
-          ...(variant && open && open.id === run.task_ids[0]
-            ? { variant: { ...variant, provider: run.provider, model: run.model, effort: run.effort as Effort } }
-            : {}),
-        },
-      );
-      this.opts.events?.publish({
-        type: 'run.oom_retry',
-        actor: 'system',
-        project_id: run.project_id,
-        run_id: run.id,
-        node_id: plan.node.id,
-        summary:
-          `${runLabel(run)} was killed for memory at ${plan.oldLimitMb} MB: retried as ${retry.id} with ` +
-          `${plan.newLimitMb} MB on ${plan.node.name}`,
-        data: {
-          run_id: run.id,
-          retry_run_id: retry.id,
-          old_limit_mb: plan.oldLimitMb,
-          new_limit_mb: plan.newLimitMb,
-          node: plan.node.name,
-        },
-      });
-      this.opts.runLog?.record(retry.id, {
-        step: 'queued',
-        state: 'info',
-        detail: `automatic retry of ${run.id} (killed for memory at ${plan.oldLimitMb} MB) with ${plan.newLimitMb} MB`,
-      });
-      return retry;
+      const { project, body, opts } = this.oomRetryStart(run, plan.node.id, plan.newLimitMb, workingOn);
+      retry = await this.start(project, body, 'system', opts);
     } catch (err) {
-      this.opts.log?.('OOM retry could not start', {
-        run_id: run.id,
-        error: err instanceof Error ? err.message : String(err),
+      const error = err instanceof Error ? err.message : String(err);
+      this.opts.log?.('OOM retry could not start', { run_id: run.id, error });
+      const reason = `the start on ${plan.node.name} was refused: ${error}`;
+      this.atomic(() => {
+        countReleasedAttempts(
+          { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
+          released,
+          run,
+          reason,
+        );
+        this.opts.events?.publish({
+          type: 'run.oom_retry_failed',
+          actor: 'system',
+          project_id: run.project_id,
+          run_id: run.id,
+          node_id: plan.node.id,
+          summary: `${runLabel(run)} was killed for memory at ${plan.oldLimitMb} MB and not retried: ${reason}`,
+          data: {
+            run,
+            oom_retry: { retry: false, reason, old_limit_mb: plan.oldLimitMb },
+          } as unknown as JsonObject,
+        });
       });
       return null;
     }
+    this.opts.events?.publish({
+      type: 'run.oom_retry',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      node_id: plan.node.id,
+      summary:
+        `${runLabel(run)} was killed for memory at ${plan.oldLimitMb} MB: retried as ${retry.id} with ` +
+        `${plan.newLimitMb} MB on ${plan.node.name}`,
+      data: {
+        run_id: run.id,
+        retry_run_id: retry.id,
+        old_limit_mb: plan.oldLimitMb,
+        new_limit_mb: plan.newLimitMb,
+        node: plan.node.name,
+      },
+    });
+    this.opts.runLog?.record(retry.id, {
+      step: 'queued',
+      state: 'info',
+      detail: `automatic retry of ${run.id} (killed for memory at ${plan.oldLimitMb} MB) with ${plan.newLimitMb} MB`,
+    });
+    return retry;
   }
 
   private endRecord(
@@ -4658,8 +4755,9 @@ export class RunService {
     status: Run['status'],
     reason: string,
     actor: string,
-    oomPlan: OomRetryPlan | null = null,
-  ): Run {
+    /** The tasks in progress of a run killed for memory (see {@link end}). */
+    workingOn: readonly string[],
+  ): { ended: Run; oomPlan: OomRetryPlan | null; released: string[] } {
     // Messages the session never got (task VM-172): dropped with it.
     const held = this.queuedInput.get(run.id);
     this.queuedInput.delete(run.id);
@@ -4674,15 +4772,17 @@ export class RunService {
       }) as Run;
       // Its tokens die with it on every path that ends it, also when its node is out of reach (VM-2008).
       if (this.opts.repos.apiTokens) revokeRunTokenRows(this.opts.repos.apiTokens, run.id);
+      // Decided before its tasks are released, so a retried run's tasks keep their attempts (task VM-322).
+      const oomPlan = this.oomRetryPlan(ended, workingOn);
       // Its tasks still in progress go back to ready (task VM-128): nothing else would give them out again.
-      releaseRunTasks(
+      const released = releaseRunTasks(
         { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
         ended,
         reason,
         actor,
         // The limit, not the work, failed it: a retried run costs its tasks no attempt (task VM-322).
         oomPlan?.retry ? { countAttempts: false } : {},
-      );
+      ).map((t) => t.id);
       // Its tasks in review whose work never reached the merge branch (lost/failed dev or merge run) too (VM-632).
       reopenUnmergedReview(
         { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
@@ -4714,7 +4814,7 @@ export class RunService {
             : {}),
         } as unknown as JsonObject,
       });
-      return ended;
+      return { ended, oomPlan, released };
     });
   }
 

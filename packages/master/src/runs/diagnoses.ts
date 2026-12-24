@@ -123,7 +123,9 @@ export class DiagnosisService {
   failureOf(e: EventEnvelope): Failure | null {
     const row = (e.type === 'activity' ? e.data : e) as unknown as Partial<ActivityEvent> & { data?: JsonObject };
     const type = row.type;
-    if (type === 'run.ended') return this.runFailure(row.data as { run?: Run; oom_retry?: { retry?: boolean } });
+    // `run.oom_retry_failed`: the retry that `run.ended` announced could not start (VM-2480).
+    if (type === 'run.ended' || type === 'run.oom_retry_failed')
+      return this.runFailure(row.data as { run?: Run; oom_retry?: { retry?: boolean } });
     if (type === 'run.merge_conflict' || type === 'run.merge_failed') {
       return this.mergeFailure(type, row.project_id ?? null, row.run_id ?? null, row.data as MergeData);
     }

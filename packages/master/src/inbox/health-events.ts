@@ -85,6 +85,11 @@ export class HealthEvents {
     }
     // A run kept on its limit waits like one that ended there (VM-2328); `run.idle` has no live type of its own.
     const row = event.type === 'activity' ? (event.data as { type?: string; data?: unknown } | undefined) : event;
+    // The announced retry could not start after all (VM-2480): the item says so instead.
+    if (row?.type === 'run.oom_retry_failed') {
+      const data = row.data as { run?: Run; oom_retry?: OomRetryNote } | undefined;
+      return this.runEnded(data?.run, data?.oom_retry);
+    }
     if (row?.type === 'run.idle') {
       const data = row.data as { run?: Run; limit_kept?: boolean } | undefined;
       const run = data?.limit_kept ? data.run : undefined;

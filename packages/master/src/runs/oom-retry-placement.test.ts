@@ -1,21 +1,23 @@
-// VM-2222 (plcx): the OOM retry (VM-322) is planned on the first ready node with enough memory, without asking whether
-// that node may take the run at all (allowed modes, required labels, connected). When it may not, the start is refused
-// and only logged: no retry, although run.ended and the health item say it was retried, and the task keeps its attempts,
-// so the scheduler starts the same run again with the old limit, without end. Expected (SPEC §4.7.1): the retry goes to
-// "the first other ready node that fits", or the item says why there is none.
+// VM-2480 (found by bug hunt VM-2222): the OOM retry (VM-322) was planned on the first ready node with enough memory,
+// without asking whether that node may take the run (allowed modes, labels, connection, a paused project). The refused
+// start was only logged: run.ended and the health item said it was retried, and the task kept its attempts. Expected
+// (SPEC §4.7.1): the retry goes to the first node the start accepts, or the item says why there is none.
 import type { Project, Run } from '@vibem/shared';
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { HealthEvents } from '../inbox/health-events.js';
+import { DiagnosisService } from './diagnoses.js';
+import { RunService } from './service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let svc: RunService;
 let project: Project;
+let events: EventBus;
 const connected = new Set<string>();
 
 function addNode(name: string, perRunMaxMb: number, settings: Record<string, unknown> = {}) {
@@ -37,7 +39,7 @@ function addNode(name: string, perRunMaxMb: number, settings: Record<string, unk
 
 beforeEach(() => {
   mdb = memoryDb(Date.now());
-  const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
   const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
   vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' }); // secret-scan: allow (fake)
   const accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
@@ -101,4 +103,63 @@ it('in a project paused meanwhile, nobody is told that it was retried', async ()
   addNode('deck', 12_000);
   const got = await killedOnPi(() => mdb.repos.projects.update(project.id, { status: 'paused' } as never));
   expect({ started: got.retry !== null, told: got.told?.retry }).toEqual({ started: false, told: false });
+});
+
+it('names the reason: per node when no node takes the run, once for a paused project', async () => {
+  addNode('pi', 4096);
+  addNode('build', 12_000, { 'runtime.allowed_modes': ['test'] });
+  const nowhere = await killedOnPi();
+  expect(nowhere.told).toMatchObject({ reason: expect.stringMatching(/pi's per-run max is 4096 MB; build: .*dev/) });
+  expect(nowhere.attempts).toBe(1);
+  mdb.repos.nodes.update(mdb.repos.nodes.getByName('build')!.id, { settings: {} } as never);
+  const paused = await killedOnPi(() => mdb.repos.projects.update(project.id, { status: 'paused' } as never));
+  expect(paused.told).toMatchObject({ reason: expect.stringMatching(/^project alpha is paused/) });
+});
+
+it('a node that is not connected is passed over', async () => {
+  addNode('pi', 4096);
+  connected.delete(addNode('build', 12_000).id);
+  addNode('deck', 12_000);
+  expect(await killedOnPi()).toMatchObject({ told: { retry: true, node: 'deck' }, retry: 'deck' });
+});
+
+it('a test run that still claims the task does not stop the retry', async () => {
+  addNode('pi', 4096);
+  addNode('deck', 12_000);
+  const got = await killedOnPi(() => {
+    const [task] = mdb.repos.tasks.list(project.id);
+    mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'test',
+      status: 'running',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [task!.id],
+    } as never);
+  });
+  expect(got.told).toMatchObject({ retry: true, node: 'deck' });
+  expect(mdb.repos.events.list({ type: 'run.oom_retry' })).toHaveLength(1);
+});
+
+it('a start refused after the plan counts the attempt, corrects the health item and is diagnosed', async () => {
+  addNode('pi', 4096);
+  const deck = addNode('deck', 12_000);
+  const health = new HealthEvents({ repos: mdb.repos, events });
+  const diagnoses = new DiagnosisService({ repos: mdb.repos, events } as never);
+  const failures: unknown[] = [];
+  const contexts: string[] = [];
+  events.subscribe((e) => {
+    const item = health.onEvent(e);
+    if (item) contexts.push(item.context);
+    const failure = diagnoses.failureOf(e);
+    if (failure) failures.push(failure.facts.run_id);
+    if (e.type === 'run.ended') connected.delete(deck.id); // it goes away between the plan and the start
+  });
+  const got = await killedOnPi();
+  expect(got).toMatchObject({ retry: null, told: { retry: true, node: 'deck' }, attempts: 1 });
+  expect(contexts[0]).toContain('Retried automatically');
+  expect(contexts.at(-1)).toContain('Not retried automatically: the start on deck was refused');
+  expect(failures).toHaveLength(1);
+  expect(mdb.repos.events.list({ type: 'run.oom_retry' })).toEqual([]);
 });
