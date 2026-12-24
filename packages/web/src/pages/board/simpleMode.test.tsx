@@ -17,6 +17,7 @@ import {
   boardFilterFields,
   boardKey,
   cardMeta,
+  heldByIndex,
   DRAWER_FIELDS,
   drawerActions,
   drawerExtras,
@@ -112,6 +113,23 @@ describe('simple mode deciders (VM-2199)', () => {
       'Low',
     ]);
     expect(cardMeta(task(1), 'simple').deps).toBeNull();
+    expect(cardMeta(t, 'simple', 0).deps).toBeNull();
+    expect(cardMeta(t, 'simple', 1).deps).toBe('waits for 1');
+    expect(cardMeta(t, 'expert', 0).deps).toBe('deps 2');
+  });
+
+  it('heldByIndex: only dependencies that still hold the task count (VM-2606)', () => {
+    const dep = (over: Partial<Task>) => task(1, { id: 'DEP', ...over });
+    const held = (d: Partial<Task>, status: Task['status'] = 'ready') =>
+      heldByIndex([dep(d), task(2, { id: 'T', status, depends_on: ['DEP'] })]).get('T');
+    expect(held({ status: 'done' })).toBe(0);
+    expect(held({ status: 'review' })).toBe(0);
+    expect(held({ status: 'in_progress' })).toBe(1);
+    expect(held({ status: 'review', type: 'design' })).toBe(1);
+    expect(held({ status: 'cancelled' })).toBe(1);
+    expect(held({ status: 'cancelled' }, 'review')).toBe(0);
+    expect(held({ status: 'ready' }, 'done')).toBe(0);
+    expect(heldByIndex([task(2, { id: 'T', depends_on: ['GONE'] })]).get('T')).toBe(1);
   });
 
   it('drawerFields: default values are left out (VM-2755); simple also hides the expert ones', () => {

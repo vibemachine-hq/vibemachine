@@ -1,0 +1,1 @@
+ALTER TABLE `milestones` ADD `failed_check` text;

@@ -25,6 +25,7 @@ function ms(n: number, over: Partial<MilestoneView> = {}): MilestoneView {
     order: n,
     status: 'open',
     checked: null,
+    failed_check: null,
     progress: { total: 0, done: 0, cancelled: 0, open: 0 },
     ...over,
   };
@@ -154,6 +155,28 @@ describe('milestones screen (task 64)', () => {
     expect(html).toContain('Done when every task');
     expect(html).toContain('Delete milestone');
     expect(render('/projects/shop/milestones?m=M9')).toContain('Milestone M9 not found.');
+  });
+
+  it('a failed check shows when, by whom and with which note, in the row and the drawer (VM-2602)', () => {
+    const failed_check = {
+      at: new Date().toISOString(),
+      by: 'run:01JRUN00000000000000000001',
+      note: 'Export misses VAT',
+    };
+    const c = client([
+      { ...M2, failed_check },
+      { ...M4, failed_check },
+    ]);
+    const row = render('/projects/shop/board?view=milestones', c);
+    expect(row).toContain('last check failed · 1 in progress · 1 blocked');
+    expect(row).toContain('nothing left · last check failed');
+    const drawer = render('/projects/shop/milestones?m=m2', c);
+    for (const html of [row, drawer.slice(drawer.indexOf('aria-label="Milestone details"'))]) {
+      expect(html).toContain('Last check failed');
+      expect(html).toContain('/projects/shop/runs/01JRUN00000000000000000001');
+      expect(html).toContain('Export misses VAT');
+      expect(html).not.toContain('Acceptance not checked yet');
+    }
   });
 
   it('empty state and loading', () => {

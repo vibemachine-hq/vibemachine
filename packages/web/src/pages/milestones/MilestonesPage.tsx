@@ -420,6 +420,7 @@ function DrawerBody({
   const list = tasks ? tasksOf(tasks, m.id) : [];
   const [check, setCheck] = useState(false);
   const b = breakdown;
+  const note = (m.checked ?? m.failed_check)?.note;
   return (
     <>
       <div className="px-4 py-3">
@@ -480,7 +481,7 @@ function DrawerBody({
         )}
         <div className="mt-2 text-[12px]">
           <CheckedMeta project={project} m={m} />
-          {m.checked?.note ? <p className="mt-1 text-[12px] break-words text-tx2">{m.checked.note}</p> : null}
+          {note ? <p className="mt-1 text-[12px] break-words whitespace-pre-line text-tx2">{note}</p> : null}
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <Button onClick={() => setCheck(true)}>
@@ -706,7 +707,7 @@ export function MilestoneFormDialog({
             className="min-h-24 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3"
           />
           <p className="text-[11px] text-tx3">
-            {base.m?.checked
+            {base.m?.checked || base.m?.failed_check
               ? 'One criterion per line. Changing them clears the last check.'
               : 'One criterion per line; a test run checks them.'}
           </p>
