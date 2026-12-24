@@ -1,20 +1,14 @@
-// VM-2222: the periodic login check turns an API-key account invalid (urgent re-login item, no run uses it) when the
-// provider's model list answers HTTP 403: the key was accepted, it only may not list models. An OpenAI key restricted
-// to model calls runs sessions fine and is taken out of use.
-// Expected: only an unambiguous 401 marks a login invalid; "every other answer (scope 403, 429, 5xx, a changed shape,
-// no network) is `unchecked` and changes nothing" (DECISIONS VM-2208, header of login-check.ts).
-// The 403 bodies are scripted. OpenAI: github.com/langfuse/langfuse pull 22257 and github.com/n8n-io/nod pull 121 (keys
-// that run models but may not list them, "Missing scopes: api.model.read"). Anthropic: `permission_error`, which
-// login-check.ts itself reads as "the token authenticated" for a setup token.
+// A restricted API key that may run models but not list them (VM-2289): the login check leaves its account as it is; only
+// a clear 401 marks a login invalid. OpenAI names the missing scope with a 403 and with a 401.
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountLoginChecks } from '../../../../packages/master/src/accounts/login-check.js';
-import { AccountService } from '../../../../packages/master/src/accounts/service.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import type { FetchLike } from '../../../../packages/master/src/integrations/ai-accounts.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountLoginChecks } from './login-check.js';
+import { AccountService } from './service.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import type { FetchLike } from '../integrations/ai-accounts.js';
+import { SecretVault } from '../secrets/vault.js';
+import { memoryDb } from '../../test/db.js';
 
 const NOW = Date.parse('2026-12-22T10:00:00Z');
 let mdb: MasterDatabase;
@@ -68,4 +62,9 @@ it('Claude: a 403 permission_error (the key authenticated) changes nothing', asy
 it('Codex: a 403 for a restricted key that may run models but not list them changes nothing', async () => {
   const message = 'You have insufficient permissions for this operation. Missing scopes: api.model.read.';
   expect(await passWith(403, { error: { message } }, 'codex')).toEqual({ state: 'ok', items: [] });
+});
+
+it('Codex: a 401 that names a missing scope changes nothing either', async () => {
+  const message = 'You have insufficient permissions for this operation. Missing scopes: api.model.read.';
+  expect(await passWith(401, { error: { message } }, 'codex')).toEqual({ state: 'ok', items: [] });
 });
