@@ -36,7 +36,10 @@ import {
   integrationBlock,
   issueSyncBlock,
   pushRuleProblems,
+  remoteHint,
+  remoteProblem,
   repoBody,
+  repoDefaults,
   repoForm,
   repoHosting,
   REPO_ROLE_HINT,
@@ -720,6 +723,9 @@ export function RepoDialog({
   const body = repoBody(form, repo);
   const scope = useMe().data?.scope;
   const problems = repo ? pushRuleProblems(form, repo) : {};
+  const defaults = repoDefaults(form);
+  const noRemote = remoteProblem(form, repo);
+  const hosts = useProjectGitProvider(project)?.capabilities.repos ?? true;
   const save = useMutation({
     mutationFn: () =>
       repo
@@ -768,6 +774,7 @@ export function RepoDialog({
             kind="primary"
             disabled={
               !form.name.trim() ||
+              noRemote !== null ||
               save.isPending ||
               Object.keys(problems).length > 0 ||
               (repo !== null && Object.keys(body).length === 0)
@@ -799,20 +806,23 @@ export function RepoDialog({
             </Labeled>
           </>
         )}
-        <Labeled
-          label="Remote"
-          hint="Empty = a repo hosted by the git provider. http(s) or ssh URL, or gitea:owner/repo."
-        >
+        <Labeled label="Remote" hint={remoteHint(form, repo, hosts)}>
           <input
             aria-label="Remote"
             autoComplete="off"
             value={form.remote}
             onChange={(e) => set('remote', e.target.value)}
             placeholder="e.g. https://github.com/me/app.git"
-            aria-invalid={shownAt === 'remote' || undefined}
+            aria-invalid={shownAt === 'remote' || (repo && noRemote) ? true : undefined}
             className={`${input} font-mono`}
           />
-          {at('remote')}
+          {repo && noRemote ? (
+            <span role="alert" className="block text-[12px] [overflow-wrap:anywhere] text-red">
+              {noRemote}
+            </span>
+          ) : (
+            at('remote')
+          )}
         </Labeled>
         <label className="flex items-center gap-2 text-[13px]">
           <input type="checkbox" checked={form.readonly} onChange={(e) => set('readonly', e.target.checked)} />
@@ -825,7 +835,7 @@ export function RepoDialog({
               autoComplete="off"
               value={form.default_branch}
               onChange={(e) => set('default_branch', e.target.value)}
-              placeholder="default: main"
+              placeholder={`default: ${defaults.default_branch}`}
               aria-invalid={shownAt === 'default_branch' || undefined}
               className={`${input} font-mono`}
             />
@@ -837,7 +847,7 @@ export function RepoDialog({
               autoComplete="off"
               value={form.merge_to}
               onChange={(e) => set('merge_to', e.target.value)}
-              placeholder={`default: ${form.default_branch.trim() || 'main'}`}
+              placeholder={`default: ${defaults.merge_to}`}
               aria-invalid={shownAt === 'merge_to' || undefined}
               className={`${input} font-mono`}
             />
@@ -849,7 +859,7 @@ export function RepoDialog({
             aria-label="Path"
             value={form.path}
             onChange={(e) => set('path', e.target.value)}
-            placeholder={`default: ${form.name || 'the repo name'}` /* the master defaults the path to the name */}
+            placeholder={`default: ${defaults.path || 'the repo name'}`}
             aria-invalid={shownAt === 'path' || undefined}
             className={`${input} font-mono`}
           />
