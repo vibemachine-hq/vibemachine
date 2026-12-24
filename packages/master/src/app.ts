@@ -4551,6 +4551,7 @@ export async function buildApp({
             history: repoHistory,
             newId,
             gitFor: projectGit,
+            ...(integrationService ? { tracker: integrationService } : {}),
             // The global controller's workspace goes into the internal project (VM-1542).
             ...(globalController
               ? { internal: { current: () => globalController.project(), ensure: () => globalController.ensure() } }

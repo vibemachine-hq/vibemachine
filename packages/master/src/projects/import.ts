@@ -78,6 +78,11 @@ export interface ProjectImporterOptions {
     forProject(projectId: string): Pick<GitProvider, 'gitCredential'> & ModeProvider;
     forNewProject?(name?: string): { git: ModeProvider };
   };
+  /**
+   * Whether the issues of a project, or of a new one with this config layer (the dry run), come from an issue tracker:
+   * then issue sync works on any repo that is kept (VM-2873).
+   */
+  tracker?: { hasTracker(projectId: string): boolean; hasTrackerWith(layer: JsonObject): boolean };
 }
 
 /** Entities whose rows have a unique name (or key) per project: an import into an existing project must not clash. */
@@ -274,7 +279,8 @@ export class ProjectImporter {
     const pendingProvider = input.git_provider ? undefined : missing.missing_refs.git_providers?.[0];
     if (input.dry_run) {
       const git = pendingProvider ? undefined : this.newProjectGit(gitProvider);
-      for (const r of repos) notes.push(...repoModes(r, git, pendingProvider !== undefined).notes);
+      const tracker = this.opts.tracker?.hasTrackerWith(layerOf(source));
+      for (const r of repos) notes.push(...repoModes(r, git, pendingProvider !== undefined, { tracker }).notes);
       return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes, ...partsOf(archive) };
     }
 
@@ -311,10 +317,11 @@ export class ProjectImporter {
       throw invalid(`the archive could not be imported: ${(err as Error).message}`);
     }
     const git = this.opts.gitFor?.forProject(created.id);
+    const tracker = this.opts.tracker?.hasTracker(created.id);
     for (const r of repos) {
       const row = this.opts.db.repos.repos.getByName(created.id, r.input.name);
       if (!row) continue;
-      const modes = repoModes(r, git, pendingProvider !== undefined, row.provider_access);
+      const modes = repoModes(r, git, pendingProvider !== undefined, { access: row.provider_access, tracker });
       notes.push(...modes.notes);
       const later = { ...r.pending, ...modes.set };
       if (Object.keys(later).length) this.opts.db.repos.repos.update(row.id, later);
@@ -1148,13 +1155,14 @@ function importableFollowups(e: ProjectArchive['entities']): Row[] {
  * merged with no review, so it stays wherever it can work: on a repo that keeps its remote, and with a git provider that
  * is still missing (`waiting`: runs are held until it exists). Issue sync stays only with the same remote, like the issue
  * links: another repo's open issues would all become tasks. What cannot stay is named in a note. `access`: the git
- * provider here hosts the repo (unknown on a dry run: assumed).
+ * provider here hosts the repo (unknown on a dry run: assumed). `tracker`: the project's issues come from an issue
+ * tracker, so issue sync does not depend on the git provider (VM-2873).
  */
 export function repoModes(
   repo: Pick<PlannedRepo, 'row' | 'input' | 'action'>,
   git: ModeProvider | undefined,
   waiting: boolean,
-  access = true,
+  { access = true, tracker = false }: { access?: boolean; tracker?: boolean | undefined } = {},
 ): { set: { integration?: 'pull_request'; issue_sync?: true }; notes: string[] } {
   const { row, input, action } = repo;
   const kept = action === 'kept';
@@ -1162,6 +1170,7 @@ export function repoModes(
     if (action === 'provisioned') return 'the repo is provisioned anew';
     if (mode.issue_sync && !kept) return 'the repo has another remote';
     if (waiting && kept) return null;
+    if (mode.issue_sync && tracker) return null;
     if (!git || !access) return 'no git provider here hosts the repo';
     try {
       checkIntegration({ ...mode, credential: row.credential, remote: input.remote }, git);

@@ -5962,7 +5962,8 @@ request/issue links of repos provisioned anew or given another remote. Travels a
 `merged`/`deployed` follow-ups (rewritten to the new task keys) and the links of repos that stay on the same remote (else
 the issue intake would take their open issues again as new tasks). A repo's pull request mode and issue sync travel too
 (VM-2245): both stay on a repo that keeps its remote when the git provider here supports them, and for later when that
-provider is still missing; a repo given another remote keeps only the pull request mode. What cannot stay is named in a
+provider is still missing; with a usable issue tracker in the project's `issue_sources` role, issue sync stays on such a
+repo whatever the git provider (VM-2873); a repo given another remote keeps only the pull request mode. What cannot stay is named in a
 note, on a dry run too, because its finished work is then merged directly.
 Versions (VM-2248): the imported settings are a version of the project like any change (history entry, `config.changed`,
 the permission and full access audits), so a revert or an undo of a later edit brings them back and a page opened before
