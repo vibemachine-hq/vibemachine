@@ -981,6 +981,11 @@ describe('GitHub App for per-run MCP tokens in the dialogs (VM-1210)', () => {
     expect((giteaChoice?.extraSecrets ?? []).map((f) => f.key)).toEqual(['registry', 'pull_secret']);
     expect(needsIntegrationCard(base)).toBe(false);
     expect(needsIntegrationCard({ ...base, kinds: ['git', 'registry'] })).toBe(true);
+    // The same for a GitLab and the pull token of its registry (VM-2965).
+    const gitlabChoice = providerChoices('git').find((c) => c.provider === 'gitlab');
+    expect((gitlabChoice?.extraSecrets ?? []).map((f) => f.key)).toEqual(['pull_secret']);
+    expect(needsIntegrationCard({ ...base, provider: 'gitlab' })).toBe(false);
+    expect(needsIntegrationCard({ ...base, provider: 'gitlab', kinds: ['git', 'registry'] })).toBe(true);
     // The master's list wins.
     expect(
       extraSecretFieldsOf({
