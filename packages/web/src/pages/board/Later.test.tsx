@@ -48,6 +48,7 @@ const items = [
   { id: 'I1', title: 'Which region?', type: 'question', status: 'answered' },
   { id: 'I2', title: 'Which currency?', type: 'question', status: 'open' },
   { id: 'I3', title: 'Which logo?', type: 'question', status: 'expired' },
+  { id: 'I4', title: 'Weekly report: which tasks are stuck', type: 'update', status: 'open' },
 ] as InboxItem[];
 const followup = (over: Partial<FollowupView> = {}) =>
   ({
@@ -113,7 +114,7 @@ describe('Later, when…', () => {
     expect(answered).toContain('The project controller gets a message to do it.');
   });
 
-  it('lists the open items at once and finds answered ones by title, never one closed without an answer', () => {
+  it('lists the open items at once and finds answered ones by title, never one closed without an answer or a report', () => {
     expect(itemChoices(items, '').map((i) => i.id)).toEqual(['I2']);
     expect(itemChoices(items, 'which').map((i) => i.id)).toEqual(['I2', 'I1']);
   });

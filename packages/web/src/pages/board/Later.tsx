@@ -66,7 +66,7 @@ export function FollowupWait({ followup: f, link }: { followup: FollowupView; li
           Open the inbox item
         </EntityLink>
       ) : (
-        link
+        <div className="max-md:[&>button]:min-h-11">{link}</div>
       )}
       <p className="text-[12px] text-tx3">
         {`${f.for === 'controller' ? 'Then the project controller is told to do it.' : 'Then it becomes ready for a dev run.'} Cancel the task to drop it.`}
@@ -84,10 +84,22 @@ const taskEntry = (t: Task): PickEntry => ({
 
 type ItemRow = Pick<InboxItem, 'id' | 'title' | 'type' | 'status'>;
 
+/** Item types somebody answers; reports, health, limits and updates only close. */
+const ANSWERED_TYPES: ReadonlySet<InboxItem['type']> = new Set([
+  'question',
+  'decision',
+  'approval',
+  'blocked',
+  'owner_task',
+  'proposal',
+  'assumption',
+]);
+
 /** Inbox items to wait for by the words of their title: open ones first, then the answered ones. */
 export function itemChoices(items: readonly ItemRow[], query: string): ItemRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return items
+    .filter((i) => ANSWERED_TYPES.has(i.type))
     .filter((i) => (words.length ? i.status === 'open' || i.status === 'answered' : i.status === 'open'))
     .filter((i) => words.every((w) => i.title.toLowerCase().includes(w)))
     .sort((a, b) => Number(b.status === 'open') - Number(a.status === 'open'));

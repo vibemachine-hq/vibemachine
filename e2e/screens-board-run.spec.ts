@@ -1658,7 +1658,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     const music = await api<Item>(page, '/projects/sync-music');
     type T = { id: string; key: string; title: string; status: string };
     for (const width of [1280, 390]) {
-      const base_ = (await (
+      const first = (await (
         await page.request.post(`${base()}/api/v1/projects/${music.id}/tasks`, {
           data: { title: `Rename the tempo field ${width}`, status: 'backlog', allow_duplicate: true },
         })
@@ -1666,23 +1666,20 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.setViewportSize({ width, height: 844 });
       await page.goto(`${base()}/projects/sync-music/board`);
       await settle(page);
-      await page
-        .getByRole('button', { name: /^(\+ )?(New )?task$/i })
-        .first()
-        .click();
+      await page.locator('#main button[title="New task"]').click();
       const dialog = page.getByRole('dialog', { name: 'New task' });
       await dialog.getByLabel('Title').fill(`Drop the old tempo column ${width}`);
       await dialog.getByRole('button', { name: /^More fields/ }).click();
       await dialog.getByRole('radio', { name: 'Later, when…' }).click();
       await dialog.getByLabel('Task', { exact: true }).fill(`tempo field ${width}`);
-      await dialog.getByRole('button', { name: new RegExp(base_.key) }).click();
+      await dialog.getByRole('button', { name: new RegExp(first.key) }).click();
       await check(page, w, info, `task-later-form-${width}`);
       await dialog.getByRole('button', { name: 'Create task' }).click();
       await expect(dialog).toHaveCount(0);
       // The drawer opens on it with the condition in words.
       await expect(
         page.getByRole('complementary', { name: 'Task details' }).getByTestId('task-followup'),
-      ).toContainText(`Waits until ${base_.key} is merged`);
+      ).toContainText(`Waits until ${first.key} is merged`);
       await check(page, w, info, `task-later-drawer-${width}`);
     }
   });
