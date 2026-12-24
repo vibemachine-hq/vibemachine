@@ -363,6 +363,11 @@ export interface ChatOptions {
 
 const DEFAULT_OPTIONS: ChatOptions = { provider: '', model: '', effort: 'default', node: '' };
 
+/** The options with another provider ('' = the project's default): a model belongs to its provider (VM-2988). */
+export function withProvider(o: ChatOptions, provider: ChatOptions['provider']): ChatOptions {
+  return provider === o.provider ? o : { ...o, provider, model: '' };
+}
+
 /** The options as `POST /projects/:id/chats` takes them; a default is left out. */
 export function chatOptionsBody(o: ChatOptions): Partial<Pick<ChatStart, 'provider' | 'model' | 'effort' | 'node'>> {
   return {
@@ -525,8 +530,7 @@ function ChatOptionFields({ value, onChange }: { value: ChatOptions; onChange: (
         value={value.provider || 'default'}
         options={['default', 'claude', 'codex'] as const}
         labels={{ default: 'Default', ...PROVIDER_NAMES }}
-        // A model belongs to its provider: the project's default brings its own.
-        onChange={(p) => (p === 'default' ? set({ provider: '', model: '' }) : set({ provider: p }))}
+        onChange={(p) => onChange(withProvider(value, p === 'default' ? '' : p))}
       />
       {value.provider ? (
         <label className="flex flex-col gap-1">

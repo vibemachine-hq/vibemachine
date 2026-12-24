@@ -15,6 +15,7 @@ import {
   ChatsPage,
   liveRunsQuery,
   NewChatDialog,
+  withProvider,
 } from './ChatsPage.js';
 
 const run = (id: string, created_at: string) => ({ id, created_at }) as Run;
@@ -92,6 +93,13 @@ describe('workshop start page (VM-2763)', () => {
     expect(html).not.toContain('Options…');
     // The chat list stands under the box, before the runbooks at the side.
     expect(html.indexOf('Slow TV')).toBeLessThan(html.indexOf('aria-label="Workshop"'));
+  });
+
+  it('another provider drops the model picked for the last one, the same one keeps it (VM-2988)', () => {
+    const claude = { provider: 'claude', model: 'claude-sonnet-5-6', effort: 'high', node: 'pi' } as const;
+    expect(withProvider(claude, 'codex')).toEqual({ ...claude, provider: 'codex', model: '' });
+    expect(withProvider(claude, '')).toEqual({ ...claude, provider: '', model: '' });
+    expect(withProvider(claude, 'claude')).toEqual(claude);
   });
 
   it('the options: defaults are left out, the chip names what differs', () => {
