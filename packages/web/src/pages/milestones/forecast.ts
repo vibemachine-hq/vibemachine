@@ -62,10 +62,19 @@ export function forecastMilestone(
 }
 
 const dayFormat = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
+const monthFormat = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric' });
+/** A date of another year further away than this is told by its month: the forecast is no better than that. */
+const DAYS_AHEAD = 90;
 
-/** "Dec 12" (the owner's locale is English-only, rule 9). */
-export function shortDay(iso: string): string {
-  return dayFormat.format(new Date(iso));
+/**
+ * One date of a forecast as seen on `now` (VM-2538): "Dec 12" in the current year, "Jan 2, 2027" soon after it,
+ * "Jun 2027" further ahead (the owner's locale is English-only, rule 9).
+ */
+export function dayText(iso: string, now: number): string {
+  const d = new Date(iso);
+  if (d.getFullYear() === new Date(now).getFullYear()) return dayFormat.format(d);
+  if (Math.abs(d.getTime() - now) > DAYS_AHEAD * DAY) return monthFormat.format(d);
+  return `${dayFormat.format(d)}, ${d.getFullYear()}`;
 }
 
 /** "0.9/day", "2/day", "0.07/day". */
@@ -76,26 +85,30 @@ export function paceText(p: Pace): string {
 }
 
 /** The card line: "Pace 0.9/day (14 d) · 5 left · done ≈ Dec 12 (Dec 10 – Dec 16)". */
-export function forecastText(f: MilestoneForecast): string {
+export function forecastText(f: MilestoneForecast, now: number): string {
   const left = `${f.remaining} left`;
   if (f.remaining === 0) return 'Nothing left';
   if (!f.finish) return `${left} · no task done in the last ${f.pace.days} days: no forecast yet`;
   const pace = `Pace ${paceText(f.pace)} (${f.pace.days} d${f.source === 'project' ? ', project' : ''})`;
   const { early, likely, late } = f.finish;
-  const range = shortDay(early) === shortDay(late) ? '' : ` (${shortDay(early)} – ${shortDay(late)})`;
-  return `${pace} · ${left} · done ≈ ${shortDay(likely)}${range}`;
+  const [from, to] = [dayText(early, now), dayText(late, now)];
+  return `${pace} · ${left} · done ≈ ${dayText(likely, now)}${from === to ? '' : ` (${from} – ${to})`}`;
 }
 
+/** A date with its day: month, day and ", year" outside the current year. */
+const DAY_TEXT = /^(\w+) (\d{1,2})(, \d{4})?$/;
+
 /**
- * The table's "Done by" cell (VM-1443): "≈ Dec 10", "≈ Dec 10–12", "≈ Dec 30 – Jan 2" (early – late); "—" with
- * nothing left or no pace yet.
+ * The table's "Done by" cell (VM-1443): "≈ Dec 10", "≈ Dec 10–12", "≈ Dec 30 – Jan 2, 2027", "≈ Jun 2027 – Jan 2028"
+ * (early – late); "—" with nothing left or no pace yet.
  */
-export function etaText(f: MilestoneForecast): string {
+export function etaText(f: MilestoneForecast, now: number): string {
   if (f.remaining === 0 || !f.finish) return '—';
-  const a = shortDay(f.finish.early);
-  const b = shortDay(f.finish.late);
+  const [a, b] = [dayText(f.finish.early, now), dayText(f.finish.late, now)];
   if (a === b) return `≈ ${a}`;
-  const [ma] = a.split(' ');
-  const [mb, db] = b.split(' ');
-  return ma === mb ? `≈ ${a}–${db}` : `≈ ${a} – ${b}`;
+  // A month and a year both ends share are named once: "Dec 10–12", "Jan 5–20, 2027", "Jan 5 – Feb 3, 2027".
+  const [from, to] = [DAY_TEXT.exec(a), DAY_TEXT.exec(b)];
+  if (!from || !to || from[3] !== to[3]) return `≈ ${a} – ${b}`;
+  const end = from[1] === to[1] ? `–${to[2]}` : ` – ${to[1]} ${to[2]}`;
+  return `≈ ${from[1]} ${from[2]}${end}${to[3] ?? ''}`;
 }

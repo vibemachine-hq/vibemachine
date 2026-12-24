@@ -6,7 +6,7 @@
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import type { ActivityEvent, Project } from '@vibem/shared';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary, shortId, splitIds } from '../ui/format.js';
 import {
@@ -23,6 +23,7 @@ import {
 } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
 import { useNodeList } from './NodesPage.js';
@@ -312,6 +313,27 @@ export function rangeSince(id: ActivityRangeId, now = Date.now()): string | unde
   return new Date(Math.floor((now - hours * 3_600_000) / 60_000) * 60_000).toISOString();
 }
 
+/** The page's filters; empty = any. They live in the address (VM-2545), so a reload and Back keep them. */
+export interface ActivityFilters {
+  type: ActivityGroupId;
+  /** Slug (or id) of a project. */
+  project: string;
+  actor: string;
+  range: ActivityRangeId;
+}
+
+/** The filters an address names: `?type=task&project=shop&actor=owner&range=7d`; values the page has not are any. */
+export function activityFilters(params: URLSearchParams): ActivityFilters {
+  const known = <T extends string>(list: readonly { id: T }[], name: string, any: T): T =>
+    list.find((x) => x.id === params.get(name))?.id ?? any;
+  return {
+    type: known(ACTIVITY_GROUPS, 'type', 'all'),
+    project: params.get('project') ?? '',
+    actor: known(ACTIVITY_ACTORS, 'actor', ''),
+    range: known(ACTIVITY_RANGES, 'range', ''),
+  };
+}
+
 /** Query key of a feed; every key starts with `'activity'` so live events refresh it. */
 export function activityKey(f: ActivityFilter) {
   return [
@@ -540,7 +562,7 @@ export function ActivityRow({
 }
 
 export interface ActivityFeedProps {
-  /** Restrict to one project (id); its name is then not repeated on every row. */
+  /** Restrict to one project (id or slug); its name is then not repeated on every row. */
   projectId?: string | undefined;
   /** Page size; the compact feed defaults to 8, the page to 100. */
   limit?: number | undefined;
@@ -656,20 +678,27 @@ export function ActivityFeed({
 }
 
 export function ActivityPage() {
-  const [group, setGroup] = useState<ActivityGroupId>('all');
-  const [projectId, setProjectId] = useState('');
-  const [actor, setActor] = useState('');
-  const [range, setRange] = useState<ActivityRangeId>('');
-  const projects = useProjects();
+  const [params, setParams] = useLiveSearchParams();
+  const { type: group, project, actor, range } = activityFilters(params);
+  // Replaced, not pushed: Back leaves the page, not one filter after the other (as on Jobs).
+  const set = (values: Partial<ActivityFilters>) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(values)) {
+          if (v && v !== 'all') next.set(k, v);
+          else next.delete(k);
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  const projects = useProjects().data ?? [];
+  const picked = projects.find((p) => p.slug === project || p.id === project);
   const types = ACTIVITY_GROUPS.find((g) => g.id === group)?.types ?? [];
   const since = useMemo(() => rangeSince(range), [range]);
-  const filtered = Boolean(projectId || actor || range || group !== 'all');
-  const clearFilters = () => {
-    setGroup('all');
-    setProjectId('');
-    setActor('');
-    setRange('');
-  };
+  const filtered = Boolean(project || actor || range || group !== 'all');
+  const clearFilters = () => set({ type: 'all', project: '', actor: '', range: '' });
   const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11 max-md:flex-1';
 
   return (
@@ -677,7 +706,7 @@ export function ActivityPage() {
       <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center">
         <div className="-mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 py-0.5" role="group" aria-label="Type">
           {ACTIVITY_GROUPS.map((g) => (
-            <Chip key={g.id} active={group === g.id} onClick={() => setGroup(g.id)}>
+            <Chip key={g.id} active={group === g.id} onClick={() => set({ type: g.id })}>
               {g.label}
             </Chip>
           ))}
@@ -686,18 +715,20 @@ export function ActivityPage() {
       <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Filters">
         <select
           aria-label="Project"
-          value={projectId}
-          onChange={(e) => setProjectId(e.target.value)}
+          value={picked?.slug ?? project}
+          onChange={(e) => set({ project: e.target.value })}
           className={`${select} max-md:basis-full md:max-w-[220px]`}
         >
           <option value="">All projects</option>
-          {(projects.data ?? []).map((p) => (
-            <option key={p.id} value={p.id}>
+          {/* The address names a project the list has not (yet): the select says which one filters. */}
+          {project && !picked ? <option value={project}>{project}</option> : null}
+          {projects.map((p) => (
+            <option key={p.id} value={p.slug}>
               {p.name}
             </option>
           ))}
         </select>
-        <select aria-label="Actor" value={actor} onChange={(e) => setActor(e.target.value)} className={select}>
+        <select aria-label="Actor" value={actor} onChange={(e) => set({ actor: e.target.value })} className={select}>
           {ACTIVITY_ACTORS.map((a) => (
             <option key={a.id} value={a.id}>
               {a.label}
@@ -707,7 +738,7 @@ export function ActivityPage() {
         <select
           aria-label="Time range"
           value={range}
-          onChange={(e) => setRange(e.target.value as ActivityRangeId)}
+          onChange={(e) => set({ range: e.target.value as ActivityRangeId })}
           className={select}
         >
           {ACTIVITY_RANGES.map((r) => (
@@ -737,7 +768,7 @@ export function ActivityPage() {
           }
         />
         <ActivityFeed
-          projectId={projectId || undefined}
+          projectId={project || undefined}
           types={types}
           actor={actor || undefined}
           since={since}

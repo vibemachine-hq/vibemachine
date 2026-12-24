@@ -1590,6 +1590,11 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     await page.getByLabel('Time range').selectOption('7d');
     await settle(page);
     await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+    // The filters are in the address: a reload keeps them (VM-2545).
+    await page.reload();
+    await settle(page);
+    await expect(page.getByLabel('Actor')).toHaveValue('owner');
+    await expect(page.getByLabel('Time range')).toHaveValue('7d');
     await check(page, w, info, 'activity-filtered');
   });
 

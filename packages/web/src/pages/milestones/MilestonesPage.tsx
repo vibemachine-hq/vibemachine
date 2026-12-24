@@ -94,7 +94,7 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
     const f = forecasts.get(m.id);
     return {
       breakdown: breakdown ? (breakdown.get(m.id) ?? emptyBreakdown()) : undefined,
-      eta: m.status === 'done' ? '—' : f ? etaText(f) : undefined,
+      eta: m.status === 'done' ? '—' : f ? etaText(f, now) : undefined,
       pace: f && f.source === 'milestone' && f.pace.done > 0 && f.remaining > 0 ? paceText(f.pace) : undefined,
     };
   };
@@ -354,9 +354,12 @@ function MilestoneDrawer({
   onEdit: (m: MilestoneView) => void;
 }) {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Escape closes the dialog or menu on top first, not the drawer under it as well (VM-2535). In the capture phase:
+    // the dialog's own listener may run first in the bubble phase and have it gone from the page already.
+    const onKey = (e: KeyboardEvent) =>
+      e.key === 'Escape' && !document.querySelector('[role="dialog"], [role="menu"]') && onClose();
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
   return (
     <aside
