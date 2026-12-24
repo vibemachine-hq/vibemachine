@@ -1309,8 +1309,8 @@
   "verification": "\n1. I compared the list of restored fields with the fields a task edit can change, and ran the test: 3 of 3 cases fail. Missing are size, paths, extra verification and the asking task; the list was not extended when these fields came. One case is new: the asking task. The other entities are complete: project and milestone restore what an edit can change; the name of a skill is a case of its own (data-revert-skill-rename); for a pipeline some fields are left out on purpose (comment); lanes, prompts and memories are not reverted here. P3: the text and the links that matter most do come back, and a second edit repairs the rest.\n2. Found while I checked the other revertable entities (it was an open lead in the data notes). I read the skill service, the revert and the delivery of skills to runs, and ran the test: 2 of 2 cases fail, the control (an ordinary rename changes the file too) passes. Objection tried: the name may be left out of a revert on purpose, as for pipelines, because a rename changes the settings that name the skill; but then the name inside the file must be kept too, as every other write of a skill does.",
   "dup_check": "\n1. grep of /tmp/hunt/bugs-dec.txt for revert, undo; `vibem task similar \"task revert does not restore size, paths and verification\" --all`. Closest: VM-2025 and VM-886 (done, other parts of revert).\n2. grep of /tmp/hunt/bugs-dec.txt for skill, revert; `vibem task similar \"Reverting a skill to a version before a rename leaves the old name in its file\" --all`. Closest: VM-234 (done, renames update the settings), VM-2025 (done, config restores).",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/data-revert-task-fields.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/data-revert-skill-rename.test.ts"
+   "packages/master/src/history/task-fields.test.ts",
+   "packages/master/src/history/skill-rename.test.ts"
   ],
   "paths": [
    "packages/master/src/history/service.ts",

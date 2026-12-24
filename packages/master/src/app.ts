@@ -5828,6 +5828,7 @@ export async function buildApp({
             db,
             tasks: taskService,
             config: configService,
+            skills: skillService!,
             writer: (grant, projectId) => configWriter(api, grant ?? undefined, projectId),
             ...(permissionService ? { permissions: permissionService } : {}),
             ...(bus ? { events: bus } : {}),

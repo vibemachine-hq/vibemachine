@@ -6018,6 +6018,8 @@ A restored task follows the rules of an edit (VM-2247): a link to a deleted task
 that would form a cycle (a task whose old parent does not fit keeps its present one; the event's summary names what was
 left out). The milestones and parents it leaves or joins are updated as after an edit. An undo of several tasks judges each link by what
 the others get back, and decides what to skip before it writes anything.
+A restored skill gets the name of that version back (VM-2292); its file and the settings that list it follow, as after a
+rename (§13.2). When another skill of the same scope has that name now, a revert is refused (409) and an undo skips it.
 A preview names its plan (VM-2543). Applied with that `plan`, an undo does exactly what the preview showed: changes
 recorded after it stay out, and when one of its entities was changed since, nothing is undone (409 `plan_changed`). The
 History page always applies the previewed plan and then shows the new one, saying that it has changed.

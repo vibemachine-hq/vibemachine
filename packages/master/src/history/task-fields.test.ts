@@ -1,17 +1,14 @@
-// VM-2222: a history revert or undo of a task answers 200 and shows up as "reverted to version N", but leaves the
-// task's `size`, `paths`, `verification` and `for_task_id` as they are: the list of restored fields was not extended when
-// these fields were added (VM-1659, VM-1643, VM-1746, VM-225). A wrong size keeps choosing the wrong model.
-// Expected (SPEC §17.18, API.md POST /history/revert): "old content applied as a new version", only the status is
-// excepted; undo restores the version before the actor's change.
-import type { HistoryDiff, HistoryUndoResult, Project, Task } from '@vibem/shared';
+// A history revert or undo of a task restores every field an edit can change (VM-2292, SPEC §17.18).
+import { TaskPatch, type HistoryDiff, type HistoryUndoResult, type Project, type Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { memoryDb } from '../../test/db.js';
+import { RESTORED } from './service.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;
@@ -53,7 +50,7 @@ const make = async () => {
   return t.body;
 };
 
-describe('VM-2222 fields a task revert restores', () => {
+describe('fields a task revert restores', () => {
   it('POST /history/revert restores every field the edit changed', async () => {
     const t = await make();
     expect((await call('PATCH', `/tasks/${t.key}`, { priority: 0, ...AFTER })).status).toBe(200);
@@ -76,6 +73,13 @@ describe('VM-2222 fields a task revert restores', () => {
     const back = await call('POST', '/history/revert', { entity: 'task', id: research.body.id, version: 1 });
     expect(back.status, JSON.stringify(back.body)).toBe(200);
     expect(db.repos.tasks.get(research.body.id)!.for_task_id).toBe(asking.id);
+  });
+
+  it('a new field of a task edit is restored too, or named here', () => {
+    // Moved by the state actions, a note, who filed it, and other ways to write the text.
+    const not = ['status', 'attempts', 'reason', 'source', 'append_description', 'append_acceptance'];
+    const missing = Object.keys(TaskPatch.shape).filter((f) => !RESTORED.task.includes(f));
+    expect(missing.sort()).toEqual(not.sort());
   });
 
   it('undo of a change of the size alone brings the size back', async () => {
