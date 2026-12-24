@@ -232,7 +232,7 @@ export function ControllerChat({
     if (!sessionProject && run?.project_id) setSessionProject(run.project_id);
   }, [sessionProject, run?.project_id]);
   const historyProject = projectId ?? sessionProject;
-  const hadEarlier = useEarlierSessions(history ? historyProject : null, run?.id ?? null, chatOf).length > 0;
+  const hadEarlier = useEarlierSessions(history ? historyProject : null, run?.id ?? null, chatOf).sessions.length > 0;
   // The session's node (task 430): a running session on an unreachable node takes no message.
   const sessionOpen = run?.status === 'running' || run?.status === 'idle';
   const node = useQuery({

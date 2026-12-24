@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../lib/api.js';
-import { PROJECTS_KEY } from '../ui/projects.js';
+import { PROJECTS_KEY, projectKey } from '../ui/projects.js';
 import { sortRows } from '../ui/sort.js';
 import { boardKey } from './board/model.js';
 import {
@@ -19,10 +19,12 @@ import {
   filterItems,
   flatten,
   historyKind,
+  listedVersions,
   pickItem,
   previewUndo,
   scopedItems,
   versionSummary,
+  versionsKey,
 } from './HistoryPage.js';
 
 const entry = (version: number, data: Record<string, unknown>, op: HistoryEntry['op'] = 'update') =>
@@ -38,6 +40,11 @@ const entry = (version: number, data: Record<string, unknown>, op: HistoryEntry[
     event_seq: null,
     at: '2026-11-27T10:00:00.000Z',
   }) as HistoryEntry;
+
+const pages = (items: HistoryEntry[], next_cursor: string | null = null) => ({
+  pages: [{ items, next_cursor }],
+  pageParams: [undefined],
+});
 
 describe('history diff (task 381)', () => {
   it('flattens nested objects to leaf paths and skips bookkeeping fields', () => {
@@ -147,6 +154,46 @@ describe('task picker over every task (VM-698)', () => {
   });
 });
 
+describe('a linked project the list does not have (VM-2544)', () => {
+  const shop = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
+  const render = (query: string, linked?: Project | null) => {
+    const c = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    c.setQueryData(PROJECTS_KEY, [shop]);
+    if (linked !== undefined) c.setQueryData(projectKey('gone'), linked);
+    for (const id of ['P1', 'P9']) {
+      c.setQueryData(versionsKey('project', id), pages([entry(2, { name: 'b' }), entry(1, { name: 'a' }, 'create')]));
+    }
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location={`/activity/history?${query}`}>
+          <HistoryPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+  const gone = { id: 'P9', slug: 'gone', name: 'Hunt gone', status: 'deleted' } as Project;
+
+  it('says it is in the trash or not found, for every kind of a project, without a Revert', () => {
+    for (const kind of ['project', 'task', 'milestone']) {
+      const trashed = render(`entity=${kind}&project=gone&id=HG-1`, gone);
+      expect(trashed).toContain('Project Hunt gone is in the trash');
+      expect(trashed).toContain('href="/projects?status=trash"');
+      const unknown = render(`entity=${kind}&project=gone`, null);
+      expect(unknown).toContain('Project gone not found');
+      for (const html of [trashed, unknown, render(`entity=${kind}&project=gone`)]) {
+        expect(html).not.toMatch(/Revert to|project · Shop|Shop has no/);
+      }
+    }
+  });
+
+  it('shows the internal project; without a project in the link, the first one', () => {
+    const internal = { ...gone, name: 'Global controller', status: 'active' } as Project;
+    expect(render('entity=project&project=gone', internal)).toContain('project · Global controller');
+    expect(render('entity=project')).toContain('project · Shop');
+    expect(render('entity=config&project=gone')).not.toContain('not found');
+  });
+});
+
 describe('skills and pipelines (VM-2541)', () => {
   const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
   const render = (query: string) => {
@@ -166,11 +213,11 @@ describe('skills and pipelines (VM-2541)', () => {
       ['pipeline', 'L1'],
     ] as const)
       c.setQueryData(
-        ['history', kind, id],
-        [
+        versionsKey(kind, id),
+        pages([
           { ...entry(2, { content: 'new' }), entity: kind },
           { ...entry(1, { content: 'old' }, 'create'), entity: kind },
-        ],
+        ]),
       );
     return renderToString(
       <QueryClientProvider client={c}>
@@ -214,6 +261,50 @@ describe('skills and pipelines (VM-2541)', () => {
       { id: '2', name: 'a', project_id: 'P1' },
     ];
     expect(scopedItems(rows, [project]).map((i) => i.label)).toEqual(['a · Shop', 'b · Global']);
+  });
+});
+
+describe('more versions than one page (VM-2537)', () => {
+  const at = (v: number, op: HistoryEntry['op'] = 'update') => entry(v, { data: { a: v, b: 1 } }, op);
+  const render = (query: string, items: HistoryEntry[], next: string | null = null) => {
+    const c = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    c.setQueryData(PROJECTS_KEY, []);
+    c.setQueryData(versionsKey('config', 'global'), pages(items, next));
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location={`/activity/history${query}`}>
+          <HistoryPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('offers the older ones; the oldest loaded version waits for the one before it', () => {
+    const html = render('', [at(20), at(19), at(18)], 'c1');
+    expect(html).toContain('Showing the newest 2 versions');
+    expect(html).toContain('Load older');
+    expect(html).toContain('>v19<');
+    expect(html).not.toContain('>v18<');
+    expect(listedVersions([at(2), at(1, 'create')], false)).toHaveLength(2);
+    expect(render('', [at(2), at(1, 'create')])).not.toContain('Load older');
+  });
+
+  it('a linked version is never replaced by the newest one', () => {
+    const loading = render('?v=3', [at(20), at(19), at(18)], 'c1');
+    expect(loading).toContain('Loading older versions');
+    expect(loading).not.toContain('Revert to');
+    const unknown = render('?v=99', [at(20), at(19), at(18)], 'c1');
+    expect(unknown).toContain('Version 99 is not in this history.');
+    expect(unknown).not.toContain('Revert to');
+    expect(render('?v=19', [at(20), at(19), at(18)], 'c1')).toContain('Revert to v18');
+  });
+
+  it('the oldest kept version does not list every field as added', () => {
+    const html = render('?v=18', [at(19), at(18)]);
+    expect(html).toContain('oldest kept version');
+    expect(html).toContain('The version before this one is no longer kept');
+    expect(html).not.toContain('+ a: 18');
+    expect(html).not.toContain('Revert to');
   });
 });
 

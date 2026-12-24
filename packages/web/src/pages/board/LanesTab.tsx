@@ -16,6 +16,7 @@ import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
 import { Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { allPages } from './TaskAttachments.js';
 import { LaneOrder } from './LaneOrder.js';
 import {
   CloseLaneDialog,
@@ -189,17 +190,14 @@ export function ClosedLanes({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
   const closed = useQuery({
     queryKey: [...lanesKey(project.id), 'closed'],
-    queryFn: async () =>
-      (
-        (await api.ops.listLanes({
-          params: { id: project.id },
-          query: { 'filter[status]': 'closed', limit: 50 } as never,
-        })) as { items: LaneView[] }
-      ).items,
+    // Every one (VM-2537): the API pages lanes by key, so the first page is not the newest closed ones.
+    queryFn: () =>
+      allPages<LaneView>((page) =>
+        api.ops.listLanes({ params: { id: project.id }, query: { 'filter[status]': 'closed', ...page } as never }),
+      ),
   });
   const list = [...(closed.data ?? [])].sort((a, b) => (b.closed_at ?? '').localeCompare(a.closed_at ?? ''));
   if (list.length === 0) return null;
-  const count = list.length >= 50 ? '50+' : String(list.length);
   const preview = list.slice(0, 8).map((l) => l.key);
   return (
     <section aria-label="Closed lanes" className="min-w-0 rounded-lg border border-dashed border-bd">
@@ -214,7 +212,7 @@ export function ClosedLanes({ project }: { project: Project }) {
         ) : (
           <ChevronRight size={14} className="shrink-0" aria-hidden="true" />
         )}
-        <span className="shrink-0 font-semibold">{`Closed lanes · ${count}`}</span>
+        <span className="shrink-0 font-semibold">{`Closed lanes · ${list.length}`}</span>
         <span className="min-w-0 truncate text-tx3">
           {`${preview.join(', ')}${list.length > preview.length ? ' …' : ''} newest first`}
         </span>

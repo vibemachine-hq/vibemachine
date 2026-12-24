@@ -55,7 +55,7 @@ export function useConfigChanges(
   const qc = useQueryClient();
   const { entity, id } = historyRef(scope);
   const history = useQuery({
-    // The key of History & undo: both pages share the versions.
+    // Also the prefix of History & undo's versions (`versionsKey`): a save refreshes both.
     queryKey: ['history', entity, id],
     queryFn: async () => (await api.ops.listHistory({ query: { entity, id, limit: 100 } })).items as HistoryEntry[],
   });

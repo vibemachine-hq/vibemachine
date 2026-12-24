@@ -1,19 +1,23 @@
 // Jobs screen (task 375): summary, chips, table rows, drawer with log and actions, model helpers.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Job } from '@vibem/shared';
+import type { Job, JobStats } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { sortRows } from '../ui/sort.js';
 import {
-  JOBS_KEY,
+  ACTIVE_JOBS_KEY,
+  JOB_STATS_KEY,
   JobsPage,
+  filteredTotal,
   jobDuration,
   jobLogsKey,
   canRetry,
   jobRunHref,
+  jobKey,
   jobTitle,
+  jobsListKey,
   jobSortColumns,
   jobsSummary,
   matchesStatus,
@@ -69,9 +73,40 @@ const jobs = [
   },
 ] as unknown as Job[];
 
-function render(path: string, data: Job[] = jobs, projects: unknown[] = []) {
+const statsOf = (all: Job[]): JobStats => {
+  const n = (s: Job['status']) => all.filter((j) => j.status === s).length;
+  return {
+    total: all.length,
+    by_status: {
+      queued: n('queued'),
+      running: n('running'),
+      succeeded: n('succeeded'),
+      failed: n('failed'),
+      cancelled: n('cancelled'),
+    },
+    kinds: [...new Set(all.map((j) => j.kind))].sort().map((kind) => ({
+      kind,
+      total: all.filter((j) => j.kind === kind).length,
+    })),
+    failed_since: n('failed'),
+  };
+};
+
+function render(
+  path: string,
+  data: Job[] = jobs,
+  projects: unknown[] = [],
+  more: { stats?: JobStats; active?: Job[]; next?: string; one?: Job } = {},
+) {
   const c = new QueryClient();
-  c.setQueryData(JOBS_KEY, data);
+  const q = new URL(path, 'http://x').searchParams;
+  c.setQueryData(jobsListKey((q.get('status') ?? 'all') as 'all', q.get('kind')), {
+    pages: [{ items: data, next_cursor: more.next ?? null }],
+    pageParams: [undefined],
+  });
+  c.setQueryData(ACTIVE_JOBS_KEY, more.active ?? []);
+  if (more.one) c.setQueryData(jobKey(more.one.id), more.one);
+  c.setQueryData(JOB_STATS_KEY, more.stats ?? statsOf(data));
   c.setQueryData(PROJECTS_KEY, projects);
   c.setQueryData(NODES_KEYS.list, [{ id: 'N1', name: 'pi5-master' }]);
   c.setQueryData(jobLogsKey('01JJOB000000000000000PRUNE'), [
@@ -112,6 +147,30 @@ describe('jobs page (task 375)', () => {
     expect(html).toMatch(/<ul class="[^"]*@min-\[900px\]:hidden/);
   });
 
+  it('more jobs than the loaded rows: counts of all, an older running job and Load older (VM-2537)', () => {
+    const old = { ...jobs[0]!, id: '01JJOB0000000000000000OLD1', progress: { percent: 5, message: 'still at it' } };
+    const rows = jobs.slice(1);
+    const stats = {
+      total: 236,
+      by_status: { queued: 0, running: 1, succeeded: 230, failed: 4, cancelled: 1 },
+      kinds: [
+        { kind: 'gc', total: 200 },
+        { kind: 'image_build', total: 36 },
+      ],
+      failed_since: 2,
+    };
+    const html = render('/activity/jobs', rows, [], { stats, active: [old], next: 'c1' });
+    expect(html).toContain('1 running · 0 queued · 2 failed today');
+    expect(html).toMatch(/All<span class="font-mono text-tx3">236<\/span>/);
+    expect(html).toMatch(/Done<span class="font-mono text-tx3">231<\/span>/);
+    expect(html).toContain('still at it');
+    expect(html).toContain('Showing 3 of 236 jobs');
+    expect(html).toContain('Load older');
+    expect(render('/activity/jobs')).not.toContain('Load older');
+    expect(filteredTotal(stats, 'all', 'gc')).toBe(200);
+    expect(filteredTotal(stats, 'failed', 'gc')).toBeUndefined();
+  });
+
   it('filters by status and kind', () => {
     const failed = render('/activity/jobs?status=failed');
     expect(failed).toContain('prune');
@@ -129,6 +188,16 @@ describe('jobs page (task 375)', () => {
     expect(html).toContain('Retry');
     expect(html).not.toContain('Cancel job');
     expect(render('/activity/jobs?job=01JJOB000000000000000BUILD')).toContain('Cancel job');
+  });
+
+  it('a linked job that is not among the loaded rows opens its drawer (VM-2548)', () => {
+    const one = jobs[1]!;
+    const html = render(`/activity/jobs?job=${one.id}`, [jobs[2]!], [], { one, next: 'c1' });
+    expect(html).toContain('aria-label="Job details"');
+    expect(html).toContain('planning prune of 12 objects');
+    expect(html).not.toContain('not found');
+    // Hidden by a filter, too.
+    expect(render(`/activity/jobs?status=queued&job=${one.id}`, [], [], { one })).toContain('aria-label="Job details"');
   });
 
   it('shows a queued job next attempt as relative time with a formatted local timestamp on hover', () => {
@@ -155,7 +224,8 @@ describe('jobs page (task 375)', () => {
     const t = Date.parse('2026-11-27T10:00:00Z');
     expect(jobDuration({ started_at: '2026-11-27T09:56:19Z', ended_at: null }, t)).toBe('3m 41s');
     expect(jobDuration({ started_at: null, ended_at: null }, t)).toBeNull();
-    expect(jobsSummary([{ status: 'queued', ended_at: null }])).toBe('0 running · 1 queued · 0 failed today');
+    const queued = [{ ...jobs[0]!, status: 'queued' }] as Job[];
+    expect(jobsSummary(statsOf(queued))).toBe('0 running · 1 queued · 0 failed today');
   });
 });
 
