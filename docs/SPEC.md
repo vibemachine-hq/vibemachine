@@ -3639,8 +3639,8 @@ event's `data.placement`.
   or makes it the main chat: its sessions and held messages swap with the main chat's in one transaction, so the
   history follows the title, the id `main` stays the main chat's and the former main chat can be closed; a refresh
   summary belongs to the chat of the session it summarises. The Controller page (VM-2117) lists the chats beside the
-  conversation (title, state working / active / sleeping, last activity, an unread dot kept per browser, the main
-  chat marked as where inbox cards, health items and notices land), switches between them with `?chat=<id>` (each
+  conversation (title, state in the words of the chat's status bar — running / sleeping —, last activity, an unread dot
+  kept per browser, a star on the main chat, where inbox cards, health items and notices land), switches between them with `?chat=<id>` (each
   chat its own history, request windows and follow-up cards) and opens, renames, closes and promotes them; New chat
   is disabled with the reason at 5. CLI: `vibem controller chat ls|new|rename|main|close`, `--chat` on the
   controller commands, `vibem run ls --mode controller` names each session's chat. All
@@ -3869,7 +3869,7 @@ event's `data.placement`.
   sent as input (`POST /runs/:id/compact`, `/projects/:id/controller/compact`, `/controller/compact`; CLI
   `vibem run compact`, `vibem controller compact`; MCP tools from the same routes, a controller may compact its own
   session). The same session goes on with a shorter context; **Fresh context** instead ends the session and starts
-  a new one from a written summary. The chat status bar has a Compact button (popover with an optional "what to
+  a new one from a written summary. The chat status bar's ⋯ menu has Compact (popover with an optional "what to
   keep" field) next to Fresh context; `/compact …` typed in the composer does the same. A running session compacts
   after its current turn; an idle one is resumed with it. The command is always an input of its own (VM-2352): of the
   messages waiting with it, those before it go in first and those after it once the compaction ended, each at the end of
@@ -4120,8 +4120,8 @@ event's `data.placement`.
   input: the run becomes **`idle`** — shown as **sleeping** (not ended, no merge, run tokens revoked, no node
   reservation, no account slot) — and the node keeps its session dir and worktree. **Sleep** (task VM-957) does this on
   demand: `POST /runs/:id/control {action: sleep}` (node protocol 38), `vibem run sleep <id>`, `vibem controller sleep
-  [--global]` and the Sleep button of the controller/chat bar (on narrow cards such as phones an item of the bar's "⋯"
-  session menu, with Fresh context and End chat, task VM-967); the node lets the session go at once between turns, else right after the current one (reason `put to sleep`). The provider's prompt cache is cold after a
+  [--global]` and Sleep in the "⋯" session menu of the controller/chat bar (with Fresh context and End chat, tasks
+  VM-967, VM-2766); the node lets the session go at once between turns, else right after the current one (reason `put to sleep`). The provider's prompt cache is cold after a
   long sleep, so the first turn after it costs more; auto-sleep is never shorter than 5 min. **Background jobs and wake-ups** (task VM-958): the jobs of a session (Bash/Agent `run_in_background`, Monitor) die with its container, so a session whose jobs still run stays awake past its auto-sleep time — the system log says `staying awake: 1 background job running (pnpm build); it sleeps when they end`; it checks every minute and sleeps once they end, at most 2 h past the auto-sleep time for a job that never reports its end — and Sleep is refused while they run (`cannot sleep yet: …`; one asked for mid-turn waits for them). A wake-up the session scheduled (Claude `ScheduleWakeup`, transcript activity `wake`) survives the sleep: the master checks sleeping controller and chat sessions every 30 s and resumes one whose wake-up is due with a short message (`Scheduled wake-up (<reason>): the session slept …`), through the controller's delivery (held on a usage limit) for a project's current controller, as input otherwise; each wake-up once, a failed resume is logged and not retried. **Waking elsewhere** (task VM-959): a message (or wake-up) for a sleeping session whose node was removed, is unreachable, draining or not connected, or whose account was removed, switched off, is at its limit or had its login on that node refused (a cordoned node still resumes its own sessions) does not resume it there: when a fresh session can start (another node or account; checked first), the sleeping one ends `refreshed (it slept and could not wake on its node: <cause>; the message went to a new session)` — a controller with its refresh summary, which the fresh controller session starts from; a chat's fresh session is told it starts without the context; what it pushed is merged and its node drops the kept worktree — and the message goes to the fresh session (`run.resume_lost` with `continued_in` and `reason`, like a conversation the provider lost). When nothing can take it, it stays asleep and the message is refused with 409 `resume_blocked`. **Expiry**: a session asleep for 14 days (the node's kept-session lifetime, VM-288) ends `expired (asleep since …)`, a controller writing its refresh summary first. The next message resumes it on the same node (`run.start` with the
   provider session id from the transcript, the message as prompt, the transcript continuing after its last seq).
   A node process restart leaves such sessions `idle` instead of `lost` when their provider session id is known.

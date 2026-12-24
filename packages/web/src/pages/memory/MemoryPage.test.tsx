@@ -105,15 +105,14 @@ describe('fact review (VM-1764)', () => {
     expect(html).not.toContain('Make current');
     expect(html).toContain('Confirmed');
     const review = render('/projects/shop/memory?review=1', []);
-    expect(review).toContain('Due for review');
     expect(review).toContain('data-testid="memory-review-hint"');
     expect(review).toContain('No facts are due for review.');
-    expect(review).not.toContain('Project state');
+    expect(review).not.toContain('in every prompt');
   });
 });
 
 describe('memory tab (task 69)', () => {
-  it('lists entries with kind pills, the pinned state and superseded ones greyed', () => {
+  it('lists entries with kind pills, the pinned state and superseded ones with a pill', () => {
     const html = render('/projects/shop/memory');
     expect(html).not.toContain('coming in');
     expect(html).toContain('aria-label="Search memory"');
@@ -121,7 +120,16 @@ describe('memory tab (task 69)', () => {
     expect(html).toContain('Use SQLite with WAL');
     expect(html).toContain('#db');
     expect(html).toContain('superseded');
-    expect(html).toContain('Export now');
+    expect(html).not.toContain('opacity-60');
+  });
+
+  it('opens with the project state on the right; More counts what is on in it (VM-2764)', () => {
+    const html = render('/projects/shop/memory');
+    expect(html).toContain('goes into every run prompt');
+    expect(html).toContain('aria-label="More memory actions"');
+    for (const inMenu of ['Superseded entries', 'Export now', 'Sort by']) expect(html).not.toContain(inMenu);
+    const on = render('/projects/shop/memory?stale=1&review=1&sort=title');
+    expect(on).toContain('aria-label="More memory actions, 3 on"');
   });
 
   it('an entry renders as markdown with Edit and Supersede', () => {
@@ -170,19 +178,18 @@ describe('memory tab (task 69)', () => {
 });
 
 describe('memory kinds (VM-1018)', () => {
-  it('opens with state, decisions and facts; summaries and notes are off with a hint', () => {
+  it('opens with state, decisions and facts; summaries and notes are off', () => {
     const html = render('/projects/shop/memory');
     for (const k of ['State', 'Decisions', 'Facts']) expect(html).toMatch(new RegExp(`aria-pressed="true"[^>]*>${k}<`));
     for (const k of ['All', 'Summaries', 'Notes']) expect(html).toMatch(new RegExp(`aria-pressed="false"[^>]*>${k}<`));
-    expect(html).toContain('Run summaries and Notes are hidden');
+    expect(html).not.toContain('are hidden');
   });
 
-  it('a chosen kind is kept from the URL and drops the hint; a search lists every kind', () => {
+  it('a chosen kind is kept from the URL; a search lists every kind', () => {
     const chosen = render('/projects/shop/memory?kinds=decision,run_summary');
     expect(chosen).toMatch(/aria-pressed="true"[^>]*>Summaries</);
     expect(chosen).toMatch(/aria-pressed="false"[^>]*>State</);
-    expect(chosen).not.toContain('Project state');
-    expect(chosen).not.toContain('are hidden');
+    expect(chosen).not.toContain('in every prompt');
     const search = render('/projects/shop/memory?q=sqlite');
     expect(search).toMatch(/aria-pressed="true"[^>]*>All</);
     expect(search).toMatch(/aria-pressed="true"[^>]*>Notes</);
