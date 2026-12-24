@@ -38,6 +38,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { matchesWorkflow, WORKFLOW_RUN_EVENT } from '../git/ci-workflow-runs.js';
 import { lineFingerprint } from '../git/ssh.js';
+import { integrationByName } from '../integrations/by-name.js';
 import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
 import type { PipelineTargets } from './targets.js';
@@ -379,7 +380,7 @@ export class PipelineService {
       // value is read when a run starts.
       const ext = parseExternalSecretRef(name);
       if (ext) {
-        const row = repos.integrations.byName(ext.integration);
+        const row = integrationByName(repos, ext.integration);
         if (!row) {
           out.push(`${where}: ${name}: no integration named ${ext.integration}`);
           reasons.push('unknown_reference');

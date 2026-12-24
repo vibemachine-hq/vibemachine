@@ -2134,7 +2134,8 @@
   "priority": "3",
   "where": "packages/master/src/integrations/service.ts:442: the resolver of external secrets looks the integration up by its current name only (`repo.byName`), while find() (:530) also follows former names; patch() (:1027-1054) renames without touching the references. The same lookup in checkExternalRef() (:821) and packages/master/src/pipelines/service.ts:368",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-secrets-integration-rename-breaks-refs.test.ts"
+   "packages/master/src/integrations/external-ref-rename.test.ts",
+   "packages/master/test/integration-rename-refs.test.ts"
   ],
   "fail": "3 of 4 tests fail after renaming `vault-main` to `vault-corp`:\n- the Test of an integration whose credential is `vault-main:secret/app/hub#token`: expected { ok: true, error: null }, received ok false, 'no integration named vault-main'\n- reading the stored reference: expected 'hub-token-from-vault-0001', received the same message\n- the check at save of a kept reference: expected null, received the same message\nControl passes: the integration is still found by its old name, and the reference with the new name works.",
   "reach": "1. The owner uses HashiCorp Vault as a secrets integration; credentials, pipelines, MCP servers and node variables name it, for example `vault-main:kv/app#token`. 2. The owner renames the integration (Integrations page, Edit, or PATCH /integrations/vault-main). The dialog says 'the old name keeps resolving for a while', and the answer is 200 without a warning.",

@@ -5,7 +5,14 @@
  * Users register a {@link SecretUseSource}, so the secrets list shows who uses each secret and removing a user can
  * offer to delete the auto-created secret it leaves unused.
  */
-import { SECRET_NAME_PATTERN, SETTINGS_META, type Secret, type SecretInput, type SecretUse } from '@vibem/shared';
+import {
+  parseExternalSecretRef,
+  SECRET_NAME_PATTERN,
+  SETTINGS_META,
+  type Secret,
+  type SecretInput,
+  type SecretUse,
+} from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { SecretVault } from './vault.js';
@@ -62,7 +69,11 @@ export function secretInputName(input: SecretInput): string | undefined {
 }
 
 export class InlineSecrets {
-  private readonly sources: { list: SecretUseSource; rename?: SecretRenameTarget }[] = [];
+  private readonly sources: {
+    list: SecretUseSource;
+    rename?: SecretRenameTarget;
+    external?: () => Iterable<string>;
+  }[] = [];
 
   constructor(
     private readonly vault: Pick<SecretVault, 'get' | 'put' | 'delete' | 'list'> & Partial<Pick<SecretVault, 'rename'>>,
@@ -71,9 +82,31 @@ export class InlineSecrets {
     private readonly renamedTo?: (name: string) => string | undefined,
   ) {}
 
-  /** Adds a kind of user to the `used_by` lists; with `rename`, its references follow a secret's rename. */
-  addSource(source: SecretUseSource, rename?: SecretRenameTarget): void {
-    this.sources.push({ list: source, ...(rename ? { rename } : {}) });
+  /**
+   * Adds a kind of user to the `used_by` lists; with `rename`, its references follow a secret's rename. `external`: the
+   * external refs it holds that its list leaves out; they follow the rename of their integration (VM-2322).
+   */
+  addSource(source: SecretUseSource, rename?: SecretRenameTarget, external?: () => Iterable<string>): void {
+    this.sources.push({ list: source, ...(rename ? { rename } : {}), ...(external ? { external } : {}) });
+  }
+
+  /**
+   * A secrets integration was renamed (VM-2322): every stored external ref `<from>:<mount>/<path>#<key>` names it by
+   * `to`. Call inside the rename's transaction. A new name no ref can hold (it has a space) leaves them as they are: they
+   * resolve through the former name.
+   */
+  renameIntegration(from: string, to: string): void {
+    for (const { list, rename, external } of this.sources) {
+      if (!rename) continue;
+      const refs = new Set<string>(external?.() ?? []);
+      for (const { secret } of list()) refs.add(secret);
+      for (const ref of refs) {
+        const named = parseExternalSecretRef(ref)?.integration;
+        if (named?.toLowerCase() !== from.toLowerCase()) continue;
+        const next = `${to}${ref.slice(named.length)}`;
+        if (parseExternalSecretRef(next)?.integration === to) rename(ref, next);
+      }
+    }
   }
 
   /** Every reference, by secret name. */
