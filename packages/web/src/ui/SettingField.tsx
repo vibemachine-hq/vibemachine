@@ -30,7 +30,6 @@ import {
   type Account,
   type Node,
   type Provider,
-  type Secret,
   type SettingControl,
   type SettingMeta,
   PROVIDER_NAMES,
@@ -39,6 +38,7 @@ import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, X } from 'lucide-rea
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
+import { readSecrets } from '../lib/secrets.js';
 import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
 import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import {
@@ -1120,7 +1120,7 @@ function SecretPicker({
   }, [pasted]);
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
   });
   const name = typeof value === 'string' ? value : null;
   const names = (secrets.data ?? []).map((s) => s.name);

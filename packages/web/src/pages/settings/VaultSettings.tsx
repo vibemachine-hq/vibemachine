@@ -9,6 +9,7 @@ import type { Account, ApiToken, ApiTokenCreated, Project, Secret } from '@vibem
 import { Copy, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
+import { readSecrets } from '../../lib/secrets.js';
 import { forgetNewToken, keepNewToken, useNewTokens } from '../../lib/newTokens.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -111,7 +112,7 @@ export function Secrets({
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
   });
   const accounts = useQuery({
     queryKey: ['accounts', 'secrets-used-by'],

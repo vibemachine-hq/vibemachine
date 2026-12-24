@@ -11,6 +11,7 @@ import { KeyRound, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../../ui/useModal.js';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { readSecrets } from '../../lib/secrets.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
@@ -83,7 +84,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
   const projects = useProjects();
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
   });
   const checks = useQuery({
     queryKey: mcpChecksKey(server?.name ?? ''),

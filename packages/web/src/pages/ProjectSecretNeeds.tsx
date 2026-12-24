@@ -13,6 +13,7 @@ import { ChevronDown, ChevronUp, KeyRound, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
+import { readSecrets } from '../lib/secrets.js';
 import { plural } from '../ui/format.js';
 import { SECRETS_KEY, SecretDialog } from './settings/VaultSettings.js';
 
@@ -69,7 +70,7 @@ export function SecretNeedsBanner({ project }: { project: Pick<Project, 'id' | '
   const [open, setOpen] = useState(false);
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
     enabled: adding !== null,
   });
   const missing = needs.data?.missing ?? [];

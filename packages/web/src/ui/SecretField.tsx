@@ -13,7 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { parseExternalSecretRef, type Secret, type SecretInput } from '@vibem/shared';
 import { Eye, EyeOff, KeyRound, Search, Upload } from 'lucide-react';
 import { useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { api } from '../lib/api.js';
+import { readSecrets } from '../lib/secrets.js';
 import { Segmented } from '../pages/controls.js';
 import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { LoadError } from './kit.js';
@@ -31,7 +31,7 @@ const UPLOAD_MAX = 65_536;
 export function useSecrets(enabled = true) {
   return useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
     enabled,
   });
 }

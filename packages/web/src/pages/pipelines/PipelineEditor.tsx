@@ -30,6 +30,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../../lib/api.js';
+import { readSecrets } from '../../lib/secrets.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { describeCron } from '../../ui/SettingField.js';
 import { CommandLine } from '../../ui/CommandLine.js';
@@ -127,7 +128,7 @@ export function usePickers() {
   });
   const secrets = useQuery({
     queryKey: ['pipelines', 'pickers', 'secrets'],
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
     staleTime: 30_000,
   });
   return {

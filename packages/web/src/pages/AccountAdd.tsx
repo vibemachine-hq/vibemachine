@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, AccountKind, AccountRefreshResult, IntegrationTestResult, Node, Provider } from '@vibem/shared';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, conflictVersion, errorMessage } from '../lib/api.js';
+import { readSecrets } from '../lib/secrets.js';
 import { ChoiceButton } from '../ui/ChoiceButton.js';
 import { useProjectMap } from '../ui/projects.js';
 import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
@@ -199,7 +200,7 @@ export function AddAccountDialog({
   const node = ready.find((n) => n.id === nodeId) ?? ready[0];
   const secrets = useQuery({
     queryKey: ['secrets', 'account-picker'],
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as { name: string }[],
+    queryFn: readSecrets,
     enabled: advanced && !!m.field,
   });
   const secretNames = (secrets.data ?? []).map((s) => s.name).filter((n) => !n.startsWith('VIBEM_DEPLOY_KEY_'));

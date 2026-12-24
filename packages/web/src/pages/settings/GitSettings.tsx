@@ -18,6 +18,7 @@ import type {
 import { Check, Pencil, PlugZap, ShieldAlert, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
+import { readSecrets } from '../../lib/secrets.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
@@ -768,7 +769,7 @@ export function TestRemote({ pollMinutes, onClose }: { pollMinutes?: number | un
   const [credential, setCredential] = useState('');
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
   });
   const test = useMutation({
     mutationFn: () =>
