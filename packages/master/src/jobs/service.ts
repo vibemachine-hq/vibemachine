@@ -606,6 +606,7 @@ export class JobService {
       patch = {
         status: 'succeeded',
         result: outcome.result,
+        error: null, // a retry succeeded: the failed attempt stays in the job's log (VM-2432)
         ended_at: at,
         progress: { percent: 100, message: this.repo.get(job.id)?.progress.message ?? '' },
       };

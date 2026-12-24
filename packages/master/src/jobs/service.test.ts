@@ -155,7 +155,9 @@ describe('a fake long job', () => {
     t += 1;
     jobs.tick();
     await jobs.idle();
-    expect(get(job.id)).toMatchObject({ status: 'succeeded', attempts: 3, result: { ok: true } });
+    // The errors of the failed attempts are over; they stay readable in the log (VM-2432).
+    expect(get(job.id)).toMatchObject({ status: 'succeeded', attempts: 3, result: { ok: true }, error: null });
+    expect(db.repos.jobs.logs(job.id).map((l) => l.line)).toContain('attempt 2 failed: boom 2; retry in 4 s');
     expect(events(job.id).filter((e) => e === 'job.updated:retry_scheduled')).toHaveLength(2);
   });
 
