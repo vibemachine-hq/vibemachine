@@ -50,10 +50,24 @@ describe('repo form (task 339)', () => {
 
   it('a pasted credential is sent as {value} (VM-68)', () => {
     const f = repoForm(null);
-    expect(repoBody({ ...f, name: 'lib', credentialValue: 'u:p' }, null)).toMatchObject({
+    expect(repoBody({ ...f, name: 'lib', credentialInput: { value: 'u:p' } }, null)).toMatchObject({
       credential: { value: 'u:p' },
     });
-    expect(repoBody({ ...repoForm(repo), credentialValue: 'new' }, repo)).toEqual({ credential: { value: 'new' } });
+    expect(repoBody({ ...repoForm(repo), credentialInput: { value: 'new' } }, repo)).toEqual({
+      credential: { value: 'new' },
+    });
+  });
+
+  it('a picked secret is sent by name, and dropping the pick keeps the stored one (VM-2563)', () => {
+    const picked = { ...repoForm(repo), credentialInput: { secret: 'OTHER' } };
+    expect(repoBody(picked, repo)).toEqual({ credential: 'OTHER' });
+    // What SecretField sends when the source is switched back to "Paste value".
+    expect(repoBody({ ...picked, credentialInput: null, path: 'x' }, repo)).toEqual({ path: 'x' });
+    expect(repoBody({ ...picked, credentialInput: { secret: 'GH_BOT' } }, repo)).toEqual({});
+    const mirror = { name: 'gh', url: 'https://github.example.com/a/b.git', credential: 'GH', auto: true };
+    const form = { ...mirrorForm(mirror), credentialInput: { secret: 'OTHER' } };
+    expect(mirrorsBody([mirror], 'gh', form)[0]).toMatchObject({ credential: 'OTHER' });
+    expect(mirrorsBody([mirror], 'gh', { ...form, credentialInput: null })[0]).toMatchObject({ credential: 'GH' });
   });
 
   it('an edit sends changed fields; clearing the credential sends null', () => {
@@ -281,7 +295,7 @@ describe('mirror form (VM-870)', () => {
       name: ' gh ',
       url: 'https://github.example.com/a/b.git ',
       credential: 'X',
-      credentialValue: 'tok',
+      credentialInput: { value: 'tok' },
       auto: false,
       public: true,
       force: false,
@@ -298,7 +312,7 @@ describe('mirror form (VM-870)', () => {
       name: '',
       url: '',
       credential: '',
-      credentialValue: '',
+      credentialInput: null,
       auto: false,
       public: true,
       force: false,

@@ -78,6 +78,7 @@ describe('webhook signing secret (VM-82)', () => {
     const hook = actionOf('webhook', { ...blank, url: 'https://h.example/x', secret: 'AUTOMATION_A_HMAC' }).action!;
     expect(withSecretInput(hook, null)).toEqual(hook);
     expect(withSecretInput(hook, { value: 'k-123' })).toEqual({ ...hook, secret: { value: 'k-123' } });
+    expect(withSecretInput(hook, { secret: 'OTHER' })).toEqual({ ...hook, secret: { secret: 'OTHER' } });
     const task = actionOf('create_task', { ...blank, title: 'x' }).action!;
     expect(withSecretInput(task, { value: 'k' })).toEqual(task);
   });
