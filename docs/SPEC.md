@@ -1629,7 +1629,8 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   p50/p95 stats and suggested limits: VM-442.
   *Memory from data (task VM-442):* `GET /projects/:id/memory-stats` sums the recorded peaks of the project's last runs
   per mode (p50/p95/max, OOM kills) and suggests a memory request (p50 × 1.25) and limit (p95 × 1.25), rounded up to
-  128 MB, from 5 measured runs on; project Settings › General shows it with an Apply button (a project config patch),
+  128 MB, from 5 measured runs on; project Settings › General shows it under the memory setting (Advanced › Resources; nothing until a run has measured
+  its peak, VM-2778) with an Apply button (a project config patch),
   `vibem run memory` prints it with the `vibem config set` lines, and `vibem run stats` groups carry `peak_memory`.
   *Per-mode memory from data (task VM-974, part 2 of VM-947):* a run's memory request defaults to p50 × 1.25 and its
   limit to p95 × 1.25 of the newest 50 measured runs of the **same mode** in the project (controllers and chats are
@@ -5171,8 +5172,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
   The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
   tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`; the
-  "By account" chip, `?split=account`, stacks it per account from `GET /usage?group=account`, task VM-740), a
-  breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. The Accounts page's
+  "By account" chip, `?split=account`, stacks it per account from `GET /usage?group=account`, task VM-740),
+  one spending table and the most expensive runs (below). The Accounts page's
   daily token chart (14 days) is stacked per account the same way: account colours (VM-348), a legend with the name
   and the provider, grey "deleted account" and "no account" series; `vibem usage --by-account` prints the same split.
   **Accounts** section (task VM-1008): per account its plan (VM-970), the provider-reported use of the 5 h and weekly
@@ -5208,11 +5209,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   limit (`GET /usage/accounts` `limited_runs`; per project in `vibem cycle stats`). Task, run, lane and milestone groups carry a
   `context` for links (their project; a task its title; a run its mode, status, first task and task count, lane and
   account). The Usage page's **Where the money goes** section (task VM-1009) shows them for the range: the cost split
-  between worker runs and controller/chat sessions (a stacked bar with both amounts), a bar table by project, mode,
-  lane or milestone (`?spend=`, linked to the project, the lane on the board or the milestone's tasks; all, worker runs
-  or sessions, `?kind=`) with the groups beyond 12 summed, and the most expensive tasks (worker runs) and runs (sessions
-  too) of the range with links to the task, run, lane and account. Unlike "Most expensive runs" (the newest 200 runs'
-  all-time totals) these count only the cost spent inside the range. Its **Efficiency** section (task VM-1010, `GET
+  between worker runs and controller/chat sessions (a stacked bar with both amounts), a bar table by project,
+  model, account, task, mode, lane or milestone (`?by=`, older links `?spend=`; linked to the project, account, task, the
+  lane on the board or the milestone's tasks; all, worker runs or sessions, `?kind=`) with the groups beyond 12 summed,
+  and the most expensive runs (sessions too) of the range with links to the run, task, lane and account. Both count only
+  the cost spent inside the range; they are the page's only spending table and run list (VM-2777; simple mode lists the
+  cost by project and the most expensive tasks instead). Its **Efficiency** section (task VM-1010, `GET
   /usage/efficiency` for the range): tiles for the cache-read share of all input with the dollars caching saved,
   wasted spend (share of the work cost, runs), the median cost per finished task (mean, count) and tasks done (verified,
   merged); a **Per day** card with tasks done per UTC day as bars, the cost per finished task as a trend (median of the
@@ -5845,7 +5847,7 @@ the import gets 409. A new project continues after the archived versions; an exi
 keeps only its own, never the archived project's. A pipeline that arrives switched off gets a version for that. Settings
 this version cannot read refuse the import with 400 naming the paths, on a dry run too, before anything is created;
 names this master lacks do not.
-Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
+Repo history (task VM-774): `?repos` / `--repos` / the Export dialog's "Repo history" adds a `git bundle` (branches and
 tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
 passes `--remote`). Import verifies each bundle and pushes it into the repo provisioned for it instead of the template
@@ -5864,7 +5866,7 @@ the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming
 and chat sessions still start — and one inbox item lists them. It clears by itself once all exist and comes back when
 a used secret is deleted (`GET /projects/:id/secret-needs`, `vibem project show`). Import keeps the names of missing
 credentials on the repos so the hold can name them.
-Parts (task VM-1487): `?only=` / `?skip=` (CLI `--only` / `--skip`, the Export card's checkboxes) pick `settings`
+Parts (task VM-1487): `?only=` / `?skip=` (CLI `--only` / `--skip`, the Export dialog's checkboxes) pick `settings`
 (config, definition of done, runbooks, schedules, pause points), `prompts` (with versions), `skills`, `mcp`,
 `automations`, `pipelines`, `lanes`, `milestones`, `tasks` (with notes, follow-ups, pull request/issue links;
 `open_tasks` / `--open-tasks` leaves done, verified and cancelled ones behind), `memory`, `history`; repos always
@@ -5888,8 +5890,8 @@ there; the archived workspace history is pushed with force into the internal wor
 replace a fresh master's template seed); other archived repos are skipped (`action: skipped`, the workspace reports
 `internal`). Archived rows whose unique name or key the internal project already has (prompts, skills, runbooks,
 pipelines, milestones, lanes) refuse the import with 409 `details.reason: internal_clash` before anything changes.
-Web UI (task VM-773): Project settings › General has an **Export** card (artifact list and finished runs with
-transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
+Web UI (task VM-773): Project settings › General ends with an **Export** line (VM-2778); its dialog has the parts, the
+artifact list and finished runs with transcripts as checkboxes (downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
 or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos
 with what happens to each, missing secrets/MCP servers/skills, notes) and then imports and opens the new project's board.
 
@@ -9262,7 +9264,9 @@ the owner installs); the YAML names the secret, never a value (scenario `scenari
 tabs (`/projects/<slug>/pipelines[/<name>[/runs[/<run>]]]`, `_new` for a new one); `/pipelines` (main navigation)
 lists every pipeline and edits the global ones. The editor sends every definition field on save (so removing
 something removes it); its YAML view (the `yaml` package, loaded on demand) parses into the same draft, a key left out
-takes its default. Test and Run use the saved version (disabled while there are unsaved edits). Secrets are picked by
+takes its default. Unsaved edits show the shared save bar (count, Discard, Save; VM-2783); the form's order is General,
+Triggers, Steps, Rollback steps, Variables and secrets, Rules, the last two folded to one line until opened (variables
+only while empty). Test and Run use the saved version (disabled while there are unsaved edits). Secrets are picked by
 name from the vault (never a value); node and docker-target pickers come from the nodes, portainer/kubernetes from
 the integrations. Active runs refresh every 2 s (no per-step event); Rerun from here shows on the main steps of an
 ended run whose earlier steps succeeded or were skipped, as the master allows.

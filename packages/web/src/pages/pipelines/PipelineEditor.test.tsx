@@ -183,6 +183,7 @@ describe('entity links in the editor (VM-2162)', () => {
   it("links a step's node and the secrets page; a node the pickers do not list gets no link", () => {
     const d: Draft = {
       ...blankDraft(false),
+      vars: { REGION: 'eu-west-1' }, // opens Variables and secrets
       steps: [{ name: 'build', target: { node: { node: 'pi5' } }, run: 'make' } as PipelineStep],
     };
     const html = render(d, null, undefined, (c) => {
@@ -192,6 +193,39 @@ describe('entity links in the editor (VM-2162)', () => {
     expect(html).toContain('href="/nodes/N1"');
     expect(html).toContain('href="/settings/secrets"');
     expect(render(d)).not.toContain('href="/nodes/');
+  });
+});
+
+describe('order and folds (VM-2783)', () => {
+  const at = (html: string, title: string) => html.indexOf(`<section aria-label="${title}"`);
+
+  it('the steps come right after the triggers; variables and rules are last', () => {
+    const html = render(blankDraft(false));
+    const order = ['General', 'Triggers', 'Steps', 'Rollback steps', 'Variables and secrets', 'Rules'].map((t) =>
+      at(html, t),
+    );
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it('rules and empty variables are one line; set variables are open', () => {
+    const d = blankDraft(false);
+    const html = render({
+      ...d,
+      rules: { concurrency: 'skip', windows: [{ days: 'daily', from: '08:00', to: '20:00' }] },
+    });
+    expect(text(html)).toContain('Rules: skip, at most 10 per hour, 1 window');
+    expect(text(html)).toContain('Variables and secrets: none');
+    expect(html).not.toContain('aria-label="Conditions"');
+    expect(html).not.toContain('aria-label="Variables"');
+    expect(render({ ...d, vars: { A: '1' } })).toContain('aria-label="Variables"');
+  });
+
+  it('a field a failed save named opens its fold', () => {
+    const html = render(blankDraft(false), null, new Set(['rules.max_per_hour']));
+    expect(html).toContain('aria-label="At most per hour"');
+    expect(text(html)).toContain('skip: a new trigger is ignored while one runs');
+    expect(html).not.toContain('aria-label="Variables"');
   });
 });
 

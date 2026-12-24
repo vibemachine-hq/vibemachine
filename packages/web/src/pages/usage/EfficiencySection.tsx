@@ -221,9 +221,12 @@ export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps)
       </div>
       {e ? (
         <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
-          <Trend e={e} slug={slug} />
+          {/* Run ends fills the room under Per day beside the longer Wasted spend (VM-2777). */}
+          <div className="flex min-w-0 flex-col gap-3">
+            <Trend e={e} slug={slug} />
+            <RunEnds e={e} />
+          </div>
           <Wasted e={e} slug={slug} />
-          <RunEnds e={e} />
         </div>
       ) : null}
     </section>

@@ -1401,6 +1401,7 @@ export function SettingInput({
   onChange,
   ctx = NO_CONTEXT,
   disabled,
+  compact = false,
 }: {
   path: string;
   meta: SettingMeta;
@@ -1408,6 +1409,8 @@ export function SettingInput({
   onChange: (v: unknown) => void;
   ctx?: SettingContext;
   disabled?: boolean | undefined;
+  /** A cell of a table (VM-2775): the model picker fills it and keeps its hint in the hover title. */
+  compact?: boolean;
 }) {
   const c = meta.control;
   const label = meta.label;
@@ -1499,6 +1502,7 @@ export function SettingInput({
           onChange={onChange}
           label={label}
           disabled={disabled}
+          grow={compact}
         />
       );
       break;
@@ -1513,8 +1517,9 @@ export function SettingInput({
           label={label}
           placeholder={meta.example ?? nullLabel}
           disabled={disabled}
-          className="w-[320px] max-w-full"
+          className={compact ? 'w-full' : 'w-[320px] max-w-full'}
           inputClassName={FIELD}
+          compact={compact}
         />
       );
       break;
@@ -2024,7 +2029,7 @@ export function SettingField({
         </div>
       </div>
       {(hint ?? derivedHint(row.path, value)) ? (
-        <p className="max-w-[72ch] text-[12px] text-tx3">{hint ?? derivedHint(row.path, value)}</p>
+        <div className="max-w-[72ch] text-[12px] text-tx3 empty:hidden">{hint ?? derivedHint(row.path, value)}</div>
       ) : null}
       {/* Who changed it in this layer and when, with Revert (VM-1751; only inside a Settings page's provider). */}
       <FieldChangeLine path={row.path} />
