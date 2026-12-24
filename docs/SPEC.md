@@ -4999,8 +4999,9 @@ and on every poll while the socket is refused; their bar shows a "reconnecting"/
 Settings › About › App explains the state (installed, available, iOS Share → Add to Home Screen, needs HTTPS).
 **Share target (task VM-1780):** the manifest's `share_target` (POST `/share`, multipart: `title`, `text`, `url`,
 `files` of `image/*`) puts the installed app into the OS share sheet (Android Chrome and other Chromium browsers; iOS
-has no Web Share Target). The service worker takes the POST, keeps the share in the `vibem-share` cache (at most 10
-files, pruned after a day) and redirects to `/share?id=<id>`; a POST it did not take reaches the master, which drains
+has no Web Share Target). The service worker takes the POST, keeps the share in the `vibem-share` cache (at most 20
+files, the top of `attachments.max_files`, pruned after a day; it counts the files it left out, over that number or
+empty, and the sheet says so; over the configured limit the sheet asks to remove some, as the chat box does, VM-2717) and redirects to `/share?id=<id>`; a POST it did not take reaches the master, which drains
 it unread and redirects to `/share?failed=no-worker`. The share sheet picks a project (the last one preselected) and
 sends a **task draft** (`POST /projects/:id/tasks` with `status: backlog`, the title from the shared title or the first
 text line, the text and link as the description, then the images through `POST /tasks/:id/attachments`) or a

@@ -20,7 +20,9 @@ const SHELL = `vibem-shell-${BUILD}`;
 const ASSETS = 'vibem-assets-v2';
 const ASSETS_MAX = 120;
 const SHARE = 'vibem-share';
-const SHARE_MAX_FILES = 10;
+// The most files a message can ever take (`ATTACHMENT_MAX_FILES`, the top of `attachments.max_files`; sw.test.ts keeps
+// them equal). The sheet applies the configured limit; what is cut here is counted in `left_out` (VM-2717).
+const SHARE_MAX_FILES = 20;
 const SHARE_TTL_MS = 24 * 60 * 60 * 1000;
 const PRECACHE = ['/', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png'];
 
@@ -111,10 +113,11 @@ async function share(request) {
     const now = Date.now();
     await pruneShares(cache, now);
     const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    const files = form
-      .getAll('files')
-      .filter((f) => typeof f !== 'string' && f.size > 0)
-      .slice(0, SHARE_MAX_FILES);
+    const sent = form.getAll('files').filter((f) => typeof f !== 'string');
+    // A form without a file still sends one nameless empty part: nothing was left out then.
+    const empty = sent.filter((f) => f.size === 0 && f.name).length;
+    const filled = sent.filter((f) => f.size > 0);
+    const files = filled.slice(0, SHARE_MAX_FILES);
     await Promise.all(
       files.map((f, i) =>
         cache.put(
@@ -128,6 +131,7 @@ async function share(request) {
       text: formText(form, 'text'),
       url: formText(form, 'url'),
       files: files.map((f) => ({ name: f.name || '', type: f.type || '' })),
+      left_out: { over: filled.length - files.length, empty },
     };
     await cache.put(
       `/__share/${id}`,

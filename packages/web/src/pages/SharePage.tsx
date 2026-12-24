@@ -13,6 +13,7 @@ import {
   isEmptyShare,
   isShareId,
   lastShareProject,
+  leftOutNote,
   readShare,
   rememberShareProject,
   shareBodyOf,
@@ -185,6 +186,7 @@ export function ShareForm({
             ? null
             : 'A message needs text or a file.');
   const busy = send.isPending || att.busy;
+  const leftOut = leftOutNote(shared);
   // Open tasks with the same title (a screenshot shared twice): listed, "Create anyway" repeats with allow_duplicate.
   const duplicates = target === 'task' ? duplicateCandidates(send.error) : null;
   const submit = (e: FormEvent) => {
@@ -208,7 +210,7 @@ export function ShareForm({
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-4 max-md:p-3">
-      {isEmptyShare(shared) && !explained ? (
+      {isEmptyShare(shared) && !explained && !leftOut ? (
         <Note>Nothing was shared: write the text yourself or attach files.</Note>
       ) : null}
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${uid}-project`}>
@@ -275,8 +277,14 @@ export function ShareForm({
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2 text-[13px] text-tx2">
           <AttachButtons att={att} disabled={busy} />
-          <span>{att.drafts.length ? `${att.drafts.length} attached` : 'No files'}</span>
+          <span>
+            {att.drafts.length ? `${att.drafts.length} attached` : 'No files'}
+            {att.drafts.length > att.limits.max_files ? (
+              <span className="text-yellow">{`, at most ${att.limits.max_files} can be sent`}</span>
+            ) : null}
+          </span>
         </div>
+        {leftOut ? <p className="text-[13px] text-yellow">{leftOut}</p> : null}
         <AttachmentTray att={att} />
       </div>
       <p className="text-[12px] text-tx3">
@@ -313,7 +321,7 @@ export function ShareForm({
         <p role="alert" className="text-[13px] text-red">
           {errorMessage(send.error)}
         </p>
-      ) : problem && project ? (
+      ) : problem && project && problem !== att.problem ? (
         <p className="text-[12px] text-tx3">{problem}</p>
       ) : null}
       <div className="flex flex-wrap justify-end gap-2 max-md:flex-col-reverse">
