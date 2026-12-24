@@ -954,7 +954,7 @@ export function DrawerBody({
                   >
                     {closed ? <Check size={11} strokeWidth={3} /> : null}
                   </span>
-                  <span className="min-w-0 break-words">
+                  <span className="min-w-0 break-words whitespace-pre-wrap">
                     <TaskKeyText text={a} />
                   </span>
                 </li>

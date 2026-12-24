@@ -545,6 +545,43 @@ export function headersText(h: Record<string, string | { secret: string }> | und
 }
 
 /**
+ * The body of an HTTP step as typed (VM-2686): a JSON object is stored as one, so the master sends it as
+ * `application/json`, and keeps its typed text; anything else is text. So is an object with a number JavaScript cannot
+ * hold exactly (a long id), which would be sent changed.
+ */
+export function parseBody(text: string): string | Record<string, unknown> {
+  let exact = true;
+  let v: unknown;
+  try {
+    v = JSON.parse(text, (_k, x: unknown) => {
+      if (typeof x === 'number' && Math.abs(x) > Number.MAX_SAFE_INTEGER) exact = false;
+      return x;
+    });
+  } catch {
+    return text;
+  }
+  if (!exact || !v || typeof v !== 'object' || Array.isArray(v)) return text;
+  typed.set(v, { text, problem: null });
+  return v as Record<string, unknown>;
+}
+
+export function bodyText(body: unknown): string {
+  if (typeof body === 'string') return body;
+  return body && typeof body === 'object' ? linesText(body, (b) => JSON.stringify(b, null, 2)) : '';
+}
+
+/** How the master sends the body: the content type is its own only for a JSON object without a Content-Type header. */
+export function bodyHelp(body: unknown, headers: object | undefined): string {
+  const own = Object.keys(headers ?? {}).some((h) => h.toLowerCase() === 'content-type');
+  if (!bodyText(body)) return 'A JSON object is sent as application/json, anything else as text.';
+  if (typeof body !== 'string')
+    return own ? 'Sent as JSON with your Content-Type header.' : 'Sent as application/json.';
+  return own
+    ? 'Sent as text with your Content-Type header.'
+    : 'Sent as text, not as application/json: that takes a JSON object or a Content-Type header.';
+}
+
+/**
  * Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. Values as in
  * `ui/conditionValues.ts`.
  */
