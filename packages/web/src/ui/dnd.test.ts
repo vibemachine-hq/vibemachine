@@ -1,6 +1,6 @@
 // Pointer drag & drop helpers (task 535): insertion slot and edge auto-scroll.
 import { describe, expect, it } from 'vitest';
-import { edgeSpeed, holdTouch, insertionIndex, isPress, TOUCH_SLOP } from './dnd.js';
+import { edgeSpeed, holdTouch, insertionIndex, isPress, nearestSpan, TOUCH_SLOP } from './dnd.js';
 
 describe('pointer drag helpers (task 535)', () => {
   it('a touch long press released on the spot is a press (VM-1629), a moved finger or a mouse is a drag', () => {
@@ -31,6 +31,18 @@ describe('pointer drag helpers (task 535)', () => {
     expect(insertionIndex([20, 60, 100], 40)).toBe(1);
     expect(insertionIndex([20, 60, 100], 99)).toBe(2);
     expect(insertionIndex([20, 60, 100], 140)).toBe(3);
+  });
+
+  it('nearest span: the zone that gets a drop beside the zones of a column (VM-2723)', () => {
+    const zones = [
+      { top: 40, bottom: 90 },
+      { top: 120, bottom: 200 },
+    ];
+    expect(nearestSpan([], 50)).toBe(-1);
+    expect(nearestSpan(zones, 10)).toBe(0); // the column's header
+    expect(nearestSpan(zones, 100)).toBe(0);
+    expect(nearestSpan(zones, 112)).toBe(1);
+    expect(nearestSpan(zones, 455)).toBe(1); // the free space below the last card
   });
 
   it('edge speed: scrolls toward the near edge, faster closer to it, still in the middle', () => {

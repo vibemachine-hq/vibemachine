@@ -2,7 +2,8 @@
  * Pointer drag & drop without a library (task 535): one hook for mouse, pen and touch. Mouse / pen drags start after a
  * few pixels of movement; touch drags start on a long press (moving earlier scrolls the page as usual). While dragging
  * a lifted preview follows the pointer, the drop zone under it (`[data-drop-zone="<id>"]`) and the insertion index
- * among its items (`[data-drag-item]`) are reported, and scroll containers under the pointer auto-scroll near their
+ * among its items (`[data-drag-item]`) are reported; beside the zones of a `[data-drop-area]` the nearest one counts
+ * (VM-2723: the free space of a board column). Scroll containers under the pointer auto-scroll near their
  * edges. Escape cancels. A touch long press released without moving is a press, not a drop (`onPress`, VM-1629: it
  * opens the card's Move/Run sheet on phones).
  */
@@ -45,6 +46,32 @@ export function isPress(touch: boolean, startX: number, startY: number, x: numbe
 export function insertionIndex(mids: readonly number[], y: number): number {
   const i = mids.findIndex((m) => y < m);
   return i < 0 ? mids.length : i;
+}
+
+/** The span (a zone's top and bottom) nearest to `y`, -1 without any; the upper one of two equally near. */
+export function nearestSpan(spans: readonly { top: number; bottom: number }[], y: number): number {
+  let best = -1;
+  let least = Infinity;
+  spans.forEach((s, i) => {
+    const d = Math.max(s.top - y, y - s.bottom, 0);
+    if (d < least) [best, least] = [i, d];
+  });
+  return best;
+}
+
+/** The drop zone at a point: the one under it, else the nearest of the drop area under it. */
+function zoneAt(under: Element | null, y: number): HTMLElement | null {
+  const zone = under?.closest<HTMLElement>('[data-drop-zone]');
+  if (zone) return zone;
+  const zones = [...(under?.closest('[data-drop-area]')?.querySelectorAll<HTMLElement>('[data-drop-zone]') ?? [])];
+  return (
+    zones[
+      nearestSpan(
+        zones.map((z) => z.getBoundingClientRect()),
+        y,
+      )
+    ] ?? null
+  );
 }
 
 /**
@@ -153,8 +180,7 @@ export function usePointerDrag<T>(
   }, []);
 
   const updateHit = useCallback((s: Session<T>) => {
-    const under = document.elementFromPoint(s.x, s.y);
-    const zoneEl = under?.closest<HTMLElement>('[data-drop-zone]');
+    const zoneEl = zoneAt(document.elementFromPoint(s.x, s.y), s.y);
     let hit: DropHit | null = null;
     if (zoneEl?.dataset.dropZone) {
       const mids = [...zoneEl.querySelectorAll<HTMLElement>('[data-drag-item]')]
