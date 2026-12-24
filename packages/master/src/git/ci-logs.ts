@@ -150,10 +150,15 @@ const RUNS_SEARCHED = 5;
 
 const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'startup_failure']);
 
+/** Failed jobs first, then cancelled ones (a fail-fast matrix cancels the siblings of the one that failed), then the rest. */
+const failureRank = (j: CiJobInfo) =>
+  j.conclusion === 'cancelled' ? 1 : j.conclusion !== null && FAILED.has(j.conclusion) ? 0 : 2;
+
 /**
  * The logs of a CI run (VM-1382: `ci.logs`): the run `id`, else the newest completed run (else the newest) of
  * `workflow` / `branch` / `sha` — with `job`, the newest of the last few that has such a job. Jobs: those whose name
- * contains `job` (case-insensitive; a job's id names that job alone), else the failed ones, else all; at most five, each with the last `tail` lines
+ * contains `job` (case-insensitive; a job's id names that job alone), else the failed ones, else all; at most five, failed before
+ * cancelled ones (`omitted`: how many more there are, VM-2406), each with the last `tail` lines
  * (`firstError`: see {@link logAtError}).
  */
 export async function readCiLogs(
@@ -168,7 +173,7 @@ export async function readCiLogs(
     tail?: number;
     firstError?: boolean;
   },
-): Promise<{ run: CiRunInfo | null; jobs: CiJobLog[] }> {
+): Promise<{ run: CiRunInfo | null; jobs: CiJobLog[]; omitted?: number }> {
   const want = opts.job?.trim().toLowerCase() ?? '';
   const matches = (j: CiJobInfo) => j.name.toLowerCase().includes(want);
   let run: CiRunInfo | null = null;
@@ -202,7 +207,8 @@ export async function readCiLogs(
   const failed = jobs.filter((j) => j.conclusion !== null && FAILED.has(j.conclusion));
   const byId = want ? jobs.filter((j) => j.id.toLowerCase() === want) : [];
   const named = byId.length ? byId : jobs.filter(matches);
-  const picked = (want ? named : failed.length ? failed : jobs).slice(0, JOBS_MAX);
+  const chosen = [...(want ? named : failed.length ? failed : jobs)].sort((a, b) => failureRank(a) - failureRank(b));
+  const picked = chosen.slice(0, JOBS_MAX);
   const out: CiJobLog[] = [];
   for (const j of picked) {
     const text = await git.ciJobLog(repo, j.id);
@@ -223,7 +229,8 @@ export async function readCiLogs(
       highlights: logHighlights(text),
     });
   }
-  return { run, jobs: out };
+  const omitted = chosen.length - picked.length;
+  return { run, jobs: out, ...(omitted ? { omitted } : {}) };
 }
 
 const TEST_FILE = /((?:[\w.@-]+\/)*[\w.@-]+\.(?:spec|test|e2e|it)\.[cm]?[jt]sx?)(?::(\d+))?/;
