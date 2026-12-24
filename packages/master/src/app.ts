@@ -5523,6 +5523,11 @@ export async function buildApp({
               };
             })()),
         };
+        /** The open approval card of a pipeline run. */
+        const pipelineCard = (runId: string): InboxItem | undefined =>
+          db.repos.inbox
+            .list({ status: 'open', type: 'approval' })
+            .find((i) => i.dedup_key === `${PIPELINE_APPROVAL_KEY}${runId}`);
         const pipelineRuns = pipelineJobs
           ? new PipelineRunService({
               repos: db.repos,
@@ -5566,10 +5571,7 @@ export async function buildApp({
                   );
                 },
                 close: (run, note) => {
-                  const key = `${PIPELINE_APPROVAL_KEY}${run.id}`;
-                  const item = db.repos.inbox
-                    .list({ status: 'open', type: 'approval' })
-                    .find((i) => i.dedup_key === key);
+                  const item = pipelineCard(run.id);
                   if (!item) return;
                   const closed = db.repos.inbox.update(item.id, {
                     status: 'resolved',
@@ -5583,6 +5585,7 @@ export async function buildApp({
                     data: (closed ?? item) as unknown as JsonObject,
                   });
                 },
+                cardId: (runId) => pipelineCard(runId)?.id ?? null,
               },
             })
           : undefined;

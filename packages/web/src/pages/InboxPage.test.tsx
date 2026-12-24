@@ -532,6 +532,32 @@ describe('re-login items (task 555)', () => {
     expect(after).not.toContain('Show the line');
   });
 
+  it('a pipeline approval links its pipeline and the waiting run instead of raw ids (VM-2727)', () => {
+    const runId = '01JRN000000000000000000PAB';
+    const card = item({
+      id: '01JITEM0000000000000000078',
+      type: 'approval',
+      gate: 'pipeline',
+      title: 'Run pipeline deploy?',
+      context: 'Pipeline **deploy** v2.',
+      created_by: 'pipeline:01JPIPE0000000000000000001',
+      dedup_key: `pipeline-run:${runId}`,
+    });
+    const show = (it: InboxItem) =>
+      render(`/inbox?item=${it.id}`, [it], (c) => {
+        c.setQueryData([...PROJECTS_KEY, 'with-internal'], [{ id: P1, slug: 'shop', name: 'Shop' }]);
+        c.setQueryData(inboxItemKey(it.id), it);
+      });
+    const html = show(card);
+    expect(html).toMatch(/href="\/projects\/[^/"]+\/automation\/pipelines\/deploy"/);
+    expect(html).toMatch(new RegExp(`href="/projects/[^/"]+/automation/pipelines/deploy/runs/${runId}"`));
+    expect(html).not.toContain('by pipeline:');
+    expect(html).not.toContain('pipeline:01JPIPE0000000000000000001');
+    // A global pipeline has its page outside the projects.
+    expect(show({ ...card, project_id: null })).toContain(`href="/pipelines/deploy/runs/${runId}"`);
+    expect(show({ ...card, gate: 'publish' })).not.toContain('pipeline-of-card');
+  });
+
   it('a provisioning plan approval links its session page and offers the agent message box (VM-205)', () => {
     const plan = item({
       id: '01JITEM0000000000000000077',
