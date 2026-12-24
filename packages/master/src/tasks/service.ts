@@ -821,7 +821,7 @@ export class TaskService {
           : `${t.key} has its own run profile (${key}): only a run started with it takes it — the scheduler starts one`;
       }
       if (testScope && !testScope(t))
-        return `${t.key} waits for the next test pass (it reached review after this session started, or its run had not ended then)`;
+        return `${t.key} waits for the next test pass (it reached review or was merged after this session started, or its run had not ended then)`;
       if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
       if (variantHeld(t)) {
         return isVariant(t)
@@ -2425,15 +2425,16 @@ export class TaskService {
   }
 
   /**
-   * A parallel test session verifies only what its checkout holds (VM-1962): a task that reached review after the
-   * session started ({@link reviewedAfterCheckout}, as `tasks/next` filters it) waits for the next pass. 409 `conflict` (`details.reason: not_in_checkout`). A later session, whose checkout has the work, verifies it.
+   * A parallel test session verifies only what its checkout holds (VM-1962): a task that reached review or
+   * was merged after the session started ({@link reviewedAfterCheckout}, as `tasks/next` filters it) waits for the next
+   * pass. 409 `conflict` (`details.reason: not_in_checkout`). A later session, whose checkout has the work, verifies it.
    */
   private checkTestScope(task: Task, run: Run): void {
     if (!reviewedAfterCheckout(this.repos, run, task)) return;
     throw new HttpError(
       409,
       'conflict',
-      `${task.key} reached review after this test session started: its work is not ` +
+      `${task.key} reached review or was merged after this test session started: its work is not ` +
         `in this session's checkout, so it waits for the next test pass — leave it and take your next task with ` +
         '`vibem next`',
       { reason: 'not_in_checkout', key: task.key, run_id: run.id },
