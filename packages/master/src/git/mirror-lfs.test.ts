@@ -1,17 +1,27 @@
 // Mirror pushes of a repo with Git LFS files (VM-2967): the contents reach the mirror's LFS server before the refs. Two
 // authenticated smart-HTTP servers; pointers are committed by hand, so no git-lfs is needed.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startHttpGit, type HttpGitServer } from '../../../node/test/http-git.js';
 import { memoryDb } from '../../test/db.js';
 import { listenOnTestPort } from '../../test/ports.js';
 import type { MasterDatabase } from '../db/index.js';
 import { LfsUpstream } from './lfs-upstream.js';
+import { hostGitleaks, type GitleaksRunner } from './mirror-scan.js';
 import { mirrorPushRunner } from './mirrors.js';
+
+const NO_LEAKS: GitleaksRunner = {
+  version: async () => 'gitleaks v8.30.1',
+  scan: async () => '[]',
+  scanDir: async () => '[]',
+};
+// Built at runtime so this file itself never trips a secret scanner.
+const AWS = ['AKIA', 'IOSFODNN7', 'EXAMPL2'].join('');
+const hasGitleaks = spawnSync('gitleaks', ['version']).status === 0;
 
 let mdb: MasterDatabase;
 let dir: string;
@@ -49,7 +59,7 @@ function commit(path: string, content: string, lost = false): string {
   return oid;
 }
 
-async function setup(o: { mirrorLfs?: boolean; lfs?: LfsUpstream } = {}) {
+async function setup(o: { mirrorLfs?: boolean; lfs?: LfsUpstream; gitleaks?: GitleaksRunner } = {}) {
   const serve = (root: string, who: string, lfs?: string) =>
     listenOnTestPort(async (port) => {
       servers.push(await startHttpGit(root, port, { username: who, password: `${who}-pw` }, lfs ? { lfs } : {}));
@@ -72,7 +82,7 @@ async function setup(o: { mirrorLfs?: boolean; lfs?: LfsUpstream } = {}) {
     git: {},
     vault: { reveal: (n) => (n === 'SRC' ? 'src:src-pw' : 'dst:dst-pw') },
     cacheDir: at('cache'),
-    gitleaks: { version: async () => 'gitleaks v8.30.1', scan: async () => '[]' },
+    gitleaks: o.gitleaks ?? NO_LEAKS,
     ...(o.lfs ? { lfs: o.lfs } : {}),
   });
   const push = (extra: Record<string, unknown> = {}) =>
@@ -82,8 +92,13 @@ async function setup(o: { mirrorLfs?: boolean; lfs?: LfsUpstream } = {}) {
       log: (l: string) => log.push(l),
       signal: stop.signal,
     } as never) as Promise<Record<string, unknown>>;
-  return { push, log, stop, src, dst };
+  return { push, log, stop, src, dst, project };
 }
+const failure = (p: Promise<unknown>) =>
+  p.then(
+    () => null,
+    (e: Error & { permanent?: boolean; result?: { scan: { findings: { fingerprint: string }[] } } }) => e,
+  );
 const stored = () => (existsSync(at('dst-lfs')) ? readdirSync(at('dst-lfs')).sort() : []);
 const onMirror = () => git('-C', at('dst/mirror.git'), 'for-each-ref', '--format=%(objectname)', 'refs/heads').trim();
 const head = () => git('-C', at('w'), 'rev-parse', 'HEAD').trim();
@@ -135,10 +150,7 @@ it('a failed copy fails the push before the refs and may be tried again', async 
     }
   }
   const { push } = await setup({ lfs: new Broken() });
-  const err = await push().then(
-    () => null,
-    (e: Error & { permanent?: boolean }) => e,
-  );
+  const err = await failure(push());
   expect(err?.message).toMatch(/^Git LFS files of main for mirror gh .* failed: a\.bin: disk full/);
   expect(err?.permanent).toBeUndefined();
   expect(onMirror()).toBe('');
@@ -159,4 +171,58 @@ it('a cancel during the copy ends it; nothing is pushed', async () => {
   await expect(s.push()).rejects.toThrow('stopped before the push to the mirror (cancel)');
   expect(stored()).toEqual([]);
   expect(onMirror()).toBe('');
+});
+
+describe('the pre-push scan reads the contents (VM-2973)', () => {
+  it.skipIf(!hasGitleaks)('a secret in one blocks the push until its fingerprint is allowed', async () => {
+    commit('ok.txt', `aws = ${AWS} # secret-scan: allow\n`);
+    commit('conf/ü keys.txt', `first\naws = ${AWS}\n`);
+    const at = head();
+    const { push } = await setup({ gitleaks: hostGitleaks() });
+    const err = await failure(push({ await_approval: true }));
+    const fingerprint = `${at}:conf/ü keys.txt:aws-access-token:2`;
+    expect(err).toMatchObject({
+      permanent: true,
+      result: {
+        status: 'blocked',
+        scan: {
+          findings: [{ kind: 'secret', commit: at, file: 'conf/ü keys.txt', line: 2, fingerprint }],
+          allowed: 1,
+          lfs: { scanned: 2, skipped: 0 },
+        },
+      },
+    });
+    expect(JSON.stringify(err!.result) + err!.message).not.toContain(AWS);
+    expect(stored()).toEqual([]);
+    expect(await push({ allow: [fingerprint] })).toMatchObject({ status: 'pushed' });
+    expect(stored()).toHaveLength(2);
+  });
+
+  it('a file over the blob limit is no finding, but named and counted; the rest is scanned at its path', async () => {
+    commit('small.txt', 'small');
+    commit('video.bin', 'v'.repeat(1024 * 1024 + 1));
+    const seen: string[] = [];
+    const gitleaks: GitleaksRunner = {
+      ...NO_LEAKS,
+      scanDir: async (d) => {
+        seen.push(...readdirSync(d, { recursive: true }).map(String));
+        return '[]';
+      },
+    };
+    const { push, log, project } = await setup({ gitleaks });
+    mdb.repos.projects.update(project.id, { config_overrides: { mirrors: { max_blob_mb: 1 } } } as never);
+    expect(await push()).toMatchObject({ status: 'pushed', scan: { lfs: { scanned: 1, skipped: 1 } } });
+    expect(seen.sort()).toEqual(['0', '0/small.txt']);
+    expect(log.join('\n')).toContain('not scanned: Git LFS file video.bin (1.0 MiB)');
+    expect(log.join('\n')).toContain('scan: clean (2 commits, 1 Git LFS file (1 larger not scanned), gitleaks');
+    expect(stored()).toHaveLength(2);
+  });
+
+  it('contents that are not what the pointer names fail the push', async () => {
+    const oid = commit('a.txt', 'right');
+    writeFileSync(at('src-lfs', oid), 'wrong');
+    const { push } = await setup();
+    await expect(push()).rejects.toThrow('a.txt: the source sent other contents than the pointer names');
+    expect(onMirror()).toBe('');
+  });
 });

@@ -1085,10 +1085,9 @@ function RenameForm({
   );
 }
 
-/** "Promote to product…" (task 331, SPEC §17.34): one way — the project gets the backlog and the autonomous loop. */
 /**
- * Promote a workshop to a product (one-way). `menu`: simple mode's header (VM-2204) — a rare, one-way action behind a
- * "⋯" menu as "Turn into a software project…".
+ * "Promote to product…" (task 331, SPEC §17.34): one way — the project gets the backlog and the autonomous loop. `menu`: simple mode's header (VM-2204) — a rare, one-way action behind a
+ * "⋯" menu as "Turn into a software project…"; its dialog says the same (VM-2509).
  */
 function PromoteButton({
   project,
@@ -1158,20 +1157,20 @@ function PromoteButton({
       )}
       {open ? (
         <Dialog
-          title={`Promote “${project.name}” to a product?`}
+          title={menu ? `Turn “${project.name}” into a software project?` : `Promote “${project.name}” to a product?`}
           onClose={() => setOpen(false)}
           actions={
             <>
               <Button onClick={() => setOpen(false)}>Cancel</Button>
               <Button kind="primary" disabled={promote.isPending} onClick={() => promote.mutate()}>
-                Promote
+                {menu ? 'Turn into a software project' : 'Promote'}
               </Button>
             </>
           }
         >
           <p>
-            It becomes a product: milestones and the board drive it and the scheduler starts dev and test runs on its
-            own. Files, chats, memory and runbooks stay. This cannot be undone.
+            It becomes a {menu ? 'software project' : 'product'}: milestones and the board drive it and the scheduler
+            starts dev and test runs on its own. Files, chats, memory and runbooks stay. This cannot be undone.
           </p>
           {promote.error ? <ErrorLine className="mt-2">{errorMessage(promote.error)}</ErrorLine> : null}
         </Dialog>

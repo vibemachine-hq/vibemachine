@@ -32,6 +32,7 @@ import {
 /** gitleaks stand-in (task VM-869): flags `leak.txt` in any commit of the range. */
 const fakeGitleaks: GitleaksRunner = {
   version: async () => 'gitleaks v8.30.1',
+  scanDir: async () => '[]',
   scan: async (dir, range) => {
     const log = execFileSync('git', ['-C', dir, 'log', '--format=%H', '--name-only', ...range.split(' ')], {
       encoding: 'utf8',

@@ -28,6 +28,7 @@ import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { useNodesQuery } from '../../ui/nodeDown.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { taskHref } from '../../ui/TaskRef.js';
+import { plainTerm } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { EntityLink } from '../../ui/EntityLink.js';
@@ -547,7 +548,7 @@ export function TaskFormDialog({
               className={textarea}
             />
           </Row>
-          <Row label="Acceptance" htmlFor={f('acc')} hint="One criterion per line.">
+          <Row label={plainTerm('Acceptance', mode)} htmlFor={f('acc')} hint="One criterion per line.">
             <textarea
               id={f('acc')}
               value={form.acceptance}

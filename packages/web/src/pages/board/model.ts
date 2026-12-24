@@ -32,6 +32,7 @@ import {
   sameProfile,
   type RunProfileForm,
 } from '../../ui/runProfileModel.js';
+import { plainTerm } from '../../ui/simple.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -1454,9 +1455,9 @@ export interface DrawerExtras {
 export function drawerExtras(mode: UiMode): DrawerExtras {
   const simple = mode === 'simple';
   return {
-    acceptanceTitle: simple ? 'Done when' : 'Acceptance',
+    acceptanceTitle: plainTerm('Acceptance', mode),
     verificationTitle: simple ? 'Extra checks' : 'Verification',
-    assumptionsTitle: simple ? "Agent's assumptions" : 'Assumptions',
+    assumptionsTitle: plainTerm('Assumptions', mode),
     runDetail: !simple,
   };
 }
@@ -1478,6 +1479,11 @@ export function drawerActions(task: Pick<Task, 'status' | 'owner_review'>): {
 /** An action's button text: simple mode says "Put on hold" for Block (VM-2180 drawer table). */
 export function actionLabel(a: TaskAction, mode: UiMode): string {
   return mode === 'simple' && a === 'block' ? 'Put on hold' : ACTION_LABEL[a];
+}
+
+/** Title of the dialog an action opens: the words of its button (VM-2509). */
+export function actionTitle(a: TaskAction, key: string, mode: UiMode): string {
+  return mode === 'simple' && a === 'block' ? `Put ${key} on hold` : `${ACTION_LABEL[a]} ${key}`;
 }
 
 /** New task › More fields: the fields of the full form, per mode (simple leaves out the run tuning). */

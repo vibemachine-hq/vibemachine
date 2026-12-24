@@ -7,7 +7,7 @@ import { PROJECTS_KEY } from '../../ui/projects.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { renderToString } from 'react-dom/server';
-import { pausePointsKey } from '../pause-points/PausePoints.js';
+import { PauseAfterDialog, pausePointsKey } from '../pause-points/PausePoints.js';
 import { BoardPage, FiltersPanel } from './BoardPage.js';
 import { StartRunAction } from './StartRun.js';
 import {
@@ -32,7 +32,7 @@ import {
   priorityOption,
   taskKey,
 } from './model.js';
-import { taskInboxKey, taskRunsKey } from './TaskDrawer.js';
+import { NotePrompt, taskInboxKey, taskRunsKey } from './TaskDrawer.js';
 import { TaskPage } from './TaskPage.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -315,7 +315,7 @@ describe('simple mode, rest of page B (VM-2214)', () => {
     expect(drawerExtras('simple')).toEqual({
       acceptanceTitle: 'Done when',
       verificationTitle: 'Extra checks',
-      assumptionsTitle: "Agent's assumptions",
+      assumptionsTitle: "Agent's decisions",
       runDetail: false,
     });
     const states = ['open', 'ok', 'changed', 'auto', 'dismissed'] as const;
@@ -396,6 +396,28 @@ describe('simple mode, rest of page B (VM-2214)', () => {
     expect(simple).not.toContain('>dev<');
   });
 
+  it('the dialogs of Put on hold and Stop after this task repeat their menu entry; expert as before (VM-2509)', () => {
+    const close = () => {};
+    const hold = renderBothModes(<NotePrompt task={task(3)} action="block" onCancel={close} onConfirm={close} />);
+    expect(hold.simple).toContain('Put SH-3 on hold');
+    expect(hold.simple).toContain('>Put on hold</button>');
+    expect(hold.simple).not.toMatch(/>[^<]*block/i);
+    expect(hold.expert).toContain('Block SH-3');
+    expect(hold.expert).toContain('>Block</button>');
+
+    const target = { kind: 'task', id: task(3).id, key: 'SH-3', status: 'ready' } as const;
+    const stop = renderBothModes(<PauseAfterDialog projectId={P} target={target} onClose={close} />);
+    expect(stop.simple).toContain('Stop after SH-3');
+    expect(stop.simple).toContain('>Stop after this task</button>');
+    expect(stop.expert).toContain('Pause after SH-3');
+    expect(stop.expert).toContain('>Add pause point</button>');
+    // A milestone's button says Pause after this in both modes, and so does its dialog.
+    const milestone = { kind: 'milestone', id: 'M', key: 'M5', done: false } as const;
+    expect(renderBothModes(<PauseAfterDialog projectId={P} target={milestone} onClose={close} />).simple).toContain(
+      'Pause after milestone M5',
+    );
+  });
+
   it('task drawer: Pause after this is under ⋯, a set pause point shows with Remove (VM-2755); titles Done when / Extra checks', () => {
     const t = task(3, {
       status: 'in_progress',
@@ -423,7 +445,7 @@ describe('simple mode, rest of page B (VM-2214)', () => {
     for (const [e, s] of [
       ['>Acceptance<', '>Done when<'],
       ['>Verification<', '>Extra checks<'],
-      ['>Assumptions<', '>Agent&#x27;s assumptions<'],
+      ['>Assumptions<', '>Agent&#x27;s decisions<'],
     ] as const) {
       expect(expert).toContain(e);
       expect(expert).not.toContain(s);

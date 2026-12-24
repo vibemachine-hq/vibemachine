@@ -38,7 +38,8 @@ export const NEEDS_ME_KIND_LABELS: Record<string, string> = {
   owner_task: 'Owner check',
   health: 'Health',
   proposal: 'Proposal',
-  assumption: 'Assumption',
+  // The Inbox's word for it (VM-2511).
+  assumption: 'Agent decision',
   limit: 'Limit',
   node: 'Node',
   'chat:text': 'Chat question',

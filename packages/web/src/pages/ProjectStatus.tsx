@@ -37,8 +37,10 @@ export function useProjectStatusStrip(
   const limits = workshop ? null : limitsStatusItem(subscriptions);
   const nextMode = useNextMode(project.id).data;
   // Simple mode (VM-2198): no phase item; the running item says what happens.
-  const phase = useKitMode() === 'simple' ? null : phaseText(nextMode);
+  const mode = useKitMode();
+  const phase = mode === 'simple' ? null : phaseText(nextMode);
   const items = projectStatusItems({
+    mode,
     slug: project.slug,
     entry: workshop ? undefined : scheduler.data?.projects.find((p) => p.project_id === project.id),
     schedulerOff: schedulerIsOff(scheduler.data),

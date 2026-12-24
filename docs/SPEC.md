@@ -7183,7 +7183,9 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   Git LFS (task VM-2967): before the push the job copies the contents the new commits point to from the source's LFS
   server to the mirror's, those the mirror lacks. A mirror that takes no LFS files fails the push at once (result
   `{status: no_lfs}`), naming the files. Contents the source lacks too (`.lfsconfig` names another server) are only
-  logged. The pre-push scan does not look into LFS contents, only at their paths.
+  logged. The pre-push scan below reads the contents too (VM-2973): `gitleaks dir` over the files up to
+  `mirrors.max_blob_mb`, findings at the commit and path of the pointer. Larger ones are no finding; the summary and the
+  result (`scan.lfs {scanned, skipped}`) count them and the job's log names them.
   The owner pushes directly (API/CLI);
   `auto` mirrors follow every merge into `merge_to` (at a run's end or when a task goes to review, VM-2291) through a
   `push_public` approval item when the gate is on; only the item the master opened counts, not one a run files.

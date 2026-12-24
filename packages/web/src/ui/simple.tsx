@@ -40,12 +40,20 @@ export const PLAIN_TERMS = {
   controller: 'Controller',
   ctrl: 'Controller',
   chat: 'Chat',
+  design: 'Design',
+  research: 'Research',
   // Work process.
   cycle: 'work round',
   phase: 'stage',
   gate: 'checks',
   'pre-merge gate': 'checks before merging',
   effort: 'thinking depth',
+  // A task's parts and the items about it (VM-2511).
+  Acceptance: 'Done when',
+  Assumptions: "Agent's decisions",
+  // Where runs work: a machine, never a computer or a node.
+  node: 'machine',
+  'node offline': 'machine offline',
   // Session and item states.
   sleeping: 'idle',
   stopped: 'ended',
@@ -56,6 +64,18 @@ export const PLAIN_TERMS = {
   'Fresh context': 'Start over from a summary',
   Sleep: 'Let it rest',
 } as const satisfies Record<string, string>;
+
+/** Simple mode's words for what happens at a usage limit (`limits.on_limit`): Settings and AI accounts (VM-2205). */
+export const PLAIN_ON_LIMIT = {
+  wait: 'Wait for the reset',
+  fallback: 'Use the other provider',
+  ask: 'Ask me',
+} as const;
+
+/** Simple mode's names of a setting's choices, by setting key; other settings keep the names of the settings catalog. */
+export const PLAIN_CHOICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'limits.on_limit': PLAIN_ON_LIMIT,
+};
 
 export type PlainTerm = keyof typeof PLAIN_TERMS;
 
