@@ -7640,7 +7640,11 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   update`) — and the owner approves exactly that plan (destructive route: 409 `confirmation_required`, the card shows
   the commands and the downtime; the step rule of fix plans: a remote-access, disk or kernel/bootloader step is a plan
   of its own). Root comes only from a provisioning probe on the machine, which the owner starts with the bootstrap
-  line (409 `no_probe` says so); VibeMachine installs no standing root helper. The node is cordoned while the plan runs
+  line (409 `no_probe` says so); VibeMachine installs no standing root helper. The machine's probe (here and for §17.37
+  inspect and fix) is the connected one named like the node; one that only has the node's name as its host name counts
+  only when nothing points to another machine (VM-2437): not while a machine is set up through it, in a run's test
+  machine, named like another node, of another architecture, or when several probes or nodes have that host name. The
+  409 names a probe that was not taken. The node is cordoned while the plan runs
   (no new runs); with runs active the call waits up to `drain_wait_s` (≤ 1800) for them, else 409 `runs_active`
   (status restored, the approval stays usable); sleeping sessions and runs kept on a usage limit are not active, as for a
   drain (VM-2358). The controller session that made the call is not waited for either (VM-2890), also when the approval
