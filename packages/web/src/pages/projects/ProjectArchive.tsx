@@ -494,8 +494,12 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
     >
       <div className="flex flex-col gap-3">
         <p className="text-[13px] text-tx2">
-          A project archive from Project settings › Export or <code className="font-mono">vibem project export</code> (
-          <span className="font-mono">.json</span> or <span className="font-mono">.json.gz</span>). It becomes a new
+          A project archive from Project settings › Export
+          <ExpertOnly>
+            {' '}
+            or <code className="font-mono">vibem project export</code>
+          </ExpertOnly>{' '}
+          (<span className="font-mono">.json</span> or <span className="font-mono">.json.gz</span>). It becomes a new
           project here, or goes into an existing one: its config merges (or is replaced), what it has already stays.
         </p>
         <label className={LABEL}>

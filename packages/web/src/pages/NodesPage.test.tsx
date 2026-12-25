@@ -402,7 +402,7 @@ describe('NodesPage (task 71)', () => {
         'Drain it (it takes no new runs and is cordoned once they end) or stop them, then remove it.',
     );
     // No Drain on the page: never points at an action it lacks.
-    expect(removeBlocked(busy, false)).toMatch(/Cordon it and let them finish, or drain it with vibem node drain/);
+    expect(removeBlocked(busy, false)).toMatch(/Cordon it and let them finish, or stop them, then remove it\./);
     expect(removeBlocked({ ...busy, status: 'draining' }, true)).toMatch(/It is draining: remove it once/);
     // Idle or offline: removing goes through.
     expect(removeBlocked({ ...n, runs_resources: { ...n.runs_resources!, active_runs: 0, work_runs: 0 } })).toBeNull();

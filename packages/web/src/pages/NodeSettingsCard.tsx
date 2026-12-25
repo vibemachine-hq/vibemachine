@@ -187,11 +187,11 @@ export function settingSectionOf(param: string | null): NodeSettingSection {
   return NODE_SETTING_SECTIONS.find((s) => s.key === param)?.key ?? 'capacity';
 }
 
-/** Where to cordon or drain: the header buttons when the page has them, else the CLI (VM-350 audit). */
+/** Where to cordon or drain: only the header buttons the page has (VM-350 audit). */
 export function cordonHint(actions: { cordon: boolean; drain: boolean }): string {
   if (actions.cordon && actions.drain) return 'Cordon and Drain are in the header.';
-  if (actions.cordon) return 'Cordon is in the header; drain with vibem node drain.';
-  return 'Change it with vibem node cordon | drain | uncordon.';
+  if (actions.cordon) return 'Cordon is in the header.';
+  return 'It cannot be changed here.';
 }
 
 /**

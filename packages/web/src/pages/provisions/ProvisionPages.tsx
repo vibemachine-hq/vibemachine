@@ -43,6 +43,7 @@ import {
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, ConfirmDialog, Dialog } from '../controls.js';
 import { INPUT_FIT } from '../../ui/fields.js';
+import { ExpertOnly } from '../../ui/simple.js';
 
 export const PROVISION_KEYS = {
   sessions: ['provisions', 'list'] as const,
@@ -576,8 +577,16 @@ function AfterJoinCard({ session: s }: { session: ProvisionSessionDetail }) {
         <div className="flex flex-col gap-1 border-t border-bd px-4 py-3 text-[12px] text-tx2">
           {s.recipe_runbook_id ? (
             <p className="break-words">
-              Node recipe saved — re-apply it to a similar machine from a new provisioning session:{' '}
-              <span className="font-mono">{`vibem runbook run ${s.recipe_runbook_id} --input session=<id>`}</span>
+              Node recipe saved. For a similar machine, start Add node, then ask the{' '}
+              <Link to="/controller" className="text-blue hover:underline">
+                Controller
+              </Link>{' '}
+              to apply the recipe in its session.
+              <ExpertOnly>
+                {' '}
+                Or run{' '}
+                <span className="font-mono">{`vibem runbook run ${s.recipe_runbook_id} --input session=<id>`}</span>
+              </ExpertOnly>
             </p>
           ) : null}
           {s.probe_removed_at ? <p>The probe was removed {ago(s.probe_removed_at)}.</p> : null}

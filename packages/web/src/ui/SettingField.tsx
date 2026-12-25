@@ -878,7 +878,7 @@ function CheckList({
                   <span className="text-[12px] text-tx3">
                     {known
                       ? descriptions[String(o)]
-                      : 'Custom gate: agents name it in vibem approve-request and wait for your approval.'}
+                      : 'Custom gate: agents name it when they ask, and wait for your approval.'}
                   </span>
                 </span>
               </label>

@@ -52,7 +52,7 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
-import { useKitMode } from '../ui/simple.js';
+import { ExpertOnly, useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
 import { ProjectMenuBody, ProjectPhoneBar, ProjectPhoneBarLoading } from './ProjectTopBar.js';
@@ -1516,13 +1516,17 @@ function ProjectControllerChat({ project }: { project: Project }) {
           {/* Wraps anywhere: a long name or slug ran past the card on phones (VM-1028). */}
           <p className="mt-1 max-w-[72ch] [overflow-wrap:anywhere]">
             It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
-            project&apos;s settings — ask it anything about {project.name}. From a terminal:{' '}
-            <code className="font-mono text-[12px] text-tx">vibem controller say &quot;…&quot; -p</code>{' '}
-            {/* The slug may wrap (VM-2104): a long one ran past the panel at 390 px. */}
-            <code data-wrap className="font-mono text-[12px] text-tx">
-              {project.slug}
-            </code>
-            .
+            project&apos;s settings — ask it anything about {project.name}.
+            <ExpertOnly>
+              {' '}
+              From a terminal:{' '}
+              <code className="font-mono text-[12px] text-tx">vibem controller say &quot;…&quot; -p</code>{' '}
+              {/* The slug may wrap (VM-2104): a long one ran past the panel at 390 px. */}
+              <code data-wrap className="font-mono text-[12px] text-tx">
+                {project.slug}
+              </code>
+              .
+            </ExpertOnly>
           </p>
         </>
       }

@@ -1375,7 +1375,7 @@ function StateView({
           ) : q.data.body.trim() ? (
             <Markdown text={q.data.body} className="text-[14px]" />
           ) : (
-            <p className="text-[13px] text-tx3">Empty — runs write it with `vibem state --set`.</p>
+            <p className="text-[13px] text-tx3">Empty. Write it with Edit; the controller keeps it current.</p>
           )}
         </div>
       </Card>

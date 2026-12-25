@@ -347,6 +347,8 @@ describe('provisioning pages', () => {
     expect(html).toContain('After the join');
     expect(html).toContain('smoke test failed');
     expect(html).toContain('nvidia-smi failed');
+    // The page's own way first, the command after it (VM-2848).
+    expect(html).toMatch(/start Add node, then ask the.*href="\/controller".*Or run.*vibem runbook run/s);
     expect(html).toContain('vibem runbook run 01RUNBOOK --input session=&lt;id&gt;');
     expect(html).toContain('probe removed');
     expect(html).not.toContain('probe offline');

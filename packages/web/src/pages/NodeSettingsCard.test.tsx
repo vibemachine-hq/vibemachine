@@ -148,8 +148,8 @@ describe('NodeSettingsCard (task VM-134)', () => {
   });
 
   it('the Cordon / drain row points where the actions are, never to buttons that are missing (VM-350)', () => {
-    expect(cordonHint({ cordon: false, drain: false })).toBe('Change it with vibem node cordon | drain | uncordon.');
-    expect(cordonHint({ cordon: true, drain: false })).toBe('Cordon is in the header; drain with vibem node drain.');
+    expect(cordonHint({ cordon: false, drain: false })).toBe('It cannot be changed here.');
+    expect(cordonHint({ cordon: true, drain: false })).toBe('Cordon is in the header.');
     expect(cordonHint({ cordon: true, drain: true })).toBe('Cordon and Drain are in the header.');
     expect(render(node(), 'placement', { cordon: true, drain: false })).toContain('Cordon is in the header');
   });

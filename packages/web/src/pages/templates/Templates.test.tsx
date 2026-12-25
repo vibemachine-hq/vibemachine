@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { ApiError } from '../../lib/api.js';
+import { renderBothModes } from '../../ui/renderModes.js';
 import { UiModeProvider } from '../../ui/simple.js';
 import { EditTemplateDialog, NewTemplateDialog, freeName } from './TemplateEditor.js';
 import { saveTemplate } from './shared.js';
@@ -150,6 +151,15 @@ describe('Settings › Templates (VM-776)', () => {
     expect(html.match(/>Show</g)).toHaveLength(4);
     expect(html.match(/>Delete…</g)).toHaveLength(2);
     expect(html).toContain('vibem template save');
+  });
+
+  it('names the button in both modes, the command only in expert mode (VM-2848)', () => {
+    const { simple, expert } = renderBothModes(<TemplatesSettings />, {
+      seed: (c) => c.setQueryData(TEMPLATES_KEY, LIST),
+    });
+    for (const html of [simple, expert]) expect(html).toContain('General › Save as template)');
+    expect(expert).toContain('vibem template save');
+    expect(simple).not.toContain('vibem template save');
   });
 
   it('Show: the bundle sections that have content', () => {

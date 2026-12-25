@@ -169,7 +169,7 @@ export function whereItGoes(
   } else if (item.run_id && run && (run.status === 'running' || run.status === 'idle')) {
     lines.push(
       item.type === 'approval' && item.gate && !design
-        ? `run ${shortRun(item.run_id)} (waiting in vibem approve-request): exit 1 with your reason`
+        ? `run ${shortRun(item.run_id)} (waiting for your approval): refused, with your reason`
         : `run ${shortRun(item.run_id)} is still waiting: it gets the reason as a steer note`,
     );
   }

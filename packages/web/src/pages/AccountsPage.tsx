@@ -194,7 +194,7 @@ export function resetLabel(iso: string | null, now = Date.now()): string {
 export function missingCredential(a: Account): { label: string; tone: Tone; line: string; reason: string } | null {
   if (!a.secret_missing || !a.secret) return null;
   // The visible line fits the narrow State column (the Nodes column names the secret); the tooltip says it all.
-  const fix = `store it again with Replace token or \`vibem secret set ${a.secret}\``;
+  const fix = 'store it again with Replace token';
   const n = a.nodes.length;
   return n
     ? {

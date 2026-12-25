@@ -112,7 +112,7 @@ describe('ReasonDialog texts (VM-931)', () => {
       'a note on SH-198; the task goes back to ready',
     ]);
     expect(whereItGoes(deploy, 'reject', { status: 'running' })[1]).toBe(
-      'run 01M95K8 (waiting in vibem approve-request): exit 1 with your reason',
+      'run 01M95K8 (waiting for your approval): refused, with your reason',
     );
     expect(whereItGoes({ ...request, created_by: 'controller:p1' }, 'declined', null)).toEqual([
       'the item’s thread',

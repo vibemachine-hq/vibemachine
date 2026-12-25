@@ -79,6 +79,7 @@ import {
   type TargetKind,
   type TriggerType,
 } from './model.js';
+import { ExpertOnly } from '../../ui/simple.js';
 
 const SELECT = `${INPUT} pr-7`;
 const MONO_AREA = `${AREA} font-mono text-[12px]`;
@@ -271,8 +272,11 @@ export function PipelineEditor({
         {view === 'yaml' ? (
           <section aria-label="YAML" className="flex min-w-0 flex-col gap-2">
             <p className="text-[12px] text-tx3">
-              The whole definition, as <code className="font-mono">vibem pipeline add -f</code> reads it. Edits apply
-              when you switch back to the form or save.
+              The whole definition
+              <ExpertOnly>
+                , as <code className="font-mono">vibem pipeline add -f</code> reads it
+              </ExpertOnly>
+              . Edits apply when you switch back to the form or save.
             </p>
             <textarea
               aria-label="Pipeline YAML"

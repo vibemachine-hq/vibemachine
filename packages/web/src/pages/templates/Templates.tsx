@@ -214,8 +214,12 @@ export function TemplatesSettings() {
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx3">
           <span className="block max-w-[72ch]">
             A new project starts from a template: workspace files, repos, config, milestones, automations, skills and
-            prompts. Save your own from a project's settings (General › Save as template) or with{' '}
-            <code className="font-mono text-tx2">vibem template save</code>.
+            prompts. Save your own from a project's settings (General › Save as template)
+            <ExpertOnly>
+              {' '}
+              or with <code className="font-mono text-tx2">vibem template save</code>
+            </ExpertOnly>
+            .
           </span>
           {expert && refusal ? <span className="mt-1 block text-tx2">{refusal}</span> : null}
         </p>

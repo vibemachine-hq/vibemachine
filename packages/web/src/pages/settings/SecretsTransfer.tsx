@@ -11,6 +11,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { Button, Dialog } from '../controls.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { INPUT } from '../../ui/fields.js';
+import { ExpertOnly } from '../../ui/simple.js';
 
 const field = INPUT;
 
@@ -92,8 +93,12 @@ function ExportSecretsDialog({ onClose }: { onClose: () => void }) {
         <div className="flex flex-col gap-2 text-[13px]">
           <p>
             {`Downloaded ${done.count} secret${done.count === 1 ? '' : 's'}, encrypted with your passphrase. `}
-            Import the file on the new master (Settings › Secrets › Import or{' '}
-            <span className="font-mono">vibem secret import</span>), then delete it.
+            Import the file on the new master (Settings › Secrets › Import
+            <ExpertOnly>
+              {' '}
+              or <span className="font-mono">vibem secret import</span>
+            </ExpertOnly>
+            ), then delete it.
           </p>
           {done.skipped.length ? (
             <p className="text-[12px] text-tx3">
@@ -225,9 +230,13 @@ function ImportSecretsDialog({ onClose }: { onClose: () => void }) {
         {applied ? null : (
           <>
             <p className="text-[13px] text-tx2">
-              A file of Settings › Secrets › Export (or <span className="font-mono">vibem secret export</span>) from
-              another master. Import the projects first: secrets find their projects by slug. Preview shows the plan
-              before anything is written.
+              A file of Settings › Secrets › Export
+              <ExpertOnly>
+                {' '}
+                (or <span className="font-mono">vibem secret export</span>)
+              </ExpertOnly>{' '}
+              from another master. Import the projects first: secrets find their projects by slug. Preview shows the
+              plan before anything is written.
             </p>
             <span className="flex min-w-0 flex-wrap items-center gap-2">
               <input

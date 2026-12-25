@@ -142,10 +142,7 @@ export function ProjectTools({
         ) : list.length === 0 ? (
           <div className="flex flex-col gap-1 px-4 py-4 text-[13px] text-tx2">
             <span className="font-semibold text-tx">Nothing added</span>
-            <span>
-              Add from the catalog or any nixpkgs package below; agents ask with{' '}
-              <span className="font-mono">vibem tool add &lt;name&gt;</span>.
-            </span>
+            <span>Add from the catalog or any nixpkgs package below; agents can ask for tools too.</span>
           </div>
         ) : (
           <ul className="@container divide-y divide-bd" aria-label="Project tools">

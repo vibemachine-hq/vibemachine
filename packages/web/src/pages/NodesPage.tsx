@@ -87,6 +87,7 @@ import { EntityLink } from '../ui/EntityLink.js';
 import { useSimple } from '../ui/uiMode.js';
 import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
 import { BAR_INPUT } from '../ui/fields.js';
+import { ExpertOnly } from '../ui/simple.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -437,8 +438,13 @@ function NodeList() {
           <span className="flex flex-col items-center gap-3">
             <span>
               Paste a one-line bootstrap on the machine and let an agent set it up, or join a machine you set up
-              yourself with a token (also <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
-              <span className="font-mono text-[12px]">vibem node token create</span>).
+              yourself with a token
+              <ExpertOnly>
+                {' '}
+                (also <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
+                <span className="font-mono text-[12px]">vibem node token create</span>)
+              </ExpertOnly>
+              .
             </span>
             <AddNodeButton />
           </span>
@@ -1502,7 +1508,7 @@ export function removeBlocked(
     ? n.status === 'draining'
       ? 'It is draining: remove it once they have ended, or stop them.'
       : 'Drain it (it takes no new runs and is cordoned once they end) or stop them, then remove it.'
-    : 'Cordon it and let them finish, or drain it with vibem node drain, then remove it.';
+    : 'Cordon it and let them finish, or stop them, then remove it.';
   return `${n.name} has ${what} active: the master refuses to remove an online node with active runs. ${how}`;
 }
 
