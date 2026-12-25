@@ -457,17 +457,45 @@ const APK: PackageManager = {
   dryLong: ['simulate'],
 };
 
-/** `pacman -Syu`, `-Su docker`, `--sync --sysupgrade`: always the whole system; `-p` and `-w` install nothing. */
-function pacmanUpgrades(args: string[]): boolean {
-  const short = args
-    .filter((v) => /^-[a-zA-Z]+$/.test(v))
-    .map((v) => v.slice(1))
-    .join('');
-  const has = (s: string, long: string) => short.includes(s) || args.includes(long);
-  return has('S', '--sync') && has('u', '--sysupgrade') && !has('p', '--print') && !has('w', '--downloadonly');
+/** Options of pacman with a value in the next word. */
+const PACMAN_VALUED = (
+  '-b --dbpath -r --root --arch --cachedir --color --config --gpgdir --hookdir --logfile --sysroot --ignore ' +
+  '--ignoregroup --overwrite --assume-installed --print-format'
+).split(' ');
+
+/**
+ * Arch's kernels (`linux`, `linux-zen`, Manjaro's `linux612`, a vendor's `linux-…`), their headers and firmware, and
+ * the NVIDIA modules; not the user space packages named like them (`linux-api-headers`, `nvidia-utils`).
+ */
+const PACMAN_KERNEL =
+  /^(linux\d*(?!\w)(?!-(api-headers|atm|docs|tools)\b)|nvidia(-\d+xx)?(-(open|lts|dkms))*(?=$|[=<>]|-\d+\.))/;
+
+/**
+ * `pacman -Syu`, `-Su docker`, `--sync --sysupgrade`: always the whole system; `-S`, `-U` and `-R` change the packages
+ * they name (`core/linux`, a package file). Queries (`-Ss`, `-Si`, …), `-p` and `-w` change nothing.
+ */
+function pacmanChangesKernel(args: string[]): boolean {
+  let short = '';
+  const long: string[] = [];
+  const packages: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const v = args[i]!;
+    if (PACMAN_VALUED.includes(v)) i++;
+    else if (v.startsWith('--')) long.push(v.slice(2));
+    else if (v.startsWith('-')) short += v.slice(1);
+    else packages.push(v.replace(/^.*\//, ''));
+  }
+  const has = (s: string, l: string) => short.includes(s) || long.includes(l);
+  if (has('p', 'print') || has('w', 'downloadonly')) return false;
+  const sync = has('S', 'sync');
+  if (sync && has('u', 'sysupgrade')) return true;
+  const queries = has('s', 'search') || has('i', 'info') || has('l', 'list') || has('g', 'groups') || has('c', 'clean');
+  // `-s` and `-c` mean `--recursive` and `--cascade` with `-R`.
+  const changes = (sync && !queries) || has('U', 'upgrade') || has('R', 'remove');
+  return changes && packages.some((p) => PACMAN_KERNEL.test(p));
 }
 
-/** Package managers whose upgrades can replace the kernel. */
+/** Package managers whose upgrades can replace the kernel (pacman has options for verbs: judged on its own). */
 const MANAGERS: Record<string, PackageManager | null> = {
   apt: APT,
   'apt-get': APT,
@@ -485,7 +513,7 @@ const MANAGERS: Record<string, PackageManager | null> = {
 export function upgradesKernel(tool: string, words: ShellWord[]): boolean {
   const args = values(words);
   const m = MANAGERS[tool];
-  if (!m) return pacmanUpgrades(args);
+  if (!m) return pacmanChangesKernel(args);
   const operands: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const v = args[i]!;

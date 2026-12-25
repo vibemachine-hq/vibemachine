@@ -667,3 +667,35 @@ describe('upgrades that can replace the kernel need a step of their own (VM-3040
     expect(commandDangers(sh(cmd))).toEqual([]);
   });
 });
+
+describe('pacman calls that change the Arch kernel need a step of their own (VM-3051)', () => {
+  it.each([
+    'pacman -S linux',
+    'pacman -S linux-lts',
+    'sudo pacman -S --noconfirm --needed docker linux-zen linux-zen-headers',
+    'pacman --noconfirm --sync core/linux',
+    'pacman -Sy linux612',
+    'pacman -S nvidia-open-dkms',
+    'pacman -U /var/cache/pacman/pkg/linux-6.12.1.arch1-1-x86_64.pkg.tar.zst',
+    'pacman -Rs linux-lts',
+    'bash -c "pacman -S linux"',
+  ])('kernel: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual(['kernel']);
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it.each([
+    'pacman -Ss linux',
+    'pacman -Si linux',
+    'pacman -Qi linux',
+    'pacman -Sw linux',
+    'pacman -Sp linux',
+    'pacman -S --ignore linux docker',
+    'pacman -S linux-api-headers linux-tools',
+    'pacman -S nvidia-utils nvidia-580xx-utils nvidia-container-toolkit',
+    'pacman -Rs docker',
+    'echo "pacman -S linux"',
+  ])('no danger: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+});
