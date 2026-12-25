@@ -114,7 +114,8 @@ describe('shapes a name does not give away (VM-3026)', () => {
     // Long enough that time growing with the square of the length takes far more than the limit (20 s and more),
     // and time growing with the length a small part of it, also on a busy node.
     const started = performance.now();
-    for (const part of ['a', 'a=', 'a =', 'webhook=', '= ']) maskText(part.repeat(Math.ceil(200_000 / part.length)));
+    for (const part of ['a', 'a=', 'a =', 'webhook=', '= ', 'a-', '-a'])
+      maskText(part.repeat(Math.ceil(200_000 / part.length)));
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 

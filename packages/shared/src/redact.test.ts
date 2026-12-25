@@ -52,3 +52,23 @@ describe('overlapping values (VM-2452)', () => {
     expect(s.redactString(short, [short], '***')).toBe('***');
   });
 });
+
+describe('passwords in URLs', () => {
+  it.each(['https', 'postgres', 'git+ssh', 'a-long.scheme-of-more-than-thirty-characters'])('%s', (scheme) => {
+    const r = new Redactor();
+    // secret-scan: allow (fake)
+    expect(r.redactString(`url=${scheme}://user:madeup@db.example.com:5432/x`)).toBe(
+      `url=${scheme}://user:${REDACTED}@db.example.com:5432/x`,
+    );
+    const plain = `${scheme}://user@db.example.com:5432/x and ${scheme}://db.example.com:80/a@b`;
+    expect(r.redactString(plain)).toBe(plain);
+  });
+
+  it('a long value of many short words takes no time (VM-3061)', () => {
+    // Time growing with the square of the length would be 20 s and more, far over the limit also on an idle node.
+    const r = new Redactor();
+    const started = performance.now();
+    for (const part of ['a-', '-a', 'a.', 'a://', 'a://a:']) r.redactString(part.repeat(200_000 / part.length));
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
