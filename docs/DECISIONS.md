@@ -7333,3 +7333,11 @@ The machine console needs output while a command runs and after a reload, so ins
 and answer with a job. The default stays the synchronous answer: the CLI, controllers and stored approvals read the
 result from it, and a controller's many inspections would fill the job list. The exit code of such a job is an answer to
 whoever started it, so it raises neither a failure diagnosis nor a "keeps failing" item.
+
+### 2026-12-25 — An upgrade of the whole system is a kernel danger (agent decision, VM-3040)
+
+`apt-get install linux-image-amd64` needed a step of its own while `apt-get dist-upgrade`, which can replace the same
+package, did not. Every upgrade without a package selection now carries the `kernel` danger (apt, dnf/yum, zypper,
+pacman, apk; plain `apt-get upgrade` too, because it replaces a kernel package that keeps its name), and so does an
+upgrade that names a kernel package. Upgrades of named other packages, simulations and downloads do not. The package
+lists can be refreshed in the same step (`apt-get update && apt-get upgrade -y`), so one approved plan still does it.

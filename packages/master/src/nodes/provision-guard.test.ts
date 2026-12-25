@@ -623,3 +623,47 @@ describe('VM-2900: options that arrive through a variable, a substitution or bra
     expect(commandDangers(sh(cmd))).toEqual([]);
   });
 });
+
+describe('upgrades that can replace the kernel need a step of their own (VM-3040)', () => {
+  it.each([
+    'apt-get dist-upgrade -y',
+    'apt-get upgrade -y linux-image-amd64',
+    'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confold" full-upgrade',
+    'apt upgrade -y 2>&1 | tail -5',
+    'apt-get -y upgrade',
+    'apt-get reinstall linux-image-amd64',
+    'sudo -E nice -n 5 apt-get dist-upgrade',
+    'bash -c "apt-get update && apt-get dist-upgrade -y"',
+    'dnf upgrade -y --exclude docker-ce',
+    'dnf -y update kernel-core',
+    'yum distro-sync',
+    'zypper --non-interactive dup',
+    'pacman -Syu --noconfirm docker',
+    'apk upgrade',
+  ])('kernel: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual(['kernel']);
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it('argv commands count too', () => {
+    expect(commandDangers({ argv: ['apt-get', '-y', 'dist-upgrade'] })).toEqual(['kernel']);
+  });
+
+  it.each([
+    'apt-get update',
+    'apt-get install -y --only-upgrade openssl curl',
+    'apt-get install -y unattended-upgrades',
+    'apt list --upgradable',
+    'apt-get -s dist-upgrade',
+    'apt-get dist-upgrade --dry-run',
+    'apt-get update && apt-cache policy linux-image-amd64',
+    'echo "run apt-get dist-upgrade later"',
+    'dnf upgrade -y openssl',
+    'dnf check-update',
+    'pacman -S --noconfirm docker',
+    'pacman -Qu',
+    'apk upgrade openssl',
+  ])('no danger: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+});
