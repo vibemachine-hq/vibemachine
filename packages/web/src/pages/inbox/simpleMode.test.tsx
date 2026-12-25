@@ -156,3 +156,19 @@ describe('Inbox groups in both modes (VM-2202)', () => {
     expect(simple).toContain('OK&#x27;d automatically in');
   });
 });
+
+it('the note typed before a held answer is open again after Undo; none = closed (VM-3029)', () => {
+  const card = (keptNote: string) =>
+    renderBothModes(
+      <CardAnswers
+        item={item({})}
+        focused={false}
+        armed={null}
+        onAnswer={() => {}}
+        onWords={() => {}}
+        keptNote={keptNote}
+      />,
+    ).expert;
+  expect(card('only for staging')).toMatch(/<textarea[^>]*>only for staging<\/textarea>/);
+  expect(card('')).not.toContain('<textarea');
+});
