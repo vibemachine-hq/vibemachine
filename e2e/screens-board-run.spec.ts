@@ -1243,15 +1243,22 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         await accountAction(page, 'claude-max', 'Edit claude-max');
         const dialog = page.getByRole('dialog');
         const swatches = dialog.getByRole('radiogroup', { name: 'Colour' });
+        // One square with Change; the swatches open in a popover (VM-2802).
+        await expect(swatches).toHaveCount(0);
+        await dialog.getByRole('button', { name: 'Change colour' }).click();
         await expect(swatches.getByRole('radio')).toHaveCount(64);
         await expect(swatches.getByRole('radio', { checked: true })).toHaveAccessibleName(`Colour ${claude.color}`);
         await expect(
           swatches.getByRole('radio', { name: `Colour ${codex.color}, used by ${codex.name}` }),
         ).toBeVisible();
         await swatches.getByRole('radio', { name: 'Colour 20', exact: true }).click();
+        await expect(swatches).toHaveCount(0);
+        await dialog.getByRole('button', { name: 'Change colour (now 20)' }).click();
         await page.keyboard.press('ArrowRight');
         await expect(swatches.getByRole('radio', { checked: true })).toHaveAccessibleName('Colour 21');
         await check(page, w, info, 'account-color-dialog');
+        await page.keyboard.press('Escape');
+        await expect(swatches).toHaveCount(0);
         await dialog.getByRole('button', { name: 'Save' }).click();
         await expect(dialog).toHaveCount(0);
         expect((await api<{ color: number }>(page, '/accounts/claude-max')).color).toBe(21);
