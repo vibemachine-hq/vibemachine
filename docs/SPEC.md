@@ -7233,7 +7233,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   <mirror>" (gate `mirror_reset`, raised by the master only) listing the commits a reset drops, with **Reset mirror to
   source** (pushes again with `reset_from` = the head shown) and **Leave diverged**. `reset_from` (also `vibem repo
   push-mirror … --reset <mirror sha>`) overwrites the mirror's branch with `--force-with-lease` on that head: a mirror
-  that moved since is refused with the new list. The Repos page offers the same in expert mode (VM-2831): "Reset the
+  that moved since is refused with the new list, and an open item about the old head is closed for a new one (VM-2933).
+  Any successful push of the branch closes its open item with a note, whoever started it. The Repos page offers the same in expert mode (VM-2831): "Reset the
   mirror…" on a mirror whose last push found it diverged shows both heads and the commits that are lost, and sends the
   mirror head it showed. A one-way mirror (`force: true`, only `true` is stored; Repos page
   **One-way mirror** switch and `one-way` pill, `vibem repo mirror add|set … --force`, `set … --no-force`) resets on
