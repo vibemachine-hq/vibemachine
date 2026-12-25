@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, DoctorReport, DoctorState, Node, Run, RunPreview, RunPreviewRefused } from '@vibem/shared';
 import { nodeDockerState } from '@vibem/shared';
 import { Check, CircleDashed, Play, X } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AddAccountDialog } from './AccountAdd.js';
 import { loginConfirmed } from './AccountLogins.js';
@@ -238,6 +238,18 @@ export function readySummary(items: readonly ReadyItem[]): string {
 
 export const DOCTOR_KEY = ['doctor'] as const;
 
+/** The parts of the ready check for a caller that places the start itself (the setup wizard's footer, VM-2805). */
+export interface ReadyParts {
+  /** The list of checks, a refused start under it. */
+  checks: ReactNode;
+  /** `3 missing` / `Ready`. */
+  summary: ReactNode;
+  start: { label: ReactNode; disabled: boolean; run: () => void };
+}
+
+/** A refused start shows under the list, which may be below the fold: bring it into view. */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'center' });
+
 /**
  * The ready check with its data: accounts, nodes, the self-test report and the start's dry run for the task. `onStep`
  * goes to a wizard step (absent on the dashboard), `onLink` follows a fix link, `onStarted` gets the started run.
@@ -249,6 +261,7 @@ export function ReadyCheck({
   onLink,
   onStarted,
   hide = [],
+  layout,
 }: {
   project: { id: string; slug: string; name: string } | null;
   task: { id: string; key: string; title: string } | null;
@@ -257,6 +270,8 @@ export function ReadyCheck({
   onStarted: (run: Run, project: { slug: string }) => void;
   /** Checks shown elsewhere (the dashboard checklist lists account, project and task itself); they still gate Start. */
   hide?: readonly ReadyKey[];
+  /** Places the parts; without it Start and the summary stand under the list. */
+  layout?: (parts: ReadyParts) => ReactNode;
 }) {
   const client = useQueryClient();
   const [dialog, setDialog] = useState<'account' | Account | null>(null);
@@ -326,7 +341,18 @@ export function ReadyCheck({
     }
     return <Button onClick={() => onLink(f.href)}>{f.label}</Button>;
   };
-  return (
+  const startLabel = (
+    <>
+      <Play size={14} aria-hidden /> {start.isPending ? 'Starting…' : 'Start the first run'}
+    </>
+  );
+  const startDisabled = !canStart(items) || start.isPending;
+  const summary = (
+    <span className="text-[12px] text-tx3" data-testid="ready-summary">
+      {readySummary(items)}
+    </span>
+  );
+  const checks = (
     <div className="flex flex-col gap-3" data-testid="ready-check">
       <ul className="flex flex-col divide-y divide-bd rounded-md border border-bd" aria-label="Ready check">
         {items
@@ -366,19 +392,19 @@ export function ReadyCheck({
             </li>
           ))}
       </ul>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button kind="primary" disabled={!canStart(items) || start.isPending} onClick={() => start.mutate()}>
-          <Play size={14} aria-hidden /> {start.isPending ? 'Starting…' : 'Start the first run'}
-        </Button>
-        <span className="text-[12px] text-tx3" data-testid="ready-summary">
-          {readySummary(items)}
-        </span>
-        {start.error ? (
-          <span role="alert" className="text-[13px] text-red">
-            {errorMessage(start.error)}
-          </span>
-        ) : null}
-      </div>
+      {layout ? null : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button kind="primary" disabled={startDisabled} onClick={() => start.mutate()}>
+            {startLabel}
+          </Button>
+          {summary}
+        </div>
+      )}
+      {start.error ? (
+        <p ref={intoView} role="alert" className="text-[13px] text-red">
+          {errorMessage(start.error)}
+        </p>
+      ) : null}
       {dialog === 'account' ? (
         <AddAccountDialog
           onClose={() => setDialog(null)}
@@ -399,4 +425,7 @@ export function ReadyCheck({
       ) : null}
     </div>
   );
+  return layout
+    ? layout({ checks, summary, start: { label: startLabel, disabled: startDisabled, run: () => start.mutate() } })
+    : checks;
 }

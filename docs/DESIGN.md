@@ -837,14 +837,16 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   `SetupStepper` (done = green check, skipped = dashed "–", current = accent number) for five screens: code and
   password → AI account → first project → first task → ready check. Screen 1 stacks the setup code (52 px field with
   accent border, the install kind's log command in a dark mono box), the password pair, the Defaults fieldset and a
-  muted line naming what is deferred (tools, git, notifications). Screens 2–4: Skip beside Continue (the primary
-  button names the action: Set up and sign in, Create project, Add task). Screen 3: three source cards (From a
-  description, Empty repository, Existing repository); the description is a textarea. Screen 5 (`ReadyCheck`): a bordered
+  muted line naming what is deferred (tools, git, notifications). Screens 2–4: Skip beside the primary button, which
+  names the action (Set up and sign in, Create project, Add task, else Continue). Screen 2 without an account: **Add an
+  AI account** is the primary button, Continue comes once an account exists (VM-2805). Screen 3: three source cards (From a
+  description, Empty repository, Existing repository) in one row, stacked on phones; the description is a textarea. Screen 5 (`ReadyCheck`): a bordered
   list, one row per check — green check, red ✕ (missing, bold label) or dashed circle (pending) — with a muted detail
-  line and the fix button on the right (below on phones), then **Start the first run** (primary, play icon) with
-  "2 missing" / "Ready"; the footer has Back and Finish later. Phone: progress dashes and "n / 5", 50 px buttons
-  pinned at the bottom. The dashboard checklist reuses the ready check below its five steps without the rows it
-  already lists.
+  line and the fix button on the right (below on phones); the footer has Back, "2 missing" / "Ready", Finish later and
+  **Start the first run** (primary, play icon). Phone: progress dashes and "n / 5"; pinned at the bottom the primary
+  button at full width (48 px) with Back and Skip as text buttons on one line under it, about 110 px in all (VM-2805).
+  The dashboard checklist reuses the ready check below its five steps, with Start under the list and without the rows
+  it already lists.
 - **Settings → Security** (`Security`): change-password card (current / new / confirm, rule hint, "other sessions are
   signed out"), active sessions table (device, IP, last activity, expires, Sign out; "this device" pill; CLI tokens
   point to API tokens) with **Sign out all others**; Danger zone (see section above) and the global `DangerBanner`.
