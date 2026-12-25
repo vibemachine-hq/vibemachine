@@ -1,7 +1,7 @@
 /**
  * Project › Settings › Tools (VM-875, design VM-877 artboards 08/09; replaces the project's Packages section): the
  * project's agent requests, This project's tools (`tools.project`, staged in the page's Save bar), From the platform
- * (the every-node list), Add from the catalog (Add / added ✕ / every node), Add any package (nixpkgs search, added at
+ * (the every-node list, when it has tools), Add from the catalog (Add / added ✕ / every node), Add any package (nixpkgs search, added at
  * once through `POST /tools/list`) and the agent request policy (`tools.agent_policy`, owner-only).
  */
 import type { Project } from '@vibem/shared';
@@ -101,11 +101,13 @@ export function ProjectTools({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <p className="text-[13px] text-tx2">
-        {`${project.name}'s runs get the every-node list (${platform.length} tools, set in `}
+        {platform.length
+          ? `${project.name}'s runs get the ${platform.length === 1 ? 'tool' : `${platform.length} tools`} of every node (set in `
+          : `${project.name}'s runs get the tools added here; no tool is on every node yet (set in `}
         <Link className="text-blue hover:underline" to="/settings/tools">
           Settings › Tools
         </Link>
-        ) plus the tools below.
+        {platform.length ? ') plus the tools added here.' : ').'}
       </p>
       <ToolRequests project={project} />
       <Card>
@@ -133,9 +135,6 @@ export function ProjectTools({
             </>
           }
         />
-        <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
-          {`Added to ${project.name}'s runs on top of the every-node list. Nix packages go into the project's profile on every node; tools and MCP servers install on a node before a ${project.name} run starts there.`}
-        </p>
         {catalog.error ? (
           <QueryLoadError what="the tools catalog" q={catalog} />
         ) : !catalog.data ? (
@@ -144,7 +143,7 @@ export function ProjectTools({
           <div className="flex flex-col gap-1 px-4 py-4 text-[13px] text-tx2">
             <span className="font-semibold text-tx">Nothing added</span>
             <span>
-              {`${project.name}'s runs get the every-node list only. Add from the catalog or any nixpkgs package below; agents ask with `}
+              Add from the catalog or any nixpkgs package below; agents ask with{' '}
               <span className="font-mono">vibem tool add &lt;name&gt;</span>.
             </span>
           </div>
@@ -178,23 +177,19 @@ export function ProjectTools({
           </ul>
         )}
       </Card>
-      <Card>
-        <CardHeader title="From the platform (every node)" right={<span>{`${platform.length} tools`}</span>} />
-        <div className="flex flex-wrap gap-1 px-4 py-3">
-          {platform.length ? (
-            platform.map((n) => <Tag key={n}>{n}</Tag>)
-          ) : (
-            <span className="text-[12px] text-tx3">Nothing is on every node.</span>
-          )}
-        </div>
-        <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
-          {`Every ${project.name} run has these. Change the list in `}
-          <Link className="text-blue hover:underline" to="/settings/tools">
-            Settings › Tools
-          </Link>
-          .
-        </p>
-      </Card>
+      {platform.length ? (
+        <Card>
+          <CardHeader
+            title="From the platform (every node)"
+            right={<span>{`${platform.length} tool${platform.length === 1 ? '' : 's'}`}</span>}
+          />
+          <div className="flex flex-wrap gap-1 px-4 py-3">
+            {platform.map((n) => (
+              <Tag key={n}>{n}</Tag>
+            ))}
+          </div>
+        </Card>
+      ) : null}
       <Card>
         <CardHeader title="Add from the catalog" />
         <div className="flex flex-wrap items-center gap-2 border-b border-bd px-4 py-2.5">
@@ -234,7 +229,9 @@ export function ProjectTools({
             {byCategory(visible).flatMap(([category, items]) => [
               <li key={`c:${category}`} className="vm-label flex justify-between bg-s2 px-4 py-1.5">
                 <span>{category}</span>
-                <span className="font-normal normal-case">{`${items.filter(added).length} added`}</span>
+                {items.some(added) ? (
+                  <span className="font-normal normal-case">{`${items.filter(added).length} added`}</span>
+                ) : null}
               </li>,
               ...items.map((t) => {
                 const every = platform.includes(t.name);

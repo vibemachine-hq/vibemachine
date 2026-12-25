@@ -161,7 +161,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `PromptOption` | row: label, provenance badge, control (switch / segmented / number); optional "enforced by runtime" gray pill |
 | `PromptBlock` | preview block: mono text with 3 px left border in provenance colour, header "## name · layer · tokens"; dynamic context blocks use a dashed teal border |
 | `VersionRow` | version (mono, bold), description, actor · time, Diff/Revert |
-| `SkillItem` / `SplitEditor` | skill rows with kind pill (built-in gray, custom blue, override orange); editor = raw SKILL.md (frontmatter keys orange) left, rendered preview right, file chips, "Enabled for" checkboxes |
+| `SkillItem` / `SplitEditor` | skill rows with kind pill (built-in gray, custom blue, override orange); editor = rendered preview or raw SKILL.md (frontmatter keys orange) at full width, switched by Preview \| File, file chips, "Enabled for" checkboxes |
 | `JobRow` | kind tag, title, scope, status pill (queued gray, running blue, succeeded green, failed red, cancelled gray), progress bar + message, start, Logs/Cancel/Retry. The name keeps the free space (≥ 200 px); attempts (`2/3`) stand beside the pill only when a job was tried more than once; the short id is in the name's hover title; a list under 900 px wide shows the phone cards (VM-2774) |
 | `LogViewer` | dark mono log panel (same surface as Terminal), latest line marked with an orange cursor |
 | `RuleCard` | automation: name, last-result pill, enable switch, WHEN / IF / THEN clauses as bordered chips (keyword in orange micro caps) |
@@ -383,8 +383,10 @@ palette still jumps to Activity, Jobs and History by name.
   project state (1024 px and wider). Phones keep search, kind select and ⋮ in one row.
 - **Settings › Repos & Git** (`Repos`, VM-1446, design VM-1426 artboard 08; was the Repos tab and Settings › Git;
   `?section=git` opens it): "Repositories n" with + Add repo, the git-provider line (URL, machine account, token
-  state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
-  (wrapping); "default → merge target · path"; "direct · n mirrors"; Edit, Remove (not on the workspace repo) and a
+  state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills
+  (`generic` only in the opened row); remote (wrapping); "default → merge target · path" (one branch when both are
+  equal, the path only when it differs from the name); "direct · n mirrors"; a list under 640 px stacks the row: name
+  and pills, the remote on one line (whole in the opened row), the branches (VM-2793); Edit, Remove (not on the workspace repo) and a
   chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
   credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, and the mirrors; in expert mode a yellow
   note when a rule of the git provider refuses the merges of runs (VM-2839; every rule: "Branch rules at the provider" in
@@ -517,6 +519,9 @@ palette still jumps to Activity, Jobs and History by name.
   "Override in <project>"; "Enabled for" covers all five session modes and writes `skills.<mode>` of that layer;
   version history links to History (revert there). Deviations: the editable SKILL.md is a plain textarea (frontmatter
   keys are orange only in the read-only view), no "Upload folder" (extra files are added one by one with "+ file").
+  *VM-2792:* a skill opens on its preview at full width; `Preview | File` switches, and Edit, a new skill, a fresh
+  override and kept unsaved text open the file. Below 1024 px the list and the skill are two views: a tap opens the
+  skill, "All skills" or the browser's Back returns to the list where it was left.
 - **Jobs** (`Jobs`, `JobsPhone`): status and kind chips; table of `JobRow`s; logs `Drawer` with progress, step
   message, `LogViewer`, Cancel / Download log and the retry/backoff note. Phone: running job card expanded (Logs /
   Cancel), failed job card (Logs / Retry), compact rows for the rest.
@@ -576,10 +581,12 @@ palette still jumps to Activity, Jobs and History by name.
   shows a second pill `cordoned` and Uncordon; a lost connection alone is not repeated by the Problems card and the
   self-test, VM-2786), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
 - **Node detail · Resources** (`NodeResources`): node header (arch/cores/RAM/GPU tag, runtimes, `run_user: root`
-  pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
-  `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max
-  (editable cells; a changed cell gets an orange border, Save shows the count); GPU table (`GpuRow`) with the VRAM
-  enforcement note; sessions on the node with requests / limits / used per resource. The Disk card's **Free disk
+  pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; a table (VM-2799)
+  with one row per resource (CPU, Memory, Disk, PIDs; its unit beside the name, a `ResourceStack` bar below it) and the
+  columns Total, Reserve, Allocatable, Requested, Used, Per-run max: right-aligned text, memory and disk in GB with one
+  decimal, bold when set on the node. Nothing is edited here: **Edit in Settings** opens the Settings tab. In a narrow
+  card each row is a block with its numbers three by three. Full width, history charts two side by side from 1024 px;
+  GPU table (`GpuRow`) with the VRAM enforcement note. The disk row lists what fills the disk, and its **Free disk
   space…** (VM-2822) opens a dialog that runs the dry run first: the items by step with sizes, then "Delete N items,
   about X"; expert mode can set the target size. The node's disk problem links to it (`?free=disk`) and the
   self-test's disk check opens it; a node that is not connected shows the button disabled with the reason.
