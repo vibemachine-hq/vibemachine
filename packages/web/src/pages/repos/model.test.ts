@@ -272,6 +272,13 @@ describe('mirrorStatus (VM-869)', () => {
     expect(mirrorStatus(jobs.slice(2), 'R', 'gh').last?.result).toBe('awaiting approval');
     expect(mirrorStatus([], 'R', 'gh')).toEqual({ scan: null, push: null, last: null, active: false, diverged: [] });
   });
+  it('a check that found the mirror up to date is no push (VM-3017)', () => {
+    const jobs = [
+      job('2', 'succeeded', { status: 'up_to_date', sha: 'd'.repeat(40) }),
+      job('1', 'succeeded', { status: 'pushed', sha: 'd'.repeat(40) }),
+    ];
+    expect(mirrorStatus(jobs, 'R', 'gh')).toMatchObject({ last: { job_id: '1' }, push: { sha: 'd'.repeat(40) } });
+  });
   it('reports a failed push with its error (VM-870)', () => {
     const failed = { ...job('6', 'failed', null), error: 'push of main to mirror gh failed: 403' };
     expect(mirrorStatus([failed, job('1', 'succeeded', { sha: 'd'.repeat(40) })], 'R', 'gh').last).toEqual({
