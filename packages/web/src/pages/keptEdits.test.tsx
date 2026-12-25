@@ -58,6 +58,12 @@ describe('kept edits (VM-2685)', () => {
     const html = skills();
     expect(html).toContain('aria-label="Skill two"');
     expect(html).toContain('typed text');
+    // In the file, not the preview, and as the one view of narrow screens (VM-2792).
+    expect(html).toMatch(/<textarea aria-label="SKILL.md"/);
+    expect(html).toContain('Save v3');
+    expect(html).toContain('All skills');
+    expect(html).toMatch(/<section class="[^"]*max-lg:hidden[^"]*" aria-label="Skills"/);
+    expect(html).not.toMatch(/<section class="[^"]*max-lg:hidden[^"]*" aria-label="Skill two"/);
     keep({ 'skill:global': { id: null, content: text, files: {}, base: {}, replaces: [] } });
     expect(skills()).toContain('aria-label="New skill"');
     keep({ 'skill:P1': { id: 'ID-two', content: text, files: {}, base: {}, replaces: [] } });
