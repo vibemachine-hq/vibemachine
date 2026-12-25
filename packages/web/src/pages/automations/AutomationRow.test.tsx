@@ -55,7 +55,7 @@ describe('AutomationRow extra line', () => {
 });
 
 describe('a row that is off (VM-2791)', () => {
-  it('dims its text, not the row: the menu, the switch and an error line keep their full colour', () => {
+  it('dims its text, not the row: the menu, the switch, an error line and its dialogs (VM-2912) keep their full colour', () => {
     const html = renderToString(
       <AutomationRow
         label="Rule nightly"
@@ -68,12 +68,15 @@ describe('a row that is off (VM-2791)', () => {
         menu={[]}
         extra="It failed"
         off
-      />,
+      >
+        <div role="dialog">Delete nightly?</div>
+      </AutomationRow>,
     );
     const dimmed = [...html.matchAll(/<(\w+)[^>]*opacity-70[^>]*>/g)].map(
       (m) => html.slice(m.index).split('</span>')[0]!,
     );
     expect(dimmed).toHaveLength(4);
-    for (const part of dimmed) expect(part).not.toMatch(/<button|It failed|<li/);
+    for (const part of dimmed) expect(part).not.toMatch(/<button|It failed|<li|role="dialog"/);
+    expect(html).toContain('Delete nightly?');
   });
 });
