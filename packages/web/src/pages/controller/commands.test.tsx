@@ -98,6 +98,13 @@ describe('controller slash commands (task VM-80)', () => {
       'Cost: $1.23',
       'Node: pi',
     ]);
+    // Simple mode says machine (VM-2980).
+    const none = { used: 0, window: null, threshold: null, compacted: 0 };
+    expect(statusText(r, none, { node: 'pi' }, 'simple').at(-1)).toBe('Machine: pi');
+    const about = (mode: 'simple' | 'expert') =>
+      builtinCommands(state({ mode })).find((c) => c.name === 'status')?.description;
+    expect(about('simple')).toMatch(/cost, machine$/);
+    expect(about('expert')).toMatch(/cost, node$/);
     expect(statusText(null, { used: 0, window: null, threshold: null, compacted: 0 })[0]).toMatch(/No session yet/);
   });
 

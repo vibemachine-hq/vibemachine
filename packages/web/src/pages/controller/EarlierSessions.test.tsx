@@ -19,6 +19,8 @@ describe('earlier controller sessions (task VM-96)', () => {
     expect(sessionEndLabel({ status: 'failed', reason: 'claude exited 1' })).toBe('Error: claude exited 1');
     expect(sessionEndLabel({ status: 'failed', reason: null })).toBe('Error: the session failed');
     expect(sessionEndLabel({ status: 'lost', reason: 'node went away' })).toBe('Lost: node went away');
+    expect(sessionEndLabel({ status: 'lost', reason: null })).toBe('Lost: its node went away');
+    expect(sessionEndLabel({ status: 'lost', reason: null }, 'simple')).toBe('Lost: its machine went away');
     expect(sessionEndLabel({ status: 'limited', reason: '5-hour window' })).toBe('Usage limit: 5-hour window');
     expect(sessionEndLabel({ status: 'succeeded', reason: null })).toBe('Ended');
   });

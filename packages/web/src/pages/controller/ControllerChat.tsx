@@ -556,8 +556,9 @@ export function ControllerChat({
         provider: run?.provider ?? null,
         configProject,
         attach: !closed,
+        mode: simple ? 'simple' : 'expert',
       }),
-    [open, chat, run, refresh, compact, canCompact, configProject, closed],
+    [open, chat, run, refresh, compact, canCompact, configProject, closed, simple],
   );
   const commands = useMemo(() => slashRegistry(builtins, agentCommands), [builtins, agentCommands]);
   // The controller row of the model table (VM-1675), in the column of the session's provider (the one the command
@@ -585,12 +586,16 @@ export function ControllerChat({
         ]);
         return;
       case 'status':
-        void statusLines(run, {
-          used,
-          window: meter.window,
-          threshold: meter.threshold,
-          compacted: compaction?.count ?? 0,
-        }).then((body) => say_(name, body));
+        void statusLines(
+          run,
+          {
+            used,
+            window: meter.window,
+            threshold: meter.threshold,
+            compacted: compaction?.count ?? 0,
+          },
+          simple ? 'simple' : 'expert',
+        ).then((body) => say_(name, body));
         return;
       case 'fresh':
         setConfirmRefresh(true);
@@ -784,7 +789,7 @@ export function ControllerChat({
                         {
                           label: plain('Sleep'),
                           icon: <Moon size={14} />,
-                          hint: 'Frees its node after this turn; your next message wakes it with its context',
+                          hint: `Frees its ${plain('node')} after this turn; your next message wakes it with its context`,
                           disabled: doSleep.isPending,
                           onSelect: () => doSleep.mutate(sleepable.id),
                         },

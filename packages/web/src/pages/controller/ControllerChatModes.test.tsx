@@ -1,4 +1,5 @@
 // Simple mode's controller chat (VM-2203): the status bar and composer per mode. Expert mode keeps every element.
+import type { QueryClient } from '@tanstack/react-query';
 import type { Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { renderInMode } from '../../ui/renderModes.js';
@@ -17,7 +18,7 @@ const run = (over: Partial<Run>): Run =>
     ...over,
   }) as Run;
 
-const chat = (mode: 'simple' | 'expert', r: Run | null) =>
+const chat = (mode: 'simple' | 'expert', r: Run | null, seed?: (c: QueryClient) => void) =>
   renderInMode(
     <ControllerChat
       queryKey={['controller', 'p']}
@@ -35,6 +36,7 @@ const chat = (mode: 'simple' | 'expert', r: Run | null) =>
       seed: (c) => {
         c.setQueryData(['controller', 'p'], r);
         if (r) c.setQueryData(['runs', r.id, 'inputs'], []);
+        seed?.(c);
       },
     },
   );
@@ -70,6 +72,17 @@ describe('controller chat per mode (VM-2203)', () => {
       expect(chat('expert', r)).toContain('>controller:shop<');
     }
     expect(chat('simple', null)).toContain('Your first message starts the session.');
+  });
+
+  it('its node is offline: every text, the screen-reader hint too, says machine in simple mode (VM-2980)', () => {
+    const html = (mode: 'simple' | 'expert') =>
+      chat(mode, run({ node_id: 'N1' }), (c) =>
+        c.setQueryData(['nodes', 'detail', 'N1'], { id: 'N1', name: 'pi', status: 'unreachable' }),
+      );
+    const hint = (h: string) => /<span class="sr-only" aria-live="polite">([^<]*)</.exec(h)?.[1];
+    expect(hint(html('simple'))).toBe('Machine pi is offline — your message waits until it is back.');
+    expect(html('simple')).not.toMatch(/\bnode\b/i);
+    expect(hint(html('expert'))).toBe('Node pi is not connected — messages reach the session once it is back.');
   });
 
   it('plain words in simple mode: idle, ended, earlier conversation; expert keeps sleeping and session', () => {

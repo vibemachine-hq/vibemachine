@@ -10,13 +10,13 @@
  * them, instead of hiding in a transcript behind "Show earlier session".
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import type { ChatRequest, Memory, Project, Run } from '@vibem/shared';
+import type { ChatRequest, Memory, Project, Run, UiMode } from '@vibem/shared';
 import { History, MessageSquareMore } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import { nextCursor, pageItems, type ListPage } from '../../ui/LoadOlder.js';
-import { useKitMode } from '../../ui/simple.js';
+import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { ChatRequestCard, useChatRequests } from '../../transcript/ChatRequestCard.js';
 import { fullTime } from '../../ui/format.js';
 
@@ -24,7 +24,7 @@ import { fullTime } from '../../ui/format.js';
 const ENDED: ReadonlySet<string> = new Set(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
 
 /** Why a session ended, for its divider: "Fresh context (by owner)", "Stopped", "Error: …". */
-export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>): string {
+export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>, mode: UiMode = 'expert'): string {
   const reason = run.reason?.trim() ?? '';
   const refreshed = /^refreshed\s*(?:\((.*)\))?/i.exec(reason);
   if (refreshed) return refreshed[1] ? `Fresh context (${refreshed[1]})` : 'Fresh context';
@@ -32,7 +32,7 @@ export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>): string {
     case 'failed':
       return `Error: ${reason || 'the session failed'}`;
     case 'lost':
-      return `Lost: ${reason || 'its node went away'}`;
+      return `Lost: ${reason || `its ${plainTerm('node', mode)} went away`}`;
     case 'limited':
       return `Usage limit${reason ? `: ${reason}` : ''}`;
     case 'stopped':
@@ -228,7 +228,7 @@ function SessionDivider({ run, projectId }: { run: Run; projectId: string }) {
     queryFn: () => api.ops.getProject({ params: { id: projectId } }) as Promise<Project>,
     staleTime: 60_000,
   });
-  const label = sessionEndLabel(run);
+  const label = sessionEndLabel(run, useKitMode());
   const error = run.status === 'failed' || run.status === 'lost';
   return (
     <div role="separator" aria-label={`Session ended: ${label}`} className="flex items-center gap-3 px-4 py-3">

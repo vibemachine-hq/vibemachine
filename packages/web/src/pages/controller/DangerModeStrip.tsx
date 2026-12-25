@@ -6,9 +6,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldAlert } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.js';
 import { remaining } from '../../shell/Shell.js';
+import { usePlain } from '../../ui/simple.js';
 
 export function DangerModeStrip() {
   const client = useQueryClient();
+  const plain = usePlain();
   const q = useQuery({
     queryKey: ['config', 'danger'],
     queryFn: () => api.ops.getDangerSwitches(),
@@ -37,7 +39,7 @@ export function DangerModeStrip() {
       <ShieldAlert size={15} className="shrink-0" style={{ color: 'var(--red)' }} aria-hidden="true" />
       <span className="min-w-0 flex-1 break-words">
         <strong className="font-semibold">Danger mode</strong> — this controller acts as you on{' '}
-        {mode.node ? `node ${mode.node.name}` : "the master's host"}
+        {mode.node ? `${plain('node')} ${mode.node.name}` : "the master's host"}
         <span className="text-tx2">{mode.until ? ` · ${remaining(mode.until)} left` : ''}</span>
       </span>
       <button
