@@ -47,7 +47,14 @@ export function controllerWorld() {
     },
   };
 }
-/** Lets the deliveries the last event started run to their end. */
+/**
+ * Lets the deliveries the last event started run to their end. Held messages go out from a 0 ms timer, which a fast
+ * event loop does not reach in 50 turns (VM-3025): a timer of the same length armed after it fires after it.
+ */
 export const settle = async () => {
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setTimeout(r, 0));
+  }
   for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
 };
