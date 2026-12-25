@@ -12,11 +12,12 @@ import type {
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMe } from '../../auth/AuthGate.js';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { CommandLine } from '../../ui/CommandLine.js';
 import { plural } from '../../ui/format.js';
 import { PROVIDER_KIND, useGitProviders } from '../../ui/git.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { Button, Dialog, INPUT } from '../controls.js';
 import { NOT_ALLOWED } from '../settings/CheckAction.js';
 
@@ -47,6 +48,32 @@ export function MoveProvider({ project }: { project: Project }) {
   );
 }
 
+/**
+ * The owner confirms the address a repo already has (VM-3021): the same remote is sent again, which lets the provider
+ * hosting it give it access (VM-2270). Only the address the check showed: another one now is refused.
+ */
+export async function connectRepo(
+  projectId: string,
+  shown: Pick<ProjectGitProviderMoveRepo, 'name' | 'remote'>,
+  ops: Pick<typeof api.ops, 'getRepo' | 'updateRepo'> = api.ops,
+): Promise<void> {
+  const changed = `${shown.name} changed since the check. Check again.`;
+  const repo = await ops.getRepo({ params: { id: projectId, repo: shown.name } });
+  if (repo.remote !== shown.remote) throw new Error(changed);
+  try {
+    await ops.updateRepo(
+      { params: { id: projectId, repo: repo.id }, body: { remote: shown.remote } },
+      { ifVersion: repo.version },
+    );
+  } catch (err) {
+    throw err instanceof ApiError && err.code === 'version_conflict' ? new Error(changed, { cause: err }) : err;
+  }
+}
+
+/** Whether a move would do anything: onto the project's own provider only when a repo's access changes. */
+export const movesSomething = (r: ProjectGitProviderMoveResult): boolean =>
+  !r.blocking.length && (r.from !== r.to || r.repos.some((x) => x.provider_access !== x.provider_access_before));
+
 function MoveProviderDialog({ project, onClose }: { project: Project; onClose: () => void }) {
   const qc = useQueryClient();
   const providers = useGitProviders();
@@ -65,10 +92,18 @@ function MoveProviderDialog({ project, onClose }: { project: Project; onClose: (
     // Refused: a repo changed since the check, so that one no longer counts.
     onError: () => check.reset(),
   });
+  const connect = useMutation({
+    mutationFn: (repo: ProjectGitProviderMoveRepo) => connectRepo(project.id, repo),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['repos'] });
+      check.mutate(to);
+    },
+  });
   // A check of another provider says nothing about this one.
   const result = check.data && check.variables === to ? check.data : null;
-  const busy = check.isPending || move.isPending;
-  const error = move.error ?? (check.variables === to ? check.error : null) ?? providers.error;
+  const busy = check.isPending || move.isPending || connect.isPending;
+  const movable = result !== null && movesSomething(result);
+  const error = move.error ?? connect.error ?? (check.variables === to ? check.error : null) ?? providers.error;
   return (
     <Dialog
       title={`Move ${project.name} to another provider`}
@@ -78,16 +113,17 @@ function MoveProviderDialog({ project, onClose }: { project: Project; onClose: (
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button
-            kind={result && !result.blocking.length ? 'secondary' : 'primary'}
+            kind={movable ? 'secondary' : 'primary'}
             disabled={!to || busy}
             onClick={() => {
               move.reset();
+              connect.reset();
               check.mutate(to);
             }}
           >
             {check.isPending ? 'Checking…' : result ? 'Check again' : 'Check'}
           </Button>
-          {result && !result.blocking.length ? (
+          {movable ? (
             <Button kind="primary" disabled={busy} onClick={() => move.mutate(to)}>
               {move.isPending ? 'Moving…' : 'Move project'}
             </Button>
@@ -104,7 +140,13 @@ function MoveProviderDialog({ project, onClose }: { project: Project; onClose: (
         error={error ? errorMessage(error) : null}
         onPick={(name) => {
           move.reset();
+          connect.reset();
           setPicked(name);
+        }}
+        connecting={connect.isPending ? connect.variables.name : null}
+        onConnect={(repo) => {
+          move.reset();
+          connect.mutate(repo);
         }}
       />
     </Dialog>
@@ -119,6 +161,8 @@ export function MoveProviderView({
   result,
   error,
   onPick,
+  connecting,
+  onConnect,
 }: {
   /** null while the providers load. */
   targets: readonly GitProviderEntry[] | null;
@@ -128,6 +172,9 @@ export function MoveProviderView({
   result: ProjectGitProviderMoveResult | null;
   error: string | null;
   onPick: (name: string) => void;
+  /** The repo being connected. */
+  connecting: string | null;
+  onConnect: (repo: ProjectGitProviderMoveRepo) => void;
 }) {
   const others = targets?.some((g) => g.name !== current) ?? false;
   return (
@@ -166,7 +213,7 @@ export function MoveProviderView({
         </ol>
         <p className="mt-1">Then check. The move changes nothing while a repo is missing on the new provider.</p>
       </div>
-      {result ? <MoveCheck result={result} /> : null}
+      {result ? <MoveCheck result={result} busy={busy} connecting={connecting} onConnect={onConnect} /> : null}
       {error ? <ErrorLine className="[overflow-wrap:anywhere]">{error}</ErrorLine> : null}
     </div>
   );
@@ -178,16 +225,29 @@ function staysWithoutAccess(r: ProjectGitProviderMoveRepo): boolean {
 }
 
 function repoState(r: ProjectGitProviderMoveRepo, to: string): string {
-  if (staysWithoutAccess(r)) return `is on ${to}, but gets no access: you did not set its remote. To connect it, run:`;
+  if (staysWithoutAccess(r))
+    return `is on ${to}, but gets no access: you did not set its remote. If this address is right, connect it:`;
   if (r.hosted) return `is on ${to}`;
   if (r.provider_access_before) return `is not on ${to}; it keeps its address but loses the provider's access`;
   return 'keeps its own address and credential';
 }
 
-function MoveCheck({ result }: { result: ProjectGitProviderMoveResult }) {
+function MoveCheck({
+  result,
+  busy,
+  connecting,
+  onConnect,
+}: {
+  result: ProjectGitProviderMoveResult;
+  busy: boolean;
+  connecting: string | null;
+  onConnect: (repo: ProjectGitProviderMoveRepo) => void;
+}) {
   const blocking = new Set(result.blocking);
   const noAccess = result.repos.filter((r) => !blocking.has(r.name) && staysWithoutAccess(r));
   const slug = result.project?.slug;
+  const stay = noAccess.map((r) => r.name).join(', ');
+  const own = !movesSomething(result);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="move-check">
       {blocking.size ? (
@@ -196,11 +256,15 @@ function MoveCheck({ result }: { result: ProjectGitProviderMoveResult }) {
         </ErrorLine>
       ) : noAccess.length ? (
         <p role="status" className="text-yellow [overflow-wrap:anywhere]">
-          {`The project can move, but ${noAccess.map((r) => r.name).join(', ')} ${noAccess.length === 1 ? 'stays' : 'stay'} without access to ${result.to}.`}
+          {own
+            ? `${stay} ${noAccess.length === 1 ? 'has' : 'have'} no access to ${result.to}.`
+            : `The project can move, but ${stay} ${noAccess.length === 1 ? 'stays' : 'stay'} without access to ${result.to}.`}
         </p>
       ) : (
         <p role="status" className="text-green">
-          Every repo is ready.
+          {own
+            ? `The project is on ${result.to} already: there is nothing to move or connect.`
+            : 'Every repo is ready.'}
         </p>
       )}
       {result.repos.length ? (
@@ -214,10 +278,18 @@ function MoveCheck({ result }: { result: ProjectGitProviderMoveResult }) {
                 <span>{repoState(r, result.to)}</span>
               )}
               {noAccess.includes(r) ? (
-                // The command names the remote.
-                <CommandLine
-                  command={`vibem repo set ${r.name}${slug ? ` --project ${slug}` : ''} --remote ${r.remote}`}
-                />
+                <div className="mt-1 flex min-w-0 flex-col items-start gap-1.5">
+                  <span className="font-mono text-[12px] text-tx">{r.remote}</span>
+                  <Button label={`Connect ${r.name}`} disabled={busy} onClick={() => onConnect(r)}>
+                    {connecting === r.name ? 'Connecting…' : 'Connect'}
+                  </Button>
+                  <ExpertOnly>
+                    <span className="text-[12px] text-tx3">Or run:</span>
+                    <CommandLine
+                      command={`vibem repo set ${r.name}${slug ? ` --project ${slug}` : ''} --remote ${r.remote}`}
+                    />
+                  </ExpertOnly>
+                </div>
               ) : (
                 <span className="block font-mono text-[12px] text-tx3">{r.remote || 'no remote'}</span>
               )}

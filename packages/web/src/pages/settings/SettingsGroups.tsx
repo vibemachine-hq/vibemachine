@@ -519,7 +519,7 @@ export function SettingsGroups({
           data-setting={target}
           className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2"
         >
-          {`${targetMeta?.label ?? target} is edited `}
+          {`Edit “${targetMeta?.label ?? target}” `}
           {layer === 'project' ? (
             <Link className="text-blue hover:underline" to={sectionHref(targetHome.project)}>
               {targetHome.where.project}

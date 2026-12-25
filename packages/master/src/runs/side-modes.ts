@@ -125,11 +125,11 @@ export const SIDE_MODE_HARNESS: Record<
 - Write only under ${writePaths.map((p) => `\`${p}\``).join(', ')}. A run that changes anything else is refused when it
   ends: nothing of it is merged. Findings that are not documents go to memory (\`vibem memory add … --kind fact\`).
 - A task whose acceptance needs changes outside these paths (code, tests, other docs, removals, migrations) is still
-  yours to analyse, never to work around (VM-1596): finish the analysis, file the implementation as dev tasks (type
+  yours to analyse, never to work around: finish the analysis, file the implementation as dev tasks (type
   feature, bug or chore; \`--milestone\`, \`--acc\` criteria, \`--dep\` where order matters, your task's key in the
   description as the link back), and hand your task over with "implementation filed as <KEYS>" (then review it as
   usual). A task whose type changes to a dev type while you hold it is handed back (you get a steer).
-- Commit (and push) the proposal before you file its follow-ups (VM-1656): a run stopped while filing — a guard, a
+- Commit (and push) the proposal before you file its follow-ups: a run stopped while filing — a guard, a
   budget, the time limit — gets only 2 minutes to wrap up, and an uncommitted proposal is lost.
 - File the follow-ups your proposal needs (any type, your priority; several at once with \`vibem task bulk\`): they land
   in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
@@ -181,7 +181,7 @@ Then take the next one with \`vibem next\`: at most ${maxTasks === 1 ? '1 task' 
 - Implementation tasks your design needs (any type; several at once with \`vibem task bulk\`) land in \`backlog\` for
   the reviewer; as \`ready\` only when your task allows it (\`allows tasks: yes\`).
 - A task whose acceptance also asks for code (building the screen, removals, migrations) is still yours to design,
-  never to implement (VM-1596): draw it, file the implementation as dev tasks (\`--milestone\`, \`--acc\` criteria,
+  never to implement: draw it, file the implementation as dev tasks (\`--milestone\`, \`--acc\` criteria,
   \`--dep\` where order matters, the task key in the description as the link back) and say "implementation filed as
   <KEYS>" in the handoff. A task whose type changes to a dev type while you hold it is handed back (you get a steer).
 - Draw every state the screen has: empty, loading, filled, error, dialogs, long and non-Latin text; at 1280 px (desktop)

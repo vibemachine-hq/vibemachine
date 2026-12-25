@@ -12,6 +12,7 @@ import {
   type McpServerPatch,
   type SecretInput,
 } from '@vibem/shared';
+import { ApiError, errorMessage } from '../../lib/api.js';
 import type { Tone } from '../../ui/kit.js';
 
 export const MCP_KEY = ['mcp', 'list'] as const;
@@ -322,6 +323,29 @@ export function patchBody(f: McpForm, s: McpServer): McpServerPatch {
   // A rename (task VM-104): owner-defined entries only; config mcp lists follow on the master.
   if (!s.builtin && f.name.trim() && f.name.trim() !== s.name) out.name = f.name.trim();
   return out as McpServerPatch;
+}
+
+// ── check all ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Checks the servers one after the other; what failed, a line each. Without a connected node none can be checked: it
+ * stops there and says so once (VM-3014).
+ */
+export async function checkEach(
+  names: readonly string[],
+  check: (name: string) => Promise<unknown>,
+): Promise<string[]> {
+  const failures: string[] = [];
+  for (const name of names) {
+    try {
+      await check(name);
+    } catch (err) {
+      const reason = err instanceof ApiError && (err.details as { reason?: string } | undefined)?.reason;
+      if (reason === 'node_unavailable') return [...failures, errorMessage(err)];
+      failures.push(`${name}: ${errorMessage(err)}`);
+    }
+  }
+  return failures;
 }
 
 // ── project matrix ──────────────────────────────────────────────────────────────────────────────────────────────────

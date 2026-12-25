@@ -3,7 +3,9 @@ import type { InboxBulkAction, InboxItem, InboxType } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { actionCounts, checkState, resultText, selectChoices, selectionText } from './bulk.js';
-import { BulkConfirmDialog } from './BulkBar.js';
+import { ApiError } from '../../lib/api.js';
+import { BulkConfirmDialog, BulkResultLine } from './BulkBar.js';
+import { BulkPartialError, retryRequest, withoutSent, type BulkOutcome } from './bulk-pending.js';
 
 const OK = [
   { key: 'ok', label: 'OK' },
@@ -139,5 +141,47 @@ describe('BulkConfirmDialog', () => {
     const html = render('resolve', [approval(), item({})]);
     expect(html).toContain('to 1 of 2 items?');
     expect(html).toContain('Reason (needed for 1 gated approval or owner check, at least 20 characters)');
+  });
+});
+
+describe('BulkResultLine: a Retry that failed (VM-2995)', () => {
+  const failed: BulkOutcome = {
+    action: 'resolve',
+    dry_run: false,
+    applied: 1,
+    skipped: 0,
+    failed: 2,
+    results: [
+      { id: 'A', outcome: 'applied' },
+      { id: 'B', outcome: 'failed', message: 'The item is locked.' },
+      { id: 'C', outcome: 'failed', message: 'The item is locked.' },
+    ] as BulkOutcome['results'],
+    reason: 'not needed any more',
+  };
+  const line = (error: unknown, retrying = false) =>
+    renderToString(<BulkResultLine result={failed} retrying={retrying} error={error} onRetry={() => {}} />);
+
+  it('says in an alert that it was not sent and why, and keeps Retry', () => {
+    const html = line(new ApiError(0, 'network_error', 'Failed to fetch'));
+    expect(html).toMatch(/role="alert"[^>]*>Retry not sent: The master is not reachable\.</);
+    expect(html).toContain('Resolve: 1 applied · 2 failed');
+    expect(html).toContain('>Retry</button>');
+    expect(html).not.toContain('aria-disabled=');
+  });
+
+  it('no alert before a Retry or while one is on its way', () => {
+    expect(line(null)).not.toContain('role="alert"');
+    const html = line(null, true);
+    expect(html).not.toContain('role="alert"');
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).toContain('>Retrying…</button>');
+  });
+
+  it('partly sent: says so, and the next Retry sends only the rest', () => {
+    const e = new BulkPartialError(['B'], new ApiError(0, 'network_error', 'Failed to fetch'));
+    expect(line(e)).toContain('Retry stopped: 1 sent; the rest not: The master is not reachable.');
+    const rest = withoutSent(failed, e.done);
+    expect(rest.failed).toBe(1);
+    expect(retryRequest(rest)).toEqual({ action: 'resolve', ids: ['C'], reason: 'not needed any more' });
   });
 });

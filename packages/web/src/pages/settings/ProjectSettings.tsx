@@ -17,6 +17,7 @@ import type { ConfigDocument, Project, Repo } from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../ui/config.js';
 import {
   ConfigSaveBar,
@@ -545,7 +546,13 @@ function DangerZone({
                   {unarchive.isPending ? 'Unarchiving…' : 'Unarchive'}
                 </Button>
               ) : (
-                <Button kind="danger" onClick={() => setArchiving(true)}>
+                <Button
+                  kind="danger"
+                  onClick={() => {
+                    openClean(archive);
+                    setArchiving(true);
+                  }}
+                >
                   Archive…
                 </Button>
               )}

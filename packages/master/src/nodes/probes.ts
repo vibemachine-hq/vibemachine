@@ -102,8 +102,21 @@ export class ProbeService {
     };
   }
 
-  private audit(type: string, probe: ProbeRecord, actor: string, summary: string, data: Record<string, unknown>) {
-    this.opts.events?.publish({ type, actor, summary, data: { probe_id: probe.id, name: probe.name, ...data } });
+  private audit(
+    type: string,
+    probe: ProbeRecord,
+    actor: string,
+    summary: string,
+    data: Record<string, unknown>,
+    nodeId?: string,
+  ) {
+    this.opts.events?.publish({
+      type,
+      actor,
+      summary,
+      ...(nodeId ? { node_id: nodeId } : {}),
+      data: { probe_id: probe.id, name: probe.name, ...data },
+    });
   }
 
   /** `POST /probes/register` (public): uses the provisioning token up; the probe secret is returned once. */
@@ -312,7 +325,13 @@ export class ProbeService {
     probeId: string,
     sessionId: string,
     command: ProbeCommand,
-    opts: { timeout_s: number; actor: string; onOutput?: (stream: 'stdout' | 'stderr', data: string) => void },
+    opts: {
+      timeout_s: number;
+      actor: string;
+      /** The node on the probe's machine, when the call named one: its page lists the command (VM-2841). */
+      node_id?: string | undefined;
+      onOutput?: (stream: 'stdout' | 'stderr', data: string) => void;
+    },
   ): Promise<ProbeExecResult> {
     const rec = this.opts.repos.probes.get(probeId);
     if (!rec) throw HttpError.notFound('probe not found');
@@ -356,6 +375,7 @@ export class ProbeService {
         timed_out: result.timed_out,
         error: result.error,
       },
+      opts.node_id,
     );
     return result;
   }

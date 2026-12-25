@@ -29,21 +29,115 @@ export function secretName(name: string): boolean {
 const shapes = new Redactor();
 const MORE_SHAPES = /\b(?:github_pat_|glpat-|xox[abprs]-|npm_|AKIA|AIza|[sr]k_(?:live|test)_)[\w-]{8,}/g;
 
+/** URLs whose path is the secret: Slack, Discord, Teams, Zapier and other webhooks. */
+const HOOK_HOST = /(https?:\/\/(?:[\w.-]+\.)?(?:hooks|webhook)\.[\w.-]+(?::\d+)?\/)[^\s"'<>]+/gi;
+const HOOK_PATH = /(https?:\/\/[^\s"'<>?#]*\/webhooks?\/)[^\s"'<>]+/gi;
+const BOT_PATH = /(https?:\/\/[^\s"'<>/]+\/bot)\d+:[\w-]+/gi;
+
+/** Password hashes of htpasswd and crypt; Compose writes `$$` for `$`. */
+const HASH = /\${1,2}(?:apr1|2[abxy]|argon2(?:id?|d))\$[^\s,"':]+|\${1,2}[156y]\$[^\s,"':]{8,}|\{S?SHA\d*\}[\w+/=]+/g;
+
+/** `"name": value` of JSON, its quotes escaped or not; a value cut off before its closing quote too. */
+const JSON_PAIR =
+  /(?<!\\)(\\*["'])([A-Za-z_][\w.-]*)\1(\s*:\s*)(?:(\\*["'])(?:[\s\S]*?(?<!\\)\4|[\s\S]*$)|\[[^\]]*(?:\]|$)|(?!(?:true|false|null)\b)[^\s,{}[\]"'\\]+)/g;
+
+/** `Name: value` of a header or YAML; without a space only for `X-…`, else an image `auth:1.2` would be one. */
+const HEADER = /(?<![\w./-])(?:([A-Za-z][\w-]*)(:[ \t]+)[^\s"'][^"'\r\n]*|(x-[\w-]*)(:)[^\s"']+)/gi;
+/** Too common before a colon in a message ("auth: permission denied"). */
+const NOT_HEADER = /^(?:auth|keys?|pin|signature)$/i;
+
 /** Text without the secrets it may carry: passwords in URLs, `NAME=value` and `--name value` of a secret, tokens. */
 export function maskText(text: string): string {
+  return maskCommands(maskShapes(text));
+}
+
+/** Names are bounded: a long value without spaces would take seconds. */
+function maskShapes(text: string): string {
   return shapes
     .redactString(text)
     .replaceAll(REDACTED, HIDDEN)
+    .replace(HOOK_HOST, `$1${HIDDEN}`)
+    .replace(HOOK_PATH, `$1${HIDDEN}`)
+    .replace(BOT_PATH, `$1${HIDDEN}`)
+    .replace(HASH, HIDDEN)
+    .replace(JSON_PAIR, (all, quote: string, name: string, colon: string) =>
+      secretName(name) ? `${quote}${name}${quote}${colon}${quote}${HIDDEN}${quote}` : all,
+    )
+    .replace(HEADER, (all, spaced?: string, gap?: string, glued?: string) => {
+      const name = spaced ?? glued ?? '';
+      return secretName(name) && !NOT_HEADER.test(name) ? `${name}${gap ?? ':'}${HIDDEN}` : all;
+    })
+    .replace(/([?&](?:sig|hmac|code)=)[^\s&#"']+/gi, `$1${HIDDEN}`)
     .replace(MORE_SHAPES, HIDDEN)
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi, `$1${HIDDEN}@`)
+    .replace(/([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi, `$1${HIDDEN}@`)
     .replace(/(authorization:\s*(?:\w+\s+)?)[^\s"']+/gi, `$1${HIDDEN}`)
-    .replace(/([A-Za-z_][\w.-]*)=("[^"]*"|'[^']*'|[^\s&;"']+)/g, (all, name: string) =>
+    .replace(/([A-Za-z_][\w.-]{0,100})=("[^"]*"|'[^']*'|[^\s&;"']+)/g, (all, name: string) =>
       secretName(name) ? `${name}=${HIDDEN}` : all,
     )
     .replace(/(--?([A-Za-z][\w-]*)\s+)(?!-)("[^"]*"|'[^']*'|\S+)/g, (all, flag: string, name: string) =>
       secretName(name) ? `${flag}${HIDDEN}` : all,
     );
 }
+
+/** Programs whose short flags carry a password: glued to the flag, in the next word, or after `user:`. */
+const TOOLS: { program: RegExp; glued?: RegExp; next?: RegExp; user?: RegExp }[] = [
+  // `-p secret` would be the name of a database.
+  { program: /^(?:mysql|mariadb)/, glued: /^-p(?=.)/ },
+  { program: /^mongo/, next: /^-p$/ },
+  { program: /^sshpass$/, glued: /^-p(?=.)/, next: /^-p$/ },
+  { program: /^redis-cli$/, glued: /^-a(?=.)/, next: /^-a$/ },
+  { program: /^curl$/, user: /^(?:-[a-zA-Z]*[uU]|--(?:proxy-)?user)$/ },
+];
+const CURL_GLUED = /^((?:-[uU]|--(?:proxy-)?user=)["']?[^:"']*):.+?(["']?)$/;
+const ANY_TOOL = /mysql|mariadb|mongo|sshpass|redis-cli|curl/;
+
+/** The words of a command line with the passwords in short flags hidden; `before`: the words in front of them. */
+function maskFlags(words: readonly string[], before: readonly string[] = []): string[] {
+  let tool: (typeof TOOLS)[number] | undefined;
+  let last = '';
+  const read = (word: string): string => {
+    const flag = last;
+    last = word;
+    const bare = word.replace(/^["'(]+|["')]+$/g, '');
+    const program = TOOLS.find((t) => t.program.test(bare.slice(bare.lastIndexOf('/') + 1)));
+    // The value of a flag is not a program: `-u mysql`.
+    if (program && !flag.startsWith('-')) tool = program;
+    if (/^(?:\|\|?|&&?|;)$/.test(word)) tool = undefined;
+    if (!tool) return word;
+    if (tool.next?.test(flag)) {
+      // `sshpass -p secret ssh -p 22`: the next command's flags are its own.
+      tool = undefined;
+      return HIDDEN;
+    }
+    if (tool.user?.test(flag)) return word.replace(/^(["']?[^:"']*):.+?(["']?)$/, `$1:${HIDDEN}$2`);
+    if (tool.user && CURL_GLUED.test(word)) return word.replace(CURL_GLUED, `$1:${HIDDEN}$2`);
+    const glued = tool.glued?.exec(word)?.[0];
+    return glued ? `${glued}${HIDDEN}` : word;
+  };
+  before.forEach(read);
+  return words.map((word) => {
+    const masked = read(word);
+    // `;` may end a word: the next one starts another command.
+    if (word.endsWith(';')) tool = undefined;
+    return masked;
+  });
+}
+
+/** {@link maskFlags} over the commands in a text, also ones quoted as a whole (`sh -c '…'`). */
+function maskCommands(text: string): string {
+  if (!ANY_TOOL.test(text)) return text;
+  const parts = text.split(/((?:"[^"]*"|'[^']*'|[^\s"']|["'])+)/);
+  const words = parts.filter((_, i) => i % 2 === 1);
+  const masked = maskFlags(words).map((word, i) => {
+    const whole = /^(["'])(.*\s.*)\1$/s.exec(word);
+    return whole && word === words[i] ? `${whole[1]}${maskCommands(whole[2]!)}${whole[1]}` : word;
+  });
+  return parts.map((part, i) => (i % 2 === 1 ? masked[(i - 1) / 2]! : part)).join('');
+}
+
+/** `user:hash` pairs of a proxy's basic or digest auth. */
+const USERS = /(?:basic|digest)auth\.users$/i;
+const maskUsers = (value: string) => value.replace(/([^\s,:]+):[^\s,]+/g, `$1:${HIDDEN}`);
 
 /** A long run of mixed letters and digits: a key by its looks. */
 const RANDOM = /^(?=.*\d)(?=.*[A-Za-z])[\w+/=-]{32,}$/;
@@ -55,13 +149,18 @@ export function maskEnv(entry: string): string {
   const name = entry.slice(0, at);
   const value = entry.slice(at + 1);
   if (!value) return entry;
+  // The path of a webhook is its key; the host tells which one it is.
+  const hook = /webhook/i.test(name) && /^(https?:\/\/[^\s/?#]+[/?]).+/i.exec(value);
+  if (hook) return `${name}=${maskText(hook[1]!)}${HIDDEN}`;
   const path = value.startsWith('/');
   return secretName(name) || (!path && RANDOM.test(value)) ? `${name}=${HIDDEN}` : `${name}=${maskText(value)}`;
 }
 
-/** The words of a command: also the value in the word after `--password`. */
-export function maskArgs(args: readonly string[]): string[] {
+/** The words of a command: also the value in the word after `--password`. `before`: its program, when kept apart. */
+export function maskArgs(args: readonly string[], before: readonly string[] = []): string[] {
+  const flags = maskFlags(args, before);
   return args.map((a, i) => {
+    if (flags[i] !== a) return flags[i]!;
     const flag = /^--?([A-Za-z][\w-]*)$/.exec(args[i - 1] ?? '')?.[1];
     return flag && secretName(flag) && !a.startsWith('-') ? HIDDEN : maskText(a);
   });
@@ -79,8 +178,16 @@ export function maskInspect(data: unknown, key = ''): unknown {
     return data.map((e) => maskInspect(e));
   }
   if (!data || typeof data !== 'object') return data;
+  const d = data as Json;
+  // Docker keeps the program and its arguments apart.
+  const program: Record<string, string[]> = { Args: [str(d.Path)], Cmd: strings(d.Entrypoint) };
   return Object.fromEntries(
-    Object.entries(data).map(([k, v]) => [k, typeof v === 'string' && v && secretName(k) ? HIDDEN : maskInspect(v, k)]),
+    Object.entries(d).map(([k, v]) => {
+      if (typeof v === 'string' && v && secretName(k)) return [k, HIDDEN];
+      if (typeof v === 'string' && USERS.test(k)) return [k, maskUsers(v)];
+      if (program[k] && Array.isArray(v) && v.every((e) => typeof e === 'string')) return [k, maskArgs(v, program[k])];
+      return [k, maskInspect(v, k)];
+    }),
   );
 }
 

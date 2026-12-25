@@ -136,6 +136,10 @@ describe('config editing model (task 70)', () => {
       'Inbox › auto resolve minutes › question › urgent',
     );
     expect(keyLabel('resources.limits.cpus')).toBe('Resources › limits › CPUs');
+    // Free keys are one part, as written (VM-2998).
+    expect(keyLabel('tools.pins.python312Packages.requests')).toBe('Tools › pins › python312Packages.requests');
+    expect(keyLabel('tools.pins.php84Extensions.pdo_mysql')).toBe('Tools › pins › php84Extensions.pdo_mysql');
+    expect(keyLabel('tools.exclude.pi.example.com')).toBe('Tools › exclude › pi.example.com');
     expect(keyUnit('inbox.auto_resolve_minutes.question.low')).toBe('minutes');
     expect(keyUnit('history.retention_days.task')).toBe('days');
     expect(keyUnit('schedule.items')).toBeNull();

@@ -27,6 +27,9 @@
  * only) with fix-and-retry / allow-once / false-positive actions. Under `push_public` an auto push is a scan-only job
  * first; the approval is asked after a clean scan and its card shows it.
  *
+ * Cards follow pushes made without them (VM-2933, VM-3017): once the branch reached the mirror another way, its open
+ * "diverged", "blocked" and approval items close with a note.
+ *
  * Git LFS (task VM-2967, `mirror-lfs.ts`): the contents the pushed commits point to are copied to the mirror's LFS server
  * before the push; a mirror without LFS refuses commits that bring such files.
  */
@@ -383,6 +386,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     const sha = (await exec(['-C', cache, 'rev-parse', `${ref}^{commit}`])).trim();
     const dst = credentialArgs(target);
     const base = { repo: repo.name, mirror: mirror.name, branch, sha };
+    const awaitApproval = params.await_approval === true;
 
     // Pre-push scan (task VM-869): what the mirror lacks = the tip minus every mirror head we have.
     const heads = await step(`listing the branches of mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
@@ -390,6 +394,11 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     );
     // A diverged mirror branch (VM-1561): reset only on the owner's word (`reset_from`) or a one-way mirror (`force`).
     const mirrorSha = branch.startsWith(TAG_REF) ? '' : remoteOid(heads, ref);
+    if (awaitApproval && mirrorSha === sha) {
+      // Pushed another way meanwhile (VM-3017): there is nothing to ask the owner for.
+      log(`mirror ${mirror.name} ${branch} is already at ${sha.slice(0, 12)}: nothing to push`);
+      return { status: 'up_to_date', ...base };
+    }
     let reset: { from: string; dropped: DroppedCommit[]; dropped_count: number } | null = null;
     const behind =
       !!mirrorSha &&
@@ -525,7 +534,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
         { status: 'blocked', ...base, scan: scanJson },
       );
     }
-    if (params.await_approval === true) {
+    if (awaitApproval) {
       log(`clean: waiting for the owner's approval (${MIRROR_GATE})`);
       return { status: 'awaiting_approval', ...base, scan: scanJson };
     }
@@ -694,13 +703,22 @@ type ScanResult = {
   dropped_count?: number;
 };
 
+/** The findings of a scan as one comparable text; undefined without a scan. */
+const fingerprintsOf = (scan: MirrorScan | undefined): string | undefined =>
+  scan &&
+  scan.findings
+    .map((f) => f.fingerprint)
+    .sort()
+    .join('\n');
+
 /**
  * Auto mirror pushes after merges (`run.merged` and `task.merged` with a new `merge_to` head) and approved `push_public` items of
  * mirror pushes (`inbox.answered`); health items for mirror pushes that failed for good (`job.finished`), resolved by
  * the mirror's next `repo.mirrored`. Task VM-869: under `push_public` an auto push first runs as a scan-only job and
  * the approval is asked once it comes back clean (its card shows the scan); a push blocked by the scan opens a
  * "mirror push blocked" item instead of a health item, and its answers act (fix task, allow once, false positive).
- * A "mirror diverged" item closes on the next `repo.mirrored` of its branch too (VM-2933).
+ * A "mirror diverged" or "mirror push blocked" item closes on the next `repo.mirrored` of its branch too (VM-2933,
+ * VM-3017), an approval once a check finds the mirror at the branch's head.
  */
 export class MirrorTriggers {
   constructor(private readonly opts: MirrorTriggerOptions) {}
@@ -748,6 +766,12 @@ export class MirrorTriggers {
     });
   }
 
+  /** The result of the job a card was opened for; undefined when the job is gone. */
+  private cardResult(card: Partial<InboxItem>): ScanResult | undefined {
+    const jobId = JOB_MARKER.exec(card.context ?? '')?.[1];
+    return ((jobId && this.opts.repos.jobs.get(jobId)?.result) || undefined) as ScanResult | undefined;
+  }
+
   private afterRunMerge(projectId: string, payload: unknown): void {
     const data = payload as { repo?: string; base?: string; result?: { status?: string } } | null;
     const status = data?.result?.status;
@@ -788,9 +812,25 @@ export class MirrorTriggers {
         continue;
       }
       // An open approval already pushes the branch as it is when approved; the scan runs again then.
-      if (this.openItem(repo.project_id, MIRROR_GATE, mirrorTitle(repo.name, branch, mirror.name))) continue;
+      // A check at work may have fetched the branch before this merge and close that approval (VM-3017): scan then too.
+      if (
+        this.openItem(repo.project_id, MIRROR_GATE, mirrorTitle(repo.name, branch, mirror.name)) &&
+        !this.jobAtWork(repo, mirror.name, branch)
+      )
+        continue;
       enqueueMirrorPush(this.opts.jobs, repo, mirror, branch, 'system', { await_approval: true });
     }
+  }
+
+  private jobAtWork(repo: Repo, mirror: string, branch: string): boolean {
+    return this.opts.repos.jobs
+      .list({ project_id: repo.project_id, kind: MIRROR_PUSH_JOB, status: 'running' })
+      .some(
+        (j) =>
+          j.params.repo_id === repo.id &&
+          j.params.mirror === mirror &&
+          String(j.params.branch || repo.merge_to) === branch,
+      );
   }
 
   /** The approval of a clean scan-only job (task VM-869): the card shows the scan. */
@@ -816,15 +856,24 @@ export class MirrorTriggers {
     });
   }
 
-  /** A push blocked by its scan (task VM-869): one open item per repo/mirror/branch. */
+  /**
+   * A push blocked by its scan (task VM-869): one open item per repo/mirror/branch. Other findings than the open item
+   * lists get a new one (VM-3017): "Allow this once" and "Mark false positive" act on the findings the owner saw.
+   */
   private blocked(job: Job, result: ScanResult): void {
     const repo = this.opts.repos.repos.get(String(job.params.repo_id));
     if (!repo || !result.scan || !this.opts.block) return;
     const mirror = String(job.params.mirror);
     const branch = String(job.params.branch || repo.merge_to);
     const title = scanTitle(repo.name, branch, mirror);
-    if (this.openItem(repo.project_id, MIRROR_SCAN_GATE, title)) return;
     const scan = result.scan;
+    const found = fingerprintsOf(scan);
+    const open = this.openCards(repo.project_id, MIRROR_SCAN_GATE, title);
+    const same = (card: InboxItem) =>
+      card.context.includes(`(job ${job.id})`) || fingerprintsOf(this.cardResult(card)?.scan) === found;
+    if (open.some(same)) return;
+    for (const old of open)
+      this.closeCard(old, `a later push (job ${job.id}) was blocked by other findings, a new item lists them`);
     // A list, not a table: long paths and matches stay readable on a phone.
     const rows = scan.findings
       .slice(0, 50)
@@ -913,11 +962,9 @@ export class MirrorTriggers {
   private afterResetAnswer(item: Partial<InboxItem>): void {
     if (item.answer?.by !== 'owner' || item.answer.option !== RESET_MIRROR) return;
     const m = RESET_TITLE.exec(item.title ?? '');
-    const jobId = JOB_MARKER.exec(item.context ?? '')?.[1];
     const repo = m ? this.opts.repos.repos.getByName(item.project_id!, m[1]!) : undefined;
     const mirror = repo?.mirrors.find((x) => x.name === m![3]);
-    const job = jobId ? this.opts.repos.jobs.get(jobId) : undefined;
-    const from = (job?.result as ScanResult | null | undefined)?.mirror_sha;
+    const from = this.cardResult(item)?.mirror_sha;
     if (!m || !repo || !mirror || !from) {
       this.opts.log?.(`mirror reset item ${item.title ?? ''}: repo, mirror or job is gone`);
       return;
@@ -955,7 +1002,7 @@ export class MirrorTriggers {
           `\`vibem job logs ${job!.id}\`):\n\n${list}\n\nFor each finding: a real secret is revoked/rotated first ` +
           '(file a controller request for the owner), then removed from the code; files that must never be public ' +
           '(core dumps, keys, large binaries) are removed and ignored. The commits are already merged, so the history ' +
-          'that reaches the mirror still carries them: prepare the history rewrite (the owner pushes it, like VM-58) ' +
+          'that reaches the mirror still carries them: prepare the history rewrite (the owner pushes it) ' +
           'or, for a fake test value, add a `.gitleaksignore` entry with its fingerprint or change it to an obviously ' +
           'fake format. The next merge pushes the mirror again and scans the new range.',
         acceptance: [
@@ -992,7 +1039,16 @@ export class MirrorTriggers {
   private afterJob(job: Job | undefined): void {
     if (job?.kind !== MIRROR_PUSH_JOB) return;
     const result = (job.result ?? {}) as ScanResult;
-    if (job.status === 'succeeded' && result.status === 'awaiting_approval') return this.askApproval(job, result);
+    if (job.status === 'succeeded' && result.status === 'awaiting_approval') {
+      this.closeCards(job, MIRROR_SCAN_GATE, scanTitle, 'a later scan of the branch came back clean');
+      return this.askApproval(job, result);
+    }
+    if (job.status === 'succeeded' && result.status === 'up_to_date') {
+      const note = `the mirror already has the branch as it is now (\`${result.sha?.slice(0, 12) ?? ''}\`)`;
+      this.closeCards(job, MIRROR_GATE, mirrorTitle, note);
+      this.closeCards(job, MIRROR_SCAN_GATE, scanTitle, note);
+      return;
+    }
     if (job.status !== 'failed') return;
     if (result.status === 'blocked') return this.blocked(job, result);
     if (result.status === 'diverged' && this.opts.askReset) return this.diverged(job, result);
@@ -1023,12 +1079,34 @@ export class MirrorTriggers {
       mirrorHealthKey(data.repo_id, data.mirror),
       `pushed ${data.branch ?? ''} ${data.sha?.slice(0, 12) ?? ''}`.trim(),
     );
-    // The branch went out, so it no longer diverges: reset on the Repos page or the CLI, or fixed by hand (VM-2933).
+    // The branch went out, so it no longer diverges and nothing blocks it: reset or pushed on the Repos page or the CLI,
+    // or fixed by hand (VM-2933, VM-3017). One push at a time (the job queue), so this one is newer than its cards.
     const repo = this.opts.repos.repos.get(data.repo_id);
     if (!repo || !data.branch) return;
-    const title = resetTitle(repo.name, data.branch, data.mirror);
-    for (const card of this.openCards(repo.project_id, MIRROR_RESET_GATE, title))
-      this.closeCard(card, `\`${data.branch}\` was pushed to the mirror (\`${data.sha?.slice(0, 12) ?? ''}\`)`);
+    const { branch, mirror: name } = data;
+    const pushed = `\`${branch}\` was pushed to the mirror (\`${data.sha?.slice(0, 12) ?? ''}\`)`;
+    const about = { params: { repo_id: repo.id, mirror: name, branch } };
+    this.closeCards(about, MIRROR_RESET_GATE, resetTitle, pushed);
+    this.closeCards(about, MIRROR_SCAN_GATE, scanTitle, pushed);
+    if (!this.openItem(repo.project_id, MIRROR_GATE, mirrorTitle(repo.name, branch, name))) return;
+    // A tag never moves. A branch may have: merges ask for no scan while its approval is open, so a check compares the
+    // heads and closes the approval only when the mirror is not behind.
+    if (branch.startsWith(TAG_REF)) return this.closeCards(about, MIRROR_GATE, mirrorTitle, pushed);
+    const mirror = repo.mirrors.find((m) => m.name === name);
+    if (mirror) enqueueMirrorPush(this.opts.jobs, repo, mirror, branch, 'system', { await_approval: true });
+  }
+
+  /** Closes the master's open cards of one kind about the repo, mirror and branch of a push. */
+  private closeCards(
+    { params }: Pick<Job, 'params'>,
+    gate: string,
+    titleOf: (repo: string, branch: string, mirror: string) => string,
+    note: string,
+  ): void {
+    const repo = this.opts.repos.repos.get(String(params.repo_id));
+    if (!repo) return;
+    const title = titleOf(repo.name, String(params.branch || repo.merge_to), String(params.mirror));
+    for (const card of this.openCards(repo.project_id, gate, title)) this.closeCard(card, note);
   }
 
   private gated(projectId: string): boolean {

@@ -729,7 +729,7 @@ describe('NodeRunDispatcher', () => {
     expect(items[0]!.context).toContain('core.38601');
     expect(items[0]!.context).toContain('0123456789ab');
     expect(mdb.repos.tasks.get(task.id)?.handoff).toMatch(
-      /^done: x\n\nPush refused by the node \(VM-675\):\n- workspace: push refused: commit 0123456789ab adds core\.38601/,
+      /^done: x\n\nPush refused by the node \(huge file or core dump\):\n- workspace: push refused: commit 0123456789ab adds core\.38601/,
     );
     expect(mdb.repos.runs.get(run.id)?.reason).toContain('push refused');
 

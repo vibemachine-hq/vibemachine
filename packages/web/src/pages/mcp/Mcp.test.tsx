@@ -131,6 +131,15 @@ describe('quiet list and built-in drawer (VM-2801)', () => {
 });
 
 describe('Check now without a connected node (VM-2098)', () => {
+  it('Check all of the list is disabled with the reason too (VM-3014)', () => {
+    const none = render(<McpSettings />, [context7], [{ connected_at: null }]);
+    expect(none).toMatch(/<button[^>]*disabled=""[^>]*>Check all<\/button>/);
+    expect(none).toContain('No node is connected: a check runs on a connected node.');
+    const one = render(<McpSettings />, [context7], [{ connected_at: '2026-12-15T10:00:00Z' }]);
+    expect(one).toMatch(/<button(?![^>]*disabled="")[^>]*>Check all<\/button>/);
+    expect(one).not.toContain('No node is connected');
+  });
+
   it('is disabled with the reason up front instead of a 409; one connected node enables it', () => {
     const none = render(
       <McpDrawer server={context7} onClose={() => undefined} />,

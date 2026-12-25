@@ -51,6 +51,77 @@ describe('hidden values', () => {
   });
 });
 
+describe('shapes a name does not give away (VM-3026)', () => {
+  // secret-scan: allow (fake) — every value is made up
+  it.each([
+    ['WEBHOOK_URL=https://hooks.slack.com/services/T000/B000/madeup', `WEBHOOK_URL=https://hooks.slack.com/${HIDDEN}`],
+    ['WEBHOOK=https://ci.example.com/madeup?x=madeup', `WEBHOOK=https://ci.example.com/${HIDDEN}`],
+    ['WEBHOOK_PORT=9000', 'WEBHOOK_PORT=9000'],
+    ['NOTIFY=https://discord.com/api/webhooks/1/madeup', `NOTIFY=https://discord.com/api/webhooks/${HIDDEN}`],
+    ['TG=https://api.telegram.org/bot12:madeup/send', `TG=https://api.telegram.org/bot${HIDDEN}/send`],
+    ['CONFIG={"user":"a","password":"made\\"up","n":1}', `CONFIG={"user":"a","password":"${HIDDEN}","n":1}`],
+    ['CONFIG={\\"password\\": \\"madeup\\"}', `CONFIG={\\"password\\": \\"${HIDDEN}\\"}`],
+    ['CONFIG={"token":"madeup', `CONFIG={"token":"${HIDDEN}"`],
+    ['CONFIG={"api_keys":["madeup","madeup2"],"pin":1234}', `CONFIG={"api_keys":"${HIDDEN}","pin":"${HIDDEN}"}`],
+    ['CONFIG={"auth":true,"auths":{"r":{"auth":"madeup"}}}', `CONFIG={"auth":true,"auths":{"r":{"auth":"${HIDDEN}"}}}`],
+    ['HEADERS=X-Api-Key: made up', `HEADERS=X-Api-Key: ${HIDDEN}`],
+    ['SAS=https://x.example.com/f?sv=1&sig=madeup', `SAS=https://x.example.com/f?sv=1&sig=${HIDDEN}`],
+    ['USERS=admin:$apr1$madeup', `USERS=admin:${HIDDEN}`],
+    ['USERS=admin:$$2y$$05$$madeup', `USERS=admin:${HIDDEN}`],
+  ])('env %s', (entry, shown) => expect(maskEnv(entry)).toBe(shown));
+
+  it.each([
+    ['mysql -uroot -pmadeup shop', `mysql -uroot -p${HIDDEN} shop`],
+    ['/usr/bin/mysqladmin ping -pmadeup', `/usr/bin/mysqladmin ping -p${HIDDEN}`],
+    ['curl -H X-Api-Key:madeup http://web', `curl -H X-Api-Key:${HIDDEN} http://web`],
+    ['curl -su admin:madeup http://web', `curl -su admin:${HIDDEN} http://web`],
+    ['curl --user=admin:madeup http://web', `curl --user=admin:${HIDDEN} http://web`],
+    ['redis-cli -a madeup ping', `redis-cli -a ${HIDDEN} ping`],
+    ['sshpass -p madeup ssh -p 22 host', `sshpass -p ${HIDDEN} ssh -p 22 host`],
+  ])('command %s', (command, shown) => {
+    expect(maskText(command)).toBe(shown);
+    expect(maskArgs(command.split(' ')).join(' ')).not.toContain('madeup');
+    expect(maskArgs(['sh', '-c', `sleep 1; ${command}`])[2]).not.toContain('madeup');
+    expect(maskText(`sh -c '${command}'`)).not.toContain('madeup');
+  });
+
+  it('what only looks like them stays', () => {
+    for (const text of [
+      'registry.example.com/auth:1.2',
+      'node server.js -p 8080 -u node',
+      'mysqld --port 3306 -P3306',
+      'mysql -uroot -h db; ssh -p22 host',
+      'curl -u admin -o out http://web:80/x',
+      'cannot read auth: permission denied',
+      'https://ci.example.com/webhook',
+      'echo $1 $5',
+    ])
+      expect(maskText(text)).toBe(text);
+    expect(maskArgs(['curl', '-H', 'Accept: text/plain'])).toEqual(['curl', '-H', 'Accept: text/plain']);
+  });
+
+  it("in Docker's data: labels, and a program kept apart from its arguments", () => {
+    const masked = maskInspect({
+      Path: 'mysql',
+      Args: ['-pmadeup'],
+      Config: {
+        Entrypoint: ['curl'],
+        Cmd: ['-u', 'admin:madeup', 'http://web'],
+        Labels: { 'traefik.http.middlewares.a.basicauth.users': 'admin:$apr1$madeup,bob:madeup' },
+      },
+    });
+    expect(masked).toEqual({
+      Path: 'mysql',
+      Args: [`-p${HIDDEN}`],
+      Config: {
+        Entrypoint: ['curl'],
+        Cmd: ['-u', `admin:${HIDDEN}`, 'http://web'],
+        Labels: { 'traefik.http.middlewares.a.basicauth.users': `admin:${HIDDEN},bob:${HIDDEN}` },
+      },
+    });
+  });
+});
+
 const INSPECT = {
   Id: 'c'.repeat(64),
   Path: 'docker-entrypoint.sh',

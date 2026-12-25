@@ -267,7 +267,7 @@ describe('integrations page (VM-1037)', () => {
     ];
     const both = render('/integrations/registry', two as Integration[]).replace(/<!-- -->/g, '');
     expect(both).toMatch(/>Also on<\/dt><dd[^>]*>Git<\/dd>/);
-    expect(both).toMatch(/>Projects<\/dt><dd[^>]*>shop<\/dd>/);
+    expect(both).toMatch(/>Projects<\/dt><dd[^>]*>Shop<\/dd>/);
     expect(both).toContain('lg:grid-cols-2');
   });
 
@@ -707,18 +707,18 @@ describe('integrations model (VM-1037)', () => {
     });
     expect(
       usedBy(base.id, [
-        { slug: 'shop', roles: roles('repo_host', 'project') },
-        { slug: 'docs', roles: roles('issue_sources', 'global') },
-        { slug: 'x' },
+        { name: 'Shop', roles: roles('repo_host', 'project') },
+        { name: 'Docs', roles: roles('issue_sources', 'global') },
+        { name: 'X' },
       ]),
     ).toEqual([
-      { slug: 'shop', roles: ['Git'], inherited: false },
-      { slug: 'docs', roles: ['Trackers'], inherited: true },
+      { name: 'Shop', roles: ['Git'], inherited: false },
+      { name: 'Docs', roles: ['Trackers'], inherited: true },
     ]);
     expect(globalRoles('ntfy', { notify: ['webpush', 'ntfy'], repo_host: 'builtin' })).toEqual(['Notifications']);
     expect(globalRoles('x', undefined)).toEqual([]);
     expect(allowedText([], projects)).toBe('all projects');
-    expect(allowedText([projects[1]!.id], projects)).toBe('docs');
+    expect(allowedText([projects[1]!.id], projects)).toBe('Docs');
     expect(allowedText(['a', 'b', 'c', 'd'], projects)).toBe('4 projects');
   });
 });
@@ -820,7 +820,7 @@ describe('removing an integration in use (VM-2560)', () => {
         </QueryClientProvider>,
       );
     };
-    expect(page(54)).toContain('many-53: Trackers');
+    expect(page(54)).toContain('Many 53: Trackers');
     expect(page(54)).not.toContain('could not be read');
     expect(page(53)).toContain('some projects could not be read');
   });

@@ -5676,7 +5676,7 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<boolean> {
 const AUTOCOMMIT_SCRIPT = `cd "$1" 2>/dev/null || { echo "VIBEM_AUTOCOMMIT error no workspace"; exit 0; }
 prefix="$2"; n="$3"; name="$4"; email="$5"; shift 5
 g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }
-# The number continues the branch's own auto-commits: a resumed session's counter starts at 1 again (task 448).
+# The number continues the branch's own auto-commits: a resumed session's counter starts at 1 again.
 last=$(g log --format=%s -n 500 2>/dev/null | sed -n "s/^$prefix \\([0-9][0-9]*\\)$/\\1/p" | head -n 1)
 if [ -n "$last" ] && [ "$last" -ge "$n" ] 2>/dev/null; then n=$((last + 1)); fi
 subject="$prefix $n"

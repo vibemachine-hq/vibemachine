@@ -341,6 +341,8 @@ export function CardAnswers({
   footStart,
   reasonRequest = null,
   onReasonClosed,
+  keptNote = '',
+  onNote,
 }: {
   item: InboxItem;
   focused: boolean;
@@ -356,10 +358,17 @@ export function CardAnswers({
   reasonRequest?: string | null;
   /** The swipe's ReasonDialog closed (sent or cancelled). */
   onReasonClosed?: () => void;
+  /** The note typed before: these controls are gone while an answer is held, Undo brings them back (VM-3029). */
+  keptNote?: string;
+  onNote?: (note: string) => void;
 }) {
   const controls: CardControls = cardControls(item);
-  const [noteOpen, setNoteOpen] = useState(false);
-  const [note, setNote] = useState('');
+  const [noteOpen, setNoteOpen] = useState(keptNote !== '');
+  const [note, setNoteText] = useState(keptNote);
+  const setNote = (text: string) => {
+    setNoteText(text);
+    onNote?.(text);
+  };
   // A negative option (Reject…, Failed…, Declined…, Change…) asks for its reason in the ReasonDialog (VM-931).
   const [picked, setReason] = useState<AnswerControl | null>(null);
   const requested = reasonRequest ? (controls.controls.find((c) => c.key === reasonRequest) ?? null) : null;
@@ -465,6 +474,8 @@ export function CardAnswers({
           onCancel={closeReason}
           onSend={({ text, attachments }) => {
             closeReason();
+            // Undo brings the reason back too.
+            onNote?.(text);
             onAnswer(reason.key, text, answerLabel(controls, reason.key), attachments);
           }}
         />

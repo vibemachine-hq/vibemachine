@@ -62,7 +62,7 @@ export const DoctorAction = named(
     /** Only a link to the page where it is fixed. */
     doctorAction('open', { page: z.enum(DOCTOR_PAGES), node_id: z.string().nullable() }),
   ]),
-  'What a client can do about a self-test result (task VM-2820)',
+  'What a client can do about a self-test result',
 );
 export type DoctorAction = z.infer<typeof DoctorAction>;
 
@@ -233,6 +233,8 @@ export const FixPlanRequest = named(
       steps: z.array(FixStep).min(1).max(FIX_PLAN_MAX_STEPS),
       /** Re-run the self-test afterwards (default true). */
       rerun_doctor: z.boolean().default(true),
+      /** Check only (VM-2841): the probe it would run through and each step's dangers; nothing runs, no approval. */
+      dry_run: z.boolean().default(false),
     })
     .strict()
     .refine(targetGiven, { message: 'node or probe is required' }),
@@ -243,8 +245,8 @@ export const FixStepResult = z.object({
   title: z.string(),
   command: z.string(),
   dangers: z.array(ProvisionDanger),
-  /** `skipped`: an earlier step failed. */
-  status: z.enum(['ok', 'failed', 'skipped']),
+  /** `skipped`: an earlier step failed; `planned`: a dry run, nothing ran. */
+  status: z.enum(['ok', 'failed', 'skipped', 'planned']),
   result: ProbeExecResult.nullable(),
 });
 export type FixStepResult = z.infer<typeof FixStepResult>;

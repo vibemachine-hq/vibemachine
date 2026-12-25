@@ -7175,7 +7175,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     Moving a project (task VM-1355): the owner pushes its repos to the new provider and points their remotes there,
     then `POST /projects/:id/git-provider` switches `git_provider` (refused while a repo the old provider still hosts
     is not on the new one); repos the new provider hosts get its access when the owner set their remote
-    (`remote_trusted`), the check names the others, each with the command that connects it (VM-2962); the old provider's PR/issue links are dropped. In the web UI: project settings,
+    (`remote_trusted`), the check names the others, each with its address and a Connect button that sends the
+    same remote as the owner and checks again (VM-3021), and the command for it (VM-2962); the old provider's PR/issue links are dropped. In the web UI: project settings,
     Repos & Git, "Move to another provider…" (expert mode, VM-2832), with the check per repo before the move. A provider whose credential expires within
     a session (a GitHub App installation token) serves the node's clones and pushes through the master's git proxy
     (node token, `VIBEM_GIT_NODE_PROXY_REPOS`), never a copy held on the node.
@@ -7292,7 +7293,12 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   denied paths as `*:<file>:denied-path` — to the project's `mirrors.scan_allow`, then pushes again through the gate)
   and **Leave blocked**. Under `push_public` an auto push is first a scan-only job (`await_approval`): a clean scan
   returns `{status: awaiting_approval, scan}` and only then opens the approval, whose card starts with `scan: clean
-  (N commits, gitleaks vX, t s)`; approving runs a push job, which scans again (new commits included). Without the
+  (N commits, gitleaks vX, t s)`; approving runs a push job, which scans again (new commits included). An open item
+  follows what happens without it (VM-3017): a successful push of the branch, or a later clean scan of it, closes its
+  "Mirror push blocked" item with a note; a push blocked by other findings closes it for a new item, so an answer only
+  allows findings it showed. After a push with an approval still open a scan-only job compares the heads: a mirror
+  already at the branch's head ends it with `{status: up_to_date}` and closes the approval, a mirror that is behind
+  keeps it (the approval of a pushed tag closes at once). Without the
   gate a clean scan pushes straight away. Results (`scan {status, commits, range, gitleaks, duration_ms, findings,
   allowed, at}`) stay on the job (`vibem job logs` has one line per finding and the summary) and the Repos page shows
   the last scan and last push per mirror from the project's `mirror_push` jobs. Merge commits' own changes are not
@@ -7872,6 +7878,13 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   audited as \`node.inspect\`, and only the owner and the global controller may call it. Fixes still need root: a
   probe (the bootstrap line) — the owner-approved node exec (task VM-347) will be the other way. An offline node
   without a probe answers 409 \`no_probe\`.
+  *Machine console (task VM-2841):* node page › System, expert mode, owner only: **Inspect** (through the node or as
+  root through the probe, chosen by the owner), **Fix plan** (steps, optionally as an update plan, §17.36) and **Run a
+  command** (§17.41). Nothing runs before a dialog showed the exact commands and the target. A fix plan is first sent
+  with `dry_run: true`: the master answers its refusals, the probe and each step's dangers, runs nothing and asks for no
+  approval. The answers of inspect, fix and update plans are redacted like a job log. Commands run for a node carry its
+  `node_id` in the activity log, so `GET /activity?node=` lists them with their author; only node commands (jobs) keep
+  their output. Phones show Inspect and the earlier commands.
 
 - **Health items** (task VM-125, part A): inbox type `health` ("System health"), raised and resolved by code — never by
   an LLM — through one helper (`packages/master/src/inbox/health.ts`): one open item per `dedup_key` (the episode,

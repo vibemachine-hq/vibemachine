@@ -11,7 +11,13 @@ import {
   type ConfigDocument,
   type NetworkPolicy,
 } from '@vibem/shared';
-import { configPathKeys, EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
+import {
+  configFreeKey,
+  configPathKeys,
+  EXPLICIT_NULL,
+  MODE_DEFAULT_GROUPS,
+  MODE_DEFAULT_KEY,
+} from '@vibem/shared/light';
 import { plainIssue } from '../lib/api.js';
 import { intakeText } from './intakeRules.js';
 
@@ -24,6 +30,8 @@ export interface ConfigRow {
   overridden: { source: ConfigLayer; value: unknown }[];
   /** An environment variable overrides the value at runtime (task 530). */
   env_override?: { name: string; value: unknown };
+  /** A folded default with a staged value in `value` (`foldModeRows`): what it has once that edit is undone. */
+  unedited?: { value: unknown };
 }
 
 export interface ConfigSection {
@@ -169,10 +177,15 @@ function words(segment: string): string {
 /**
  * Human label of a config key, derived from its path (the shared schema carries no titles): segments become words
  * joined by `›`, the first capitalised — `inbox.auto_resolve_minutes.question.urgent` →
- * `Inbox › auto resolve minutes › question › urgent` (task 349).
+ * `Inbox › auto resolve minutes › question › urgent` (task 349). A free key (a pinned package, a node name) is one part,
+ * as it is written, dots included (VM-2998).
  */
 export function keyLabel(path: string): string {
-  const label = path.split('.').map(words).filter(Boolean).join(' › ');
+  const free = configFreeKey(path);
+  const label = configPathKeys(path)
+    .map((key) => (key === free ? key : words(key)))
+    .filter(Boolean)
+    .join(' › ');
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
@@ -608,6 +621,11 @@ export function foldModeRows(
     const saved = mostCommon(list, (m) => m.row.value);
     const top = mostCommon(list, (m) => valueOf(m.row));
     const value = staged ? own.value : valueOf(top.row);
+    // Undoing the default's edit drops the mode edits that go with it (`unstageModeDefault`); the owner's own stay.
+    const afterUndo = (r: ConfigRow) => {
+      const p = pending.get(r.path);
+      return p?.kind === 'set' ? p.value : r.value;
+    };
     // Under a staged default a mode this layer does not name (or no longer names) gets the default's value.
     const follows = (r: ConfigRow) => {
       const p = pending.get(r.path);
@@ -625,7 +643,13 @@ export function foldModeRows(
       key,
       own?.kind === 'reset'
         ? { path: key, value: saved.row.value, source: layer, overridden: [{ source, value }] }
-        : { path: key, value, source, overridden: [] },
+        : {
+            path: key,
+            value,
+            source,
+            overridden: [],
+            ...(staged ? { unedited: { value: afterUndo(mostCommon(list, (m) => afterUndo(m.row)).row) } } : {}),
+          },
     );
     const hidden = modes.filter((m) => {
       const p = pending.get(m.row.path);

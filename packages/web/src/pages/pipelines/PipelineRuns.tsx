@@ -34,6 +34,7 @@ import {
   type TargetEntity,
 } from './model.js';
 import { latestError } from '../../lib/latestError.js';
+import { openClean } from '../../lib/openClean.js';
 
 export const runsKey = (pipelineId: string) => ['pipelines', 'runs', pipelineId] as const;
 export const runKey = (runId: string) => ['pipelines', 'run', runId] as const;
@@ -179,6 +180,10 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
       done(r);
     },
   });
+  const askRerun = (step: string | null) => {
+    openClean(rerun);
+    setRerunFrom(step);
+  };
   // Runs outlive their pipeline (VM-2100): a deleted one (or a newer pipeline of the same name) leaves the run as a
   // record, read-only, with the way back to the pipelines list.
   const removed = q.data !== undefined && pipelineRemoved(q.data, pipeline.data, isNotFound(pipeline.error));
@@ -234,7 +239,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
               <Square size={12} aria-hidden="true" /> Cancel
             </Button>
           ) : firstFailed ? (
-            <Button disabled={!!rerunWhy} title={rerunWhy} onClick={() => setRerunFrom(firstFailed)}>
+            <Button disabled={!!rerunWhy} title={rerunWhy} onClick={() => askRerun(firstFailed)}>
               <RotateCcw size={13} aria-hidden="true" /> Rerun from {firstFailed}
             </Button>
           ) : null}
@@ -364,7 +369,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
         logs={run.logs}
         active={active}
         rerunnable={allowed}
-        onRerun={(s) => setRerunFrom(s)}
+        onRerun={askRerun}
         rerunWhy={rerunWhy}
         entities={entities}
       />

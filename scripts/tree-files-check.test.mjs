@@ -114,6 +114,24 @@ describe('tree files check (VM-678)', () => {
     }
   });
 
+  it('flags files attached to a task or message in any folder (VM-3018)', () => {
+    const files = [
+      'packages/web/src/attachments/task-VM-1/101500-shot.png',
+      'attachments/2026-12-25/notes.txt',
+      'src/attachments/index.ts',
+      'src/attachments/task-list.ts',
+    ];
+    for (const f of files) {
+      mkdirSync(join(dir, f, '..'), { recursive: true });
+      writeFileSync(join(dir, f), 'x');
+    }
+    const problems = checkFiles(
+      dir,
+      files.map((f) => join(dir, f)),
+    );
+    expect(problems.map((p) => p.file)).toEqual(files.slice(0, 2));
+  });
+
   it('passes on this repository', () => {
     const script = fileURLToPath(new URL('./tree-files-check.mjs', import.meta.url));
     const out = execFileSync('node', [script], { encoding: 'utf8' });

@@ -484,6 +484,10 @@ describe('global settings (task 326)', () => {
     expect(adv).not.toContain('All settings ›');
     expect(adv).toContain('stall.cooldown_minutes');
     expect(adv).toMatch(/role="radio" aria-checked="true"[^>]*>Advanced</);
+    // A key edited elsewhere: its name in words and where (VM-3019).
+    expect(
+      render('/settings?section=general&setting=notifications.routes.run_failed').replace(/<[^>]+>/g, ''),
+    ).toContain('Edit “Channels for Run failed” in Settings › Notifications.');
   });
 
   it('How agents work: models, then a Task types block for research and design, no research/design modes (VM-1841)', () => {
@@ -695,7 +699,7 @@ describe('global settings (task 326)', () => {
       events: null,
       version: 1,
     });
-    expect(render('/integrations/git', undefined, [mirror([P])])).toContain('Only for shop');
+    expect(render('/integrations/git', undefined, [mirror([P])])).toContain('Only for Shop');
     expect(render('/integrations/git', undefined, [mirror([])])).not.toContain('Only for');
     expect(mirrorOf([mirror([P])], 'gitea-home')?.allowed_projects).toEqual([P]);
     expect(mirrorOf([mirror([P])], 'other')).toBeNull();

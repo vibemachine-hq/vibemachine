@@ -81,7 +81,7 @@ function compactionChange(defaultPath: string, before: unknown): ConfigLayerChan
       use: defaultPath,
       note:
         `\`${path}.*.${leaf}\` set ${JSON.stringify(value)} for every mode → \`${defaultPath}\` (one value; modes listed ` +
-        'later are exceptions, VM-1739)',
+        'later are exceptions)',
     };
   }
   const shown = typeof first === 'string' ? first : JSON.stringify(first);
@@ -91,7 +91,7 @@ function compactionChange(defaultPath: string, before: unknown): ConfigLayerChan
     use: defaultPath,
     note:
       `\`${path}\` set ${shown} for every mode → \`${defaultPath}\` (one value; modes listed later are ` +
-      'exceptions, VM-1683)',
+      'exceptions)',
   };
 }
 
@@ -133,7 +133,7 @@ function migrateControllerSkills(
         value: skills.controller,
         use: 'skills.controller',
         note:
-          '`skills.controller`: the built-in skill `file-bug` was removed from VibeMachine (VM-1733); the list ' +
+          '`skills.controller`: the built-in skill `file-bug` was removed from VibeMachine; the list ' +
           'is the new default without it (a custom skill named `file-bug` would be kept)',
       },
     ],
@@ -173,7 +173,7 @@ function migrateAccountOrder(
         note:
           `\`limits.account_order\` ${JSON.stringify(order)} → account priorities` +
           `${set.length ? ` (${set.join(', ')})` : ' (already in that order)'}: an account's priority picks among ` +
-          'the accounts of a provider (VM-1728)',
+          'the accounts of a provider',
       },
     ],
   };

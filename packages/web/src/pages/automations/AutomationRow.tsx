@@ -144,6 +144,7 @@ export function AutomationRow({
   trigger: ReactNode;
   last: ReactNode;
   actions?: ReactNode;
+  /** The ⋮ menu; empty = no ⋮ button. */
   menu: readonly RowMenuItem[];
   /** The ⋮ button's name: "nightly: edit, delete". */
   menuLabel: string;
@@ -179,7 +180,7 @@ export function AutomationRow({
         <span className={`${GRID.last} ${wide.last} ${fade}`}>{last}</span>
         <span className={`${GRID.actions} ${wide.actions}`}>
           {actions}
-          <RowMenu items={menu} label={menuLabel} />
+          {menu.length ? <RowMenu items={menu} label={menuLabel} /> : null}
         </span>
       </div>
       {extra ? <div className="min-w-0 pl-7 text-[12px] break-words">{extra}</div> : null}

@@ -258,11 +258,15 @@ interface Delim {
   after: string;
 }
 
+/** Text that ends in an opening bracket or quote; a straight quote opens at the start, after a space or a bracket. */
+const OPENING = /[\p{Ps}\p{Pi}„‚]$|(?:^|[\s\p{Ps}])["']$/u;
+
 /**
  * The run of `src[i]` and whether it may open or close emphasis. As in CommonMark a run before a space opens nothing and
- * one after a space closes nothing; `_` works only at the edge of a word. More lenient than CommonMark: `**Note:**text`
- * is bold. Stricter, so that globs and products keep their stars: a star after `/` opens nothing (`src/**, docs/**`) and
- * inside a path closes nothing (`src/*.ts`); a star run before a slash and a star, `*.ts` and `2*3` are text.
+ * one after a space closes nothing, nor does one between an opening bracket or quote and a word (`(**bold**)`, VM-3008);
+ * `_` works only at the edge of a word. More lenient than CommonMark: `**Note:**text` is bold. Stricter, so that globs
+ * and products keep their stars: a star after `/` opens nothing (`src/**, docs/**`) and inside a path closes nothing
+ * (`src/*.ts`); a star run before a slash and a star, `*.ts` and `2*3` are text.
  */
 function delimAt(src: string, i: number): Delim {
   const ch = src[i]!;
@@ -273,7 +277,7 @@ function delimAt(src: string, i: number): Delim {
   const after = src[end] ?? '';
   const rest = src.slice(end, end + 3);
   let open = /\S/.test(after) && !(/\S/.test(before) && /^(?:[,;:!?)]|\.(?!\w))/.test(rest));
-  let close = /\S/.test(before);
+  let close = /\S/.test(before) && !(/[\p{L}\p{N}]/u.test(after) && OPENING.test(src.slice(Math.max(0, i - 2), i)));
   if (ch === '_') {
     open &&= !/[\p{L}\p{N}]/u.test(before);
     close &&= !/[\p{L}\p{N}]/u.test(after);

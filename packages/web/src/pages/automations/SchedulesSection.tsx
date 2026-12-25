@@ -28,6 +28,7 @@ import { useFormProblems, type FormProblem } from '../../ui/formProblems.js';
 import { cronFormOf, cronOfForm, EVERY, EVERY_LABELS, type CronForm, type Every } from './cronForm.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
 import { latestError } from '../../lib/latestError.js';
+import { openClean } from '../../lib/openClean.js';
 
 export const schedulesKey = (projectId: string | null) => ['schedules', projectId ?? 'global'] as const;
 const TZ_KEY = ['config', 'effective', 'timezone'] as const;
@@ -293,7 +294,15 @@ function ScheduleRow({
       menuLabel={`${s.name}: edit, delete`}
       menu={[
         { label: 'Edit…', aria: `Edit ${s.name}`, onSelect: onEdit },
-        { label: 'Delete…', aria: `Delete ${s.name}`, danger: true, onSelect: () => setRemoving(true) },
+        {
+          label: 'Delete…',
+          aria: `Delete ${s.name}`,
+          danger: true,
+          onSelect: () => {
+            openClean(remove);
+            setRemoving(true);
+          },
+        },
       ]}
       extra={
         error || failed ? (

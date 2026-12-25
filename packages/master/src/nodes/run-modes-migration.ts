@@ -91,7 +91,7 @@ export function migrateNodeRunModes(db: MasterDatabase, now: () => number = Date
     blocking: false,
     title: `Node settings: the research and design modes are gone from ${names.length} node${names.length === 1 ? '' : 's'}`,
     context: [
-      'Research and design tasks run as dev runs (VM-1839), so these node settings and scopes had no effect:',
+      'Research and design tasks run as dev runs, so these node settings and scopes had no effect:',
       '',
       ...lines,
       '',

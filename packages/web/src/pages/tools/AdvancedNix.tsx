@@ -21,6 +21,7 @@ import { useNodeList } from '../NodesPage.js';
 import { NODE_STATE_TONE, nodeStateLabel, shortRev } from './packages-model.js';
 import { usePackages, useToolsRefresh } from './parts.js';
 import { latestError } from '../../lib/latestError.js';
+import { openClean } from '../../lib/openClean.js';
 import { ActionNote, type ActionResult } from './ActionNote.js';
 
 const ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/;
@@ -84,7 +85,14 @@ function MigrationBanner() {
           <span className="font-mono">packages.shared</span> / <span className="font-mono">packages.project</span>, but
           only the tool lists are edited now. The migration moves them into the tool lists; no node loses a package.
         </p>
-        <Button onClick={() => setOpen(true)}>Preview migration…</Button>
+        <Button
+          onClick={() => {
+            openClean(apply);
+            setOpen(true);
+          }}
+        >
+          Preview migration…
+        </Button>
       </div>
       {open ? (
         <Dialog
@@ -216,7 +224,13 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
         >
           nixpkgs <b className="text-tx">{channel ?? '…'}</b> · {current ? shortRev(current) : '…'}
         </span>
-        <Button onClick={() => preview.mutate()} disabled={preview.isPending || !current}>
+        <Button
+          onClick={() => {
+            openClean(move);
+            preview.mutate();
+          }}
+          disabled={preview.isPending || !current}
+        >
           <RefreshCw size={14} aria-hidden="true" className={preview.isPending ? 'animate-spin' : ''} />
           Update…
         </Button>

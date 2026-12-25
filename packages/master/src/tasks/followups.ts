@@ -196,7 +196,7 @@ export class FollowupService {
     const created = this.opts.db.transaction(() => {
       const description = [
         text?.trim(),
-        `Follow-up (VM-887): waits in the backlog until ${triggerText(kind, refLabel, env)}; then ${
+        `Follow-up: waits in the backlog until ${triggerText(kind, refLabel, env)}; then ${
           target === 'dev' ? 'it becomes ready' : 'the project controller is told to do it'
         }.`,
       ]

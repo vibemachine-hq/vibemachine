@@ -6,6 +6,7 @@
  * Credentials: rows, answers, events and logs carry vault secret names only. Values are revealed in memory for one
  * adapter call and scrubbed from everything the adapter answers (errors, versions, identities, details).
  */
+import { maskUrlSecrets } from '../server-environment.js';
 import {
   aiRunModes,
   aiServesMode,
@@ -143,9 +144,16 @@ export function scopeGapText(gaps: readonly RoleScopeGap[]): string {
   return parts.join('; ');
 }
 
+/**
+ * The URL as answers, events and texts show it (VM-3027): a git provider's may come from `VIBEM_GITEA_URL` with a
+ * password or a token in it. The others are edited here, so their form needs the URL as it is stored.
+ */
+const shownUrl = (row: Pick<IntegrationRow, 'url' | 'migrated_table'>): string | null =>
+  row.url && row.migrated_table === 'git_providers' ? maskUrlSecrets(row.url) : row.url;
+
 /** Where a token's scopes are granted, in words (the provider's token settings). */
 function scopeWhere(row: { provider: string; url: string | null }): string {
-  const host = row.url ? row.url.replace(/\/+$/, '') : null;
+  const host = row.url ? maskUrlSecrets(row.url).replace(/\/+$/, '') : null;
   switch (row.provider) {
     case 'gitea':
     case 'forgejo':
@@ -598,7 +606,7 @@ export class IntegrationService {
       version: row.version,
       provider: row.provider,
       kinds: row.kinds,
-      url: row.url,
+      url: shownUrl(row),
       auth: row.auth,
       settings: row.settings,
       capabilities: { items: row.capabilities, detected_at: row.detected_at },
@@ -935,7 +943,7 @@ export class IntegrationService {
         name: row.name,
         provider: row.provider,
         kinds: row.kinds,
-        url: row.url,
+        url: shownUrl(row),
         enabled: row.enabled,
         version: row.version,
         ...data,
@@ -1768,8 +1776,8 @@ export class IntegrationService {
         title: `Integration ${row.name} is failing`,
         context: [
           via === 'delivery'
-            ? `Notifications sent through the ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} do not arrive: ${next.failures} failed send${next.failures === 1 ? '' : 's'} or check${next.failures === 1 ? '' : 's'} in a row. Events routed only to it reach nobody.`
-            : `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} failed ${next.failures} health check${next.failures === 1 ? '' : 's'} in a row.`,
+            ? `Notifications sent through the ${row.provider} integration ${row.name}${row.url ? ` (${shownUrl(row)})` : ''} do not arrive: ${next.failures} failed send${next.failures === 1 ? '' : 's'} or check${next.failures === 1 ? '' : 's'} in a row. Events routed only to it reach nobody.`
+            : `The ${row.provider} integration ${row.name}${row.url ? ` (${shownUrl(row)})` : ''} failed ${next.failures} health check${next.failures === 1 ? '' : 's'} in a row.`,
           `Error: ${next.error ?? 'unknown'}`,
           `Kinds: ${row.kinds.join(', ')}. Projects: ${this.affected(row)}.`,
           `Check it with \`vibem integration test ${row.name}\`; fix the credential with \`vibem integration set ${row.name} --token -\`.`,
@@ -1810,7 +1818,7 @@ export class IntegrationService {
           ? `Integration ${row.name}: nodes will not be able to pull`
           : `Integration ${row.name} lacks ${all.length === 1 ? 'a scope' : 'scopes'}: ${all.join(', ')}`,
       context: [
-        `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} answers, but its credential cannot do what its role needs:`,
+        `The ${row.provider} integration ${row.name}${row.url ? ` (${shownUrl(row)})` : ''} answers, but its credential cannot do what its role needs:`,
         ...gaps.map(
           (g) =>
             `- ${g.capability} (${g.kind}): missing ${g.missing_scopes.join(', ')}${g.detail ? ` (${g.detail})` : ''}`,

@@ -16,6 +16,7 @@ import { Check, ChevronLeft, Download, EllipsisVertical, Pencil, Plus, Search, S
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage, isNotFound } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -764,7 +765,14 @@ function EntryView({
                 {stale ? 'Make current' : 'Mark stale'}
               </Button>
             ) : null}
-            <Button kind="danger" label="Delete entry" onClick={() => setDeleting(true)}>
+            <Button
+              kind="danger"
+              label="Delete entry"
+              onClick={() => {
+                openClean(del);
+                setDeleting(true);
+              }}
+            >
               <Trash2 size={13} aria-hidden="true" />
             </Button>
           </div>

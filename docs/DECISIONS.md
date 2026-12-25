@@ -7319,3 +7319,10 @@ looks like the node's: when the image carries the label too, the container goes 
 containers. Without `--purge` containers are stopped, not removed, so the node of a reinstall reports how the runs ended.
 On macOS a process group number alone is no proof after a reboot, so the uninstaller makes the node's own check (boot id
 and start time of the leader) and names a group it cannot tell.
+
+### 2026-12-25 — The machine console checks a fix plan with a dry run; inspect and plan output is redacted (agent decision, VM-2841)
+
+The page has to name the dangers before the start, and only the master's guard knows them, so `POST /diagnostics/fix`
+takes `dry_run: true`: the same refusals, the probe and each step's dangers, without running anything and without an
+approval. The answers of inspect, fix and update plans went out as the machine sent them; they are now redacted like a
+job log, for controllers too. Their commands carry the node in the activity log (`GET /activity?node=`).

@@ -440,7 +440,8 @@ export function mirrorStatus(jobs: readonly MirrorJobLike[], repoId: string, mir
         // A push that failed earlier (network, credential) or a reset the scan blocked says nothing about it.
       } else if (j.status === 'succeeded' || (r.status === 'blocked' && !j.params.reset_from)) settled.add(branch);
     }
-    if (!out.last) {
+    // `up_to_date`: a check that found nothing to push (VM-3017), no push of its own.
+    if (!out.last && r.status !== 'up_to_date') {
       const result: MirrorPushResult =
         r.status === 'blocked'
           ? 'blocked'

@@ -4,6 +4,7 @@
  * the owner adds, and marks one as the default for new projects. Every project records its provider at creation and
  * keeps it when the default changes; services resolve the provider per project ({@link ProjectGit}).
  */
+import { maskUrlSecrets } from '../server-environment.js';
 import type {
   ExtensionRegistry,
   GitProvider,
@@ -78,6 +79,11 @@ export function setupProviderName(url: string): string {
     .replace(/-+$/, '');
   return slug ? `gitea-${slug}` : 'gitea-main';
 }
+
+/**
+ * A provider's URL as answers, events and texts show it (VM-3027): `VIBEM_GITEA_URL` may hold a password or a token.
+ */
+const shownUrl = (url: string | null | undefined): string | null => (url ? maskUrlSecrets(url) : null);
 
 export class GitProviderService implements ProjectGit {
   private readonly added = new Map<string, { version: number; git: GitProvider }>();
@@ -204,7 +210,7 @@ export class GitProviderService implements ProjectGit {
       name: row.name,
       version: row.version,
       kind: row.kind,
-      url: row.url ?? git?.url ?? null,
+      url: shownUrl(row.url ?? git?.url),
       owner: row.owner,
       token_secret: row.token_secret,
       is_default: row.is_default,
@@ -288,7 +294,12 @@ export class GitProviderService implements ProjectGit {
         owner: body.owner ?? null,
         token_secret: this.tokenSecret(body.name, url, body.token_secret, null, actor, kind),
       });
-      this.publish('git_provider.created', created, actor, `git provider ${created.name} added (${created.url})`);
+      this.publish(
+        'git_provider.created',
+        created,
+        actor,
+        `git provider ${created.name} added (${shownUrl(created.url)})`,
+      );
       return created;
     });
     return this.entry(row, this.repos.usage());
@@ -341,7 +352,8 @@ export class GitProviderService implements ProjectGit {
     checkVersion(row, ifMatch);
     const rename = body.name !== undefined && body.name !== name ? body.name : undefined;
     if (rename) this.checkFreeName(rename, body.url ?? row.url ?? '');
-    const url = body.url !== undefined ? body.url.replace(/\/+$/, '') : undefined;
+    // A client that sends every field back sends the masked URL it was shown: unchanged.
+    const url = body.url !== undefined && body.url !== shownUrl(row.url) ? body.url.replace(/\/+$/, '') : undefined;
     const updated = this.atomic(() => {
       if (rename) {
         const from = name;
@@ -350,7 +362,7 @@ export class GitProviderService implements ProjectGit {
           type: 'git_provider.renamed',
           actor,
           summary: `git provider renamed ${from} → ${rename}`,
-          data: { name: rename, from, kind: renamed.kind, url: renamed.url, version: renamed.version },
+          data: { name: rename, from, kind: renamed.kind, url: shownUrl(renamed.url), version: renamed.version },
         });
         this.added.delete(from);
         this.checks.delete(from);
@@ -444,7 +456,7 @@ export class GitProviderService implements ProjectGit {
     return {
       kind: choice.kind,
       ok: status.ok,
-      url: status.url ?? null,
+      url: shownUrl(status.url),
       owner: status.owner ?? null,
       version: status.version ?? null,
       error: status.error ?? null,
@@ -508,7 +520,7 @@ export class GitProviderService implements ProjectGit {
     return {
       kind: row.kind,
       ok: status.ok,
-      url: status.url ?? row.url,
+      url: shownUrl(status.url ?? row.url),
       owner: status.owner ?? row.owner,
       version: status.version ?? null,
       error: status.error ?? null,
@@ -526,7 +538,7 @@ export class GitProviderService implements ProjectGit {
       type,
       actor,
       summary,
-      data: { name: row.name, kind: row.kind, url: row.url, version: row.version },
+      data: { name: row.name, kind: row.kind, url: shownUrl(row.url), version: row.version },
     });
   }
 }

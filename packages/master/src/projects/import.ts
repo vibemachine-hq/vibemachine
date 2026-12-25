@@ -207,7 +207,7 @@ export class ProjectImporter {
     const result = await this.importArchive(input, actor);
     const notes = [
       dangerDroppedNote(stripped?.dropped ?? [], 'imported'),
-      ...rules.map((r) => `\`${r.key}\` of the archive is its rules prompt \`${r.name}\` (VM-1735)`),
+      ...rules.map((r) => `\`${r.key}\` of the archive is its rules prompt \`${r.name}\``),
       ...(migrated?.changes ?? []).map((c) => `config: ${c.note}`),
     ].filter((n): n is string => !!n);
     return notes.length ? { ...result, notes: [...notes, ...result.notes] } : result;

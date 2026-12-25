@@ -1,12 +1,14 @@
 // A project in the trash (VM-2600): its pages say so with Restore, and offer no new task, run, chat or message.
-import type { Project, Task } from '@vibem/shared';
+import type { Project, Runbook, Schedule, Task } from '@vibem/shared';
 import { Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { fullTime } from '../ui/format.js';
 import { renderBothModes } from '../ui/renderModes.js';
+import { schedulesKey } from './automations/SchedulesSection.js';
 import { boardKey } from './board/model.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
 import { TRASHED_COMPOSER } from './ProjectTrash.js';
+import { runbooksKey } from './workshop/RunbooksPage.js';
 
 const shop = {
   id: '01M9QZVXZYKTH1W0RW0KRGNAP1',
@@ -49,6 +51,26 @@ const task = {
   updated_at: '2026-12-20T18:00:00.000Z',
 } as unknown as Task;
 
+const runbook = {
+  id: '01JRBOK0000000000000000001',
+  project_id: shop.id,
+  name: 'Debloat',
+  prompt: 'Remove the ads',
+  inputs: [],
+  requires: { tools: [], devices: [] },
+  policy: 'ask',
+  trigger: null,
+  version: 1,
+} as unknown as Runbook;
+const schedule = {
+  id: '01JSCHD0000000000000000001',
+  project_id: shop.id,
+  name: 'Monthly',
+  cron: '0 9 1 * *',
+  enabled: true,
+  action: { kind: 'runbook', runbook_id: runbook.id },
+} as unknown as Schedule;
+
 const pages = (project: Project, tab: string, tasks: Task[] = [task]) =>
   Object.values(
     renderBothModes(
@@ -60,6 +82,8 @@ const pages = (project: Project, tab: string, tasks: Task[] = [task]) =>
         seed: (c) => {
           c.setQueryData(projectKey('shop'), project);
           c.setQueryData(boardKey(project.id), tasks);
+          c.setQueryData(runbooksKey(project.id), [runbook]);
+          c.setQueryData(schedulesKey(project.id), [schedule]);
         },
       },
     ),
@@ -118,5 +142,23 @@ describe('a project in the trash', () => {
       expect(html).toContain(TRASHED_COMPOSER);
       expect(html).not.toContain('aria-label="New chat"');
     }
+  });
+
+  it('shows the runbooks of a workshop without Run now, add, menu or a live ask-first switch (VM-2997)', () => {
+    const at = (project: Project, tab: string) => pages({ ...project, kind: 'workshop' } as Project, tab);
+    const policy = (html: string) => /<div[^>]*aria-label="Debloat: when scheduled".*?<\/div>/s.exec(html)?.[0];
+    for (const tab of ['chats', 'runbooks']) {
+      for (const html of at(trashed, tab)) {
+        expect(html).toContain('aria-label="Runbook Debloat"');
+        expect(html).not.toContain('aria-label="Run Debloat now"');
+        expect(html).not.toContain('aria-label="Add runbook"');
+        expect(html).not.toContain('aria-label="Debloat: edit, schedule, delete"');
+        for (const button of policy(html)?.match(/<button[^>]*>/g) ?? []) expect(button).toContain('disabled=""');
+      }
+      for (const html of at(shop, tab)) expect(html).toContain('aria-label="Run Debloat now"');
+    }
+    // The switch is there to look at: on the Runbooks page in both modes.
+    for (const html of at(trashed, 'runbooks')) expect(policy(html)).toContain('disabled=""');
+    for (const html of at(shop, 'runbooks')) expect(policy(html)).not.toContain('disabled=""');
   });
 });

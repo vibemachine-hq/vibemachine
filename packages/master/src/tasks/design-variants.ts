@@ -98,7 +98,7 @@ export const variantFolder = (parent: Pick<Task, 'key'>, name: string) =>
 export function variantDescription(parent: Task, variant: DesignVariant, siblings: readonly string[]): string {
   const model = [variant.provider, variant.model, variant.effort].filter(Boolean).join(' ');
   return [
-    `Variant **${variant.name}** (${model}) of the design ${parent.key} ${parent.title} (VM-504): ` +
+    `Variant **${variant.name}** (${model}) of the design ${parent.key} ${parent.title}: ` +
       `${siblings.length} variants of this design are drawn independently and the reviewer picks one.`,
     `Draw the whole design of ${parent.key} — its description, acceptance, answers and attachments ` +
       `(\`vibem task show ${parent.key}\`) are yours. Write only under \`${variantFolder(parent, variant.name)}\` ` +

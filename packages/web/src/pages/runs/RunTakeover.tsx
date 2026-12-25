@@ -10,6 +10,7 @@ import { Composer } from '../../ui/Composer.js';
 import { Hand, LogOut } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from './model.js';
 import { useRunAction } from './RunStop.js';
@@ -31,12 +32,16 @@ export function isTakenOver(run: Pick<Run, 'status' | 'takeover'>): boolean {
 export function TakeoverButton({ run, link = false }: { run: Run; link?: boolean }) {
   const [open, setOpen] = useState(false);
   const take = useRunAction<void>(run, () => api.ops.takeoverRun({ params: { id: run.id } }));
+  const show = () => {
+    openClean(take);
+    setOpen(true);
+  };
   return (
     <>
       {link ? (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={show}
           // Another name than the header's button, the visible words first (WCAG 2.5.3).
           aria-label="Take over from the agent"
           title="Stop the agent and continue its session yourself"
@@ -45,7 +50,7 @@ export function TakeoverButton({ run, link = false }: { run: Run; link?: boolean
           Take over
         </button>
       ) : (
-        <Button onClick={() => setOpen(true)} title="Stop the agent and continue its session yourself">
+        <Button onClick={show} title="Stop the agent and continue its session yourself">
           <Hand size={13} aria-hidden="true" />
           Take over
         </Button>
@@ -83,7 +88,14 @@ export function ReleaseButton({ run }: { run: Run }) {
   const release = useRunAction<void>(run, () => api.ops.releaseRun({ params: { id: run.id } }));
   return (
     <>
-      <Button kind="primary" onClick={() => setOpen(true)} title="End the session; the loop resumes">
+      <Button
+        kind="primary"
+        onClick={() => {
+          openClean(release);
+          setOpen(true);
+        }}
+        title="End the session; the loop resumes"
+      >
         <LogOut size={13} aria-hidden="true" />
         Release
       </Button>

@@ -19,9 +19,10 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { shortRun } from '../runs/model.js';
 import { Card, EmptyState, Note, Pill, QueryLoadError } from '../../ui/kit.js';
-import { copyText } from '../../ui/clipboard.js';
+import { copyText, readClipboard } from '../../ui/clipboard.js';
 import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button, Dialog, Toggle } from '../controls.js';
+import { MONO_AREA } from '../../ui/fields.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { useProjectConfig } from '../settings/ProjectSettings.js';
 import {
@@ -549,6 +550,8 @@ function TerminalView({
   const ctrlRef = useRef(false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
+  /** Why the Paste key could not read the clipboard: its dialog is open. */
+  const [pasteWhy, setPasteWhy] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const writable = useRef(terminal.writable);
   writable.current = terminal.writable;
@@ -679,16 +682,17 @@ function TerminalView({
     if (x) x.term.options.disableStdin = !terminal.writable;
   }, [terminal.writable, conn]);
 
+  // As the browser's own paste: xterm marks it as pasted, so its lines wait at the prompt for Enter (VM-2699).
+  const paste = (text: string) => xterm.current?.term.paste(text);
   const extraKey = (k: (typeof EXTRA_KEYS)[number][number]) => {
     if (k.kind === 'ctrl') {
       ctrlRef.current = !ctrlRef.current;
       setCtrl(ctrlRef.current);
     } else if (k.kind === 'paste') {
-      // As the browser's own paste: xterm marks it as pasted, so its lines wait at the prompt for Enter (VM-2699).
-      void navigator.clipboard
-        ?.readText()
-        .then((t) => t && xterm.current?.term.paste(t))
-        .catch(() => undefined);
+      // A read-only or ended terminal takes no text; the line above it says so.
+      if (terminal.writable && conn !== 'ended') {
+        void readClipboard().then((r) => ('text' in r ? paste(r.text) : setPasteWhy(r.why)));
+      }
     } else if (k.send) sendTyped(k.send);
     xterm.current?.term.focus();
   };
@@ -783,6 +787,17 @@ function TerminalView({
           </button>
         </form>
       ) : null}
+      {pasteWhy ? (
+        <PasteDialog
+          why={pasteWhy}
+          connected={conn === 'connected'}
+          onPaste={(text) => {
+            setPasteWhy(null);
+            paste(text);
+          }}
+          onClose={() => setPasteWhy(null)}
+        />
+      ) : null}
       {loadError ? <Note tone="red">{loadError}</Note> : null}
       <div
         ref={box}
@@ -823,6 +838,52 @@ function TerminalView({
         <span className="shrink-0 max-lg:hidden">Ctrl+Shift+C copy</span>
       </div>
     </div>
+  );
+}
+
+/** The Paste key without a readable clipboard (VM-2999): a field to paste into by hand; its text goes to the terminal. */
+export function PasteDialog({
+  why,
+  connected,
+  onPaste,
+  onClose,
+}: {
+  why: string;
+  /** Text sent while the terminal is away would be lost. */
+  connected: boolean;
+  onPaste: (text: string) => void;
+  onClose: () => void;
+}) {
+  const [text, setText] = useState('');
+  return (
+    <Dialog
+      title="Paste into the terminal"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!text || !connected} onClick={() => onPaste(text)}>
+            Paste
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-2 text-[13px] text-tx2">
+        <p>{why} Paste the text here instead: touch and hold the field, then choose Paste.</p>
+        <textarea
+          autoFocus
+          aria-label="Text to paste"
+          rows={4}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          className={MONO_AREA}
+        />
+        {connected ? null : <p role="status">The terminal is not connected. Paste works again when it is.</p>}
+      </div>
+    </Dialog>
   );
 }
 

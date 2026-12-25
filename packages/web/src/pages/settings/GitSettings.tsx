@@ -19,6 +19,7 @@ import { Check, Pencil, PlugZap, ShieldAlert, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { readSecrets } from '../../lib/secrets.js';
+import { openClean } from '../../lib/openClean.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
@@ -303,6 +304,7 @@ function ProvidersCard() {
                           onClick={() => {
                             setDeleteSecret(true);
                             setConfirmed(false);
+                            openClean(del);
                             setRemoving(g);
                           }}
                         >
@@ -527,7 +529,8 @@ function ProviderDialog({
           params: { name: entry.name },
           body: {
             ...(name !== entry.name ? { name } : {}),
-            url: url.trim(),
+            // Shown without the secrets in it: only a new one is sent.
+            ...(url.trim() !== (entry.url ?? '') ? { url: url.trim() } : {}),
             owner: owner.trim() || null,
             ...(token ? { token_secret: token } : {}),
           },
@@ -928,7 +931,14 @@ function KnownHosts() {
                     Accept new key
                   </Button>
                 ) : null}
-                <Button kind="danger" label={`Forget ${h.host}`} onClick={() => setForget(h.host)}>
+                <Button
+                  kind="danger"
+                  label={`Forget ${h.host}`}
+                  onClick={() => {
+                    openClean(del);
+                    setForget(h.host);
+                  }}
+                >
                   <Trash2 size={14} aria-hidden="true" />
                 </Button>
               </div>

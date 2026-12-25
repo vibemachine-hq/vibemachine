@@ -358,7 +358,7 @@ export class RunSummaries {
         ?.trim() ?? '';
     const title = `${NEEDS_YOU_TITLE} ${runLabelOf(run)}: ${first}`.slice(0, 200);
     const context = [
-      `The run wrote this but filed no inbox item or request for it, so VibeMachine filed it (task VM-245):`,
+      `The run wrote this but filed no inbox item or request for it, so VibeMachine filed it:`,
       ...found.map((f) => `\nFrom the ${f.where}:\n\n${f.section}`),
     ].join('\n');
     const item = inbox.create({

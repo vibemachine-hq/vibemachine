@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { maskUrlSecrets } from '../server-environment.js';
 import { fetchFailure, followSameOrigin, type FetchLike } from './fetch.js';
 import { machineUsername } from './naming.js';
 import {
@@ -61,7 +62,7 @@ export interface GiteaProviderOptions {
  */
 export const GITEA_REGULAR_DEGRADED = [
   'No per-run Gitea tokens (machine accounts need a site-admin token): nodes clone and push with this token; ' +
-    "runs fetch through the master's read-only git proxy (VM-237); the Gitea MCP server is not available (VM-238).",
+    "runs fetch through the master's read-only git proxy; the Gitea MCP server is not available.",
   'Repos are created only for the token user or an organisation it may create repos in.',
 ];
 
@@ -122,7 +123,7 @@ export class GiteaProvider implements GitProvider {
     try {
       parsed = new URL(opts.url);
     } catch {
-      throw new GitProviderError('invalid', `invalid Gitea URL "${opts.url}"`);
+      throw new GitProviderError('invalid', `invalid Gitea URL "${maskUrlSecrets(opts.url)}"`);
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new GitProviderError('invalid', 'Gitea URL must be http(s)');
@@ -133,7 +134,7 @@ export class GiteaProvider implements GitProvider {
   }
 
   async check(): Promise<GitProviderStatus> {
-    const status: GitProviderStatus = { kind: 'gitea', ok: false, url: this.base };
+    const status: GitProviderStatus = { kind: 'gitea', ok: false, url: maskUrlSecrets(this.base) };
     // The token may have been rotated (another user, admin rights granted or taken): look again.
     this.identity = undefined;
     try {

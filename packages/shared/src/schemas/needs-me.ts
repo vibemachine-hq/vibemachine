@@ -57,7 +57,7 @@ export const NeedsMeItem = named(
     /** The full request (source `chat_request`). */
     request: ChatRequest.optional(),
   }),
-  "An open owner action of the 'Needs me' queue (task VM-1752)",
+  "An open owner action of the 'Needs me' queue",
 );
 export type NeedsMeItem = z.infer<typeof NeedsMeItem>;
 

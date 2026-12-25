@@ -130,7 +130,7 @@ export function migrateRules(db: MasterDatabase, now: () => number = Date.now): 
     blocking: false,
     title: `Run instructions moved to the Rules page (${report.moved.length} layer${report.moved.length === 1 ? '' : 's'})`,
     context: [
-      'The additional instructions of the prompt builder left the config (VM-1735). Each text is now a versioned ' +
+      'The additional instructions of the prompt builder left the config. Each text is now a versioned ' +
         'rule of its layer (Settings › Rules for the global ones, the project settings › Rules for a project; ' +
         '`vibem rules`). Runs get the same text as before.',
       '',

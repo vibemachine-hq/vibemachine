@@ -158,7 +158,7 @@ export function migrateRemovedProviders(db: MasterDatabase, now: () => number = 
     blocking: false,
     title: `Gemini and OpenRouter were removed: ${n} record${n === 1 ? '' : 's'} deleted`,
     context: [
-      'VibeMachine no longer runs Gemini or OpenRouter (VM-1726; the opencode harness went with them). These ' +
+      'VibeMachine no longer runs Gemini or OpenRouter (the opencode harness went with them). These ' +
         'accounts and integrations were deleted; their past runs stay in the history:',
       '',
       ...describe,

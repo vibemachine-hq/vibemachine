@@ -31,7 +31,7 @@ export interface SettingHome {
   project: string;
   /** Rest of the query on the project page. */
   query?: string;
-  /** Where that is, as the end of "… is edited". */
+  /** Where that is, as the end of "Edit …". */
   where: { global: string; project: string };
 }
 

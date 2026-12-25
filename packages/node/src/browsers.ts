@@ -88,7 +88,7 @@ net
         return;
       }
       // Chromium answers only an IP or localhost Host (DNS-rebinding guard), but a restricted run reaches it by the
-      // egress sidecar's name (task 358): Chromium sees a placeholder Host, and the URLs it builds from it come back
+      // egress sidecar's name: Chromium sees a placeholder Host, and the URLs it builds from it come back
       // with the name.
       const fake = '127.0.0.1:' + listen;
       lines[hostAt] = 'Host: ' + fake;

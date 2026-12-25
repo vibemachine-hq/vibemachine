@@ -907,6 +907,14 @@ describe('pre-push scan of mirror pushes (task VM-869)', () => {
         sha: tip,
       });
       expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(tip);
+      // A check for the approval stops there (VM-3017).
+      expect(await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main', await_approval: true }))).toEqual({
+        status: 'up_to_date',
+        repo: 'code',
+        mirror: 'gh',
+        branch: 'main',
+        sha: tip,
+      });
       // The mirror has everything now: the next scan has nothing to look at.
       expect(await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' }))).toMatchObject({
         scan: { status: 'clean', commits: 0 },
@@ -999,7 +1007,7 @@ describe('pre-push scan of mirror pushes (task VM-869)', () => {
       } as never);
       triggers.onEvent({ type: 'inbox.answered', data: answered } as never);
     };
-    return { items, answer, queued, allowedFps, repo, job: failed, tasks };
+    return { items, answer, queued, allowedFps, repo, job: failed, tasks, triggers };
   }
 
   it('a blocked push opens one owner-only item with commit, file, rule and redacted match (no health item)', () => {
@@ -1016,6 +1024,113 @@ describe('pre-push scan of mirror pushes (task VM-869)', () => {
     // Controllers cannot answer it, even with approvals opened to them.
     mdb.repos.config.put({ permissions_presets: { allow_approvals: '2099-01-01T00:00:00.000Z' } } as never);
     expect(() => answer('allow_once', 'controller:p')).toThrow(/only the owner/);
+  });
+
+  describe('the cards follow pushes made without them (VM-3017)', () => {
+    const open = () => mdb.repos.inbox.list({ status: 'open', type: 'approval' });
+    const mirrored = (triggers: MirrorTriggers, repoId: string, branch = 'main') =>
+      triggers.onEvent({
+        type: 'activity',
+        data: {
+          type: 'repo.mirrored',
+          project_id: projectId,
+          data: { repo_id: repoId, mirror: 'gh', branch, sha: 'b'.repeat(40) },
+        },
+      } as never);
+    const ended = (triggers: MirrorTriggers, repoId: string, result: object, status = 'succeeded') => {
+      const job = mdb.repos.jobs.create({
+        kind: MIRROR_PUSH_JOB,
+        scope: 'project',
+        project_id: projectId,
+        runs_on: 'master',
+        params: { repo_id: repoId, mirror: 'gh', branch: 'main' },
+        created_by: 'system',
+      });
+      const done = mdb.repos.jobs.update(job.id, { status, result: result as never } as never)!;
+      triggers.onEvent({ type: 'job.finished', data: { job: done } } as never);
+      return done;
+    };
+    const approval = (branch = 'main') =>
+      mdb.repos.inbox.create({
+        project_id: projectId,
+        type: 'approval',
+        title: `Push code ${branch} to mirror gh`,
+        gate: 'push_public',
+        context: 'x',
+        created_by: 'system',
+      } as never);
+
+    it('a push of the branch closes the blocked item, one of another branch does not', () => {
+      const { items, triggers, repo, queued } = blockedSetup();
+      mirrored(triggers, repo.id, 'next');
+      expect(open()).toHaveLength(1);
+      mirrored(triggers, repo.id);
+      expect(open()).toEqual([]);
+      expect(mdb.repos.inbox.get(items[0]!.id)!.context).toMatch(/No longer needed: `main` was pushed to the mirror/);
+      expect(queued).toEqual([]); // no approval open: nothing to check
+    });
+
+    it('a later clean scan closes the blocked item too', () => {
+      const { triggers, repo } = blockedSetup();
+      ended(triggers, repo.id, { status: 'awaiting_approval', sha: 'b'.repeat(40) });
+      expect(open()).toEqual([]);
+    });
+
+    it('other findings replace the item, so allowing accepts only those it lists', () => {
+      const { items, triggers, repo, job } = blockedSetup();
+      const { scan } = job.result as unknown as { scan: { findings: object[] } };
+      ended(triggers, repo.id, { ...job.result, scan: { ...scan, findings: [...scan.findings].reverse() } }, 'failed');
+      expect(open().map((i) => i.id)).toEqual([items[0]!.id]); // the same findings
+      const next = ended(
+        triggers,
+        repo.id,
+        { ...job.result, scan: { ...scan, findings: scan.findings.slice(1) } },
+        'failed',
+      );
+      expect(open()).toHaveLength(1);
+      expect(open()[0]!.context).toContain(`(job ${next.id})`);
+      expect(open()[0]!.context).not.toContain('aws-access-token');
+      expect(mdb.repos.inbox.get(items[0]!.id)).toMatchObject({ status: 'resolved', answer: null });
+    });
+
+    it('an approval closes once a check finds the mirror at the head; one that is behind keeps it', () => {
+      const { triggers, repo, queued } = blockedSetup();
+      const card = approval();
+      mirrored(triggers, repo.id);
+      expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gh', branch: 'main', await_approval: true }]);
+      ended(triggers, repo.id, { status: 'awaiting_approval', sha: 'c'.repeat(40) });
+      expect(open().map((i) => i.id)).toEqual([card.id]);
+      ended(triggers, repo.id, { status: 'up_to_date', sha: 'b'.repeat(40) });
+      expect(open()).toEqual([]);
+      expect(mdb.repos.inbox.get(card.id)!.context).toContain('the mirror already has the branch as it is now');
+    });
+
+    it('the approval of a tag closes at once: a tag does not move', () => {
+      const { triggers, repo, queued } = blockedSetup();
+      const card = approval('refs/tags/v1');
+      mirrored(triggers, repo.id, 'refs/tags/v1');
+      expect(mdb.repos.inbox.get(card.id)!.status).toBe('resolved');
+      expect(queued).toEqual([]);
+    });
+
+    it('a merge while a check runs is scanned although the approval is open', () => {
+      const { triggers, repo, queued } = blockedSetup();
+      approval();
+      const merged = () => triggers.afterPipelineRef(projectId, 'code', { branch: 'main' });
+      merged();
+      expect(queued).toEqual([]);
+      const check = mdb.repos.jobs.create({
+        kind: MIRROR_PUSH_JOB,
+        scope: 'project',
+        project_id: projectId,
+        runs_on: 'master',
+        params: { repo_id: repo.id, mirror: 'gh', branch: 'main', await_approval: true },
+        created_by: 'system',
+      });
+      mdb.repos.jobs.update(check.id, { status: 'running' });
+      merged();
+      expect(queued).toHaveLength(1);
+    });
   });
 
   it('allow once pushes with exactly these findings accepted and is audited', () => {

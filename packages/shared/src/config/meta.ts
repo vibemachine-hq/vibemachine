@@ -24,6 +24,7 @@ import {
   DEFAULT_CONFIG,
   NETWORK_POLICIES,
   NOTIFICATION_CHANNELS,
+  type NotifyEvent,
   ON_LIMIT_POLICIES,
   AUTO_DIAGNOSE_MODES,
   DEV_VERIFICATION,
@@ -3065,6 +3066,20 @@ function roleWords(role: string): string {
   return ROLE_LABELS[role as PermissionRole]?.toLowerCase() ?? role;
 }
 
+/** The names of the notification events, as the table in Settings › Notifications shows them (VM-3019). */
+export const NOTIFY_EVENT_LABELS: Readonly<Record<NotifyEvent, string>> = {
+  inbox_blocking: 'Inbox · blocking or urgent',
+  inbox_approval: 'Inbox · approval',
+  inbox_question: 'Inbox · question (non-blocking)',
+  inbox_assumption: 'Inbox · agent decision',
+  run_failed: 'Run failed',
+  milestone_done: 'Milestone done',
+  account_limit: 'Account login invalid',
+  node_offline: 'Node offline',
+  health: 'System health',
+  digest: 'Morning digest',
+};
+
 /** Metadata of a concrete config path with `{n}` placeholders filled in; undefined when no pattern matches. */
 export function settingMeta(path: string): SettingMeta | undefined {
   const key = settingPattern(path);
@@ -3076,7 +3091,9 @@ export function settingMeta(path: string): SettingMeta | undefined {
     ? captured.map((c) => CONTEXT_KIND_WORDS[c] ?? c)
     : /^permissions(_until)?\./.test(key)
       ? captured.map(roleWords)
-      : captured;
+      : key === 'notifications.routes.*'
+        ? captured.map((c) => NOTIFY_EVENT_LABELS[c as NotifyEvent] ?? c)
+        : captured;
   const control =
     meta.control.kind === 'model' && meta.control.providerPath
       ? { ...meta.control, providerPath: fill(meta.control.providerPath, captured) }

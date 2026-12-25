@@ -8,7 +8,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DeletionPlan, Project } from '@vibem/shared';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, QueryLoadError } from '../../ui/kit.js';
 import { useTrash } from '../../ui/projects.js';
@@ -36,6 +37,16 @@ export function dbSummary(db: DeletionPlan['db']): string {
 /** While live runs block the deletion the dialog asks again, so it goes on once the last one ended (VM-2710). */
 export const planRefetchMs = (plan: Pick<DeletionPlan, 'live_runs'> | undefined): number | false =>
   plan && plan.live_runs > 0 ? 3_000 : false;
+
+/**
+ * A refusal for live runs holds only until the plan is read again (VM-3001): from then on the plan's own line says
+ * whether runs are live. Every other error stays until the next try.
+ */
+export function refusalStands(error: unknown, triedAt: number, planReadAt: number): boolean {
+  if (!error) return false;
+  const reason = error instanceof ApiError ? (error.details as { reason?: string } | undefined)?.reason : undefined;
+  return reason !== 'live_runs' || planReadAt <= triedAt;
+}
 
 export function DeleteProjectCard({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
@@ -173,7 +184,9 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
             </label>
           </>
         )}
-        {del.error ? <ErrorLine>{errorMessage(del.error)}</ErrorLine> : null}
+        {refusalStands(del.error, del.submittedAt, plan.dataUpdatedAt) ? (
+          <ErrorLine>{errorMessage(del.error)}</ErrorLine>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -216,7 +229,13 @@ export function TrashList() {
             <Button disabled={restore.isPending} onClick={() => restore.mutate(p.id)}>
               Restore
             </Button>
-            <Button kind="danger" onClick={() => setPurging(p)}>
+            <Button
+              kind="danger"
+              onClick={() => {
+                openClean(purge);
+                setPurging(p);
+              }}
+            >
               Delete now…
             </Button>
           </li>

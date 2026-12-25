@@ -393,13 +393,32 @@ describe('a default edit saves what the page shows (VM-2530)', () => {
     const list = ['a.example.com', 'dup.example.com'];
     const pending = editDefault(layers, 'global', ALLOW, set(list));
     const shown = foldModeRows(rowsOf(layers), pending, null, 'global').rows.find((r) => r.path === ALLOW)!;
-    expect(changeOf(shown.value, pending.get(ALLOW), [...list])).toBeNull();
-    expect(changeOf(shown.value, pending.get(ALLOW), [...list, 'b.example.com'])).toEqual(
-      set([...list, 'b.example.com']),
-    );
+    expect(changeOf(shown, pending.get(ALLOW), [...list])).toBeNull();
+    expect(changeOf(shown, pending.get(ALLOW), [...list, 'b.example.com'])).toEqual(set([...list, 'b.example.com']));
     // Any other row carries its saved value: that one again undoes the edit.
-    expect(changeOf(['a.example.com'], set(list), ['a.example.com'])).toBe('undo');
-    expect(changeOf(['a.example.com'], undefined, list)).toEqual(set(list));
+    expect(changeOf({ value: ['a.example.com'] }, set(list), ['a.example.com'])).toBe('undo');
+    expect(changeOf({ value: ['a.example.com'] }, undefined, list)).toEqual(set(list));
+  });
+
+  it('the value without the edit chosen again undoes the edit of the default (VM-3007)', () => {
+    const layers: Layers = { global: { network: { default: { policy: 'full' }, test: { policy: 'none' } } } };
+    const shown = (pending: Map<string, PendingEdit>) =>
+      foldModeRows(rowsOf(layers), pending, null, 'global').rows.find((r) => r.path === POLICY)!;
+    const pending = editDefault(layers, 'global', POLICY, set('allowlist'));
+    expect(changeOf(shown(pending), pending.get(POLICY), 'full')).toBe('undo');
+    expect(changeOf(shown(pending), pending.get(POLICY), 'none')).toEqual(set('none'));
+    // A second edit of the default does not move the way back.
+    editDefault(layers, 'global', POLICY, set('none'), pending);
+    expect(changeOf(shown(pending), pending.get(POLICY), 'full')).toBe('undo');
+    // Two modes the owner edited before make another default: undone, the row shows theirs, not the saved one.
+    const own = new Map([
+      ['network.dev.policy', set('none')],
+      ['network.merge.policy', set('none')],
+    ]);
+    expect(shown(own).value).toBe('none');
+    editDefault(layers, 'global', POLICY, set('allowlist'), own);
+    expect(changeOf(shown(own), own.get(POLICY), 'none')).toBe('undo');
+    expect(changeOf(shown(own), own.get(POLICY), 'full')).toEqual(set('full'));
   });
 
   it('built-in exceptions stay, also "never" (null)', () => {

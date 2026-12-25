@@ -198,7 +198,7 @@ export const ProjectPatch = named(
       definition_of_done: BodyText,
       /** Not patchable (task 415): a project keeps the provider it was created with (decision 59). */
       git_provider: z.never({
-        error: 'the git provider is not patched: move the repos, then POST /projects/:id/git-provider (task VM-1355)',
+        error: 'the git provider is not patched: move the repos, then POST /projects/:id/git-provider',
       }),
     })
     .partial(),

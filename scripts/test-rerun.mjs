@@ -19,7 +19,8 @@ const root = resolve(import.meta.dirname, '..');
 
 /**
  * Failed files and their failed tests from a vitest JSON report.
- * @returns {{ files: { file: string, tests: string[] }[], unattributed: boolean } | null} null = no usable report
+ * @returns {{ files: { file: string, tests: string[], message?: string }[], unattributed: boolean } | null} null = no
+ * usable report
  */
 export function failedFiles(report, cwd = root) {
   if (!report || !Array.isArray(report.testResults)) return null;
@@ -32,6 +33,8 @@ export function failedFiles(report, cwd = root) {
         tests: failed.map((a) => a.fullName ?? a.title),
         // The first failure message per test (VM-1670: the registry's error).
         errors: Object.fromEntries(failed.map((a) => [a.fullName ?? a.title, firstLine(a.failureMessages?.[0])])),
+        // Without a failed test the file's hooks or its import failed: vitest puts the error on the file.
+        ...(failed.length ? {} : { message: firstLine(r.message) }),
       };
     });
   // A failed run with no failed file (unhandled error, config error): nothing narrower to rerun.
@@ -47,9 +50,21 @@ const firstLine = (message) =>
     .join('\n')
     .trim();
 
+/** The registry's test name for a file that failed without a failed test (VM-3041). */
+export const FILE_FAILURE = '(file hooks or import)';
+
+/** What the registry is told of flaky files: each failed test, or the file itself when none of its tests failed. */
+export function flakyReports(flaky) {
+  return flaky.flatMap((f) =>
+    f.tests.length
+      ? f.tests.map((name) => ({ file: f.file, name, error: f.errors?.[name] }))
+      : [{ file: f.file, name: FILE_FAILURE, error: f.message }],
+  );
+}
+
 /**
  * Failed files whose failed tests are all quarantined (VM-1670) vs the rest. A file that failed without a failed test
- * (a crash, a hook) is never tolerated.
+ * (a crash, a hook) is never tolerated, also not by a quarantine of `FILE_FAILURE`: none of its tests may have run.
  */
 export function splitQuarantined(failed, quarantined) {
   const tolerated = failed.filter(
@@ -257,9 +272,7 @@ function main(args) {
       console.log(`\ntest: FLAKY — failed, then passed on the rerun (file or update a flaky-test task):`);
       for (const f of flaky) console.log(`  ${f.file}${f.tests.length ? `: ${f.tests.join(' | ')}` : ''}`);
       note(`flaky (passed on rerun): ${flaky.map((f) => f.file).join(', ')}`);
-      const reported = reportFlaky(
-        flaky.flatMap((f) => f.tests.map((name) => ({ file: f.file, name, error: f.errors?.[name] }))),
-      );
+      const reported = reportFlaky(flakyReports(flaky));
       for (const l of reported) console.log(`  registry: ${l}`);
     }
     if (tolerated.length) {

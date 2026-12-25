@@ -135,7 +135,7 @@ export const NodeSettings = named(
       if (problem) ctx.addIssue({ code: 'custom', path: [k], message: problem });
     }
   }),
-  'Owner-set node settings (task VM-134): catalog key → value; absent keys use their default',
+  'Owner-set node settings: catalog key → value; absent keys use their default',
 );
 export type NodeSettings = Record<string, unknown>;
 

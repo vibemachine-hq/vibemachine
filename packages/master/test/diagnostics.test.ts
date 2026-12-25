@@ -216,6 +216,10 @@ describe('diagnose with controller (task VM-30)', () => {
     expect(item.context).toContain('systemctl');
     expect(item.context).toContain('status=9/KILL');
     expect(ran).not.toContain('systemctl restart docker');
+    // Only checking the plan needs no approval and runs nothing (VM-2841).
+    const checked = await api<FixPlanResult>('POST', '/diagnostics/fix', { ...plan, dry_run: true }, ctl);
+    expect([checked.status, checked.body.steps.map((s) => s.status)]).toEqual([200, ['planned', 'planned']]);
+    expect(ran).not.toContain('systemctl restart docker');
 
     const pending = await api('POST', '/diagnostics/fix', plan, ctl, itemId);
     expect(pending.body.error?.code).toBe('confirmation_pending');
@@ -242,6 +246,13 @@ describe('diagnose with controller (task VM-30)', () => {
     const audit = mdb.repos.events.list({ type: 'probe.exec', limit: 20 }).map((e) => e.summary);
     expect(audit.some((s) => s.includes('systemctl restart docker') && s.includes('exit 0'))).toBe(true);
     expect(audit.some((s) => s.includes('journalctl'))).toBe(true);
+    // The node's page lists them with who ran them (VM-2841).
+    const listed = (id: string) =>
+      api<{ items: { actor: string }[] }>('GET', `/activity?type=probe.exec,node.inspect,node.exec&node=${id}`);
+    const actors = (await listed(node.id)).body.items.map((e) => e.actor);
+    expect(actors).toHaveLength(audit.length);
+    expect(actors).toContain('controller:global');
+    expect((await listed('01JQ0000000000000000000009')).body.items).toEqual([]);
     expect((await api<{ items: Probe[] }>('GET', '/probes')).body.items[0]!.sessions).toEqual([]);
   });
 

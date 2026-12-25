@@ -67,24 +67,34 @@ export interface Plan {
  * upwards from `cwd`); null when there is none (not inside a run session).
  */
 export async function readPlan(env: Readonly<Record<string, string | undefined>>, cwd: string): Promise<Plan | null> {
-  const candidates: string[] = [];
-  if (env.VIBEM_CLONE_PLAN) candidates.push(env.VIBEM_CLONE_PLAN);
+  const given = env.VIBEM_CLONE_PLAN ? await planAt(env.VIBEM_CLONE_PLAN) : null;
+  return given ?? (await findSession(cwd))?.plan ?? null;
+}
+
+/** The root of the session's workspace that `cwd` is in (also from a subfolder or a nested repo); null outside a run. */
+export async function sessionWorkspace(cwd: string): Promise<string | null> {
+  return (await findSession(cwd))?.dir ?? null;
+}
+
+async function planAt(path: string): Promise<Plan | null> {
+  try {
+    const plan = JSON.parse(await readFile(path, 'utf8')) as Partial<Plan>;
+    return typeof plan.branch === 'string' && Array.isArray(plan.repos) ? (plan as Plan) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The nearest folder from `cwd` upwards with a clone plan in the `meta` folder beside it. */
+async function findSession(cwd: string): Promise<{ dir: string; plan: Plan } | null> {
   let dir = cwd;
-  for (let i = 0; i < 8; i++) {
-    candidates.push(join(dirname(dir), 'meta', 'clone-plan.json'));
+  for (;;) {
     const up = dirname(dir);
-    if (up === dir) break;
+    const plan = await planAt(join(up, 'meta', 'clone-plan.json'));
+    if (plan) return { dir, plan };
+    if (up === dir) return null;
     dir = up;
   }
-  for (const path of candidates) {
-    try {
-      const plan = JSON.parse(await readFile(path, 'utf8')) as Partial<Plan>;
-      if (typeof plan.branch === 'string' && Array.isArray(plan.repos)) return plan as Plan;
-    } catch {
-      // not this one
-    }
-  }
-  return null;
 }
 
 /** Repos the run pushes its branch to: not reference, a live push URL. */

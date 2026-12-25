@@ -1889,6 +1889,8 @@ function InboxCard({
   // Phone gestures (VM-935): swipe right = recommended / OK / Got it, left = the reason sheet of the negative option.
   const swipe = onAnswer ? swipeActions(item) : { right: null, left: null };
   const [reasonKey, setReasonKey] = useState<string | null>(null);
+  // Kept here: the answer controls unmount while the answer is held (VM-3029).
+  const [note, setNote] = useState('');
   const onSwipe = (a: SwipeAction) => {
     if (a.kind === 'answer') onAnswer?.(a.option, undefined, a.label);
     else if (a.kind === 'acknowledge') mutations.ack.mutate([item.id]);
@@ -2025,6 +2027,8 @@ function InboxCard({
                 focused,
                 armed,
                 onAnswer,
+                keptNote: note,
+                onNote: setNote,
                 onWords: onSelect,
                 reasonRequest: reasonKey,
                 onReasonClosed: () => setReasonKey(null),

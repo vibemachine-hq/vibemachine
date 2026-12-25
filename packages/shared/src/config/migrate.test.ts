@@ -97,10 +97,10 @@ describe('migrateConfigLayer (VM-1601)', () => {
     });
     expect(doc).toEqual({ resources: { limits: { cpus: 4, memory_mb: 2048 } }, updates: { channel: 'prerelease' } });
     expect(changes.map((c) => c.note)).toEqual([
-      '`registry.prebuild_node_images` false dropped: nodes no longer build images (VM-1581)',
-      '`updates.auto_apply` true dropped: the self-update pipeline is gone (VM-1582)',
+      '`registry.prebuild_node_images` false dropped: nodes no longer build images',
+      '`updates.auto_apply` true dropped: the self-update pipeline is gone',
       '`schedule.mode_windows` null dropped: the setting is gone',
-      '`updates.channel` main → prerelease (renamed, VM-1360)',
+      '`updates.channel` main → prerelease (renamed)',
       '`resources.mem_limit_mb` 2048 → `resources.limits.memory_mb`',
       '`resources.cpus` 2 dropped: `resources.limits.cpus` is set in the same layer',
     ]);
@@ -119,7 +119,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
     expect(changes.map((c) => c.note)).toEqual([
       "`notifications.telegram` dropped: the channel's settings moved to its `telegram` integration (Integrations › Notifications)",
       "`notifications.smtp` dropped: the channel's settings moved to its `smtp` integration (Integrations › Notifications)",
-      '`notifications.channels` [webpush, telegram] dropped: a channel is on where the notification table (`notifications.routes`) ticks it (VM-1734); every routed channel was on, the table is unchanged',
+      '`notifications.channels` [webpush, telegram] dropped: a channel is on where the notification table (`notifications.routes`) ticks it; every routed channel was on, the table is unchanged',
     ]);
   });
 
@@ -166,7 +166,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
     it('a null channels (a removed notify role) is dropped with a note', () => {
       const { doc, changes } = migrateConfigLayer({ notifications: { channels: null, digest_inbox: false } });
       expect(doc).toEqual({ notifications: { digest_inbox: false } });
-      expect(changes[0]!.note).toBe('`notifications.channels` null dropped: the notification table decides (VM-1734)');
+      expect(changes[0]!.note).toBe('`notifications.channels` null dropped: the notification table decides');
     });
 
     it('allow_approvals and its overrides become one flag per channel; a flag already set wins', () => {
@@ -280,10 +280,10 @@ describe('migrateConfigLayer (VM-1601)', () => {
     ]);
     const notes = changes.map((c) => c.note);
     expect(notes).toContain(
-      '`modes.dev.provider` gemini dropped: Gemini and OpenRouter were removed from VibeMachine (VM-1726); the provider of the layer below applies',
+      '`modes.dev.provider` gemini dropped: Gemini and OpenRouter were removed from VibeMachine; the provider of the layer below applies',
     );
     expect(notes).toContain(
-      'the model rule "both": `when.providers` [claude, openrouter] → [claude] (Gemini and OpenRouter were removed from VibeMachine (VM-1726))',
+      'the model rule "both": `when.providers` [claude, openrouter] → [claude] (Gemini and OpenRouter were removed from VibeMachine)',
     );
     expect(notes.filter((n) => n.includes('dropped: the model rule'))).toHaveLength(2);
     // Read like any stored layer: no retired provider survives, and a second pass changes nothing.
@@ -335,7 +335,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
     ]);
     expect(changes[0]!.note).toBe(
       '`permissions.research` {"inbox":{"read_project":"deny"}} dropped: research tasks run as dev runs and use the dev ' +
-        'role (`permissions.dev`, Settings › Permissions); set what they need there (VM-1890)',
+        'role (`permissions.dev`, Settings › Permissions); set what they need there',
     );
     expect(migrateConfigLayer(doc).changes).toEqual([]);
     expect(validateConfigOverrides({ permissions: { research: { '*': 'allow' } } })).toEqual({ ok: true, value: {} });
@@ -565,7 +565,7 @@ describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
       ['model_policy.rules', null],
     ]);
     expect(changes[0]!.note).toBe(
-      'the built-in model rule "chore: cheaper model" dropped: it also caught large chores; size S tasks get the cheaper model (VM-1659, VM-1660)',
+      'the built-in model rule "chore: cheaper model" dropped: it also caught large chores; size S tasks get the cheaper model',
     );
     expect(changes[1]!.note).toMatch(/"80 % of the daily budget spent: cheaper model" dropped: inert without/);
     // A rule that only looks alike (another reason or change) is the owner's: kept. Idempotent.
@@ -582,8 +582,8 @@ describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
     const { doc, changes } = migrateConfigLayer({ model_policy: { rules: [research, own, design] } });
     expect(doc).toEqual({ model_policy: { rules: [own] } });
     expect(changes.map((c) => c.note)).toEqual([
-      'the built-in model rule "research task: stronger model" dropped: the model table\'s research row (`models.research`) sets the model of research tasks (VM-1957)',
-      'the built-in model rule "design task: stronger model" dropped: the model table\'s design row (`models.design`) sets the model of design tasks (VM-1957)',
+      'the built-in model rule "research task: stronger model" dropped: the model table\'s research row (`models.research`) sets the model of research tasks',
+      'the built-in model rule "design task: stronger model" dropped: the model table\'s design row (`models.design`) sets the model of design tasks',
     ]);
     // What the rule gave is the row's default (the newer Opus since VM-2217).
     expect(resolveConfig({}).config.models.research.claude).toEqual({ model: 'claude-opus-5-6', effort: 'high' });
@@ -648,11 +648,11 @@ describe('context thresholds (VM-1679)', () => {
     expect(changes.map((c) => [c.key, c.note])).toEqual([
       [
         'context_limits.dev.warn',
-        '`context_limits.dev.warn` 0.4 → "40%" (a share of the context window, written as one; VM-1730)',
+        '`context_limits.dev.warn` 0.4 → "40%" (a share of the context window, written as one)',
       ],
       [
         'context_limits.dev.critical',
-        '`context_limits.dev.critical` 0.925 → "92.5%" (a share of the context window, written as one; VM-1730)',
+        '`context_limits.dev.critical` 0.925 → "92.5%" (a share of the context window, written as one)',
       ],
     ]);
     expect(validateConfigOverrides(doc).ok).toBe(true);
@@ -783,12 +783,12 @@ describe('research and design mode keys (VM-1840)', () => {
       expect.arrayContaining([
         '`modes.research.write_paths` [notes/**] → `task_types.research.write_paths` (research tasks are dev work)',
         '`modes.design.approval` controller dropped: `task_types.design.approval` is set in the same layer',
-        '`modes.research.enabled` false dropped: research and design tasks are dev work (VM-1840); research and ' +
+        '`modes.research.enabled` false dropped: research and design tasks are dev work; research and ' +
           'design tasks always follow their type rules in dev runs',
         '`modes.research` {"model":"claude-sonnet-5-5"} → a model rule for dev runs of research tasks in `model_policy.rules`',
         '`guards.run.research.self_raise_max` 80 → `task_types.research.guards.self_raise_max` (research tasks are dev work)',
-        '`mcp.design` [playwright, figma] dropped: research and design tasks are dev work (VM-1840); `mcp.dev` applies to them',
-        "`limits.accounts.research` [acc-1] dropped: every mode uses its provider's accounts by priority; the model table's other column is the limit fallback (VM-1728)",
+        '`mcp.design` [playwright, figma] dropped: research and design tasks are dev work; `mcp.dev` applies to them',
+        "`limits.accounts.research` [acc-1] dropped: every mode uses its provider's accounts by priority; the model table's other column is the limit fallback",
       ]),
     );
     expect(changes.map((c) => c.key)).toEqual(
@@ -825,7 +825,7 @@ describe('research and design mode keys (VM-1840)', () => {
     expect(changes.map((c) => c.note)).toEqual(
       expect.arrayContaining([
         '`modes.design.effort` high dropped: `models.design` is set in the same layer',
-        '`modes.design.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority (VM-1906, VM-1728)',
+        '`modes.design.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority',
         '`modes.research.model` claude-sonnet-5-5 → `models.research.claude.model` (research tasks are dev work; the layer has no model rules of its own, so it keeps inheriting them)',
       ]),
     );
@@ -884,10 +884,10 @@ describe('model table (VM-1675)', () => {
       },
     });
     expect(changes.map((c) => c.note)).toEqual([
-      "`modes.dev.model` gpt-5.5 → `models.dev.codex.model` and `models.chat.codex.model` (the model table holds every mode's model and effort, VM-1675)",
-      "`modes.dev.effort` high → `models.dev.codex.effort` and `models.chat.codex.effort` (the model table holds every mode's model and effort, VM-1675)",
-      "`controller.model` claude-sonnet-5-5 → `models.controller.claude.model` (the model table holds every mode's model and effort, VM-1675)",
-      '`modes.dev.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority (VM-1906, VM-1728)',
+      "`modes.dev.model` gpt-5.5 → `models.dev.codex.model` and `models.chat.codex.model` (the model table holds every mode's model and effort)",
+      "`modes.dev.effort` high → `models.dev.codex.effort` and `models.chat.codex.effort` (the model table holds every mode's model and effort)",
+      "`controller.model` claude-sonnet-5-5 → `models.controller.claude.model` (the model table holds every mode's model and effort)",
+      '`modes.dev.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority',
     ]);
     expect(validateConfigOverrides(doc).ok).toBe(true);
     expect(migrateConfigLayer(doc).changes).toEqual([]);
@@ -914,10 +914,10 @@ describe('model table (VM-1675)', () => {
     const notes = changes.map((c) => c.note);
     expect(notes[0]).toBe('`modes.test.model` claude-opus-5-5 dropped: `models.test` is set in the same layer');
     expect(notes).toContain(
-      '`model_policy.providers.codex` {"model":"gpt-5.5","effort":"low"} → the codex cells of `models` (dev, test, merge, controller, chat) (the model table holds every mode\'s model and effort, VM-1675)',
+      '`model_policy.providers.codex` {"model":"gpt-5.5","effort":"low"} → the codex cells of `models` (dev, test, merge, controller, chat) (the model table holds every mode\'s model and effort)',
     );
     expect(notes).toContain(
-      "`limits.fallback.test` none dropped: with `limits.on_limit` fallback every mode now falls back to the other provider's cell of `models` (VM-1675)",
+      "`limits.fallback.test` none dropped: with `limits.on_limit` fallback every mode now falls back to the other provider's cell of `models`",
     );
     expect(changes.find((c) => c.key === 'limits.fallback.dev')?.use).toBeNull();
     // Read like a stored layer: the effective table has the moved cells, the rest from the defaults.
@@ -941,7 +941,7 @@ describe('the provider follows the account (VM-1906)', () => {
       ['controller.provider', 'codex', null],
     ]);
     expect(changes[2]!.note).toBe(
-      '`controller.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority (VM-1906, VM-1728)',
+      '`controller.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority',
     );
     expect(validateConfigOverrides(doc).ok).toBe(true);
     expect(migrateConfigLayer(doc)).toEqual({ doc, changes: [] });
@@ -977,15 +977,15 @@ describe('account choice from account priority only (VM-1728)', () => {
     ]);
     expect(changes.map((c) => c.note)).toEqual([
       "`limits.account_order` [claude-b, claude-a] dropped: an account's priority (Integrations › AI) picks among " +
-        'the accounts of a provider (VM-1728); set the priorities to keep this order',
+        'the accounts of a provider; set the priorities to keep this order',
       '`limits.account_strategy` pace dropped: a run takes the usable account of the best priority, of several the ' +
-        'one with the most headroom (VM-1728)',
+        'one with the most headroom',
       "`limits.accounts.merge` [claude-a] dropped: every mode uses its provider's accounts by priority; the model " +
-        "table's other column is the limit fallback (VM-1728)",
+        "table's other column is the limit fallback",
       "`limits.accounts.default` [claude-b] dropped: every mode uses its provider's accounts by priority; the model " +
-        "table's other column is the limit fallback (VM-1728)",
+        "table's other column is the limit fallback",
       '`limits.reserved_accounts` [claude-a] dropped: no account is reserved for a mode any more: every mode uses its ' +
-        "provider's accounts by priority (VM-1728)",
+        "provider's accounts by priority",
     ]);
     expect(validateConfigOverrides(doc).ok).toBe(true);
     expect(migrateConfigLayer(doc)).toEqual({ doc, changes: [] });
