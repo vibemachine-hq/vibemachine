@@ -212,7 +212,7 @@ const DANGER_COMMANDS: Record<ProvisionDanger, RegExp[]> = {
     /\b(grub-install|grub2-install|update-grub2?|grub2?-mkconfig|grubby|bootctl\s+(install|update|remove|set-default)|efibootmgr\s+(.*\s)?-[cbBoaAnN]|kernel-install|update-initramfs|dracut|mkinitcpio|rpi-eeprom-update|rpi-eeprom-config|flash-kernel)\b/,
     /\b(modprobe\s+(?!-n\b|--dry-run\b)|rmmod|insmod|depmod|dkms\s+(install|remove|build|autoinstall))/,
     /\bsysctl\s+(.*\s)?(-w|-p|--system|--load|\S+=\S+)/,
-    new RegExp(`\\b(install|in|add|remove|purge|erase|-S\\S*|-R\\S*)\\s+(.*\\s)?${KERNEL_PACKAGES}`),
+    new RegExp(`\\b(install|in|add|remove|purge|erase)\\s+(.*\\s)?${KERNEL_PACKAGES}`),
     /\bmokutil\s+--(import|delete|disable-validation|enable-validation)|\bsbctl\s+(enroll-keys|sign)\b/,
   ],
 };
