@@ -146,7 +146,7 @@ export function NodeStatusDots({ cells }: { cells: readonly NodeCell[] }) {
   );
 }
 
-/** Version text + dots (`NodeVersions`). */
+/** Version text + dots (`NodeVersions`); nothing for a tool installed nowhere that need not be (VM-2797). */
 export function NodeVersions({
   cells,
   wanted,
@@ -157,6 +157,7 @@ export function NodeVersions({
   source: string;
 }) {
   const s = versionSummary(cells, wanted, source);
+  if (!s.text) return null;
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span

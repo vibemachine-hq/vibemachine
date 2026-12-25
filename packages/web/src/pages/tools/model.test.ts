@@ -119,7 +119,7 @@ describe('tools model (VM-875)', () => {
     expect(other.map((c) => c.state)).toEqual(['installing', 'installing', 'unknown']);
   });
 
-  it('summary: one version, mixed versions, installing, on demand, run image', () => {
+  it('summary: one version, mixed versions, installing, not installed, run image', () => {
     const c = (state: 'installed' | 'installing' | 'missing', version: string | null = null) => ({
       node_id: Math.random().toString(),
       node: 'n',
@@ -134,7 +134,7 @@ describe('tools model (VM-875)', () => {
     });
     expect(versionSummary([c('installed', '1.0'), c('installed', '1.1')], true, 'tool').text).toBe('2 versions');
     expect(versionSummary([c('installed', '1.0'), c('installing')], true, 'tool').text).toBe('1.0 + installing');
-    expect(versionSummary([c('missing')], false, 'tool').text).toBe('on demand');
+    expect(versionSummary([c('missing')], false, 'tool').text).toBe('');
     expect(versionSummary([], true, 'image').text).toBe('in the run image');
   });
 

@@ -1,5 +1,5 @@
 /**
- * Unsaved edits of a node card with a save bar of its own (Resources, Settings; VM-2594): setting key → the control's
+ * Unsaved edits of the node's Settings tab, which has a save bar of its own (VM-2594): setting key → the control's
  * text (null = back to the default). The node page shows one tab at a time, so they are kept like the settings' edits
  * (`useTabDraft`): another tab, another page or a reload loses nothing, closing the tab asks first.
  */
@@ -22,10 +22,9 @@ export function draftsOf(drafts: NodeDrafts, keys: readonly string[]): NodeDraft
 
 /** Use it with `key={node.id}`; `saved` belongs in the mutation's own `onSuccess`: the tab may be left meanwhile. */
 export function useNodeDrafts(
-  card: 'resources' | 'settings',
   nodeId: string,
 ): [NodeDrafts, Dispatch<SetStateAction<NodeDrafts>>, (sent: NodeDrafts) => void] {
-  const scope = `node-${card}:${nodeId}`;
+  const scope = `node-settings:${nodeId}`;
   const [drafts, setDrafts] = useState<NodeDrafts>(() => readTabJson<NodeDrafts>(scope) ?? {});
   useTabDraft(scope, toText(drafts));
   const saved = useCallback(

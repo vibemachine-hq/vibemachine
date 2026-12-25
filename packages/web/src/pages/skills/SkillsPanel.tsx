@@ -1,15 +1,16 @@
 /**
  * Settings › Skills (task 148, SPEC §13.2, DESIGN `Skills`: `SkillItem` list + `SplitEditor`). Global settings show
  * the built-ins and global skills; Project › Settings › Skills shows what the project resolves (its overrides win).
- * Kind chips (All, Built-in, Custom, Overrides) filter the list; the editor has the raw SKILL.md (frontmatter keys in
- * orange) beside the rendered preview, extra-file chips, "Enabled for" checkboxes per session mode (config
+ * Kind chips (All, Built-in, Custom, Overrides) filter the list; the editor shows the rendered preview or the raw
+ * SKILL.md (frontmatter keys in orange) at full width (Preview | File, VM-2792), extra-file chips, "Enabled for" checkboxes per session mode (config
  * `skills.<mode>` of this layer) and the context cost. Built-ins are read-only: "Override" copies one into this scope.
+ * Where the list and the skill do not fit side by side, they are two views: a tap opens the skill, Back returns.
  * An override offers Diff vs built-in and Reset to built-in; every save is a version (History, revert there).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GLOBAL_CONTROLLER_SKILLS, type ConfigDocument, type Project, type Skill } from '@vibem/shared';
-import { Plus, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Plus, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { lineDiff } from '../../transcript/diff.js';
@@ -18,7 +19,7 @@ import { DiffBlocks } from '../../transcript/Transcript.js';
 import { rowsOf } from '../../ui/config.js';
 import { rebase } from '../../ui/rebase.js';
 import { Chip, EmptyState, Note, Pill, QueryLoadError, QueryRefreshError } from '../../ui/kit.js';
-import { Button, DiscardQuestion } from '../controls.js';
+import { Button, DiscardQuestion, Segmented } from '../controls.js';
 import {
   contentProblem,
   frontmatterOf,
@@ -36,7 +37,15 @@ import {
 } from './model.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { dropSentTabDraft, readTabJson, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
+import { useBackCloses } from '../../ui/backClose.js';
+import { useMediaQuery } from '../../ui/media.js';
 import { latestError } from '../../lib/latestError.js';
+
+/** Below Tailwind's `lg` the list and the skill are two views (the `max-lg:` classes here). */
+const ONE_VIEW_QUERY = '(max-width: 1023px)';
+
+/** What the editor shows of SKILL.md. */
+type SkillView = 'preview' | 'file';
 
 type KindFilter = 'all' | SkillKind;
 const FILTERS: { key: KindFilter; label: string }[] = [
@@ -47,7 +56,7 @@ const FILTERS: { key: KindFilter; label: string }[] = [
 ];
 
 const area =
-  'block w-full min-w-0 resize-y rounded-none border-0 bg-s2 px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-tx outline-none focus-visible:ring-2 focus-visible:ring-ac disabled:text-tx2';
+  'block w-full min-w-0 resize-y rounded-none border-0 bg-s2 px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-tx outline-none! focus-visible:ring-2 focus-visible:ring-ac focus-visible:ring-inset disabled:text-tx2';
 
 function useSkills(project: Project | null) {
   return useQuery({
@@ -87,12 +96,46 @@ export function SkillsPanel({
     const kept = readTabJson<KeptSkill>(draftScope);
     return kept ? (kept.id ?? 'new') : null;
   });
+  // A skill opens on its preview; writing (a new skill, a fresh override, kept text) opens the file.
+  const [view, setView] = useState<SkillView>(selected === null ? 'preview' : 'file');
+  const open = (id: string | 'new' | null, as: SkillView) => {
+    setSelected(id);
+    setView(as);
+  };
   // Another skill replaces the editor: unsaved text is asked about first (VM-2585).
   const [unsaved, setUnsaved] = useState(false);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const leave = (go: () => void) => (unsaved ? setLeaving(() => go) : go());
   const shown = skills.filter((s) => filter === 'all' || skillKind(s) === filter);
   const current = selected === 'new' ? null : (skills.find((s) => s.id === selected) ?? shown[0] ?? null);
+  // One view at a time on narrow screens: the opened skill, else the list.
+  const opened = selected === 'new' || skills.some((s) => s.id === selected);
+  const toList = () => leave(() => open(null, 'preview'));
+  const oneView = useMediaQuery(ONE_VIEW_QUERY) && opened;
+  useBackCloses(oneView, toList);
+  const box = useRef<HTMLDivElement>(null);
+  const listTop = useRef(0);
+  const lastOpened = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // The tapped row or Back button is gone: focus and scroll go where the reader is now.
+    const main = document.getElementById('main');
+    if (oneView) {
+      if (main) main.scrollTop = 0;
+      box.current?.querySelector<HTMLElement>('[data-skills-back]')?.focus({ preventScroll: true });
+    } else if (lastOpened.current !== null) {
+      if (main) main.scrollTop = listTop.current;
+      box.current
+        ?.querySelector<HTMLElement>(`[data-skill="${CSS.escape(lastOpened.current)}"]`)
+        ?.focus({ preventScroll: true });
+      lastOpened.current = null;
+    }
+  }, [oneView]);
+  const pick = (id: string | 'new', as: SkillView) =>
+    leave(() => {
+      listTop.current = document.getElementById('main')?.scrollTop ?? 0;
+      lastOpened.current = id;
+      open(id, as);
+    });
   const rows = rowsOf(doc);
   const enabled = Object.fromEntries(
     SKILL_MODES.map((m) => {
@@ -119,19 +162,29 @@ export function SkillsPanel({
   // The project's name, not its slug (VM-731).
   const scopeLabel = project ? project.name : 'global';
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div ref={box} className="flex flex-col gap-3">
+      {opened ? (
+        <button
+          type="button"
+          data-skills-back
+          onClick={toList}
+          className="-ml-2 inline-flex h-8 w-fit items-center gap-1 rounded-md px-2 text-[13px] text-tx2 hover:bg-s2 hover:text-tx max-md:h-11 lg:hidden"
+        >
+          <ArrowLeft size={14} aria-hidden="true" /> All skills
+        </button>
+      ) : null}
+      <div className={`flex flex-wrap items-center justify-between gap-2 ${opened ? 'max-lg:hidden' : ''}`}>
         <p className="max-w-[72ch] min-w-0 flex-1 text-[13px] text-tx2 max-md:basis-full">
           {project
             ? `The skills ${project.name} gets (project > global > built-in). Overrides and custom skills made here apply to this project only.`
             : 'Built-in and global skills. Runs and controllers get the skills enabled for their mode; each costs its description in every session and its body when used.'}
         </p>
-        <Button kind="primary" onClick={() => selected !== 'new' && leave(() => setSelected('new'))}>
+        <Button kind="primary" onClick={() => selected !== 'new' && pick('new', 'file')}>
           <Plus size={14} aria-hidden="true" />
           New skill
         </Button>
       </div>
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Kind">
+      <div className={`flex flex-wrap gap-1.5 ${opened ? 'max-lg:hidden' : ''}`} role="group" aria-label="Kind">
         {FILTERS.map((f) => (
           <Chip
             key={f.key}
@@ -164,7 +217,7 @@ export function SkillsPanel({
               : `An override is a copy of a built-in skill that replaces it ${project ? `in ${project.name}` : 'globally'}: open a built-in and choose Override.`}
           </p>
           {filter === 'custom' ? (
-            <Button onClick={() => setSelected('new')}>
+            <Button onClick={() => pick('new', 'file')}>
               <Plus size={14} aria-hidden="true" />
               New skill
             </Button>
@@ -174,7 +227,10 @@ export function SkillsPanel({
         </EmptyState>
       ) : (
         <div className="flex min-w-0 items-start gap-4 max-lg:flex-col">
-          <section className="flex w-[260px] shrink-0 flex-col gap-2 max-lg:w-full" aria-label="Skills">
+          <section
+            className={`flex w-[260px] shrink-0 flex-col gap-2 max-lg:w-full ${opened ? 'max-lg:hidden' : ''}`}
+            aria-label="Skills"
+          >
             {!list.data ? (
               list.error ? null : (
                 <Note>Loading…</Note>
@@ -193,10 +249,14 @@ export function SkillsPanel({
                     <li key={s.id}>
                       <button
                         type="button"
+                        data-skill={s.id}
                         aria-current={on ? 'true' : undefined}
-                        onClick={() => !on && leave(() => setSelected(s.id))}
+                        onClick={() => s.id !== selected && pick(s.id, 'preview')}
                         className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-start max-md:min-h-11 ${
-                          on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
+                          // On narrow screens nothing is open beside the list.
+                          on
+                            ? 'border-bd bg-s2 max-lg:border-transparent max-lg:bg-transparent'
+                            : 'border-transparent hover:bg-s2'
                         }`}
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
@@ -233,6 +293,10 @@ export function SkillsPanel({
               onModes={(mode, names) => setModes.mutate({ mode, names })}
               modesBusy={setModes.isPending || !doc}
               onSelect={setSelected}
+              onOpen={open}
+              view={view}
+              onView={setView}
+              alone={opened}
               onUnsaved={setUnsaved}
             />
           ) : current ? (
@@ -246,6 +310,10 @@ export function SkillsPanel({
               onModes={(mode, names) => setModes.mutate({ mode, names })}
               modesBusy={setModes.isPending || !doc}
               onSelect={setSelected}
+              onOpen={open}
+              view={view}
+              onView={setView}
+              alone={opened}
               onUnsaved={setUnsaved}
             />
           ) : null}
@@ -317,6 +385,10 @@ function SkillEditor({
   onModes,
   modesBusy,
   onSelect,
+  onOpen,
+  view,
+  onView,
+  alone,
   onUnsaved,
   overridesGlobal = false,
 }: {
@@ -326,7 +398,13 @@ function SkillEditor({
   enabled: Record<SkillMode, string[]>;
   onModes: (mode: SkillMode, names: string[]) => void;
   modesBusy: boolean;
-  onSelect: (id: string | 'new' | null) => void;
+  onSelect: (id: string) => void;
+  /** Goes to another skill (or to none) and what it shows first. */
+  onOpen: (id: string | null, as: SkillView) => void;
+  view: SkillView;
+  onView: (v: SkillView) => void;
+  /** Opened by the owner: the one view on narrow screens (else the list is). */
+  alone: boolean;
   /** Whether the editor holds text that is not saved. */
   onUnsaved: (unsaved: boolean) => void;
   /** A project skill whose name a global skill has too (task 451): it overrides that one. */
@@ -385,9 +463,15 @@ function SkillEditor({
     enabled: diff && !!skill?.overrides_builtin,
   });
   const done = (s?: Skill) => {
+    if (s) {
+      // In the list at once: the new skill opens without another one showing in between.
+      qc.setQueryData<SkillRow[]>(skillsListKey(project?.id ?? null), (l) =>
+        l ? [...l.filter((x) => x.name !== s.name), s as SkillRow] : l,
+      );
+    }
     void qc.invalidateQueries({ queryKey: ['skills'] });
     void qc.invalidateQueries({ queryKey: ['history'] });
-    if (s) onSelect(s.id);
+    if (s) onOpen(s.id, 'file');
   };
   const create = useMutation({
     mutationFn: (body: { content: string; files: Record<string, string> }) =>
@@ -416,13 +500,21 @@ function SkillEditor({
     onSuccess: () => {
       writeTabDraft(draftScope, null);
       done();
-      onSelect(null);
+      onOpen(null, 'preview');
     },
   });
   const busy = create.isPending || save.isPending || remove.isPending;
   const error = latestError(create, save, remove);
   const fileNames = Object.keys(files).sort();
   const editingFile = tab !== 'SKILL.md' && tab in files;
+  const text = useRef<HTMLTextAreaElement>(null);
+  // Edit gives way to Save, and the text gets the focus.
+  const [startEdit, setStartEdit] = useState(false);
+  useEffect(() => {
+    if (!startEdit) return;
+    text.current?.focus();
+    setStartEdit(false);
+  }, [startEdit]);
   const meta = skill
     ? [
         skill.scope === 'builtin' ? 'shipped with VibeMachine' : skill.scope === 'project' ? scopeLabel : 'global',
@@ -437,7 +529,7 @@ function SkillEditor({
     : [scopeLabel, `~${tokens.always} tok always · ~${tokens.onUse} used`];
   return (
     <section
-      className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-bd bg-s1 max-lg:w-full"
+      className={`flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-bd bg-s1 max-lg:w-full ${alone ? '' : 'max-lg:hidden'}`}
       aria-label={skill ? `Skill ${skill.name}` : 'New skill'}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-bd px-3.5 py-2.5">
@@ -476,7 +568,17 @@ function SkillEditor({
               {skill.overrides_builtin ? 'Reset to built-in' : 'Delete'}
             </Button>
           ) : null}
-          {skill && editable ? (
+          {skill && editable && !dirty && view === 'preview' && !editingFile ? (
+            <Button
+              onClick={() => {
+                setDiff(false);
+                onView('file');
+                setStartEdit(true);
+              }}
+            >
+              Edit
+            </Button>
+          ) : skill && editable ? (
             <Button
               kind="primary"
               disabled={busy || !dirty || !!problem}
@@ -490,7 +592,7 @@ function SkillEditor({
               <Button
                 onClick={() => {
                   writeTabDraft(draftScope, null);
-                  onSelect(null);
+                  onOpen(null, 'preview');
                 }}
                 disabled={busy}
               >
@@ -524,8 +626,7 @@ function SkillEditor({
           </Note>
         </div>
       ) : null}
-      {/* "Enabled for" sits above the raw/preview split, so it stays in view however long the skill is (VM-735: at
-          1280 the halves stack and it landed ~1500 px down). */}
+      {/* "Enabled for" sits above the text, so it stays in view however long the skill is (VM-735). */}
       {skill ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-bd px-3.5 py-2">
           <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
@@ -559,78 +660,90 @@ function SkillEditor({
           Enable it for session modes after creating it.
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-1 px-3.5 pt-2" role="tablist" aria-label="Skill files">
-        {['SKILL.md', ...fileNames].map((f, i, all) => (
-          <span key={f} className="inline-flex items-center">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === f}
-              tabIndex={rovingTabIndex(all, i, (x) => x === tab)}
-              onClick={() => setTab(f)}
-              className={`inline-flex h-6 items-center rounded-full px-2.5 font-mono text-[11px] max-md:h-9 ${
-                tab === f ? 'bg-s3 font-semibold text-tx' : 'text-tx3 hover:bg-s2'
-              }`}
-            >
-              {f}
-            </button>
-            {editable && f !== 'SKILL.md' && tab === f ? (
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1" role="tablist" aria-label="Skill files">
+          {['SKILL.md', ...fileNames].map((f, i, all) => (
+            <span key={f} className="inline-flex items-center">
               <button
                 type="button"
-                aria-label={`Remove ${f}`}
-                onClick={() => {
-                  const { [f]: _gone, ...rest } = files;
-                  touched();
-                  setFiles(rest);
-                  setTab('SKILL.md');
-                }}
-                className="inline-flex size-6 items-center justify-center rounded-full text-tx3 hover:bg-s2 hover:text-red max-md:size-9"
+                role="tab"
+                aria-selected={tab === f}
+                tabIndex={rovingTabIndex(all, i, (x) => x === tab)}
+                onClick={() => setTab(f)}
+                className={`inline-flex h-6 items-center rounded-full px-2.5 font-mono text-[11px] max-md:h-9 ${
+                  tab === f ? 'bg-s3 font-semibold text-tx' : 'text-tx3 hover:bg-s2'
+                }`}
               >
-                <X size={12} aria-hidden="true" />
+                {f}
               </button>
-            ) : null}
-          </span>
-        ))}
-        {editable ? (
-          newFile === null ? (
-            <button
-              type="button"
-              onClick={() => setNewFile('')}
-              className="inline-flex h-6 items-center rounded-full px-2.5 text-[11px] text-tx3 hover:bg-s2 max-md:h-9"
-            >
-              + file
-            </button>
-          ) : (
-            <form
-              className="inline-flex items-center gap-1"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const path = newFile.trim();
-                if (!path || path === 'SKILL.md' || path in files) return;
-                touched();
-                setFiles({ ...files, [path]: '' });
-                setTab(path);
-                setNewFile(null);
-              }}
-            >
-              <input
-                aria-label="New file path"
-                autoFocus
-                value={newFile}
-                placeholder="reference/notes.md"
-                onChange={(e) => setNewFile(e.target.value)}
-                onKeyDown={(e) => e.key === 'Escape' && setNewFile(null)}
-                className="h-7 w-44 rounded-md border border-bd bg-s1 px-2 font-mono text-[12px] max-md:h-9"
-              />
-              <Button type="submit" disabled={!newFile.trim()}>
-                Add
-              </Button>
-            </form>
-          )
-        ) : null}
+              {editable && f !== 'SKILL.md' && tab === f ? (
+                <button
+                  type="button"
+                  aria-label={`Remove ${f}`}
+                  onClick={() => {
+                    const { [f]: _gone, ...rest } = files;
+                    touched();
+                    setFiles(rest);
+                    setTab('SKILL.md');
+                  }}
+                  className="inline-flex size-6 items-center justify-center rounded-full text-tx3 hover:bg-s2 hover:text-red max-md:size-9"
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              ) : null}
+            </span>
+          ))}
+          {editable ? (
+            newFile === null ? (
+              <button
+                type="button"
+                onClick={() => setNewFile('')}
+                className="inline-flex h-6 items-center rounded-full px-2.5 text-[11px] text-tx3 hover:bg-s2 max-md:h-9"
+              >
+                + file
+              </button>
+            ) : (
+              <form
+                className="inline-flex items-center gap-1"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const path = newFile.trim();
+                  if (!path || path === 'SKILL.md' || path in files) return;
+                  touched();
+                  setFiles({ ...files, [path]: '' });
+                  setTab(path);
+                  setNewFile(null);
+                }}
+              >
+                <input
+                  aria-label="New file path"
+                  autoFocus
+                  value={newFile}
+                  placeholder="reference/notes.md"
+                  onChange={(e) => setNewFile(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Escape' && setNewFile(null)}
+                  className="h-7 w-44 rounded-md border border-bd bg-s1 px-2 font-mono text-[12px] max-md:h-9"
+                />
+                <Button type="submit" disabled={!newFile.trim()}>
+                  Add
+                </Button>
+              </form>
+            )
+          ) : null}
+        </div>
+        {/* An extra file has no preview, and the diff is a view of its own. */}
+        {editingFile || (diff && skill?.overrides_builtin) ? null : (
+          <Segmented<SkillView>
+            label="View"
+            value={view}
+            options={['preview', 'file']}
+            labels={{ preview: 'Preview', file: 'File' }}
+            onChange={onView}
+          />
+        )}
       </div>
       {diff && skill?.overrides_builtin ? (
-        <div className="p-3.5">
+        <div className="border-t border-bd p-3.5">
           {builtin.error ? (
             <QueryLoadError what="the built-in skill" q={builtin} />
           ) : !builtin.data ? (
@@ -660,9 +773,12 @@ function SkillEditor({
           )}
         </div>
       ) : (
-        <div className="mt-2 flex min-w-0 flex-wrap border-t border-bd">
-          <div className="min-w-0 flex-[1_1_240px] border-r border-bd max-md:border-r-0 max-md:border-b">
-            {editingFile ? (
+        <div className="min-w-0 border-t border-bd">
+          {editingFile ? (
+            <>
+              <p className="px-3.5 py-2 text-[12px] text-tx3">
+                Extra files are copied next to SKILL.md; reference them from it by path.
+              </p>
               <textarea
                 aria-label={`File ${tab}`}
                 data-edit-tracked
@@ -678,43 +794,40 @@ function SkillEditor({
                 }}
                 className={area}
               />
-            ) : editable ? (
-              <textarea
-                aria-label="SKILL.md"
-                data-edit-tracked
-                value={content}
-                rows={Math.min(28, Math.max(12, content.split('\n').length + 1))}
-                spellCheck={false}
-                autoCorrect="off"
-                autoCapitalize="off"
-                onChange={(e) => {
-                  touched();
-                  setContent(e.target.value);
-                }}
-                className={area}
-              />
-            ) : (
-              <RawView text={content} />
-            )}
-          </div>
-          <article className="flex min-w-0 flex-[1_1_240px] flex-col gap-2 px-4 py-3">
-            <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">Preview</span>
-            {editingFile ? (
-              <p className="text-[12px] text-tx3">
-                Extra files are copied next to SKILL.md; reference them from it by path.
-              </p>
-            ) : fm ? (
-              <>
-                <p className="text-[12px] text-tx2">
-                  <span className="text-tx3">Description: </span>
-                  {fm.description || <span className="text-red">missing</span>}
-                </p>
-                <Markdown text={fm.body} className="min-w-0 text-[13px]" />
-              </>
-            ) : (
-              <p className="text-[12px] text-red">No frontmatter block.</p>
-            )}
-          </article>
+            </>
+          ) : view === 'preview' ? (
+            <article aria-label="Preview" className="flex min-w-0 flex-col gap-2 px-4 py-3">
+              {fm ? (
+                <>
+                  <p className="text-[12px] text-tx2">
+                    <span className="text-tx3">Description: </span>
+                    {fm.description || <span className="text-red">missing</span>}
+                  </p>
+                  <Markdown text={fm.body} className="min-w-0 text-[13px]" />
+                </>
+              ) : (
+                <p className="text-[12px] text-red">No frontmatter block.</p>
+              )}
+            </article>
+          ) : editable ? (
+            <textarea
+              ref={text}
+              aria-label="SKILL.md"
+              data-edit-tracked
+              value={content}
+              rows={Math.min(28, Math.max(12, content.split('\n').length + 1))}
+              spellCheck={false}
+              autoCorrect="off"
+              autoCapitalize="off"
+              onChange={(e) => {
+                touched();
+                setContent(e.target.value);
+              }}
+              className={area}
+            />
+          ) : (
+            <RawView text={content} />
+          )}
         </div>
       )}
       {problem && dirty ? (
