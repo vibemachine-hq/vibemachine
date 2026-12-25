@@ -16,8 +16,6 @@ import {
   inScope,
   answerDestination,
   controllersMayApprove,
-  edgeTone,
-  healthOutcome,
   inboxItemKey,
   isMissingInboxItem,
   inboxListKey,
@@ -34,12 +32,10 @@ import {
   reloginKind,
   similarOpen,
   checkPrefix,
-  typeLabel,
-  typeTone,
-  untilText,
   autoResolveLead,
   withoutScreenshotLinks,
 } from './InboxPage.js';
+import { edgeTone, healthOutcome, typeLabel, typeTone, untilText } from './inbox/ItemCard.js';
 
 const P1 = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -768,7 +764,7 @@ describe('system health items (VM-145)', () => {
 
 describe('agent decisions (VM-97)', () => {
   it('filter chip, label, low urgency after the rest, Change needs a text', async () => {
-    const { inboxOrder, needsText, typeLabel } = await import('./InboxPage.js');
+    const { inboxOrder, needsText } = await import('./InboxPage.js');
     expect(parseType('assumption')).toBe('assumption');
     expect(typeLabel('assumption')).toBe('agent decision');
     const at = (urgency: 'low' | 'normal' | 'urgent', created_at: string) => ({ urgency, created_at });
