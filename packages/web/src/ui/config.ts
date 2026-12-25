@@ -11,7 +11,13 @@ import {
   type ConfigDocument,
   type NetworkPolicy,
 } from '@vibem/shared';
-import { configPathKeys, EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
+import {
+  configFreeKey,
+  configPathKeys,
+  EXPLICIT_NULL,
+  MODE_DEFAULT_GROUPS,
+  MODE_DEFAULT_KEY,
+} from '@vibem/shared/light';
 import { plainIssue } from '../lib/api.js';
 import { intakeText } from './intakeRules.js';
 
@@ -169,10 +175,15 @@ function words(segment: string): string {
 /**
  * Human label of a config key, derived from its path (the shared schema carries no titles): segments become words
  * joined by `›`, the first capitalised — `inbox.auto_resolve_minutes.question.urgent` →
- * `Inbox › auto resolve minutes › question › urgent` (task 349).
+ * `Inbox › auto resolve minutes › question › urgent` (task 349). A free key (a pinned package, a node name) is one part,
+ * as it is written, dots included (VM-2998).
  */
 export function keyLabel(path: string): string {
-  const label = path.split('.').map(words).filter(Boolean).join(' › ');
+  const free = configFreeKey(path);
+  const label = configPathKeys(path)
+    .map((key) => (key === free ? key : words(key)))
+    .filter(Boolean)
+    .join(' › ');
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
