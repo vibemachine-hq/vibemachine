@@ -22,6 +22,7 @@ import { ArrowLeft, ExternalLink, ShieldAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError, errorMessage, isNotFound } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { Composer } from '../../ui/Composer.js';
@@ -642,7 +643,13 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
       <span className="text-[12px] text-tx3">started {ago(s.created_at)}</span>
       {!ENDED.has(s.status) ? (
         <div className="ml-auto">
-          <Button kind="danger" onClick={() => setConfirm(true)}>
+          <Button
+            kind="danger"
+            onClick={() => {
+              openClean(cancel);
+              setConfirm(true);
+            }}
+          >
             Cancel
           </Button>
         </div>

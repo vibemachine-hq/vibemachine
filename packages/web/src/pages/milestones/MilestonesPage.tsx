@@ -12,6 +12,7 @@ import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2 } from '
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { EmptyState, Note, QueryLoadError, ErrorLine, Pill, StatusPill, toneVar, faultProps } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { isPending, PauseAfter, usePausePoints } from '../pause-points/PausePoints.js';
@@ -544,7 +545,13 @@ function DeleteMilestone({ m, onDeleted }: { m: MilestoneView; onDeleted: () => 
   });
   return (
     <div className="border-t border-bd px-4 py-3">
-      <Button kind="danger" onClick={() => setConfirm(true)}>
+      <Button
+        kind="danger"
+        onClick={() => {
+          openClean(del);
+          setConfirm(true);
+        }}
+      >
         <Trash2 size={13} aria-hidden="true" /> Delete milestone
       </Button>
       {confirm ? (

@@ -22,6 +22,7 @@ import { ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plus, Trash2 } from 
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage, ApiError, errorField } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Pill, Card, CardHeader, EmptyState, Note, QueryLoadError } from '../../ui/kit.js';
@@ -190,7 +191,13 @@ function GitAccountLine({ project }: { project: Project }) {
       {a.error !== null ? <span className="w-full min-w-0 text-red [overflow-wrap:anywhere]">{a.error}</span> : null}
       <span className="flex-1" />
       {a.exists !== false ? (
-        <Button kind="danger" onClick={() => setConfirm(true)}>
+        <Button
+          kind="danger"
+          onClick={() => {
+            openClean(reissue);
+            setConfirm(true);
+          }}
+        >
           Re-issue tokens…
         </Button>
       ) : null}
@@ -390,6 +397,7 @@ export function ReposPage({ project }: { project: Project }) {
                 onEdit={() => setEditing({ repo: r })}
                 onRemove={() => {
                   setDeleteSecrets(true);
+                  openClean(del);
                   setRemoving(r);
                 }}
               />
@@ -1007,7 +1015,13 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
               <span className={`${mono} min-w-0 [overflow-wrap:anywhere]`}>{key.data.fingerprint}</span>
               <span>{`created ${ago(key.data.created_at)}`}</span>
               <span className="flex-1" />
-              <Button kind="danger" onClick={() => setRotating(true)}>
+              <Button
+                kind="danger"
+                onClick={() => {
+                  openClean(rotate);
+                  setRotating(true);
+                }}
+              >
                 Rotate…
               </Button>
             </p>

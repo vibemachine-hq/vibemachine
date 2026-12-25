@@ -9,6 +9,7 @@ import type { DeletionPlan, Project } from '@vibem/shared';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, QueryLoadError } from '../../ui/kit.js';
 import { useTrash } from '../../ui/projects.js';
@@ -228,7 +229,13 @@ export function TrashList() {
             <Button disabled={restore.isPending} onClick={() => restore.mutate(p.id)}>
               Restore
             </Button>
-            <Button kind="danger" onClick={() => setPurging(p)}>
+            <Button
+              kind="danger"
+              onClick={() => {
+                openClean(purge);
+                setPurging(p);
+              }}
+            >
               Delete now…
             </Button>
           </li>
