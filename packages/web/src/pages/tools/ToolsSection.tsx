@@ -7,7 +7,7 @@
 import { useMutation } from '@tanstack/react-query';
 import type { PackagesOverview } from '@vibem/shared';
 import { pinsOfKind } from '@vibem/shared';
-import { Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -19,7 +19,9 @@ import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
 import { configValue, recordValue, stageList, stageRecord } from '../settings/GeneralSettings.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { AdvancedNix } from './AdvancedNix.js';
+import { CustomToolDialog } from './CustomTool.js';
 import { HeldUpdates, useHeldUpdates } from './HeldUpdates.js';
 import {
   byCategory,
@@ -37,6 +39,7 @@ import {
   type ToolsView,
 } from './model.js';
 import {
+  CellLog,
   cellsOf,
   DotsLegend,
   NixSearch,
@@ -204,6 +207,7 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
       {openTool ? (
         <ToolDrawer
           tool={openTool}
+          tools={tools}
           rows={rows}
           editing={editing}
           states={states}
@@ -243,6 +247,7 @@ function CatalogCard({
   const [filter, setFilter] = useState<CatalogFilter>('all');
   const [source, setSource] = useState('any');
   const [text, setText] = useState('');
+  const [adding, setAdding] = useState(false);
   const [layout, setLayout] = useState<'list' | 'node'>('list');
   const [checked, setChecked] = useState<string | null>(null);
   // Categories the owner opened with 'Show n more' (VM-1268); groups collapse only in the unfiltered list.
@@ -321,6 +326,12 @@ function CatalogCard({
         >
           Check for updates
         </Button>
+        <ExpertOnly>
+          <Button onClick={() => setAdding(true)}>
+            <Plus size={14} aria-hidden="true" />
+            Add own tool
+          </Button>
+        </ExpertOnly>
       </div>
       <div
         role="group"
@@ -362,7 +373,11 @@ function CatalogCard({
         <Note>The catalog is empty.</Note>
       ) : shown.length === 0 ? (
         <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-tx3">
-          {text.trim() ? `Nothing in the catalog matches “${text.trim()}”.` : 'No tools match this filter.'}
+          {text.trim()
+            ? `Nothing in the catalog matches “${text.trim()}”.`
+            : filter === 'custom' && source === 'any'
+              ? 'No tool of your own yet. Any Nix package can become one, with a check of its own.'
+              : 'No tools match this filter.'}
           {text.trim() ? (
             <Button onClick={() => onSearchNix(text.trim())}>{`Search nixpkgs for “${text.trim()}”`}</Button>
           ) : null}
@@ -469,6 +484,16 @@ function CatalogCard({
           <DotsLegend nodes={states.refs} />
         </>
       )}
+      {adding ? (
+        <CustomToolDialog
+          tools={tools}
+          onClose={() => setAdding(false)}
+          onSaved={(name) => {
+            setAdding(false);
+            onOpen(name);
+          }}
+        />
+      ) : null}
     </Card>
   );
 }
@@ -488,6 +513,7 @@ export function ToolRow({
   onOpen,
   control,
   extra,
+  showLog = false,
 }: {
   tool: Pick<
     CatalogTool,
@@ -501,6 +527,8 @@ export function ToolRow({
   onOpen?: () => void;
   control: React.ReactNode;
   extra?: React.ReactNode;
+  /** The output of failed cells under the row, for lists without a drawer (VM-2844). */
+  showLog?: boolean;
 }) {
   return (
     <li
@@ -562,6 +590,18 @@ export function ToolRow({
         <NodeVersions cells={cells} wanted={wanted} source={t.source} />
         <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{sizeLabel(t.size_mb)}</span>
       </span>
+      {showLog
+        ? cells.flatMap((c) =>
+            c.state === 'failed' && c.log
+              ? [
+                  <div key={c.node_id} className="col-span-full flex min-w-0 flex-col gap-1 text-[12px]">
+                    <span className="[overflow-wrap:anywhere] text-red">{`${c.node}: ${c.error ?? 'failed'}`}</span>
+                    <CellLog label={`Output of ${t.name} on ${c.node}`} log={c.log} />
+                  </div>,
+                ]
+              : [],
+          )
+        : null}
     </li>
   );
 }

@@ -30,12 +30,13 @@ import {
   profileOf,
   profileState,
   unlistedTools,
+  withCheck,
   type CatalogTool,
   type NodeCell,
 } from './model.js';
 import { NODE_STATE_TONE, nodeStateLabel } from './packages-model.js';
 import { useProjectLists } from './ProjectsOverview.js';
-import { NodeStatusDots, useCatalog, useInstallPasses, usePackages, useToolsRefresh } from './parts.js';
+import { CellLog, NodeStatusDots, useCatalog, useInstallPasses, usePackages, useToolsRefresh } from './parts.js';
 import { latestError } from '../../lib/latestError.js';
 import { ActionNote, toolChangeText, type ActionResult } from './ActionNote.js';
 
@@ -145,7 +146,10 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
     .map((t) => ({
       key: t.name,
       tool: t,
-      cell: t.source === 'nix' && nix ? profileCell(t.package, profileOf(nix, null), n, true) : cell(t, true),
+      cell:
+        t.source === 'nix' && nix
+          ? withCheck(profileCell(t.package, profileOf(nix, null), n, true), t, packages.data)
+          : cell(t, true),
       from:
         t.source === 'nix'
           ? 'every node · nixpkgs'
@@ -445,12 +449,7 @@ function ToolLine({
       ) : null}
       {failed && logs && log ? (
         <span className="flex basis-full flex-col gap-1">
-          <pre
-            aria-label={`Log of ${t.name}`}
-            className="max-h-60 overflow-auto rounded-md border border-bd bg-s2 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]"
-          >
-            {log}
-          </pre>
+          <CellLog label={`Log of ${t.name}`} log={log} />
           {t.source === 'nix' && syncJob ? (
             <Link
               className="self-start text-[12px] text-blue hover:underline"

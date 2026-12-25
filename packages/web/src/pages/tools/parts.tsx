@@ -105,7 +105,7 @@ export type NodeStates = ReturnType<typeof useNodeStates>;
 
 /** The cells of one catalog entry on every node. */
 export function cellsOf(
-  t: Pick<CatalogTool, 'name' | 'source' | 'package'>,
+  t: Pick<CatalogTool, 'name' | 'source' | 'package'> & Partial<Pick<CatalogTool, 'smoke'>>,
   states: NodeStates,
   packages: PackagesOverview | undefined,
   exclude: Record<string, string[]>,
@@ -143,6 +143,18 @@ export function NodeStatusDots({ cells }: { cells: readonly NodeCell[] }) {
         </span>
       ))}
     </span>
+  );
+}
+
+/** The output of a failed install or check, scrolling in its own box. */
+export function CellLog({ label, log }: { label: string; log: string }) {
+  return (
+    <pre
+      aria-label={label}
+      className="max-h-60 min-w-0 basis-full overflow-auto rounded-md border border-bd bg-s2 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]"
+    >
+      {log}
+    </pre>
   );
 }
 
@@ -294,9 +306,41 @@ async function waitForJob(id: string, signal: AbortSignal): Promise<void> {
   throw new Error('Building the package index takes too long — try again later.');
 }
 
+export interface NixPackage {
+  attr: string;
+  version: string;
+  description: string;
+}
 interface SearchResult {
   revision: string;
-  items: { attr: string; version: string; description: string }[];
+  items: NixPackage[];
+}
+
+/** The nixpkgs search for `q` (none while empty); waits for the index of the revision while the master builds it. */
+export function useNixSearch(q: string) {
+  const [building, setBuilding] = useState(false);
+  const res = useQuery({
+    queryKey: packageSearchKey(q),
+    queryFn: async ({ signal }) => {
+      const run = () => api.ops.searchPackages({ query: { q, limit: 20 } as never }) as Promise<SearchResult>;
+      try {
+        return await run();
+      } catch (err) {
+        const job = indexJobOf(err);
+        if (!job) throw err;
+        setBuilding(true);
+        try {
+          await waitForJob(job, signal);
+        } finally {
+          setBuilding(false);
+        }
+        return run();
+      }
+    },
+    enabled: q.length > 0,
+    retry: false,
+  });
+  return { res, building };
 }
 
 /** Where an Add of the search goes: the global list or a project's (id). */
@@ -337,29 +381,8 @@ export function NixSearch({
       setQ(initial);
     }
   }, [initial]);
-  const [building, setBuilding] = useState(false);
+  const { res, building } = useNixSearch(q);
   const [added, setAdded] = useState<Record<string, AddTarget>>({});
-  const res = useQuery({
-    queryKey: packageSearchKey(q),
-    queryFn: async ({ signal }) => {
-      const run = () => api.ops.searchPackages({ query: { q, limit: 20 } as never }) as Promise<SearchResult>;
-      try {
-        return await run();
-      } catch (err) {
-        const job = indexJobOf(err);
-        if (!job) throw err;
-        setBuilding(true);
-        try {
-          await waitForJob(job, signal);
-        } finally {
-          setBuilding(false);
-        }
-        return run();
-      }
-    },
-    enabled: q.length > 0,
-    retry: false,
-  });
   const change = useMutation({
     mutationFn: (v: { attr: string; target: AddTarget; undo?: boolean }) =>
       api.ops.editToolList({

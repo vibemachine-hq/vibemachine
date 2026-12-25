@@ -6937,6 +6937,9 @@ System-level packages (what one would `apt install`) are installed **without roo
   each profile that holds its package. After the converge the node runs it in a throwaway container with the store
   read-only (profile first on `PATH`, 60 s, no stdin); a failure leaves the package installed and is reported with its
   output (`failed_checks`). A passed check runs again only for a new command or package, a failed one at every sync.
+  The Tools pages show such a tool as failed on that node, with the output. Settings → Tools → Catalog adds, edits and
+  removes own tools in expert mode (a chosen Nix package fills the form; a name the catalog has is refused); removing
+  one names the nodes and the project lists that have it, and what could not be read.
 - **Visibility and control** — **Packages UI**, since VM-875 part of the one **Tools** section (§17.32.1: Settings →
   Tools with Tools / Projects / Advanced (Nix), Project → Settings → Tools, the node page's Tools tab; the old Packages
   links redirect there):

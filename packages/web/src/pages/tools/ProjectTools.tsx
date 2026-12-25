@@ -155,6 +155,7 @@ export function ProjectTools({
                 tool={t}
                 cells={cellsOf(t, states, packages.data, exclude, true)}
                 wanted
+                showLog
                 staged={!stored.includes(t.name)}
                 extra={
                   <>

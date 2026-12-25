@@ -358,6 +358,43 @@ test('settings: tools catalog', async ({ page }, info) => {
       expect(w.problems).toEqual([]);
     },
   );
+
+  await step(page, 'an own tool from a Nix package: search fills the form, edit, remove (VM-2844)', async () => {
+    const w = watch(page);
+    await page.route(/\/api\/v1\/packages\/search\?/, (r) =>
+      r.fulfill({
+        json: {
+          revision: 'b'.repeat(40),
+          items: [{ attr: 'python313Packages.vm2844', version: '25.1.0', description: 'Python code formatter' }],
+        },
+      }),
+    );
+    await page.goto(`${base()}/settings/tools`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Add own tool' }).click();
+    const add = page.getByRole('dialog', { name: 'Add own tool' });
+    await add.getByRole('searchbox', { name: 'Search Nix packages' }).fill('vm2844');
+    await add.getByRole('button', { name: 'Search', exact: true }).click();
+    await add.getByRole('button', { name: /python313Packages\.vm2844/ }).click();
+    await expect(add.getByLabel('Name', { exact: true })).toHaveValue('vm2844');
+    await expect(add.getByLabel('Description')).toHaveValue('Python code formatter');
+    await add.getByLabel('Check command').fill('vm2844 --version');
+    await check(page, w, info, 'vm2844-add-own-tool');
+    await add.getByRole('button', { name: 'Add tool' }).click();
+    const drawer = page.getByRole('dialog', { name: 'Tool vm2844' });
+    await expect(drawer).toContainText('vm2844 --version');
+    await drawer.getByRole('button', { name: 'Edit…' }).click();
+    const edit = page.getByRole('dialog', { name: 'Edit vm2844' });
+    await edit.getByLabel('Check command').fill('vm2844 --help');
+    await edit.getByRole('button', { name: 'Save' }).click();
+    await expect(edit).toHaveCount(0);
+    await expect(drawer).toContainText('vm2844 --help');
+    await drawer.getByRole('button', { name: 'Remove from catalog…' }).click();
+    const remove = page.getByRole('dialog', { name: 'Remove vm2844 from the catalog?' });
+    await expect(remove).toContainText('In no project list.');
+    await remove.getByRole('button', { name: 'Remove vm2844' }).click();
+    await expect(drawer).toHaveCount(0);
+  });
 });
 
 test('settings: MCP, skills and explain panel', async ({ page }, info) => {

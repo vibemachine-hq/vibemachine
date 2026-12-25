@@ -47,6 +47,13 @@ const CATEGORIES: [string, string][] = [
   ['custom', 'Custom'],
 ];
 
+/** The categories an own tool can go into: the ones of `tools` too, never those of agents and MCP servers (VM-2844). */
+export function ownCategories(tools: readonly Pick<CatalogTool, 'category'>[]): string[] {
+  const known = CATEGORIES.map(([k]) => k).filter((k) => k !== 'agent' && k !== 'mcp');
+  const others = tools.map((t) => t.category).filter((c) => !CATEGORIES.some(([k]) => k === c));
+  return [...known, ...[...new Set(others)].sort()];
+}
+
 export const categoryLabel = (c: string) =>
   CATEGORIES.find(([k]) => k === c)?.[1] ?? c.charAt(0).toUpperCase() + c.slice(1);
 
@@ -99,7 +106,7 @@ export interface NodeCell {
   /** Older versions kept for rollback (tool entries). */
   versions: string[];
   error: string | null;
-  /** The last lines of the failure's output (a failed Nix entry with a node profile, VM-1267). */
+  /** The output of the failure (a failed Nix entry with a node profile, VM-1267; a failed check, VM-2844). */
   log?: string | null;
 }
 
@@ -109,12 +116,29 @@ export interface NodeRef {
 }
 
 /**
+ * An installed cell whose node ran the entry's check and it failed (VM-2844): failed, with the version it has and the
+ * check's output. A failure of another command (the check was edited since) does not count.
+ */
+export function withCheck(
+  cell: NodeCell,
+  tool: Pick<CatalogTool, 'package'> & Partial<Pick<CatalogTool, 'smoke'>>,
+  packages: PackagesOverview | undefined,
+): NodeCell {
+  if (cell.state !== 'installed' || !tool.smoke) return cell;
+  const failure = packages?.nodes
+    .find((n) => n.node_id === cell.node_id)
+    ?.failed_checks?.find((f) => f.attr === tool.package && f.command === tool.smoke);
+  if (!failure) return cell;
+  return { ...cell, state: 'failed', error: `Check failed: ${failure.command}`, log: failure.output || 'No output.' };
+}
+
+/**
  * The state of `tool` on every node: `tool`/`mcp` entries from the node's tool dir (`GET /nodes/:id/tools`; `null` =
  * unreachable or failed), `nix` entries from the shared Nix profile (`GET /packages`). `wanted` = on the every-node
  * list: a node that lacks it is installing (or failed), not just "not on that node".
  */
 export function nodeCells(
-  tool: Pick<CatalogTool, 'name' | 'source' | 'package'>,
+  tool: Pick<CatalogTool, 'name' | 'source' | 'package'> & Partial<Pick<CatalogTool, 'smoke'>>,
   nodes: readonly NodeRef[],
   nodeTools: ReadonlyMap<string, NodeTools | null>,
   packages: PackagesOverview | undefined,
@@ -129,7 +153,7 @@ export function nodeCells(
       const p = packages?.nodes.find((x) => x.node_id === n.id);
       if (!p || p.state === 'offline' || p.state === 'outdated') return { ...base, state: 'unknown' };
       const hit = p.installed.find((i) => i.attr === tool.package);
-      if (hit) return { ...base, state: 'installed', version: hit.version };
+      if (hit) return withCheck({ ...base, state: 'installed', version: hit.version }, tool, packages);
       // The node's error belongs to the packages it misses, not to everything it has not installed yet.
       if (p.missing.includes(tool.package))
         return p.error ? { ...base, state: 'failed', error: p.error } : { ...base, state: 'installing' };

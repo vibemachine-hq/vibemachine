@@ -19,8 +19,13 @@ import { packageApprovals } from './packages-model.js';
 export const liveProjects = (ps: readonly Project[] | undefined) =>
   (ps ?? []).filter((p) => !p.internal && p.status !== 'archived' && p.status !== 'deleted');
 
-/** The live projects (not internal, not archived) with their tool lists, as far as loaded. */
-export function useProjectLists(): { project: Project; entries: ToolList['entries']; error?: unknown }[] {
+/** The live projects (not internal, not archived) with their tool lists; `loaded` = the list was read. */
+export function useProjectLists(): {
+  project: Project;
+  entries: ToolList['entries'];
+  loaded: boolean;
+  error?: unknown;
+}[] {
   const projects = useProjects();
   const live = liveProjects(projects.data);
   const lists = useQueries({
@@ -30,7 +35,12 @@ export function useProjectLists(): { project: Project; entries: ToolList['entrie
       retry: false,
     })),
   });
-  return live.map((p, i) => ({ project: p, entries: lists[i]?.data?.entries ?? [], error: lists[i]?.error }));
+  return live.map((p, i) => ({
+    project: p,
+    entries: lists[i]?.data?.entries ?? [],
+    loaded: !!lists[i]?.data,
+    error: lists[i]?.error,
+  }));
 }
 
 export function ProjectsOverview({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {

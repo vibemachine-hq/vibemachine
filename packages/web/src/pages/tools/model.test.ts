@@ -242,3 +242,31 @@ describe('catalog group collapse (VM-1268)', () => {
     expect(collapseGroup([], () => false)).toEqual({ visible: [], hidden: 0 });
   });
 });
+
+describe('check of an own tool (VM-2844)', () => {
+  const own = tool({ name: 'gm', source: 'nix', package: 'graphicsmagick', smoke: 'gm version', custom: true });
+  const packages = (command: string) =>
+    ({
+      nodes: [
+        pkgNode({
+          installed: [{ attr: 'graphicsmagick', version: '1.3', revision: null }],
+          failed_checks: [{ attr: 'graphicsmagick', command, output: 'gm: not found', at: '2026-12-25T00:00:00Z' }],
+        }),
+      ],
+    }) as unknown as PackagesOverview;
+  const cell = (command: string) => nodeCells(own, [nodes[0]!], new Map(), packages(command), {}, true)[0]!;
+
+  it('a failed check fails the installed cell and keeps its version and output', () => {
+    expect(cell('gm version')).toMatchObject({
+      state: 'failed',
+      version: '1.3',
+      error: 'Check failed: gm version',
+      log: 'gm: not found',
+    });
+    expect(versionSummary([cell('gm version')], true, 'nix')).toEqual({ text: 'failed on pi5', tone: 'red' });
+  });
+
+  it('a failure of the command before an edit does not count', () => {
+    expect(cell('gm --old')).toMatchObject({ state: 'installed', version: '1.3', error: null });
+  });
+});

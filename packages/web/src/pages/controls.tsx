@@ -274,6 +274,7 @@ export function Dialog({
   children,
   onClose,
   actions,
+  error,
   size = 'question',
   anchor = 'center',
 }: {
@@ -281,6 +282,8 @@ export function Dialog({
   children: ReactNode;
   onClose: () => void;
   actions: ReactNode;
+  /** Between the body and the buttons, in view however long the body is. */
+  error?: ReactNode;
   /** `question`: up to two fields; `form`: more; `wide`: logs, previews and lists. */
   size?: DialogSize;
   /** `top`: the top edge stays put while the body changes height, instead of re-centring and jumping (VM-703). */
@@ -297,7 +300,7 @@ export function Dialog({
     <>
       {/* `contents`: the element whose typed text is watched, without a box of its own. */}
       <div ref={box} className="contents">
-        <DialogFrame title={title} size={size} anchor={anchor} onClose={requestClose} actions={actions}>
+        <DialogFrame title={title} size={size} anchor={anchor} onClose={requestClose} error={error} actions={actions}>
           {children}
         </DialogFrame>
       </div>
