@@ -140,6 +140,11 @@ describe('markdown emphasis, images and entities (task VM-2718)', () => {
     ['**Note:**text (**x**), "**y**".', '<strong>Note:</strong>text (<strong>x</strong>), "<strong>y</strong>".'],
     ['**src/** may change; **/inbox** too', '<strong>src/</strong> may change; <strong>/inbox</strong> too'],
     ['**Paths:** src/** and docs/**', '<strong>Paths:</strong> src/** and docs/**'],
+    // An unclosed mark does not end at the one that opens the next bold text (VM-3008).
+    ['a **unclosed then (**paren**) x', 'a **unclosed then (<strong>paren</strong>) x'],
+    ['a **unclosed "**quoted**" x', 'a **unclosed "<strong>quoted</strong>" x'],
+    ['an *open [*one*] and ~~open (~~two~~)', 'an *open [<em>one</em>] and ~~open (<del>two</del>)'],
+    ['**"x"**text, **(a)**b, **a (b)** c', '<strong>"x"</strong>text, <strong>(a)</strong>b, <strong>a (b)</strong> c'],
     ['**run `a**b` now**', '<strong>run <code>a**b</code> now</strong>'],
     ['__a__ _b_ _snake_case_', '<strong>a</strong> <em>b</em> <em>snake_case</em>'],
     ['**https://e.dev/x**', '<strong><a https://e.dev/x>https://e.dev/x</a></strong>'],

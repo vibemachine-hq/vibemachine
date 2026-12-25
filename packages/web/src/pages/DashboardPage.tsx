@@ -607,6 +607,12 @@ function LiveRuns({
   );
 }
 
+/**
+ * Phones: a line that starts with a link under another such line keeps 44 px from it, so that their touch areas do not
+ * overlap (VM-3009).
+ */
+const PHONE_LINK_LINE = 'max-md:mt-[26px]';
+
 function RunCard({
   run,
   project,
@@ -642,6 +648,10 @@ function RunCard({
   const lastTool = monitor.data?.agent?.last_tool;
   const href = runHref(project, run.id) ?? '/activity';
   const simple = useKitMode() === 'simple';
+  const taskLink =
+    task.data && project && !project.internal
+      ? ({ kind: 'task', project: project.slug, key: task.data.key } as const)
+      : null;
   return (
     // The run is the card's target; its project, task, node and account are links of their own (VM-2163).
     <li {...rowProps()} className={`${ROW} min-w-0 px-4 py-3`}>
@@ -673,13 +683,10 @@ function RunCard({
           ) : null}
           <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>
         </div>
-        <div className={`mt-1 text-[13px] text-tx2 ${ENTITY_TRUNCATE}`}>
+        <div className={`mt-1 text-[13px] text-tx2 ${taskLink ? PHONE_LINK_LINE : ''} ${ENTITY_TRUNCATE}`}>
           {task.data ? (
             <>
-              <EntityLink
-                to={project && !project.internal ? { kind: 'task', project: project.slug, key: task.data.key } : null}
-                className={`font-mono text-tx3 ${ENTITY_HIT}`}
-              >
+              <EntityLink to={taskLink} className={`font-mono text-tx3 ${ENTITY_HIT}`}>
                 {task.data.key}
               </EntityLink>{' '}
               {task.data.title}
@@ -703,7 +710,7 @@ function RunCard({
         {simple ? null : (
           <div
             data-testid="live-run-meta"
-            className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3"
+            className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3 ${taskLink ? PHONE_LINK_LINE : ''}`}
           >
             <span className="inline-flex items-center gap-1">
               <Cpu size={12} aria-hidden="true" />
@@ -846,7 +853,7 @@ function InboxRow({ item: i, projects }: { item: InboxItem; projects: ProjectMap
         </div>
         <div className="mt-1 line-clamp-2 text-[13px] break-words">{i.title}</div>
       </RowLink>
-      <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 text-[12px] text-tx3">
+      <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 max-md:pb-[14px] text-[12px] text-tx3">
         <ProjectOf id={i.project_id} projects={projects} />
         <span aria-hidden="true">·</span>
         <span className="shrink-0">{ago(i.created_at)}</span>
@@ -866,7 +873,7 @@ function ChatRequestRow({ item, projects }: { item: NeedsMeItem; projects: Proje
         <Pill tone="blue">{needsMeKindLabel(item.kind)}</Pill>
         <div className="mt-1 line-clamp-2 text-[13px] break-words">{item.title}</div>
       </RowLink>
-      <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 text-[12px] text-tx3">
+      <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 max-md:pb-[14px] text-[12px] text-tx3">
         <ProjectOf id={item.project?.id ?? null} projects={projects} />
         <span aria-hidden="true">·</span>
         <span className="shrink-0">{ago(item.created_at)}</span>

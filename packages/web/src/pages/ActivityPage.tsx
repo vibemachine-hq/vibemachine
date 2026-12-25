@@ -499,11 +499,12 @@ export function ActivityRow({
   const actorExists = actor?.kind !== 'node' || !nodes || nodes.has(actor.id);
   const actorShown = !simple && namesActor(ev.actor);
   // One row from a 560 px container (VM-2748: the Dashboard's column has about 600 px). Below 768 px the type is only
-  // the square's tooltip there, so the text keeps the room; narrower than 560 px the parts stack.
+  // the square's tooltip there, so the text keeps the room; narrower than 560 px the parts stack;
+  // phones pad the rows so that the 44 px of the link at the end and of the next row's project do not overlap (VM-3009).
   return (
     <li
       {...(link ? rowProps() : {})}
-      className={`${link ? ROW : ''} ${fresh ? 'vm-fade-in' : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @min-[560px]:flex-row @min-[560px]:items-baseline @min-[560px]:gap-3`}
+      className={`${link ? ROW : ''} ${fresh ? 'vm-fade-in' : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 max-md:py-[13px] @min-[560px]:flex-row @min-[560px]:items-baseline @min-[560px]:gap-3`}
       data-type={ev.type}
       data-danger={danger ? 'true' : undefined}
     >
