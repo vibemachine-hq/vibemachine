@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ANSWERING_CHANNELS,
+  NOTIFY_EVENT_LABELS,
   NOTIFY_EVENTS,
   type Integration,
   type NotifyEvent,
@@ -49,16 +50,22 @@ export const NOTIFICATION_CARD_KEYS = [
 ] as const;
 
 export const NOTIFY_LABELS: Record<NotifyEvent, { label: string; hint: string }> = {
-  inbox_blocking: { label: 'Inbox · blocking or urgent', hint: 'a question that holds work, or anything urgent' },
-  inbox_approval: { label: 'Inbox · approval', hint: 'a gated action waits for you' },
-  inbox_question: { label: 'Inbox · question (non-blocking)', hint: 'answer when convenient' },
-  inbox_assumption: { label: 'Inbox · agent decision', hint: 'an agent assumed something; OK it when convenient' },
-  run_failed: { label: 'Run failed', hint: 'a dev, test or merge run ended failed' },
-  milestone_done: { label: 'Milestone done', hint: 'all its tasks done and acceptance checked' },
-  account_limit: { label: 'Account login invalid', hint: 'an account must log in again on a node' },
-  node_offline: { label: 'Node offline', hint: 'a node stopped sending heartbeats' },
-  health: { label: 'System health', hint: 'a check failed or something became unavailable (not low urgency)' },
-  digest: { label: 'Morning digest', hint: 'what happened since the previous digest, once a day' },
+  inbox_blocking: { label: NOTIFY_EVENT_LABELS.inbox_blocking, hint: 'a question that holds work, or anything urgent' },
+  inbox_approval: { label: NOTIFY_EVENT_LABELS.inbox_approval, hint: 'a gated action waits for you' },
+  inbox_question: { label: NOTIFY_EVENT_LABELS.inbox_question, hint: 'answer when convenient' },
+  inbox_assumption: {
+    label: NOTIFY_EVENT_LABELS.inbox_assumption,
+    hint: 'an agent assumed something; OK it when convenient',
+  },
+  run_failed: { label: NOTIFY_EVENT_LABELS.run_failed, hint: 'a dev, test or merge run ended failed' },
+  milestone_done: { label: NOTIFY_EVENT_LABELS.milestone_done, hint: 'all its tasks done and acceptance checked' },
+  account_limit: { label: NOTIFY_EVENT_LABELS.account_limit, hint: 'an account must log in again on a node' },
+  node_offline: { label: NOTIFY_EVENT_LABELS.node_offline, hint: 'a node stopped sending heartbeats' },
+  health: {
+    label: NOTIFY_EVENT_LABELS.health,
+    hint: 'a check failed or something became unavailable (not low urgency)',
+  },
+  digest: { label: NOTIFY_EVENT_LABELS.digest, hint: 'what happened since the previous digest, once a day' },
 };
 
 /** Simple mode's texts of the events whose own name run modes or nodes (VM-2975). */

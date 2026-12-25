@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NOTIFY_EVENTS } from './schema.js';
 import { z } from 'zod';
 import { DANGER_SWITCHES, SECURITY_CONFIG_PATHS } from './danger.js';
 import {
@@ -311,6 +312,10 @@ describe('human labels (VM-734)', () => {
     expect(settingMeta('ui.send_with')?.control).toMatchObject({
       labels: { enter: 'Enter', ctrl_enter: 'Ctrl+Enter' },
     });
+    // The event in the table's words, not its key (VM-3019).
+    expect(settingMeta('notifications.routes.run_failed')?.label).toBe('Channels for Run failed');
+    for (const e of NOTIFY_EVENTS.filter((x) => x.includes('_')))
+      expect(settingMeta(`notifications.routes.${e}`)?.description).not.toContain(`${e} events`);
     expect(settingMeta('notifications.routes.health')?.control).toMatchObject({
       labels: { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy' },
     });
