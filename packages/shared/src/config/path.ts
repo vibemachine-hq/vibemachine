@@ -7,8 +7,14 @@ const DOTTED_KEY_RECORDS = ['tools.pins', 'tools.exclude'] as const;
  * `tools.pins.python312Packages.requests` → `['tools', 'pins', 'python312Packages.requests']`.
  */
 export function configPathKeys(path: string): string[] {
+  const free = configFreeKey(path);
+  return free === null ? path.split('.') : [...path.slice(0, -free.length - 1).split('.'), free];
+}
+
+/** The key a path names in a record of free keys (a package, a node name), shown as it is written; else null. */
+export function configFreeKey(path: string): string | null {
   const record = DOTTED_KEY_RECORDS.find((r) => path.startsWith(`${r}.`));
-  return record ? [...record.split('.'), path.slice(record.length + 1)] : path.split('.');
+  return record ? path.slice(record.length + 1) : null;
 }
 
 /** Builds a one-path override document, e.g. `('modes.dev.max_run_minutes', 90)` → `{modes: {dev: {max_run_minutes: 90}}}`. */
