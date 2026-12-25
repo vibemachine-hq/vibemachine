@@ -12,7 +12,7 @@ import { Link } from 'react-router';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE, QueryLoadError } from '../../ui/kit.js';
-import { ProvenanceBadge, resetTitle } from '../../ui/Provenance.js';
+import { ChangedBadge, ProvenanceBadge, resetTitle, sourceTitle } from '../../ui/Provenance.js';
 import { Button, INPUT, Segmented, Tag } from '../controls.js';
 import { configValue, recordValue, stageList, stageValue } from '../settings/GeneralSettings.js';
 import {
@@ -114,7 +114,9 @@ export function ProjectTools({
           wrap
           right={
             <>
-              <span>{`${list.length} tool${list.length === 1 ? '' : 's'}${totalMb ? ` · ≈ ${sizeLabel(totalMb)}` : ''}`}</span>
+              <span
+                title={sourceTitle(source ?? 'default')}
+              >{`${list.length} tool${list.length === 1 ? '' : 's'}${totalMb ? ` · ≈ ${sizeLabel(totalMb)}` : ''}`}</span>
               {source === 'project' ? (
                 <>
                   <ProvenanceBadge source="project" />
@@ -126,7 +128,7 @@ export function ProjectTools({
                   </Button>
                 </>
               ) : (
-                <ProvenanceBadge source={source ?? 'default'} />
+                <ChangedBadge source={source ?? 'default'} />
               )}
             </>
           }
@@ -294,14 +296,16 @@ export function ProjectTools({
           right={
             <>
               <Pill tone="tx3">owner-only</Pill>
-              <ProvenanceBadge source={policyRow?.source ?? 'default'} />
+              <ChangedBadge source={policyRow?.source ?? 'default'} />
             </>
           }
         />
         <div className="flex flex-col gap-2 px-4 py-3">
           <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
             <span className="flex min-w-0 flex-col">
-              <span className="text-[13px]">When an agent asks for a tool</span>
+              <span className="text-[13px]" title={sourceTitle(policyRow?.source ?? 'default')}>
+                When an agent asks for a tool
+              </span>
               <span className="font-mono text-[11px] text-tx3">tools.agent_policy</span>
             </span>
             <Segmented

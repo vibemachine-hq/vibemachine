@@ -15,7 +15,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf, type ConfigRow } from '../../ui/config.js';
-import { LAYER_TONE, PROVENANCE_WORD, ProvenanceBadge } from '../../ui/Provenance.js';
+import { ChangedBadge, LAYER_TONE, PROVENANCE_WORD, ProvenanceBadge, sourceTitle } from '../../ui/Provenance.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented, Toggle } from '../controls.js';
@@ -179,10 +179,9 @@ export function PromptBuilder({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Segmented label="Mode" value={mode} options={BUILDER_MODES} labels={BUILDER_LABELS} onChange={setMode} />
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-tx3" aria-label="Provenance legend">
-          <ProvenanceBadge source="default" />
           <ProvenanceBadge source="global" />
           {project ? <ProvenanceBadge source="project" /> : null}
-          <span>where each option comes from</span>
+          <span>where a changed option comes from</span>
         </span>
       </div>
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start gap-3 max-lg:grid-cols-1">
@@ -424,10 +423,12 @@ function OptionRow({
   const head = (control: ReactNode) => (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
       {/* At least 8 rem: the control wraps below rather than the label into three lines (VM-733). */}
-      <span className="min-w-[8rem] flex-1 text-[13px]">{def.label}</span>
+      <span className="min-w-[8rem] flex-1 text-[13px]" title={sourceTitle(source)}>
+        {def.label}
+      </span>
       <span className="flex shrink-0 items-center gap-2">
         {control}
-        <ProvenanceBadge source={source} />
+        <ChangedBadge source={source} />
         {own ? (
           <button
             type="button"
