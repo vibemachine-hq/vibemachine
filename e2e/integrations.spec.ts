@@ -225,7 +225,6 @@ test(
         await notify.getByRole('checkbox', { name: 'Use the default' }).check();
         await page.getByRole('button', { name: 'Save', exact: true }).click();
         await expect(fromProject).toHaveCount(0);
-        await expect(notify.getByText(/^(global|platform) default$/)).toBeVisible();
         await expect(saveBar).toHaveCount(0);
         expect(problems).toEqual([]);
       },

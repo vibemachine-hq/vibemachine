@@ -652,8 +652,8 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
     // A built-in's name is locked.
     await page.getByRole('button', { name: 'Edit context7' }).first().click();
     const builtin = page.getByRole('dialog', { name: 'MCP server context7' });
-    await expect(builtin.getByLabel('Server name')).toBeDisabled();
-    await expect(builtin.getByText('Built-in servers keep their name.')).toBeVisible();
+    await expect(builtin.getByLabel('Server name')).toHaveCount(0); // facts as text (VM-2801)
+    await expect(builtin.getByRole('region', { name: 'Comes with VibeMachine' })).toBeVisible();
     await builtin.getByRole('button', { name: 'Close' }).click();
 
     const md = (name: string) =>
@@ -2248,7 +2248,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(results).toContainText('Work cycle');
       // Only this project's settings (VM-1020): only a changed key says where its value comes from, one link, no Platform.
       await expect(results.getByText('built-in', { exact: true })).toHaveCount(0);
-      await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
+      await expect(results.getByRole('link', { name: 'Platform', exact: true })).toHaveCount(0);
       await results
         .getByRole('link', { name: /longest dev phase/i })
         .first()
@@ -2903,7 +2903,7 @@ test('settings: prompt builder', async ({ page }, info) => {
     await page.goto(`${base()}/projects/shop/settings?section=prompts`);
     await settle(page);
     await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'test' }).click();
-    await expect(page.getByLabel('Harness blocks')).toContainText(`## rules.test · project v${saved.version}`);
+    await expect(page.getByLabel('Harness blocks')).toContainText(`## rules.test · this project v${saved.version}`);
     // Back to how the seed had it: an empty version adds no block.
     await page.goto(`${base()}/projects/shop/settings?section=rules`);
     await settle(page);
