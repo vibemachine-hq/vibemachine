@@ -108,7 +108,7 @@ export function LaneOrder({
   return (
     <section
       aria-label={`Lane ${lane.key} task order`}
-      className={`flex min-w-0 flex-col pt-0.5 ${inline ? 'gap-1.5' : 'gap-2'}`}
+      className={`flex min-w-0 flex-col pt-0.5 ${inline ? 'gap-1.5' : '@container gap-2'}`}
     >
       {inline ? null : (
         <>
@@ -199,11 +199,9 @@ export function LaneOrder({
                 >
                   {t.key}
                 </Link>
-                {inline ? (
-                  <span className="min-w-0 grow truncate" title={t.title}>
-                    {t.title}
-                  </span>
-                ) : null}
+                <span className={`min-w-0 grow truncate ${inline ? '' : 'hidden w-0 @[560px]:block'}`} title={t.title}>
+                  {t.title}
+                </span>
                 {t.key === head ? <span className="shrink-0 text-[11px] font-semibold text-ac">next</span> : null}
                 {!inList ? (
                   <span
@@ -214,7 +212,7 @@ export function LaneOrder({
                   </span>
                 ) : null}
                 <StatusPill status={t.status} />
-                {inline ? null : <span className="grow" />}
+                {inline ? null : <span className="grow @[560px]:hidden" />}
                 {inList && lane.ordered ? (
                   <>
                     <button
@@ -253,7 +251,9 @@ export function LaneOrder({
                 )}
                 {/* A narrow panel: the title has a line of its own, under the key (VM-2752). */}
                 {inline ? null : (
-                  <span className={`min-w-0 basis-full pb-1 break-words text-tx ${lane.ordered ? 'pl-[46px]' : ''}`}>
+                  <span
+                    className={`min-w-0 basis-full pb-1 break-words text-tx @[560px]:hidden ${lane.ordered ? 'pl-[46px]' : ''}`}
+                  >
                     {t.title}
                   </span>
                 )}
