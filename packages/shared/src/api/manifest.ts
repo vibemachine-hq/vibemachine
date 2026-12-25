@@ -52,6 +52,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listTemplates: { operationId: 'listTemplates', method: 'GET', path: '/templates', body: false },
   getTemplate: { operationId: 'getTemplate', method: 'GET', path: '/templates/:name', body: false },
   createTemplate: { operationId: 'createTemplate', method: 'POST', path: '/templates', body: true },
+  updateTemplate: { operationId: 'updateTemplate', method: 'PATCH', path: '/templates/:name', body: true, ifMatch: true },
   deleteTemplate: { operationId: 'deleteTemplate', method: 'DELETE', path: '/templates/:name', body: false },
   saveProjectTemplate: { operationId: 'saveProjectTemplate', method: 'POST', path: '/projects/:id/template', body: true },
   getConfigSync: { operationId: 'getConfigSync', method: 'GET', path: '/projects/:id/config-sync', body: false },

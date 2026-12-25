@@ -1177,6 +1177,13 @@
       "when": 1798135540318,
       "tag": "0167_milestone_failed_check",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "6",
+      "when": 1798167898440,
+      "tag": "0168_project_template_version",
+      "breakpoints": true
     }
   ]
 }

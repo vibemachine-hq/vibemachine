@@ -1,24 +1,29 @@
 /**
  * Project templates in the web UI (SPEC §17.14, task VM-776; DESIGN §4 `TemplatePicker`, mockup Projects.dc.html):
  * the picker of the New project dialog, Settings › Templates (built-ins and custom ones, Show, Delete custom) and
- * Project settings › Save as template. The API is the backend task's (VM-777): `GET /templates`, `DELETE
- * /templates/:name`, `POST /projects/:id/template`.
+ * Project settings › Save as template; New template, Copy and Edit are in `TemplateEditor.tsx` (VM-2843).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BUILTIN_TEMPLATES, DEFAULT_TEMPLATE, type Project, type ProjectTemplate } from '@vibem/shared';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { useMe } from '../../auth/AuthGate.js';
+import { api, errorMessage } from '../../lib/api.js';
+import { downloadText } from '../../ui/download.js';
+import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { ago } from '../../ui/format.js';
 import { ActionRow, Card, CardHeader, ErrorLine, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { useFormProblems } from '../../ui/formProblems.js';
+import { fileProblems, templateFileText, templateRefusal, type Draft } from './model.js';
+import { EditTemplateDialog, FileList, NewTemplateDialog } from './TemplateEditor.js';
+import { TEMPLATES_KEY, TEMPLATE_NAME_RE, saveErrorMessage, skillName } from './shared.js';
 
-export const TEMPLATES_KEY = ['templates', 'list'] as const;
+export { TEMPLATES_KEY, TEMPLATE_NAME_RE, saveErrorMessage, skillName } from './shared.js';
+
 export const DEFAULT_TEMPLATE_NAME: string = DEFAULT_TEMPLATE;
-/** The master's rule for template names (`TemplateName` in shared). */
-export const TEMPLATE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
 /** The project templates; `enabled: false` holds the request back (the setup wizard before sign-in, VM-1981). */
 export function useTemplates({ enabled = true }: { enabled?: boolean } = {}) {
@@ -59,17 +64,6 @@ export function bundleSummary(t: Pick<ProjectTemplate, 'bundle'>): string {
     b.prompts.length ? plural(b.prompts.length, 'prompt') : '',
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'empty bundle';
-}
-
-/** Save errors in the dialog's words: an existing custom name points at the Replace box, not the API field. */
-export function saveErrorMessage(err: unknown, name: string): string {
-  if (
-    err instanceof ApiError &&
-    err.status === 409 &&
-    (err.details as { reason?: string } | undefined)?.reason === 'exists'
-  )
-    return `A custom template named ${name} already exists. Tick "Replace" to overwrite it, or choose another name.`;
-  return errorMessage(err);
 }
 
 /** A valid template name proposed from a project slug (`My Shop 2` → `my-shop-2`). */
@@ -183,11 +177,19 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
   );
 }
 
-/** Settings › Templates: every template with what it brings; Show opens the bundle, custom ones can be deleted. */
+/**
+ * Settings › Templates: every template with what it brings; Show opens the bundle. Expert mode (VM-2843): New template,
+ * Copy of any, Edit and Download of custom ones. Who may not change templates sees why.
+ */
 export function TemplatesSettings() {
   const templates = useTemplates();
   const [shown, setShown] = useState<ProjectTemplate | null>(null);
   const [deleting, setDeleting] = useState<ProjectTemplate | null>(null);
+  const [editing, setEditing] = useState<ProjectTemplate | null>(null);
+  const [creating, setCreating] = useState<{ copyOf?: ProjectTemplate } | null>(null);
+  const expert = useKitMode() !== 'simple';
+  const refusal = templateRefusal(useMe().data?.scope);
+  const blocked = refusal ? { disabled: true, title: refusal } : {};
   const list = orderTemplates(templates.data ?? []);
   const custom = list.filter((t) => !t.builtin).length;
   return (
@@ -196,7 +198,18 @@ export function TemplatesSettings() {
         <CardHeader
           title="Project templates"
           wrap
-          right={templates.data ? <span>{`${list.length - custom} built-in · ${custom} custom`}</span> : null}
+          right={
+            templates.data ? (
+              <span className="flex flex-wrap items-center gap-3">
+                <span>{`${list.length - custom} built-in · ${custom} custom`}</span>
+                {expert ? (
+                  <Button kind="primary" onClick={() => setCreating({})} {...blocked}>
+                    New template
+                  </Button>
+                ) : null}
+              </span>
+            ) : null
+          }
         />
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx3">
           <span className="block max-w-[72ch]">
@@ -204,6 +217,7 @@ export function TemplatesSettings() {
             prompts. Save your own from a project's settings (General › Save as template) or with{' '}
             <code className="font-mono text-tx2">vibem template save</code>.
           </span>
+          {expert && refusal ? <span className="mt-1 block text-tx2">{refusal}</span> : null}
         </p>
         {templates.error ? (
           <QueryLoadError what="the templates" q={templates} />
@@ -228,10 +242,28 @@ export function TemplatesSettings() {
                     {!t.builtin && t.created_at ? ` · saved ${ago(t.updated_at ?? t.created_at)}` : ''}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button onClick={() => setShown(t)}>Show</Button>
+                  {expert ? (
+                    <Button label={`Copy ${t.name}`} onClick={() => setCreating({ copyOf: t })} {...blocked}>
+                      Copy…
+                    </Button>
+                  ) : null}
+                  {expert && !t.builtin ? (
+                    <>
+                      <Button label={`Edit ${t.name}`} onClick={() => setEditing(t)} {...blocked}>
+                        Edit…
+                      </Button>
+                      <Button
+                        label={`Download ${t.name}`}
+                        onClick={() => downloadText(`${t.name}.template.json`, templateFileText(t), 'application/json')}
+                      >
+                        Download
+                      </Button>
+                    </>
+                  ) : null}
                   {t.builtin ? null : (
-                    <Button kind="danger" onClick={() => setDeleting(t)}>
+                    <Button kind="danger" onClick={() => setDeleting(t)} {...blocked}>
                       Delete…
                     </Button>
                   )}
@@ -242,6 +274,8 @@ export function TemplatesSettings() {
         )}
       </Card>
       {shown ? <TemplateDialog template={shown} onClose={() => setShown(null)} /> : null}
+      {editing ? <EditTemplateDialog template={editing} onClose={() => setEditing(null)} /> : null}
+      {creating ? <NewTemplateDialog templates={list} {...creating} onClose={() => setCreating(null)} /> : null}
       {deleting ? <DeleteTemplateDialog template={deleting} onClose={() => setDeleting(null)} /> : null}
     </div>
   );
@@ -359,13 +393,6 @@ export function TemplateDialog({ template: t, onClose }: { template: ProjectTemp
   );
 }
 
-/** The `name:` of a SKILL.md front matter, if any. */
-export function skillName(content: string): string | null {
-  const m = /^---\s*\n([\s\S]*?)\n---/.exec(content);
-  const name = m?.[1] ? /^name:\s*(.+)$/m.exec(m[1])?.[1] : undefined;
-  return name ? name.trim().replace(/^["']|["']$/g, '') : null;
-}
-
 function DeleteTemplateDialog({ template, onClose }: { template: ProjectTemplate; onClose: () => void }) {
   const qc = useQueryClient();
   const del = useMutation({
@@ -443,6 +470,8 @@ export function SaveAsTemplateDialog({
   const [title, setTitle] = useState(project.name);
   const [description, setDescription] = useState(project.description ?? '');
   const [replace, setReplace] = useState(false);
+  const [files, setFiles] = useState<Draft['files']>([]);
+  const added = useFormProblems(fileProblems(files));
   const valid = TEMPLATE_NAME_RE.test(name);
   const save = useMutation({
     mutationFn: () =>
@@ -452,6 +481,7 @@ export function SaveAsTemplateDialog({
           name,
           ...(title.trim() ? { title: title.trim() } : {}),
           ...(description.trim() ? { description: description.trim() } : {}),
+          ...(files.length ? { add_files: files.map(({ path, content }) => ({ path, content })) } : {}),
           ...(replace ? { replace: true } : {}),
         },
       }) as Promise<ProjectTemplate>,
@@ -462,11 +492,12 @@ export function SaveAsTemplateDialog({
   });
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (valid && !save.isPending) save.mutate();
+    if (valid && !save.isPending) added.attempt(() => save.mutate());
   };
   return (
     <Dialog
       title="Save as template"
+      size="form"
       onClose={onClose}
       actions={
         <>
@@ -516,6 +547,17 @@ export function SaveAsTemplateDialog({
           <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
           Replace a custom template of this name
         </label>
+        <ExpertOnly>
+          <div ref={added.form.ref} onBlur={added.form.onBlur} className="flex min-w-0 flex-col gap-2">
+            <FileList
+              title="Added files"
+              empty="Files of your own, on top of the project's workspace files."
+              files={files}
+              onChange={setFiles}
+            />
+            {added.shown ? <ErrorLine className="text-[12px]">{added.shown.text}</ErrorLine> : null}
+          </div>
+        </ExpertOnly>
         <p className="text-[12px] text-tx3">
           Workspace files come from the workspace repo's merge branch. Machine settings (danger switches, full access,
           test machines) and MCP server definitions are not copied.

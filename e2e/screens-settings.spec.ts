@@ -2397,6 +2397,39 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 });
 
 test('settings: model picker and renames', async ({ page }, info) => {
+  await step(page, 'settings templates: copy a built-in and rename the copy (VM-2843)', async () => {
+    const w = watch(page);
+    try {
+      for (const [width, height] of [
+        [1280, 860],
+        [390, 844],
+      ] as const) {
+        const name = `rust-${width}`;
+        await page.setViewportSize({ width, height });
+        await page.goto(`${base()}/settings/templates`);
+        await settle(page);
+        await page.getByRole('button', { name: 'Copy rust' }).click();
+        const copy = page.getByRole('dialog', { name: 'New template' });
+        await copy.getByLabel('Name', { exact: true }).fill(name);
+        await copy.getByRole('button', { name: 'Create template' }).click();
+        await expect(copy).toBeHidden();
+        await page.getByRole('button', { name: `Edit ${name}` }).click();
+        const edit = page.getByRole('dialog', { name: `Edit template ${name}` });
+        await edit.getByLabel('Title', { exact: true }).first().fill(`Our Rust ${width}`);
+        await shot(page, info, `settings-template-edit-${width}`);
+        await edit.getByRole('button', { name: 'Save', exact: true }).click();
+        await expect(edit).toBeHidden();
+        await expect(page.getByText(`Our Rust ${width}`, { exact: true })).toBeVisible();
+        await check(page, w, info, `settings-templates-${width}`);
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.request.delete(`${base()}/api/v1/templates/rust-1280`);
+      await page.request.delete(`${base()}/api/v1/templates/rust-390`);
+    }
+    expect(w.problems).toEqual([]);
+  });
+
   test.setTimeout(120_000);
   await step(
     page,

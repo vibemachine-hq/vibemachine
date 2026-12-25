@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BodyText, NameText, NonEmptyString, Timestamp, TitleText } from './common.js';
+import { BodyText, NameText, NonEmptyString, Timestamp, TitleText, Version } from './common.js';
 import { ProjectYamlAutomation } from './config-sync.js';
 import { PromptName } from './prompt.js';
 import { named } from './registry.js';
@@ -103,6 +103,8 @@ export const ProjectTemplate = named(
     /** The built-in's sample task (VM-1657); null for custom templates. */
     sample_task: TemplateSampleTask.nullable().optional(),
     bundle: ProjectTemplateBundle,
+    /** For `If-Match` on `PATCH /templates/:name` (VM-2843); null for built-ins, which cannot be changed. */
+    version: Version.nullable(),
     created_by: z.string().nullable(),
     created_at: Timestamp.nullable(),
     updated_at: Timestamp.nullable(),
@@ -125,6 +127,19 @@ export const ProjectTemplateCreate = named(
 );
 export type ProjectTemplateCreate = z.input<typeof ProjectTemplateCreate>;
 
+/** `PATCH /templates/:name` (VM-2843): a custom template's title, description or whole bundle; the name stays. */
+export const ProjectTemplatePatch = named(
+  'ProjectTemplatePatch',
+  z
+    .object({
+      title: NameText.optional(),
+      description: BodyText.optional(),
+      bundle: ProjectTemplateBundle.optional(),
+    })
+    .strict(),
+);
+export type ProjectTemplatePatch = z.input<typeof ProjectTemplatePatch>;
+
 /**
  * `POST /projects/:id/template` (save as template): config, milestones, automations, project skills and
  * prompts come from the project; workspace files from `files` (the CLI reads them from a local checkout), else the
@@ -137,6 +152,8 @@ export const ProjectTemplateSave = named(
     title: NameText.optional(),
     description: BodyText.optional(),
     files: z.array(TemplateFile).max(50).optional(),
+    /** Files on top of those (VM-2843); one with the path of a workspace file replaces it. */
+    add_files: z.array(TemplateFile).max(50).optional(),
     replace: z.boolean().optional(),
   }),
 );

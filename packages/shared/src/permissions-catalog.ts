@@ -344,7 +344,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     promote: gc('Promote a workshop to a product'),
     export: owner('Export the project or save it as a template'),
     trash: owner('Restore or purge the project from the trash'),
-    admin: owner('Import projects; create and delete templates'),
+    admin: owner('Import projects; create, change and delete templates'),
   },
   system: {
     read: gc('Read the doctor, master history and preview settings', { read: true }),

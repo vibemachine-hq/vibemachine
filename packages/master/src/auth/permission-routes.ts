@@ -377,6 +377,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   importProject: 'projects.admin',
   importProjectFolder: 'projects.admin',
   createTemplate: 'projects.admin',
+  updateTemplate: 'projects.admin',
   deleteTemplate: 'projects.admin',
   // System
   getDoctor: 'system.read',

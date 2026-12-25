@@ -7287,3 +7287,10 @@ A chat request keeps its own window, which on Needs me has no frame of its own.
 Expert mode had a DEFAULT badge on nearly every row; a mark on every row says nothing. A row now has a badge only when
 the platform or the project set a value that differs from the built-in one, or put the built-in one back over another
 layer's. The source of any value stays in the row's explanation (click the label) and Reset stays where it was.
+
+### 2026-12-25 — A template's name is fixed; repos, config and automations are edited in its file (agent decision, VM-2843)
+
+Custom templates can be changed (`PATCH /templates/:name`, versioned). The name is what `vibem project new --template`
+and scripts use, so an edit changes the title and a copy gets a new name. The editor has fields for text, files,
+milestones, skills and prompts; the other parts are structured settings with editors of their own in a project, so they
+go through the downloaded file (create it again with Replace) or through a project saved as a template.

@@ -87,6 +87,7 @@ import {
 import {
   ProjectTemplate,
   ProjectTemplateCreate,
+  ProjectTemplatePatch,
   ProjectTemplateSave,
   TemplateParams,
 } from '../schemas/project-template.js';
@@ -926,6 +927,17 @@ const coreRoutes = defineRoutes({
     body: ProjectTemplateCreate,
     response: ProjectTemplate,
     status: 201,
+  },
+  updateTemplate: {
+    method: 'PATCH',
+    path: '/templates/:name',
+    summary: 'Change a custom project template: title, description or its whole bundle (built-ins: 409)',
+    tags: ['projects'],
+    scopes: [O],
+    params: TemplateParams,
+    body: ProjectTemplatePatch,
+    ifMatch: true,
+    response: ProjectTemplate,
   },
   deleteTemplate: {
     method: 'DELETE',

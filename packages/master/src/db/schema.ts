@@ -2075,6 +2075,7 @@ export const projectTemplates = sqliteTable('project_templates', {
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
   bundle: json<Record<string, unknown>>('bundle').notNull(),
+  version: ver(),
   created_by: text('created_by').notNull(),
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),

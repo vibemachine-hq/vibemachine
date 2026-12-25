@@ -20,6 +20,7 @@ import {
   type Project,
   type ProjectTemplate,
   type ProjectTemplateCreate,
+  type ProjectTemplatePatch,
   type ProjectTemplateSave,
   type SeedFile,
   type TemplateFile,
@@ -27,7 +28,7 @@ import {
 import type { MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
 import { dangerDroppedNote, withoutDangerKeys } from '../auth/presets.js';
-import { HttpError } from '../errors.js';
+import { HttpError, checkVersion } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { GitProvider } from '../git/provider.js';
 import { providerRepoName } from '../git/protect.js';
@@ -121,6 +122,7 @@ export class TemplateService {
       builtin: true,
       sample_task: b.sample_task ?? null,
       bundle: ProjectTemplateBundle.parse(b.bundle),
+      version: null,
       created_by: null,
       created_at: null,
       updated_at: null,
@@ -135,6 +137,7 @@ export class TemplateService {
       description: row.description,
       builtin: false,
       bundle: parsed.success ? parsed.data : ProjectTemplateBundle.parse({}),
+      version: row.version,
       created_by: row.created_by,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -177,8 +180,7 @@ export class TemplateService {
     if (isBuiltin(name) || name === LEGACY_DEFAULT_TEMPLATE) {
       throw HttpError.conflict(`${name} is a built-in template; choose another name`, { reason: 'builtin' });
     }
-    checkBundle(bundle);
-    const safe = this.deps.redactor ? this.deps.redactor.redactValues(bundle) : bundle;
+    const safe = this.checked(bundle);
     const existing = this.deps.db.db.select().from(t.projectTemplates).where(eq(t.projectTemplates.name, name)).get();
     if (existing && !replace) {
       throw HttpError.conflict(`template ${name} already exists (replace it with replace: true)`, { reason: 'exists' });
@@ -188,7 +190,8 @@ export class TemplateService {
       name,
       title: title ?? existing?.title ?? name,
       description: description ?? existing?.description ?? '',
-      bundle: safe as unknown as Record<string, unknown>,
+      bundle: safe,
+      version: (existing?.version ?? 0) + 1,
       created_by: existing?.created_by ?? actor,
       created_at: existing?.created_at ?? at,
       updated_at: at,
@@ -202,9 +205,41 @@ export class TemplateService {
       type: existing ? 'template.updated' : 'template.created',
       actor,
       summary: `project template ${name} ${existing ? 'replaced' : 'saved'}`,
-      data: { name, counts: counts(safe) },
+      data: { name, counts: counts(bundle) },
     });
     return this.get(name);
+  }
+
+  /** Changes a custom template (VM-2843): what the body leaves out stays; a bundle replaces the whole one. */
+  update(name: string, body: ProjectTemplatePatch, actor: string, ifMatch?: number[]): ProjectTemplate {
+    if (isBuiltin(name) || name === LEGACY_DEFAULT_TEMPLATE) {
+      throw HttpError.conflict(`${name} is a built-in template and cannot be changed; copy it under another name`, {
+        reason: 'builtin',
+      });
+    }
+    const row = this.deps.db.db.select().from(t.projectTemplates).where(eq(t.projectTemplates.name, name)).get();
+    if (!row) throw HttpError.notFound(`template ${name} not found`);
+    checkVersion({ ...this.view(row), version: row.version }, ifMatch);
+    const set: Partial<typeof t.projectTemplates.$inferInsert> = { version: row.version + 1, updated_at: this.now() };
+    if (body.title !== undefined) set.title = body.title;
+    if (body.description !== undefined) set.description = body.description;
+    if (body.bundle !== undefined) set.bundle = this.checked(ProjectTemplateBundle.parse(body.bundle));
+    this.deps.db.db.update(t.projectTemplates).set(set).where(eq(t.projectTemplates.name, name)).run();
+    const now = this.get(name);
+    this.deps.events?.publish({
+      type: 'template.updated',
+      actor,
+      summary: `project template ${name} changed`,
+      data: { name, counts: counts(now.bundle) },
+    });
+    return now;
+  }
+
+  /** The bundle as it is stored: checked beyond its schema, registered secret values redacted. */
+  private checked(bundle: Bundle): Record<string, unknown> {
+    checkBundle(bundle);
+    const safe = this.deps.redactor ? this.deps.redactor.redactValues(bundle) : bundle;
+    return safe as unknown as Record<string, unknown>;
   }
 
   delete(name: string, actor: string): { ok: true } {
@@ -232,7 +267,10 @@ export class TemplateService {
     >;
     for (const key of NOT_COPIED) delete config[key];
     const kept = withoutMasterOnly(config).layer;
-    const files = body.files ?? (await this.workspaceFiles(project));
+    // The files added by hand go on top (VM-2843): one with the path of a workspace file replaces it.
+    const added = body.add_files ?? [];
+    const paths = new Set(added.map((f) => f.path));
+    const files = [...(body.files ?? (await this.workspaceFiles(project))).filter((f) => !paths.has(f.path)), ...added];
     const bundle = ProjectTemplateBundle.parse({
       files,
       repos: repos.repos

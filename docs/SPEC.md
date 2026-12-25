@@ -5938,7 +5938,7 @@ prompt-builder options, MCP + skills selection, automations, starter milestones}
 node-ts, python-uv, rust, android, docs-only; custom templates can be saved from an existing project. Project
 creation by name optionally takes a template (controller picks one from the description).
 Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only) and custom templates (table
-`project_templates`, owner-only `POST /templates`, `DELETE /templates/:name`, save as template
+`project_templates`, owner-only `POST /templates`, `PATCH /templates/:name` (VM-2843), `DELETE /templates/:name`, save as template
 `POST /projects/:id/template`). A bundle holds workspace files, extra repos, config overrides and automations
 (the `.vibemachine/project.yaml` shapes of §17.25, nulls included), starter milestones, project skills and prompts.
 `POST /projects {template}` (default `generic`; `default` stays its alias) seeds the workspace with the generic files
@@ -5957,7 +5957,11 @@ so the first run has something small and real to do; the guided first run asks f
 Web UI (task VM-776): the New project dialog's `TemplatePicker` (built-ins in their canonical order, then custom ones,
 each with its title and a few words, the chosen one's description below, a select on phones; `generic` preselected), Settings › Templates (every template with its bundle summary,
 Show for the whole bundle, Delete for custom ones) and Project settings › General › Save as template (name proposed from
-the slug, title, description, Replace). Since VM-991 a bundle with environments is refused (400), as is a stored one at
+the slug, title, description, added files, Replace). In expert mode (VM-2843) Settings › Templates also creates a
+template from a downloaded file or as a copy of any other, downloads custom ones (the JSON body of `POST /templates`)
+and edits their title, description, files, milestones, skills and prompts; repos, config and automations change through
+the file. Built-ins can only be copied. An edit is versioned (`If-Match`); projects made before keep what they got.
+Since VM-991 a bundle with environments is refused (400), as is a stored one at
 the migration (§17.45.8).
 
 ### 17.16 Project export / import

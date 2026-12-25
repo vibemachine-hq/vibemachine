@@ -64,6 +64,70 @@ afterEach(async () => {
   db.close();
 });
 
+describe('changing a custom template (VM-2843)', () => {
+  const patch = async (name: string, body: object, ifMatch?: string) => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/templates/${name}`,
+      headers: { authorization: `Bearer ${owner}`, ...(ifMatch ? { 'if-match': ifMatch } : {}) },
+      payload: body,
+    });
+    return { status: res.statusCode, body: res.json() as Record<string, any> };
+  };
+
+  it('a copy of a built-in is changed; a project made from it has the change', async () => {
+    const source = (await call<ProjectTemplate>('GET', '/templates/python-uv')).body;
+    expect(source.version).toBeNull();
+    const copy = await call<ProjectTemplate>('POST', '/templates', { name: 'team', bundle: source.bundle });
+    expect(copy.body.version).toBe(1);
+    const bundle = {
+      ...source.bundle,
+      files: [...source.bundle.files, { path: 'docs/TEAM.md', content: '# Team\n' }],
+      milestones: [{ title: 'Kick-off', acceptance: [] }],
+    };
+    const changed = await patch('team', { title: 'Team start', bundle }, '"1"');
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect(changed.body).toMatchObject({ name: 'team', title: 'Team start', version: 2 });
+    const made = await call<Project>('POST', '/projects', { name: 'Made', template: 'team' });
+    expect(workspaceFiles(made.body).get('docs/TEAM.md')).toBe('# Team\n');
+    expect(db.repos.milestones.list(made.body.id).map((m) => m.title)).toEqual(['Kick-off']);
+    // The title alone leaves the bundle as it is.
+    const renamed = await patch('team', { title: 'Renamed' });
+    expect(renamed.body).toMatchObject({ title: 'Renamed', version: 3, bundle: changed.body.bundle });
+  });
+
+  it('refuses a stale version, a built-in, an unknown name and an invalid bundle, whose field it names', async () => {
+    await call('POST', '/templates', { name: 'team', bundle: {} });
+    const stale = await patch('team', { title: 'X' }, '"7"');
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toMatchObject({ code: 'version_conflict', details: { current: { version: 1 } } });
+    expect((await patch('generic', { title: 'X' })).body.error.details.reason).toBe('builtin');
+    expect((await patch('nope', { title: 'X' })).status).toBe(404);
+    const bad = await patch('team', { bundle: { milestones: [{ title: '' }] } });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details[0].path).toBe('body.bundle.milestones.0.title');
+    expect((await patch('team', { bundle: { config: { nope: 1 } } })).body.error.message).toContain('nope');
+    expect((await call<ProjectTemplate>('GET', '/templates/team')).body.version).toBe(1);
+    expect((await call('PATCH', '/templates/team', { title: 'X' }, controller)).status).toBe(403);
+  });
+
+  it('save as template takes files on top of the workspace files; the same path replaces one', async () => {
+    const saved = await call<ProjectTemplate>('POST', '/projects/seed/template', {
+      name: 'seeded',
+      add_files: [
+        { path: '.vibemachine/setup.sh', content: 'echo hi\n' },
+        { path: '.gitignore', content: 'mine\n' },
+      ],
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const files = new Map(saved.body.bundle.files.map((f) => [f.path, f.content]));
+    expect(files.get('.vibemachine/rules.md')).toContain('# Seed');
+    expect(files.get('.vibemachine/setup.sh')).toBe('echo hi\n');
+    expect(files.get('.gitignore')).toBe('mine\n');
+    expect(saved.body.bundle.files.filter((f) => f.path === '.gitignore')).toHaveLength(1);
+  });
+});
+
 describe('project templates', () => {
   it('lists the built-ins; controllers may read them', async () => {
     const list = await call<{ items: ProjectTemplate[] }>('GET', '/templates', undefined, controller);
