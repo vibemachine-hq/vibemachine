@@ -161,7 +161,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `PromptOption` | row: label, provenance badge, control (switch / segmented / number); optional "enforced by runtime" gray pill |
 | `PromptBlock` | preview block: mono text with 3 px left border in provenance colour, header "## name · layer · tokens"; dynamic context blocks use a dashed teal border |
 | `VersionRow` | version (mono, bold), description, actor · time, Diff/Revert |
-| `SkillItem` / `SplitEditor` | skill rows with kind pill (built-in gray, custom blue, override orange); editor = raw SKILL.md (frontmatter keys orange) left, rendered preview right, file chips, "Enabled for" checkboxes |
+| `SkillItem` / `SplitEditor` | skill rows with kind pill (built-in gray, custom blue, override orange); editor = rendered preview or raw SKILL.md (frontmatter keys orange) at full width, switched by Preview \| File, file chips, "Enabled for" checkboxes |
 | `JobRow` | kind tag, title, scope, status pill (queued gray, running blue, succeeded green, failed red, cancelled gray), progress bar + message, start, Logs/Cancel/Retry. The name keeps the free space (≥ 200 px); attempts (`2/3`) stand beside the pill only when a job was tried more than once; the short id is in the name's hover title; a list under 900 px wide shows the phone cards (VM-2774) |
 | `LogViewer` | dark mono log panel (same surface as Terminal), latest line marked with an orange cursor |
 | `RuleCard` | automation: name, last-result pill, enable switch, WHEN / IF / THEN clauses as bordered chips (keyword in orange micro caps) |
@@ -516,6 +516,9 @@ palette still jumps to Activity, Jobs and History by name.
   "Override in <project>"; "Enabled for" covers all five session modes and writes `skills.<mode>` of that layer;
   version history links to History (revert there). Deviations: the editable SKILL.md is a plain textarea (frontmatter
   keys are orange only in the read-only view), no "Upload folder" (extra files are added one by one with "+ file").
+  *VM-2792:* a skill opens on its preview at full width; `Preview | File` switches, and Edit, a new skill, a fresh
+  override and kept unsaved text open the file. Below 1024 px the list and the skill are two views: a tap opens the
+  skill, "All skills" or the browser's Back returns to the list where it was left.
 - **Jobs** (`Jobs`, `JobsPhone`): status and kind chips; table of `JobRow`s; logs `Drawer` with progress, step
   message, `LogViewer`, Cancel / Download log and the retry/backoff note. Phone: running job card expanded (Logs /
   Cancel), failed job card (Logs / Retry), compact rows for the rest.

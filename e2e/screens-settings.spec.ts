@@ -626,12 +626,22 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
     await settle(page);
     await page.getByRole('region', { name: 'Skills' }).getByText(`notes-${tag}`, { exact: true }).first().click();
     const editor = page.getByRole('region', { name: `Skill notes-${tag}` });
+    // A skill opens on its preview; Edit opens the file (VM-2792).
+    await expect(editor.getByRole('article', { name: 'Preview' })).toBeVisible();
+    await editor.getByRole('button', { name: 'Edit', exact: true }).click();
     await editor.getByLabel('SKILL.md').fill(md(`release-notes-${tag}`));
     await expect(page.getByText(`Saving renames notes-${tag} to release-notes-${tag}`)).toBeVisible();
     await check(page, w, info, 'skill-rename');
     await editor.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('region', { name: `Skill release-notes-${tag}` })).toBeVisible();
     await check(page, w, info, 'skill-renamed');
+    if (info.project.name === 'phone') {
+      // The list and the skill are two views there.
+      const list = page.getByRole('region', { name: 'Skills', exact: true });
+      await expect(list).toBeHidden();
+      await page.getByRole('button', { name: 'All skills' }).click();
+      await expect(list).toBeVisible();
+    }
 
     // Clean up (other screens list the catalog and the skills).
     await page.request.delete(`${base()}/api/v1/mcp/docs-renamed-${tag}`);

@@ -100,8 +100,16 @@ describe('SkillsPanel', () => {
     expect(html).toContain('v2 · not enabled · ~');
     expect(html).toContain('Override globally');
     expect(html).not.toContain('Save v');
-    // Frontmatter keys are highlighted in the raw view; the preview renders the body.
-    expect(html).toMatch(/<span class="text-ac">name<\/span>: ui-testing/);
+    // The preview alone, not beside the raw file (VM-2792); a read-only skill has no Edit.
+    expect(html).toContain('<article aria-label="Preview"');
+    expect(html).not.toContain('<span class="text-ac">name</span>');
+    expect(html).toMatch(/aria-checked="true"[^>]*>Preview</);
+    expect(html).toMatch(/aria-checked="false"[^>]*>File</);
+    expect(html).not.toContain('>Edit<');
+    // Nothing is opened yet: narrow screens show the list, not the first skill below it.
+    expect(html).toMatch(/<section class="[^"]*max-lg:hidden[^"]*" aria-label="Skill ui-testing"/);
+    expect(html).not.toMatch(/<section class="[^"]*max-lg:hidden[^"]*" aria-label="Skills"/);
+    expect(html).not.toContain('All skills');
     expect(html).toContain('Enabled for · global');
     expect(html).toMatch(/<input type="checkbox"[^>]*checked=""[^>]*\/>dev/);
   });
@@ -124,9 +132,9 @@ describe('SkillsPanel', () => {
     ]);
     expect(html).toContain('Diff vs built-in');
     expect(html).toContain('Reset to built-in');
-    expect(html).toContain('Save v4');
+    expect(html).toContain('>Edit<');
     expect(html).toContain('overrides built-in ui-testing');
-    expect(html).toMatch(/<textarea aria-label="SKILL.md"[^>]*spellCheck="false"/);
+    expect(html).not.toContain('<textarea');
     expect(html).toContain('viewports.md');
     expect(html).toContain('Enabled for · Shop'); // the name, not the slug (VM-731)
     expect(html).toContain('/activity/history?entity=skill&amp;id=01IDui-testing');
