@@ -83,6 +83,20 @@ export function NoReadyNode({ children, plain = false }: { children: ReactNode; 
   );
 }
 
+/** The same in one line, for a dialog (VM-2818): the one node that is down, the list of several, or Add node. */
+export function NoReadyNodeLine({ children }: { children: ReactNode }) {
+  const action = noReadyNodeAction(useNodeList().data);
+  const one = action.kind === 'open' && action.nodes.length === 1 ? action.nodes[0]! : null;
+  return (
+    <p data-testid="no-ready-node" className="text-[12px] text-tx2" title={one?.text}>
+      {children}{' '}
+      <Link to={one ? `/nodes/${one.id}` : '/nodes'} className="whitespace-nowrap text-blue hover:underline">
+        {one ? 'Open node' : action.kind === 'open' ? 'Open nodes' : 'Add node'}
+      </Link>
+    </p>
+  );
+}
+
 function DownNodes({ nodes }: { nodes: readonly DownNode[] }) {
   return (
     <>

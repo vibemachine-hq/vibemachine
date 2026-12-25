@@ -18,6 +18,7 @@ import {
   type Method,
 } from './AccountAdd.js';
 import { MemoryRouter } from 'react-router';
+import { NODES_KEYS } from './NodesPage.js';
 import {
   cleanNodeError,
   finishBody,
@@ -58,7 +59,7 @@ describe('Add account wizard: Claude methods (task 545)', () => {
     const claude = (Object.keys(METHODS) as Method[]).filter((k) => METHODS[k].provider === 'claude');
     expect(claude).toEqual(['claude-login', 'claude-token', 'anthropic-key']);
     expect(DEFAULT_METHOD).toBe('claude-login');
-    expect(METHODS['claude-login'].title).toContain('Log in here (recommended)');
+    expect(METHODS['claude-login'].title).toContain('Log in here');
     expect(METHODS['claude-token'].title).toContain('Paste a setup token');
     expect(suggestName('claude-login', ['claude-main'])).toBe('claude-main-2');
     const html = wrap(<AddAccountDialog onClose={() => {}} />);
@@ -92,11 +93,38 @@ describe('re-login dialog: "Log in here" (task 545)', () => {
     expect(html).toContain('Log in here (recommended)');
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Log in here \(recommended\)/);
     expect(html).toContain('A node runs <code class="font-mono text-tx">claude setup-token</code>');
-    expect(html).toContain('>Start<');
     expect(html).not.toContain('>Save<');
     const key = wrap(<CredentialDialog account={account({ kind: 'api_key' })} onClose={() => {}} />);
     expect(key).not.toContain('Log in here');
     expect(key).toContain('New API key');
+  });
+
+  it('without a ready node it opens on the paste, says why in one line and recommends no login (VM-2818)', () => {
+    const at = (nodes: { id: string; name: string; status: string }[], dialog: ReactNode) => {
+      const c = new QueryClient();
+      c.setQueryData(NODES_KEYS.list, nodes);
+      return renderToString(
+        <MemoryRouter>
+          <QueryClientProvider client={c}>{dialog}</QueryClientProvider>
+        </MemoryRouter>,
+      ).replace(/<!-- -->/g, '');
+    };
+    const relogin = <CredentialDialog account={account()} onClose={() => {}} />;
+    const down = [{ id: 'n1', name: 'pi5-master', status: 'unreachable' }];
+    const html = at(down, relogin);
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Paste a setup token</);
+    expect(html.split('Paste a setup token')).toHaveLength(2);
+    expect(html).not.toContain('(recommended)');
+    expect(html).toMatch(/No node is ready to run the login\. <a[^>]*href="\/nodes\/n1"[^>]*>Open node</);
+    expect(at([], relogin)).toMatch(/href="\/nodes"[^>]*>Add node</);
+    expect(at(down, <AddAccountDialog onClose={() => {}} />)).not.toContain('(recommended)');
+    const ready = at([{ id: 'n1', name: 'pi5-master', status: 'ready' }], relogin);
+    expect(ready).toMatch(/role="radio" aria-checked="true"[^>]*>Log in here \(recommended\)</);
+    expect(ready).not.toContain('No node is ready');
+    // An API key account has no login to explain.
+    expect(at(down, <CredentialDialog account={account({ kind: 'api_key' })} onClose={() => {}} />)).not.toContain(
+      'No node is ready',
+    );
   });
 
   it('the titles say what is done to the account, never that one was added (VM-2573)', () => {

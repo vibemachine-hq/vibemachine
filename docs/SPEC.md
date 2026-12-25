@@ -6789,7 +6789,8 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   the node types the code into the CLI and returns the long-lived token **to the master only**, which stores it with
   the `credential` semantics above (new `VIBEM_ACCOUNT_<NAME>`, or the re-login account's own secret keeping its
   scope). The token never reaches the browser, a log, an event or the activity feed. A refused code ends the login
-  (400 `bad_code`: start again). "Paste a setup token" stays as the fallback for masters without a suitable node.
+  (400 `bad_code`: start again). "Paste a setup token" stays as the fallback for masters without a suitable
+  node; without a ready node the re-login dialog opens on it (VM-2818).
 - **Codex with ChatGPT login**: **one independent login per node** via device code — owner clicks "Log in account X
   on node Y" (UI/CLI/inbox); the node runs `codex login --device-auth` in a throwaway container writing to
   `accounts/<id>/`; the master relays the verification URL + code to the owner. Single writer per node (locks/).
