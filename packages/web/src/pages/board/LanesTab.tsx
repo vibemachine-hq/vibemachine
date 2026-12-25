@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task } from '@vibem/shared';
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
 import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
@@ -38,12 +38,12 @@ import {
 } from './Lanes.js';
 import { useBoardTasks, useMilestones } from './BoardPage.js';
 import { laneSaved } from './model.js';
+import { INPUT, MONO_AREA } from '../../ui/fields.js';
+import { DrawerFrame } from '../../ui/frames.js';
 
 const ACTIVE = new Set(['queued', 'starting', 'running']);
-const input =
-  'h-8 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
-const area =
-  'w-full min-w-0 rounded-md border border-bd bg-s1 px-2 py-1.5 font-mono text-[12px] text-tx placeholder:text-tx3 hover:border-tx3';
+const input = INPUT;
+const area = MONO_AREA;
 
 type LaneFields = Pick<LaneView, 'name' | 'owned_paths' | 'model' | 'node'>;
 export type LaneForm = { name: string; paths: string; model: string; node: string };
@@ -269,22 +269,13 @@ export function LaneDrawer({ project, laneKey, onClose }: { project: Project; la
   const allTasks = (tasks.data ?? []) as Task[];
   const run = lane ? (runs.data ?? []).find((r) => r.lane_id === lane.id && ACTIVE.has(r.status)) : undefined;
   return (
-    <div
+    <DrawerFrame
       role="dialog"
       aria-label={`Lane ${laneKey}`}
-      className="fixed inset-y-0 right-0 z-40 flex w-[420px] max-w-full flex-col border-l border-bd bg-s1 shadow-2xl max-md:inset-0 max-md:w-full max-md:border-0"
+      title={`Lane ${laneKey} settings`}
+      onClose={onClose}
+      closeLabel="Close the lane settings"
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
-        <b className="min-w-0 flex-1 truncate text-[14px] font-semibold">{`Lane ${laneKey} settings`}</b>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close the lane settings"
-          className="inline-flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 max-md:size-11"
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
         {lanes.isPending ? (
           <Note>Loading lanes…</Note>
@@ -313,7 +304,7 @@ export function LaneDrawer({ project, laneKey, onClose }: { project: Project; la
           }}
         />
       ) : null}
-    </div>
+    </DrawerFrame>
   );
 }
 

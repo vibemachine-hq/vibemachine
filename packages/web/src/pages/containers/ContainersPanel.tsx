@@ -983,7 +983,7 @@ function LogsDialog({ container: c, onClose }: { container: CContainer; onClose:
   const box = useFollowEnd<HTMLPreElement>(text, source);
   return (
     <Dialog
-      wide
+      size="wide"
       title={`Logs · ${c.name}`}
       onClose={onClose}
       actions={
@@ -1286,7 +1286,7 @@ function PruneDialog({
   const frees = pruneFrees(chosen, data);
   return (
     <Dialog
-      wide
+      size="wide"
       title={`Clean up on ${nodeName}`}
       onClose={onClose}
       actions={

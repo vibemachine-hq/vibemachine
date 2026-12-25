@@ -146,7 +146,7 @@ export function AnnotateDialog({
     <div className="contents" onPaste={isolate} onDrop={isolate} onDragOver={isolate} onKeyDown={isolateKeys}>
       <Dialog
         title={`Annotate ${draft.name}`}
-        wide
+        size="wide"
         onClose={requestClose}
         actions={
           <>

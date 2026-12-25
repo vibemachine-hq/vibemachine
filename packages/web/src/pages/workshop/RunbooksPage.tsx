@@ -17,6 +17,7 @@ import { ErrorLine, faultProps, LoadError, Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { Button, Dialog, Segmented } from '../controls.js';
+import { AREA, INPUT } from '../../ui/fields.js';
 
 /**
  * One schedule on a runbook card: the cron in words, prefixed with the schedule's name when another schedule of the
@@ -53,9 +54,6 @@ export function useProjectSchedules(projectId: string) {
 export function runbookSchedules(all: readonly Schedule[] | undefined, runbookId: string): Schedule[] {
   return (all ?? []).filter((s) => s.action.kind === 'runbook' && s.action.runbook_id === runbookId);
 }
-
-const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
-const AREA = 'w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3';
 
 /** The empty state's text by project kind (VM-429): a workshop saves runbooks from chats, a product via its controller. */
 export function runbooksEmptyText(kind: Project['kind']): string {
@@ -507,7 +505,7 @@ function RunbookDialog({
   return (
     <Dialog
       title={runbook ? `Edit “${runbook.name}”` : 'New runbook'}
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         <>

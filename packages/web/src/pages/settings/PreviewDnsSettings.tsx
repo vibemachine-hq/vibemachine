@@ -14,6 +14,7 @@ import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Chip, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
+import { INPUT } from '../../ui/fields.js';
 
 export const PREVIEW_SETTINGS_KEY = ['settings', 'preview'] as const;
 
@@ -30,8 +31,7 @@ export function previewMode(host: string | null | undefined): Mode {
   return 'own';
 }
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const settings = useQuery({

@@ -105,6 +105,7 @@ import {
 } from './model.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { useKitMode } from '../../ui/simple.js';
+import { INPUT } from '../../ui/fields.js';
 
 export { INTEGRATIONS_KEY, useIntegrations };
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
@@ -123,8 +124,7 @@ export function ProviderTokenHelp({ choice, url }: { choice: ProviderChoice; url
   );
 }
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** The roles of every project (who uses an integration): one left out would show as not using it (VM-2688). */
 function useProjectRoles(projects: readonly Project[]) {
@@ -1095,6 +1095,7 @@ export function IntegrationDialog({
   if (afterSave) {
     return (
       <Dialog
+        size="form"
         title={`${afterSave.name} ${entry ? 'saved' : 'added'}`}
         onClose={onClose}
         anchor="top"
@@ -1120,6 +1121,7 @@ export function IntegrationDialog({
   }
   return (
     <Dialog
+      size="form"
       title={entry ? `Edit ${entry.name}` : tab.addTitle}
       onClose={onClose}
       anchor="top"

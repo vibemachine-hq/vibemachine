@@ -9,7 +9,7 @@
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PackagesOverview, ToolCatalog, ToolLatest } from '@vibem/shared';
-import { Pin, RefreshCw, Trash2, X } from 'lucide-react';
+import { Pin, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModal } from '../../ui/useModal.js';
 import { Link } from 'react-router';
@@ -26,6 +26,7 @@ import { cellsOf, NodeStatusDots, useToolsRefresh, type NodeStates } from './par
 import { useProjectLists } from './ProjectsOverview.js';
 import { DEFAULT_POLICY, POLICIES, toolsConfig } from './ToolsSection.js';
 import { latestError } from '../../lib/latestError.js';
+import { DrawerFrame } from '../../ui/frames.js';
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
 
@@ -118,35 +119,23 @@ export function ToolDrawer({
     .sort(cmpVersion)
     .at(-1);
   return (
-    <aside
+    <DrawerFrame
       ref={modalRoot}
       role="dialog"
       aria-modal="true"
       aria-label={`Tool ${t.name}`}
-      className="fixed inset-y-0 right-0 z-40 flex w-[400px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+      title={t.name}
+      aside={
+        <span className="flex shrink-0 items-center gap-1.5">
+          {t.recommended ? <span className="text-ac">★</span> : null}
+          <Tag>{t.source}</Tag>
+          {t.custom ? <Pill tone="blue">custom</Pill> : null}
+          {t.login ? <Pill tone="tx3">login</Pill> : null}
+        </span>
+      }
+      subtitle={t.description}
+      onClose={onClose}
     >
-      <header className="flex shrink-0 items-start gap-2 border-b border-bd px-4 py-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <h2 className="truncate font-mono text-[15px] font-semibold" title={t.name}>
-              {t.name}
-            </h2>
-            {t.recommended ? <span className="text-ac">★</span> : null}
-            <Tag>{t.source}</Tag>
-            {t.custom ? <Pill tone="blue">custom</Pill> : null}
-            {t.login ? <Pill tone="tx3">login</Pill> : null}
-          </span>
-          <p className="text-[12px] text-tx2">{t.description}</p>
-        </div>
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={onClose}
-          className="flex size-8 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Section title="About">
           <dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
@@ -416,7 +405,7 @@ export function ToolDrawer({
           </p>
         </Dialog>
       ) : null}
-    </aside>
+    </DrawerFrame>
   );
 }
 

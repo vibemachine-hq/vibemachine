@@ -40,6 +40,7 @@ import { boardKey, drawerExtras, loadBoard } from './model.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { LaneBadge } from './Lanes.js';
+import { INPUT } from '../../ui/fields.js';
 
 /** Statuses a run is started for: ready (its work mode) and review (a test run). */
 const STARTABLE = new Set<Task['status']>(['ready', 'review']);
@@ -158,8 +159,7 @@ export function startRun(project: Pick<Project, 'id'>, c: StartChoice) {
 export const runPreviewKey = (projectId: string, c: StartChoice, version = 0) =>
   ['run-preview', projectId, startRunBody(c), version] as const;
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** Nodes a run can be placed on now: ready ones (placement still checks the rest and says why). */
 function useReadyNodes(enabled: boolean) {
@@ -329,6 +329,7 @@ export function StartRunDialog({
   const changed = () => start.reset();
   return (
     <Dialog
+      size="form"
       title={task ? `Start a run on ${task.key}` : 'Start a run'}
       onClose={onClose}
       actions={

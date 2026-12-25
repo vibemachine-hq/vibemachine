@@ -760,6 +760,7 @@ export function RepoDialog({
     ) : null;
   return (
     <Dialog
+      size="form"
       title={repo ? `Edit ${repo.name}` : 'Add a repository'}
       onClose={() => onClose()}
       actions={

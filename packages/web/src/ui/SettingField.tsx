@@ -61,6 +61,7 @@ import { AccountDot } from './accountColors.js';
 import { FieldChangeLine } from './ConfigChanges.js';
 import { ExpertOnly, PLAIN_CHOICES, useKitMode } from './simple.js';
 import { isImeKey } from './ime.js';
+import { BAR_INPUT } from './fields.js';
 
 /**
  * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
@@ -68,8 +69,7 @@ import { isImeKey } from './ime.js';
  */
 const GROW_KINDS: ReadonlySet<string> = new Set(['text', 'cron', 'slider']);
 
-const FIELD =
-  'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
+const FIELD = BAR_INPUT;
 
 /** Lets a control read another key (the provider a model or effort belongs to). */
 export interface SettingContext {

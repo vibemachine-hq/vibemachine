@@ -131,7 +131,9 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `SubTabs` | small pill tabs inside a page (Workbench Files/Terminal/Browser/Containers since VM-1447, prompt-builder modes dev/test/merge) |
 | `SettingsSubNav` | 150–200 px vertical list for settings sections (global and project); active item s3 |
 | `Dialog` | centered card on `--scrim` (dark `rgba(5,6,8,.62)`, light `rgba(20,23,28,.38)`), title + close, primary action bottom-right |
-| `Drawer` | 380 px right panel on s1 for edit forms and logs (MCP edit, job logs, task drawer) |
+| `Drawer` | right panel on s1, 420 px (job logs 520 px, the task drawer resizable), the whole screen on phones; the frame is `DrawerFrame` (`ui/frames.tsx`): title 16/650, pills beside it, 32 px ✕ (44 on phones), a line below, a body that scrolls (VM-2741) |
+| `Dialog` | one frame (`DialogFrame`, `ui/frames.tsx`, VM-2741): title 16/650, 32 px ✕ (44 on phones), a line below the title and above the buttons, which stay in view while the body scrolls. Sizes: `question` 420 px (up to two fields; from below on phones), `form` 600 px and `wide` 860 px (both fill a phone's screen) |
+| Fields | classes from `ui/fields.ts` only (VM-2741): `INPUT` 36 px in forms, `BAR_INPUT` 32 px in toolbars and rows, 44 px on phones, `AREA`; fill s1, grey (s2) only when disabled |
 | `TemplatePicker` | 3-column grid of template buttons (name + at most five words), on phones a select; selected = orange border, its full description once below (VM-2747) |
 | `MilestoneTable` / `MilestoneRow` | VM-1443 (replaces `MilestoneCard`): grouped dense table (Current → Open, work left → Nothing left, check acceptance → Done) of 44 px rows — key, name + status line, `StackedProgress` (6 px, done green, verified teal, review yellow, in progress blue, blocked orange) with done/total, done by, status or **Check…**, chevron — expanding in place to acceptance + Tasks / Details / Check acceptance…; see **Board › Milestones** |
 | `SegmentedProgress` | 10 px bar split by status colours (milestones, test reports) |

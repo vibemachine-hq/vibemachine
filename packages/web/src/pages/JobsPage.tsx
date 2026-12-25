@@ -11,7 +11,7 @@
  */
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { JOB_TERMINAL, type Job, type JobLogLine, type JobStats, type Node, type Project } from '@vibem/shared';
-import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
+import { ArrowUpRight, Download, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
@@ -30,6 +30,7 @@ import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { EntityLink, actorEntity } from '../ui/EntityLink.js';
 import { latestError } from '../lib/latestError.js';
+import { DrawerFrame } from '../ui/frames.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
 export const jobsListKey = (status: JobStatusFilter, kind: string | null) => [...JOBS_KEY, status, kind] as const;
@@ -615,27 +616,20 @@ function JobDrawer({
   };
   const duration = jobDuration(job);
   return (
-    <aside
+    <DrawerFrame
       aria-label="Job details"
-      className="fixed inset-y-0 right-0 z-40 flex w-[520px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+      title={jobTitle(job) ?? job.kind}
+      mark={jobTitle(job) ? <KindTag kind={job.kind} /> : null}
+      aside={
+        // A long pipeline name truncates; the scope keeps up to a third of the header (VM-1240).
+        <>
+          <Pill tone={statusTone(job.status)}>{job.status}</Pill>
+          <span className="max-w-[33%] shrink-0 truncate text-[12px] text-tx2">{where}</span>
+        </>
+      }
+      onClose={onClose}
+      wide
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
-        <KindTag kind={job.kind} />
-        {/* A long pipeline name truncates; the scope keeps up to a third of the header (VM-1240). */}
-        <span className="min-w-0 truncate text-[13px] font-semibold" title={jobTitle(job) ?? undefined}>
-          {jobTitle(job) ?? ''}
-        </span>
-        <Pill tone={statusTone(job.status)}>{job.status}</Pill>
-        <span className="max-w-[33%] shrink-0 truncate text-[12px] text-tx2">{where}</span>
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={onClose}
-          className="ml-auto flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         <p className="font-mono text-[11px] text-tx3">
           {`${job.id} · by `}
@@ -751,6 +745,6 @@ function JobDrawer({
             : 'No automatic retries.'}
         </span>
       </footer>
-    </aside>
+    </DrawerFrame>
   );
 }

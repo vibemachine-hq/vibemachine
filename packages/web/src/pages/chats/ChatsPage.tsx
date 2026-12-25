@@ -36,6 +36,7 @@ import { isPutAway } from '../../ui/projects.js';
 import { inTrash } from '../ProjectTrash.js';
 import { useSectionExtra } from '../sectionExtra.js';
 import { SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
+import { INPUT } from '../../ui/fields.js';
 
 const EFFORT_CHOICES = ['default', 'low', 'medium', 'high'] as const;
 type EffortChoice = (typeof EFFORT_CHOICES)[number];
@@ -522,7 +523,7 @@ function WorkshopStart({
   );
 }
 
-const FIELD = 'h-10 w-full rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx placeholder:text-tx3';
+const FIELD = INPUT;
 
 /** Provider, model, effort and node of a new chat: the New chat dialog and the workshop's start box. */
 function ChatOptionFields({ value, onChange }: { value: ChatOptions; onChange: (o: ChatOptions) => void }) {
@@ -723,6 +724,7 @@ export function NewChatDialog({
   });
   return (
     <Dialog
+      size="form"
       title="New chat"
       onClose={onClose}
       actions={

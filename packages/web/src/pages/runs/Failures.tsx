@@ -102,6 +102,7 @@ export function OutcomeDialog({ diagnosis: d, onClose }: { diagnosis: Diagnosis;
   const missing = !outcome ? 'Choose an outcome' : note.trim().length < 3 ? 'Write a note' : undefined;
   return (
     <Dialog
+      size="form"
       title="Record the outcome"
       onClose={onClose}
       actions={

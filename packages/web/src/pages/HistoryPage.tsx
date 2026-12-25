@@ -22,6 +22,7 @@ import { boardKey, loadBoard } from './board/model.js';
 import { UndoTaskDialog } from './board/TaskDialogs.js';
 import { loadMilestones } from './milestones/model.js';
 import { Button, Dialog } from './controls.js';
+import { BAR_INPUT } from '../ui/fields.js';
 
 export type HistoryKind = 'config' | 'project' | 'task' | 'milestone' | 'skill' | 'pipeline';
 
@@ -188,7 +189,7 @@ export function filterItems(items: readonly PickItem[], q: string, keep: string 
 const byKey = (a: Task, b: Task) =>
   Number(a.key.split('-').pop()) - Number(b.key.split('-').pop()) || a.key.localeCompare(b.key);
 
-const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11';
+const field = BAR_INPUT;
 
 export function HistoryPage() {
   // Live: two filter changes in a row both stay in the URL (VM-1449).

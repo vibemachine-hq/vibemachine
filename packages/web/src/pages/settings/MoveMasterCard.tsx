@@ -314,7 +314,7 @@ export function ImportSettingsView(p: ImportSettingsViewProps) {
   const source = p.file?.archive.source;
   return (
     <Dialog
-      wide
+      size="wide"
       anchor="top"
       title="Import settings"
       onClose={p.onClose}

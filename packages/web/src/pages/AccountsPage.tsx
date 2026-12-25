@@ -1386,6 +1386,7 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   };
   return (
     <Dialog
+      size="form"
       title={`Edit ${account.name}`}
       onClose={onClose}
       actions={

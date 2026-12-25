@@ -31,6 +31,7 @@ import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Card, CardHeader, ErrorLine, LoadError, Note, Pill, RefreshError, type Tone } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, ConfirmDialog, Dialog } from '../controls.js';
+import { INPUT_FIT } from '../../ui/fields.js';
 
 export const PROVISION_KEYS = {
   sessions: ['provisions', 'list'] as const,
@@ -398,7 +399,7 @@ function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => 
               onChange={(e) => setTyped(e.target.value)}
               data-discard-ok
               aria-label="Machine name to confirm"
-              className="h-10 rounded-md border border-bd bg-bg px-3 text-[13px] text-tx"
+              className={INPUT_FIT}
             />
           </label>
           {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}

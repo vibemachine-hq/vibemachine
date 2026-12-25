@@ -38,6 +38,7 @@ import {
   type FrameMetadata,
 } from './cdp.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { BAR_INPUT } from '../../ui/fields.js';
 
 export const browsersKey = (projectId: string) => ['browsers', 'project', projectId] as const;
 
@@ -602,7 +603,7 @@ function BrowserFrame({
                 if (document.activeElement !== e.currentTarget) setTypedUrl(null);
               }}
               onChange={(e) => setTypedUrl(e.target.value)}
-              className={`h-8 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11 ${editingUrl ? '' : 'text-tx2'}`}
+              className={`${BAR_INPUT} w-full font-mono ${editingUrl ? '' : 'text-tx2'}`}
             />
           </form>
         </div>

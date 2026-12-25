@@ -17,9 +17,9 @@ import { readSecrets } from '../lib/secrets.js';
 import { Segmented } from '../pages/controls.js';
 import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { LoadError } from './kit.js';
+import { INPUT } from './fields.js';
 
-const FIELD =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const FIELD = INPUT;
 
 export type SecretFieldMode = 'paste' | 'existing' | 'generate' | 'external';
 type Mode = SecretFieldMode;

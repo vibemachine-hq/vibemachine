@@ -6,9 +6,8 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, slugify, uniqueKeyPrefix, uniqueSlug } from '@vibem/shared/light';
-import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
+import { ChevronDown, MoreHorizontal, Pin, Plus } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isTopModal, useModal } from '../ui/useModal.js';
 import { useDiscardGuard } from './DiscardGuard.js';
 import { Link, useNavigate } from 'react-router';
 import { api, ApiError, errorField, errorMessage } from '../lib/api.js';
@@ -39,6 +38,9 @@ import { useLiveSearchParams } from '../ui/searchParams.js';
 import { FirstProjectFields, firstProjectBody, remoteTestBody, type FirstProjectForm } from './FirstProjectFields.js';
 import { useRemoteCheck } from './repos/RemoteCheck.js';
 import { useBackCloses } from '../ui/backClose.js';
+import { INPUT } from '../ui/fields.js';
+import { Button } from './controls.js';
+import { DialogFrame } from '../ui/frames.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -692,7 +694,7 @@ export function KeyPrefixField({
         onChange={(e) => onChange(e.target.value.toUpperCase())}
         // Left empty: back to the suggestion.
         onBlur={() => value === '' && onChange(null)}
-        className="h-10 w-full rounded-md border border-bd bg-bg px-3 font-mono text-[13px] text-tx aria-[invalid=true]:border-red max-md:h-11"
+        className={`${INPUT} font-mono`}
       />
       <p
         id="new-project-prefix-note"
@@ -731,20 +733,12 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const projectBody = firstProjectBody(form);
-  const root = useRef<HTMLDivElement>(null);
-  // Tab stays inside, the page behind is inert, focus returns to 'New' on close (VM-2052).
-  useModal(root, { onBack: () => requestClose() });
   // Typed text asks before it goes (VM-2715), as in the other forms.
   const { requestClose, question } = useDiscardGuard({
     dirty: [form.name, form.description, form.url, prefix].some((v) => !!v?.trim()),
     what: 'the new project',
     onClose,
   });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && requestClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [requestClose]);
   const create = useMutation({
     mutationFn: () =>
       api.ops.createProject({
@@ -779,130 +773,99 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     void remote.gate().then((go) => go && create.mutate(undefined, { onSuccess: openCreated }));
   };
   return (
-    <div
-      ref={root}
-      className="fixed inset-0 z-40 flex items-start justify-center p-4 pt-[12vh]"
-      style={{ background: 'var(--scrim)' }}
-      onMouseDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        // The press must not take the focus away from the question it opens.
-        e.preventDefault();
-        requestClose();
-      }}
-    >
-      <form
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-project-title"
+    <>
+      <DialogFrame
+        title="New project"
+        size="form"
+        anchor="top"
+        onClose={requestClose}
         onSubmit={submit}
-        className="flex max-h-full w-full max-w-[520px] flex-col rounded-lg border border-bd bg-s1 shadow-xl"
+        error={
+          create.error && !prefixRefused ? (
+            <p id="new-project-err" role="alert" className="shrink-0 border-t border-bd px-4 py-3 text-[13px] text-red">
+              {errorMessage(create.error)}
+            </p>
+          ) : null
+        }
+        actions={
+          <>
+            <Button onClick={requestClose}>Cancel</Button>
+            <Button
+              kind="primary"
+              type="submit"
+              disabled={'problem' in projectBody || prefixProblem !== null || create.isPending || remote.pending}
+            >
+              {create.isPending
+                ? 'Creating…'
+                : remote.pending
+                  ? 'Testing access…'
+                  : remote.blocked
+                    ? 'Create anyway'
+                    : 'Create project'}
+            </Button>
+          </>
+        }
       >
-        <header className="flex shrink-0 items-center justify-between border-b border-bd px-5 py-3 max-md:px-4">
-          <h2 id="new-project-title" className="text-[16px] font-[650]">
-            New project
-          </h2>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={requestClose}
-            className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 max-md:size-11"
-          >
-            <X size={16} />
-          </button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 max-md:px-4">
-          <div className="flex flex-col gap-3">
-            <FirstProjectFields
-              form={form}
-              setForm={setForm}
-              // The server refused the name (VM-2055): the field is marked and points at the message.
-              nameErrorId={errorField(create.error) === 'name' ? 'new-project-err' : undefined}
-              problem={'problem' in projectBody ? projectBody.problem : null}
-              intro={false}
-              showSample={false}
-              autoFocusName
-              remoteCheck={remote.view ? <div ref={checkBox}>{remote.view}</div> : null}
-              nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={taken} />}
-            />
-          </div>
-          {choices.length > 1 ? (
-            <label className="mt-3 flex flex-col gap-1 text-[12px] text-tx2">
-              Git provider
-              <select
-                value={provider || (choices.find((g) => g.is_default)?.name ?? '')}
-                onChange={(e) => setProvider(e.target.value)}
-                className="h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx"
-              >
-                {choices.map((g) => (
-                  <option key={g.name} value={g.name}>
-                    {`${g.name} · ${PROVIDER_KIND[g.kind] ?? g.kind}${g.is_default ? ' (default)' : ''}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          {simple ? null : (
-            <details className="group mt-3" open={prefixRefused ? true : undefined}>
-              <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1 text-[12px] text-tx2 hover:text-tx max-md:min-h-11">
-                <span aria-hidden className="inline-block transition-transform group-open:rotate-90">
-                  ›
-                </span>
-                More options
-              </summary>
-              <div ref={prefixBox} className="mt-1">
-                <KeyPrefixField
-                  value={prefix}
-                  suggested={suggestedKeyPrefix(form.name, taken)}
-                  error={prefixProblem ?? prefixRefused}
-                  onChange={(v) => {
-                    setPrefix(v);
-                    if (prefixRefused) create.reset();
-                  }}
-                />
-              </div>
-            </details>
-          )}
-          <p className="mt-3 text-[12px] text-tx3">
-            Or describe what you want to the{' '}
-            <Link to="/controller" onClick={onClose} className="text-blue hover:underline">
-              Controller
-            </Link>{' '}
-            and it plans the project and picks a template for you.
-          </p>
+        <div className="flex flex-col gap-3">
+          <FirstProjectFields
+            form={form}
+            setForm={setForm}
+            // The server refused the name (VM-2055): the field is marked and points at the message.
+            nameErrorId={errorField(create.error) === 'name' ? 'new-project-err' : undefined}
+            problem={'problem' in projectBody ? projectBody.problem : null}
+            intro={false}
+            showSample={false}
+            autoFocusName
+            remoteCheck={remote.view ? <div ref={checkBox}>{remote.view}</div> : null}
+            nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={taken} />}
+          />
         </div>
-        {create.error && !prefixRefused ? (
-          <p
-            id="new-project-err"
-            role="alert"
-            className="shrink-0 border-t border-bd px-5 py-3 text-[13px] text-red max-md:px-4"
-          >
-            {errorMessage(create.error)}
-          </p>
+        {choices.length > 1 ? (
+          <label className="mt-3 flex flex-col gap-1 text-[12px] text-tx2">
+            Git provider
+            <select
+              value={provider || (choices.find((g) => g.is_default)?.name ?? '')}
+              onChange={(e) => setProvider(e.target.value)}
+              className={INPUT}
+            >
+              {choices.map((g) => (
+                <option key={g.name} value={g.name}>
+                  {`${g.name} · ${PROVIDER_KIND[g.kind] ?? g.kind}${g.is_default ? ' (default)' : ''}`}
+                </option>
+              ))}
+            </select>
+          </label>
         ) : null}
-        <footer className="flex shrink-0 justify-end gap-2 border-t border-bd px-5 py-3 max-md:px-4">
-          <button
-            type="button"
-            onClick={requestClose}
-            className="h-9 rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2 max-md:h-11"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={'problem' in projectBody || prefixProblem !== null || create.isPending || remote.pending}
-            className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11"
-          >
-            {create.isPending
-              ? 'Creating…'
-              : remote.pending
-                ? 'Testing access…'
-                : remote.blocked
-                  ? 'Create anyway'
-                  : 'Create project'}
-          </button>
-        </footer>
-      </form>
+        {simple ? null : (
+          <details className="group mt-3" open={prefixRefused ? true : undefined}>
+            <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1 text-[12px] text-tx2 hover:text-tx max-md:min-h-11">
+              <span aria-hidden className="inline-block transition-transform group-open:rotate-90">
+                ›
+              </span>
+              More options
+            </summary>
+            <div ref={prefixBox} className="mt-1">
+              <KeyPrefixField
+                value={prefix}
+                suggested={suggestedKeyPrefix(form.name, taken)}
+                error={prefixProblem ?? prefixRefused}
+                onChange={(v) => {
+                  setPrefix(v);
+                  if (prefixRefused) create.reset();
+                }}
+              />
+            </div>
+          </details>
+        )}
+        <p className="mt-3 text-[12px] text-tx3">
+          Or describe what you want to the{' '}
+          <Link to="/controller" onClick={onClose} className="text-blue hover:underline">
+            Controller
+          </Link>{' '}
+          and it plans the project and picks a template for you.
+        </p>
+      </DialogFrame>
       {question}
-    </div>
+    </>
   );
 }

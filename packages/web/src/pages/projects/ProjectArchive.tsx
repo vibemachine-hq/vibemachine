@@ -153,7 +153,7 @@ export function ExportProjectDialog({ project, onClose }: { project: Project; on
   return (
     <Dialog
       title={`Export ${project.name}`}
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         <>

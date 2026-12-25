@@ -138,7 +138,7 @@ export function DockerfileDialog({
   });
   return (
     <Dialog
-      wide
+      size="wide"
       title="Move my commands into the Dockerfile"
       onClose={onClose}
       actions={

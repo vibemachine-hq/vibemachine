@@ -12,11 +12,11 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { latestError } from '../../lib/latestError.js';
+import { INPUT } from '../../ui/fields.js';
 
 export const AUTH_SESSIONS_KEY = ['auth', 'sessions'] as const;
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** A rough strength hint (length and character classes); the server only enforces the minimum length. */
 export function passwordStrength(p: string): { label: string; tone: 'red' | 'yellow' | 'green' } | null {

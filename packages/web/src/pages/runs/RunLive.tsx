@@ -40,6 +40,7 @@ import {
   monitorPollMs,
   type MonitorProcess,
 } from './model.js';
+import { INPUT } from '../../ui/fields.js';
 
 export const monitorKey = (id: string) => ['runs', 'monitor', id] as const;
 
@@ -425,10 +426,10 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
     if (!valid || control.isPending) return;
     control.mutate({ action: 'limits', ...asked.change }, { onSuccess: onClose });
   };
-  const field =
-    'h-9 w-full rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] text-tx aria-[invalid=true]:border-red max-md:h-11';
+  const field = `${INPUT} font-mono`;
   return (
     <Dialog
+      size="form"
       title="Live limits"
       onClose={onClose}
       actions={

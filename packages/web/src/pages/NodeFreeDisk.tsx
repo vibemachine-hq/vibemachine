@@ -172,7 +172,7 @@ export function FreeDiskView(p: FreeDiskViewProps) {
   const deleted = result ? result.items.filter((i) => !i.error && i.freed_mb > 0).length : 0;
   return (
     <Dialog
-      wide
+      size="wide"
       anchor="top"
       title={`Free disk space on ${p.node.name}`}
       onClose={p.onClose}

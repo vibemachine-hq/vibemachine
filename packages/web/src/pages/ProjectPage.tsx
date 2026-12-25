@@ -1106,7 +1106,7 @@ function RenameForm({
         // A failed save marks the field and is announced (VM-2055).
         aria-invalid={save.error ? true : undefined}
         aria-describedby={save.error ? 'rename-project-err' : undefined}
-        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-3 text-[15px] font-semibold text-tx aria-[invalid=true]:border-red"
+        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-3 text-[15px] font-semibold text-tx aria-[invalid=true]:border-red"
       />
       <button
         type="submit"

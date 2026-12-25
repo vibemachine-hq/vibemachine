@@ -25,6 +25,7 @@ import {
   sendFolder,
   type FolderFile,
 } from './folderUpload.js';
+import { INPUT_FIT } from '../../ui/fields.js';
 
 export type FolderStep = 'pack' | 'check' | 'import';
 export interface FolderWork {
@@ -207,7 +208,7 @@ export function ImportFolderDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       title="Import a folder"
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         <>
@@ -302,7 +303,7 @@ export function ImportFolderDialog({ onClose }: { onClose: () => void }) {
                 setMaxMb(e.target.value);
                 setPlan(null);
               }}
-              className="h-8 w-20 rounded-md border border-bd bg-bg px-2 text-tx max-md:h-11"
+              className={`${INPUT_FIT} w-20`}
             />
             MB
             {mbProblem ? <span className="text-red">{mbProblem}</span> : null}

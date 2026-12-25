@@ -3,12 +3,14 @@
  * buttons, a confirm `Dialog` and a list editor for `key=value` strings (labels, taints, work windows).
  */
 import { X } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
-import { isTopModal, useModal } from '../ui/useModal.js';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { DialogFrame, type DialogSize } from '../ui/frames.js';
 import { useTypedText } from '../ui/typedText.js';
 import { rovingTabIndexes } from '../ui/ariaKeys.js';
 import { errorMessage } from '../lib/api.js';
 import { ErrorLine } from '../ui/kit.js';
+
+export { AREA, INPUT } from '../ui/fields.js';
 
 /** Mono 11 px on s3 — labels; taints in orange text. Optional remove button. */
 export function Tag({
@@ -211,15 +213,6 @@ export function Toggle({
   );
 }
 
-/**
- * The one dialog/form input look (VM-426, DESIGN §2: inputs on `--s1`): 36 px (44 on phones), muted placeholder,
- * hover border. `AREA` is the same for textareas.
- */
-export const INPUT =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
-export const AREA =
-  'min-h-[56px] w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60';
-
 const BTN = {
   primary: 'bg-ac text-ac-tx font-semibold hover:opacity-90',
   secondary: 'border border-bd bg-s2 text-tx hover:bg-s3',
@@ -268,91 +261,41 @@ export function Button({
 }
 
 /**
- * Centered card on the scrim; Escape, Back, the scrim or ✕ closes it, after a question when that would lose typed text
- * (VM-2585). A button of `actions` (Cancel) closes without one.
+ * A dialog in the shared frame ({@link DialogFrame}: sizes, phones); Escape, Back, the scrim or ✕ closes it, after a
+ * question when that would lose typed text (VM-2585). A button of `actions` (Cancel) closes without one.
  */
 export function Dialog({
   title,
   children,
   onClose,
   actions,
-  wide = false,
+  size = 'question',
   anchor = 'center',
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   actions: ReactNode;
-  /** Logs, previews and lists: up to 860 px instead of 420 px. */
-  wide?: boolean;
-  /**
-   * `top`: the dialog's top edge stays put while its body changes height (tabs/methods inside the dialog), instead of
-   * re-centring and jumping (VM-703, Add node's Autonomous ↔ Manual).
-   */
+  /** `question`: up to two fields; `form`: more; `wide`: logs, previews and lists. */
+  size?: DialogSize;
+  /** `top`: the top edge stays put while the body changes height, instead of re-centring and jumping (VM-703). */
   anchor?: 'center' | 'top';
 }) {
-  const id = useId();
-  const root = useRef<HTMLDivElement>(null);
-  // Focus in, Tab kept inside, the page behind inert, focus back to the opener on close (VM-2052).
-  useModal(root, { onBack: () => requestClose() });
-  const typed = useTypedText(root);
+  const box = useRef<HTMLDivElement>(null);
+  const typed = useTypedText(box);
   const [asking, setAsking] = useState(false);
-  const latest = useRef(onClose);
-  useEffect(() => {
-    latest.current = onClose;
-  });
-  const requestClose = useCallback(() => {
+  const requestClose = () => {
     if (typed.unsaved()) setAsking(true);
-    else latest.current();
-  }, [typed]);
-  useEffect(() => {
-    // Only the modal on top closes (a confirmation over a dialog, VM-2052). Registered once, before the question's own
-    // listener: the Escape that closes the question must not reach this dialog as the top one.
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && requestClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [requestClose]);
-  const card = (
-    <div
-      ref={root}
-      className={`fixed inset-0 z-50 flex justify-center p-4 ${anchor === 'top' ? 'items-start md:pt-[8vh]' : 'items-center'}`}
-      style={{ background: 'var(--scrim)' }}
-    >
-      {/* The scrim: a mouse target only (the header's Close is the keyboard's), out of the Tab order (VM-2052). */}
-      <button
-        type="button"
-        aria-hidden="true"
-        tabIndex={-1}
-        className="absolute inset-0 cursor-default"
-        onClick={requestClose}
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={id}
-        tabIndex={-1}
-        // Its own text colour: a dialog opened from a muted banner must not inherit it (task 499).
-        // Never taller than the screen: the body scrolls between the fixed header and actions (VM-201: a long Add
-        // node dialog pushed its buttons off a phone screen).
-        className={`relative flex max-h-full w-full flex-col ${wide ? 'max-w-[860px]' : 'max-w-[420px]'} rounded-lg border border-bd bg-s1 text-tx shadow-lg outline-none`}
-      >
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-bd px-4 py-2.5">
-          {/* A title names things: a long unbroken name wraps instead of running out of the dialog (VM-2896). */}
-          <h2 id={id} className="min-w-0 text-[14px] font-[650] [overflow-wrap:anywhere] text-tx">
-            {title}
-          </h2>
-          <button type="button" aria-label="Close" onClick={requestClose} className="shrink-0 text-tx3 hover:text-tx">
-            <X size={16} aria-hidden="true" />
-          </button>
-        </header>
-        <div className="min-h-0 overflow-y-auto px-4 py-3 text-[13px] text-tx2">{children}</div>
-        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 pb-3">{actions}</footer>
-      </div>
-    </div>
-  );
+    else onClose();
+  };
   return (
     <>
-      {card}
+      {/* `contents`: the element whose typed text is watched, without a box of its own. */}
+      <div ref={box} className="contents">
+        <DialogFrame title={title} size={size} anchor={anchor} onClose={requestClose} actions={actions}>
+          {children}
+        </DialogFrame>
+      </div>
       {asking ? (
         <DiscardQuestion
           what="what you typed"

@@ -20,10 +20,9 @@ import {
   type TaskTypeRouting,
   type Task,
 } from '@vibem/shared';
-import { ChevronRight, X } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { isTopModal, useModal } from '../../ui/useModal.js';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { useNodesQuery } from '../../ui/nodeDown.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
@@ -65,16 +64,16 @@ import {
 } from './model.js';
 import { isImeKey } from '../../ui/ime.js';
 import { CRITERIA_HINT } from '../../ui/criteria.js';
+import { AREA, INPUT } from '../../ui/fields.js';
+import { DialogFrame } from '../../ui/frames.js';
 
-const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+const input = INPUT;
 /** Textareas size by `rows` with a floor: the input's fixed (phone) height would collapse them to one line. */
-const textarea =
-  'min-h-24 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3';
+const textarea = `${AREA} min-h-24`;
 
 /** The title: one line that grows to three, then scrolls; as high as an input while it is one line (VM-2745). */
 const titleArea =
-  'block min-h-9 max-h-[calc(3lh+16px)] w-full min-w-0 resize-none overflow-y-auto rounded-md border border-bd bg-bg px-2.5 py-[7px] text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 max-md:min-h-11 max-md:max-h-[calc(3lh+24px)] max-md:py-[11px]';
+  'block min-h-9 max-h-[calc(3lh+16px)] w-full min-w-0 resize-none overflow-y-auto rounded-md border border-bd bg-s1 px-2.5 py-[7px] text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 max-md:min-h-11 max-md:max-h-[calc(3lh+24px)] max-md:py-[11px]';
 
 /** A field's class with a red border on an invalid field (VM-418, DESIGN §4: field errors at the field). */
 const bad = (on: boolean, field = input) => (on ? field.replace('border-bd', 'border-red') : field);
@@ -333,21 +332,13 @@ export function TaskFormDialog({
   // A stored value simple mode does not show but refuses (max attempts of an old task): show its field to fix it.
   const shows = (k: Parameters<typeof fields.has>[0]) =>
     fields.has(k) || (k === 'max_attempts' && invalid?.field === 'max_attempts');
-  const root = useRef<HTMLDivElement>(null);
-  // Tab stays inside, the board behind is inert, focus returns to '+ Task' (or the card) on close (VM-2052).
-  useModal(root, { onBack: () => requestClose() });
-  // After useModal: it notes the opener first, while that still has the focus.
+  // After the frame's own focus: it notes the opener first, while that still has the focus.
   useEffect(() => title.current?.focus(), []);
   const { requestClose, question } = useDiscardGuard({
     dirty: formDirty(base.form, form),
     what: base.task ? `changes to ${base.task.key}` : 'new task',
     onClose,
   });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && requestClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [requestClose]);
 
   const save = useMutation({
     mutationFn: ({ form: f, allowDuplicate }: { form: TaskForm; allowDuplicate?: boolean }) =>
@@ -512,377 +503,353 @@ export function TaskFormDialog({
   }
 
   return (
-    <div
-      ref={root}
-      className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[6vh] max-md:p-0"
-      style={{ background: 'var(--scrim)' }}
-      onMouseDown={(e) => {
-        // Only the backdrop: the fields scroll inside the form, so their scrollbar is not on it (VM-2642).
-        if (e.target !== e.currentTarget) return;
-        // The press must not take the focus away from the question it opens.
-        e.preventDefault();
-        requestClose();
-      }}
-    >
-      <form
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={f('title-h')}
+    <>
+      <DialogFrame
+        title={base.task ? `Edit ${base.task.key}` : 'New task'}
+        size="form"
+        anchor="top"
+        onClose={requestClose}
         onSubmit={submit}
-        noValidate
-        className="flex max-h-full w-full max-w-[600px] flex-col rounded-lg border border-bd bg-s1 shadow-xl max-md:h-full max-md:rounded-none max-md:border-0"
+        bodyClass="flex flex-col gap-3"
+        error={
+          // Outside the scrolling fields: the answer to Create or Save shows wherever they are scrolled to.
+          duplicates || save.error ? (
+            <div className="max-h-[40dvh] shrink-0 overflow-y-auto border-t border-bd px-4 py-3">
+              {duplicates ? (
+                <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
+                  <p className="text-yellow">This looks like an open task. Create it anyway?</p>
+                  <ul className="flex flex-col gap-1">
+                    {duplicates.map((c) => (
+                      <li key={c.key} className="flex min-w-0 gap-2">
+                        <a
+                          href={taskHref({ project_slug: project.slug, key: c.key })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 font-mono text-blue hover:underline"
+                        >
+                          {c.key}
+                        </a>
+                        <span className="min-w-0 break-words">{c.title}</span>
+                        <span className="shrink-0 text-tx3">{c.status}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div>
+                    <Button onClick={() => save.mutate({ form, allowDuplicate: true })} disabled={save.isPending}>
+                      Create anyway
+                    </Button>
+                  </div>
+                </div>
+              ) : settled ? (
+                <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="event-settled">
+                  <p className="break-words text-yellow">{settled}</p>
+                  <p>There is nothing to wait for. You can file it as a normal task that is ready now.</p>
+                  <div>
+                    <Button
+                      disabled={save.isPending}
+                      onClick={() => {
+                        const now: TaskForm = { ...form, status: 'ready' };
+                        setForm(now);
+                        save.mutate({ form: now });
+                      }}
+                    >
+                      File a normal task
+                    </Button>
+                  </div>
+                </div>
+              ) : save.error ? (
+                <p role="alert" className="text-[13px] text-red">
+                  {conflict ? 'The task changed while you were editing. ' : errorMessage(save.error)}
+                  {conflict ? (
+                    <button type="button" onClick={reload} className="text-blue hover:underline">
+                      Reload it (your changes are dropped)
+                    </button>
+                  ) : null}
+                </p>
+              ) : null}
+            </div>
+          ) : null
+        }
+        actions={
+          <>
+            {/* The shared Button styles (VM-424): the same Cancel / primary pair as every other dialog. */}
+            <Button onClick={requestClose}>Cancel</Button>
+            <Button kind="primary" type="submit" disabled={save.isPending}>
+              {save.isPending ? 'Saving…' : base.task ? 'Save' : request ? 'File request' : 'Create task'}
+            </Button>
+          </>
+        }
       >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-bd px-5 py-3 max-md:px-4">
-          <h2 id={f('title-h')} className="min-w-0 truncate text-[16px] font-[650]">
-            {base.task ? `Edit ${base.task.key}` : 'New task'}
-          </h2>
+        <Row label="Title" htmlFor={f('title')} error={errorOf('title')}>
+          <textarea
+            id={f('title')}
+            ref={title}
+            value={form.title}
+            rows={1}
+            maxLength={200}
+            onChange={(e) => set('title', e.target.value.replace(/\s*[\r\n]+\s*/g, ' '))}
+            onKeyDown={(e) => {
+              // One line of text that wraps: Enter sends the form, as in an input.
+              if (e.key !== 'Enter' || isImeKey(e)) return;
+              e.preventDefault();
+              if (!save.isPending) e.currentTarget.form?.requestSubmit();
+            }}
+            placeholder="What should be done"
+            className={bad(!!errorOf('title'), titleArea)}
+            {...invalidProps('title')}
+          />
+        </Row>
+        <Row label="Description" htmlFor={f('desc')}>
+          <textarea
+            id={f('desc')}
+            value={form.description}
+            rows={4}
+            onChange={(e) => set('description', e.target.value)}
+            className={textarea}
+          />
+        </Row>
+        <Row label={plainTerm('Acceptance', mode)} htmlFor={f('acc')} hint={CRITERIA_HINT}>
+          <textarea
+            id={f('acc')}
+            value={form.acceptance}
+            rows={3}
+            onChange={(e) => set('acceptance', e.target.value)}
+            className={textarea}
+          />
+        </Row>
+        {simple || request ? (
+          <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">{priorityField}</div>
+        ) : (
+          <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+            {typeField}
+            {priorityField}
+            {/* Right under Type: below the row of four, on phones below its own row of two. */}
+            <TaskRouteNote
+              id={f('route')}
+              type={form.type}
+              text={[form.title, form.description, form.acceptance].join('\n')}
+              modes={modes}
+              className="order-last col-span-full max-md:order-none"
+            />
+            {sizeField}
+            {milestoneField}
+          </div>
+        )}
+        {request ? null : (
           <button
             type="button"
-            aria-label="Close"
-            onClick={requestClose}
-            className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s2 max-md:size-11"
+            aria-expanded={more}
+            onClick={() => setMore(!more)}
+            className="inline-flex min-h-9 items-center gap-1 self-start text-[13px] text-blue hover:underline max-md:min-h-11"
           >
-            <X size={16} aria-hidden="true" />
+            <ChevronRight size={14} aria-hidden="true" className={more ? 'rotate-90' : ''} />
+            {setCount ? `More fields · ${setCount} set` : 'More fields'}
           </button>
-        </header>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4 max-md:px-4">
-          <Row label="Title" htmlFor={f('title')} error={errorOf('title')}>
-            <textarea
-              id={f('title')}
-              ref={title}
-              value={form.title}
-              rows={1}
-              maxLength={200}
-              onChange={(e) => set('title', e.target.value.replace(/\s*[\r\n]+\s*/g, ' '))}
-              onKeyDown={(e) => {
-                // One line of text that wraps: Enter sends the form, as in an input.
-                if (e.key !== 'Enter' || isImeKey(e)) return;
-                e.preventDefault();
-                if (!save.isPending) e.currentTarget.form?.requestSubmit();
-              }}
-              placeholder="What should be done"
-              className={bad(!!errorOf('title'), titleArea)}
-              {...invalidProps('title')}
-            />
-          </Row>
-          <Row label="Description" htmlFor={f('desc')}>
-            <textarea
-              id={f('desc')}
-              value={form.description}
-              rows={4}
-              onChange={(e) => set('description', e.target.value)}
-              className={textarea}
-            />
-          </Row>
-          <Row label={plainTerm('Acceptance', mode)} htmlFor={f('acc')} hint={CRITERIA_HINT}>
-            <textarea
-              id={f('acc')}
-              value={form.acceptance}
-              rows={3}
-              onChange={(e) => set('acceptance', e.target.value)}
-              className={textarea}
-            />
-          </Row>
-          {simple || request ? (
-            <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">{priorityField}</div>
-          ) : (
-            <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
-              {typeField}
-              {priorityField}
-              {/* Right under Type: below the row of four, on phones below its own row of two. */}
-              <TaskRouteNote
-                id={f('route')}
-                type={form.type}
-                text={[form.title, form.description, form.acceptance].join('\n')}
-                modes={modes}
-                className="order-last col-span-full max-md:order-none"
+        )}
+        {/* A request has none of these; the Project field below stays where it is. */}
+        {more && !request ? (
+          <>
+            {simple ? (
+              <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
+                {typeField}
+                {sizeField}
+                {milestoneField}
+              </div>
+            ) : null}
+            {shows('mode') ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] text-tx2">Mode</span>
+                <Segmented
+                  label="Mode"
+                  value={form.mode}
+                  options={TASK_MODES}
+                  onChange={(m) => set('mode', m as TaskForm['mode'])}
+                />
+              </div>
+            ) : null}
+            <Row label="Labels" htmlFor={f('labels')} hint="Comma-separated." error={errorOf('labels')}>
+              <input
+                id={f('labels')}
+                value={form.labels}
+                onChange={(e) => set('labels', e.target.value)}
+                placeholder="ui, api"
+                className={bad(!!errorOf('labels'))}
+                {...invalidProps('labels')}
               />
-              {sizeField}
-              {milestoneField}
-            </div>
-          )}
-          {request ? null : (
-            <button
-              type="button"
-              aria-expanded={more}
-              onClick={() => setMore(!more)}
-              className="inline-flex min-h-9 items-center gap-1 self-start text-[13px] text-blue hover:underline max-md:min-h-11"
-            >
-              <ChevronRight size={14} aria-hidden="true" className={more ? 'rotate-90' : ''} />
-              {setCount ? `More fields · ${setCount} set` : 'More fields'}
-            </button>
-          )}
-          {/* A request has none of these; the Project field below stays where it is. */}
-          {more && !request ? (
-            <>
-              {simple ? (
-                <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
-                  {typeField}
-                  {sizeField}
-                  {milestoneField}
-                </div>
-              ) : null}
-              {shows('mode') ? (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[12px] text-tx2">Mode</span>
-                  <Segmented
-                    label="Mode"
-                    value={form.mode}
-                    options={TASK_MODES}
-                    onChange={(m) => set('mode', m as TaskForm['mode'])}
-                  />
-                </div>
-              ) : null}
-              <Row label="Labels" htmlFor={f('labels')} hint="Comma-separated." error={errorOf('labels')}>
-                <input
-                  id={f('labels')}
-                  value={form.labels}
-                  onChange={(e) => set('labels', e.target.value)}
-                  placeholder="ui, api"
-                  className={bad(!!errorOf('labels'))}
-                  {...invalidProps('labels')}
+            </Row>
+            {shows('verification') ? (
+              <Row
+                label="Verification"
+                htmlFor={f('verification')}
+                hint="Extra checks on top of the standard verification, one per line; runs report each one in the handoff."
+              >
+                <textarea
+                  id={f('verification')}
+                  value={form.verification}
+                  onChange={(e) => set('verification', e.target.value)}
+                  rows={3}
+                  placeholder="run scripts/cluster-it.sh"
+                  className={`${textarea} resize-y`}
                 />
               </Row>
-              {shows('verification') ? (
-                <Row
-                  label="Verification"
-                  htmlFor={f('verification')}
-                  hint="Extra checks on top of the standard verification, one per line; runs report each one in the handoff."
+            ) : null}
+            {shows('test_run') ? (
+              <Row
+                label="Test run"
+                htmlFor={f('test-run')}
+                hint="By task type: research needs none when only documents changed. A change to anything else always gets one."
+              >
+                <select
+                  id={f('test-run')}
+                  value={form.test_run}
+                  onChange={(e) => set('test_run', e.target.value as TaskForm['test_run'])}
+                  className={input}
                 >
-                  <textarea
-                    id={f('verification')}
-                    value={form.verification}
-                    onChange={(e) => set('verification', e.target.value)}
-                    rows={3}
-                    placeholder="run scripts/cluster-it.sh"
-                    className={`${textarea} resize-y`}
-                  />
-                </Row>
-              ) : null}
-              {shows('test_run') ? (
-                <Row
-                  label="Test run"
-                  htmlFor={f('test-run')}
-                  hint="By task type: research needs none when only documents changed. A change to anything else always gets one."
-                >
-                  <select
-                    id={f('test-run')}
-                    value={form.test_run}
-                    onChange={(e) => set('test_run', e.target.value as TaskForm['test_run'])}
-                    className={input}
-                  >
-                    {(['', 'if-needed', 'always'] as const).map((v) => (
-                      <option key={v} value={v}>
-                        {TEST_RUN_LABEL[v]}
-                      </option>
-                    ))}
-                  </select>
-                </Row>
-              ) : null}
-              {shows('paths') ? (
-                <Row
-                  label="Paths"
-                  htmlFor={f('paths')}
-                  hint="Repo paths it will change, one per line or separated by commas; globs work. Parallel dev runs keep overlapping tasks apart."
-                >
-                  <textarea
-                    id={f('paths')}
-                    value={form.paths}
-                    onChange={(e) => set('paths', e.target.value)}
-                    rows={2}
-                    placeholder={'src/**\ndocs/*.md'}
-                    className={`${textarea} resize-y font-mono`}
-                  />
-                </Row>
-              ) : null}
-              <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-                <Row label="Depends on" htmlFor={f('deps')} hint="Task keys, e.g. SH-3, SH-7 (any project).">
+                  {(['', 'if-needed', 'always'] as const).map((v) => (
+                    <option key={v} value={v}>
+                      {TEST_RUN_LABEL[v]}
+                    </option>
+                  ))}
+                </select>
+              </Row>
+            ) : null}
+            {shows('paths') ? (
+              <Row
+                label="Paths"
+                htmlFor={f('paths')}
+                hint="Repo paths it will change, one per line or separated by commas; globs work. Parallel dev runs keep overlapping tasks apart."
+              >
+                <textarea
+                  id={f('paths')}
+                  value={form.paths}
+                  onChange={(e) => set('paths', e.target.value)}
+                  rows={2}
+                  placeholder={'src/**\ndocs/*.md'}
+                  className={`${textarea} resize-y font-mono`}
+                />
+              </Row>
+            ) : null}
+            <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+              <Row label="Depends on" htmlFor={f('deps')} hint="Task keys, e.g. SH-3, SH-7 (any project).">
+                <input
+                  id={f('deps')}
+                  value={form.depends_on}
+                  onChange={(e) => set('depends_on', e.target.value)}
+                  className={`${input} font-mono`}
+                />
+              </Row>
+              <Row label="Parent" htmlFor={f('parent')} hint="Task key in this project.">
+                <input
+                  id={f('parent')}
+                  value={form.parent}
+                  onChange={(e) => set('parent', e.target.value)}
+                  className={`${input} font-mono`}
+                />
+              </Row>
+            </div>
+            <div className="grid grid-cols-2 items-end gap-3 max-md:grid-cols-1">
+              <label className="flex min-h-9 items-center gap-2 text-[13px] max-md:min-h-11">
+                <input
+                  type="checkbox"
+                  checked={form.owner_review}
+                  onChange={(e) => set('owner_review', e.target.checked)}
+                  className="size-4 accent-[var(--ac)]"
+                />
+                {simple ? 'Check before done' : 'Owner review before done'}
+              </label>
+              {shows('max_attempts') ? (
+                <Row label="Max attempts" htmlFor={f('max')} error={errorOf('max_attempts')}>
                   <input
-                    id={f('deps')}
-                    value={form.depends_on}
-                    onChange={(e) => set('depends_on', e.target.value)}
-                    className={`${input} font-mono`}
+                    id={f('max')}
+                    type="number"
+                    min={1}
+                    value={form.max_attempts}
+                    onChange={(e) => set('max_attempts', Number(e.target.value))}
+                    className={bad(!!errorOf('max_attempts'))}
+                    {...invalidProps('max_attempts')}
                   />
                 </Row>
-                <Row label="Parent" htmlFor={f('parent')} hint="Task key in this project.">
-                  <input
-                    id={f('parent')}
-                    value={form.parent}
-                    onChange={(e) => set('parent', e.target.value)}
-                    className={`${input} font-mono`}
-                  />
-                </Row>
+              ) : null}
+            </div>
+            {shows('run_profile') ? (
+              <div className="flex min-w-0 flex-col gap-1" data-testid="task-run-profile">
+                <span className="text-[12px] font-semibold text-tx2">Run profile</span>
+                <RunProfileFields
+                  value={form.run_profile}
+                  onChange={(v) => set('run_profile', v)}
+                  accounts={accounts}
+                />
               </div>
-              <div className="grid grid-cols-2 items-end gap-3 max-md:grid-cols-1">
+            ) : null}
+            {shows('requirements') ? (
+              <RequirementsFields
+                id={id}
+                value={form.requirements}
+                onChange={(v) => set('requirements', v)}
+                projectId={project.id}
+                invalid={invalid}
+              />
+            ) : null}
+            {/* Research and design runs only; also shown where another type has it, to take it back. */}
+            {shows('allow_tasks') && (FILES_TASKS_TYPES.has(form.type) || base.form.allow_tasks) ? (
+              <div className="flex flex-col">
                 <label className="flex min-h-9 items-center gap-2 text-[13px] max-md:min-h-11">
                   <input
                     type="checkbox"
-                    checked={form.owner_review}
-                    onChange={(e) => set('owner_review', e.target.checked)}
+                    checked={form.allow_tasks}
+                    onChange={(e) => set('allow_tasks', e.target.checked)}
+                    aria-describedby={f('allow-hint')}
                     className="size-4 accent-[var(--ac)]"
                   />
-                  {simple ? 'Check before done' : 'Owner review before done'}
+                  May file ready tasks
                 </label>
-                {shows('max_attempts') ? (
-                  <Row label="Max attempts" htmlFor={f('max')} error={errorOf('max_attempts')}>
-                    <input
-                      id={f('max')}
-                      type="number"
-                      min={1}
-                      value={form.max_attempts}
-                      onChange={(e) => set('max_attempts', Number(e.target.value))}
-                      className={bad(!!errorOf('max_attempts'))}
-                      {...invalidProps('max_attempts')}
-                    />
-                  </Row>
-                ) : null}
+                <p id={f('allow-hint')} className="text-[11px] text-tx3">
+                  Tasks its run files start as ready. Without it they wait in the backlog.
+                </p>
               </div>
-              {shows('run_profile') ? (
-                <div className="flex min-w-0 flex-col gap-1" data-testid="task-run-profile">
-                  <span className="text-[12px] font-semibold text-tx2">Run profile</span>
-                  <RunProfileFields
-                    value={form.run_profile}
-                    onChange={(v) => set('run_profile', v)}
-                    accounts={accounts}
-                  />
-                </div>
-              ) : null}
-              {shows('requirements') ? (
-                <RequirementsFields
-                  id={id}
-                  value={form.requirements}
-                  onChange={(v) => set('requirements', v)}
-                  projectId={project.id}
-                  invalid={invalid}
-                />
-              ) : null}
-              {/* Research and design runs only; also shown where another type has it, to take it back. */}
-              {shows('allow_tasks') && (FILES_TASKS_TYPES.has(form.type) || base.form.allow_tasks) ? (
-                <div className="flex flex-col">
-                  <label className="flex min-h-9 items-center gap-2 text-[13px] max-md:min-h-11">
-                    <input
-                      type="checkbox"
-                      checked={form.allow_tasks}
-                      onChange={(e) => set('allow_tasks', e.target.checked)}
-                      aria-describedby={f('allow-hint')}
-                      className="size-4 accent-[var(--ac)]"
-                    />
-                    May file ready tasks
-                  </label>
-                  <p id={f('allow-hint')} className="text-[11px] text-tx3">
-                    Tasks its run files start as ready. Without it they wait in the backlog.
-                  </p>
-                </div>
-              ) : null}
-            </>
-          ) : null}
-          {(more || request) && !base.task ? (
-            <>
-              {shows('to_project') ? (
-                <RequestFields
-                  id={id}
-                  form={form}
-                  onProject={(p) => set('to_project', p)}
-                  onAsking={(key) => set('ref_task', key)}
-                  project={project}
-                  all={all}
-                  refusal={refusal}
-                />
-              ) : null}
-              {request ? null : (
-                <div className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[12px] text-tx2">Start in</span>
-                  <Segmented
-                    label="Start in"
-                    value={form.status}
-                    options={
-                      shows('later') ? (['ready', 'backlog', 'later'] as const) : (['ready', 'backlog'] as const)
-                    }
-                    labels={simple ? { ready: 'Ready to start', backlog: 'Not ready yet' } : { later: 'Later, when…' }}
-                    {...(refusal ? { unavailable: { later: refusal } } : {})}
-                    onChange={(s) => set('status', s)}
-                  />
-                </div>
-              )}
-              {!request && shows('later') && form.status === 'later' ? (
-                <LaterFields
-                  id={id}
-                  value={form.later}
-                  onChange={(v) => set('later', v)}
-                  project={project}
-                  all={all}
-                  invalid={invalid}
-                />
-              ) : null}
-            </>
-          ) : null}
-        </div>
-        {/* Outside the scrolling fields: the answer to Create or Save shows wherever they are scrolled to. */}
-        {duplicates || save.error ? (
-          <div className="max-h-[40dvh] shrink-0 overflow-y-auto border-t border-bd px-5 py-3 max-md:px-4">
-            {duplicates ? (
-              <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
-                <p className="text-yellow">This looks like an open task. Create it anyway?</p>
-                <ul className="flex flex-col gap-1">
-                  {duplicates.map((c) => (
-                    <li key={c.key} className="flex min-w-0 gap-2">
-                      <a
-                        href={taskHref({ project_slug: project.slug, key: c.key })}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="shrink-0 font-mono text-blue hover:underline"
-                      >
-                        {c.key}
-                      </a>
-                      <span className="min-w-0 break-words">{c.title}</span>
-                      <span className="shrink-0 text-tx3">{c.status}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div>
-                  <Button onClick={() => save.mutate({ form, allowDuplicate: true })} disabled={save.isPending}>
-                    Create anyway
-                  </Button>
-                </div>
-              </div>
-            ) : settled ? (
-              <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="event-settled">
-                <p className="break-words text-yellow">{settled}</p>
-                <p>There is nothing to wait for. You can file it as a normal task that is ready now.</p>
-                <div>
-                  <Button
-                    disabled={save.isPending}
-                    onClick={() => {
-                      const now: TaskForm = { ...form, status: 'ready' };
-                      setForm(now);
-                      save.mutate({ form: now });
-                    }}
-                  >
-                    File a normal task
-                  </Button>
-                </div>
-              </div>
-            ) : save.error ? (
-              <p role="alert" className="text-[13px] text-red">
-                {conflict ? 'The task changed while you were editing. ' : errorMessage(save.error)}
-                {conflict ? (
-                  <button type="button" onClick={reload} className="text-blue hover:underline">
-                    Reload it (your changes are dropped)
-                  </button>
-                ) : null}
-              </p>
             ) : null}
-          </div>
+          </>
         ) : null}
-        <footer className="flex shrink-0 justify-end gap-2 border-t border-bd px-5 py-3 max-md:px-4">
-          {/* The shared Button styles (VM-424): the same Cancel / primary pair as every other dialog. */}
-          <Button onClick={requestClose}>Cancel</Button>
-          <Button kind="primary" type="submit" disabled={save.isPending}>
-            {save.isPending ? 'Saving…' : base.task ? 'Save' : request ? 'File request' : 'Create task'}
-          </Button>
-        </footer>
-      </form>
+        {(more || request) && !base.task ? (
+          <>
+            {shows('to_project') ? (
+              <RequestFields
+                id={id}
+                form={form}
+                onProject={(p) => set('to_project', p)}
+                onAsking={(key) => set('ref_task', key)}
+                project={project}
+                all={all}
+                refusal={refusal}
+              />
+            ) : null}
+            {request ? null : (
+              <div className="flex min-w-0 flex-col gap-1">
+                <span className="text-[12px] text-tx2">Start in</span>
+                <Segmented
+                  label="Start in"
+                  value={form.status}
+                  options={shows('later') ? (['ready', 'backlog', 'later'] as const) : (['ready', 'backlog'] as const)}
+                  labels={simple ? { ready: 'Ready to start', backlog: 'Not ready yet' } : { later: 'Later, when…' }}
+                  {...(refusal ? { unavailable: { later: refusal } } : {})}
+                  onChange={(s) => set('status', s)}
+                />
+              </div>
+            )}
+            {!request && shows('later') && form.status === 'later' ? (
+              <LaterFields
+                id={id}
+                value={form.later}
+                onChange={(v) => set('later', v)}
+                project={project}
+                all={all}
+                invalid={invalid}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </DialogFrame>
       {question}
-    </div>
+    </>
   );
 }

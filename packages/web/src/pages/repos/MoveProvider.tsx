@@ -72,7 +72,7 @@ function MoveProviderDialog({ project, onClose }: { project: Project; onClose: (
   return (
     <Dialog
       title={`Move ${project.name} to another provider`}
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         <>

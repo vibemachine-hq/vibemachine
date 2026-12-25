@@ -38,9 +38,9 @@ import {
   type TreeEntry,
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { BAR_INPUT } from '../../ui/fields.js';
 
-const field =
-  'h-8 min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[12px] text-tx placeholder:text-tx3 max-md:h-11';
+const field = BAR_INPUT;
 
 const STATUS_TONE: Record<string, Tone> = { A: 'green', M: 'teal', D: 'red', R: 'blue', '?': 'yellow' };
 

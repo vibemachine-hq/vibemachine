@@ -565,7 +565,7 @@ function RuleDialog({
   return (
     <Dialog
       title={rule ? `Edit “${rule.name}”` : 'New rule'}
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         <>

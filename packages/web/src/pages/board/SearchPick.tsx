@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { errorMessage } from '../../lib/api.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { isImeKey } from '../../ui/ime.js';
+import { INPUT } from '../../ui/fields.js';
 
 /** How many matches the search lists. */
 const MATCHES = 6;
@@ -16,8 +17,7 @@ export interface PickEntry {
   end?: ReactNode;
 }
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:min-h-11';
+const field = INPUT;
 
 export function SearchPick({
   id,

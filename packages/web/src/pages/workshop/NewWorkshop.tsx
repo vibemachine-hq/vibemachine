@@ -18,6 +18,7 @@ import { dropDraft, keepDraft, newChatDraft } from '../../ui/drafts.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { INPUT } from '../../ui/fields.js';
 
 const FILLER = new Set([
   'a',
@@ -71,9 +72,6 @@ export function afterFailure(missing: readonly string[]): string {
   const repos = missing.length ? ` Not attached yet: ${missing.join(', ')}.` : '';
   return `Try again goes on from the failed step. Open workshop keeps your message there as a draft.${repos}`;
 }
-
-const INPUT =
-  'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3 disabled:text-tx3';
 
 export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -153,7 +151,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       title="New workshop"
-      wide
+      size="wide"
       onClose={() => void leave(false)}
       actions={
         <>
@@ -188,7 +186,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
               onChange={(e) => setText(e.target.value)}
               onPaste={att.onPaste}
               placeholder="Clean up the living-room TV over adb: remove bloatware and ads, keep Netflix and YouTube working."
-              className="min-h-[80px] w-full resize-y rounded-md border border-ac bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
+              className="min-h-[80px] w-full resize-y rounded-md border border-ac bg-s1 px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
             />
           </label>
           <AttachmentTray att={att} />

@@ -10,9 +10,9 @@ import { useRef, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { Button, Dialog } from '../controls.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { INPUT } from '../../ui/fields.js';
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** `secrets-20261210-1630.vibem-secrets` */
 export function secretsFileName(now: Date): string {
@@ -197,7 +197,7 @@ function ImportSecretsDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       title="Import secrets"
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         applied ? (

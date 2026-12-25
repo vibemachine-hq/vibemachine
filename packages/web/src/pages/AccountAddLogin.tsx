@@ -19,6 +19,7 @@ import { countdown } from './AccountLogins.js';
 import { NoReadyNode, useHasReadyNode } from './NoReadyNode.js';
 import { Button } from './controls.js';
 import { ErrorLine } from '../ui/kit.js';
+import { INPUT_FIT } from '../ui/fields.js';
 
 /** Where the token goes: a new Claude subscription account or an existing Claude account (id or name). */
 export type SetupTarget = { create: NonNullable<SetupTokenFinish['create']> } | { account: string };
@@ -359,7 +360,7 @@ export function SetupTokenPromptView({
         </span>
         <span className="flex min-w-0 items-center gap-2">
           <input
-            className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] text-tx max-md:h-11"
+            className={`${INPUT_FIT} flex-1 font-mono`}
             autoComplete="off"
             spellCheck={false}
             value={code}

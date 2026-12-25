@@ -23,9 +23,9 @@ import { Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { ACCOUNTS_KEYS, poolOrder, priorityRanks, rankTitle, stateTone } from '../AccountsPage.js';
 import { AccountLabel } from '../../ui/accountColors.js';
+import { INPUT } from '../../ui/fields.js';
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** Typed access to one config key: the staged value if any, else the effective one. */
 export function configValue(rows: readonly ConfigRow[], editing: ConfigEditing, path: string): unknown {

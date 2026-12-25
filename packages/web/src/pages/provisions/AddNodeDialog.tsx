@@ -623,7 +623,13 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
   const [seen, setSeen] = useState<readonly Method[]>([method]);
   if (!seen.includes(method)) setSeen([...seen, method]);
   return (
-    <Dialog title="Add node" onClose={onClose} wide anchor="top" actions={<Button onClick={onClose}>Close</Button>}>
+    <Dialog
+      title="Add node"
+      onClose={onClose}
+      size="wide"
+      anchor="top"
+      actions={<Button onClick={onClose}>Close</Button>}
+    >
       <div className="flex flex-col gap-4">
         <Segmented
           label="Method"

@@ -27,6 +27,7 @@ import type { OwnerAnswer } from './model.js';
 import { answerOf, deliveryKey, useRunDelivery } from './owner.js';
 import { useOwnerEdit } from './ownerEdit.js';
 import { ErrorLine } from '../ui/kit.js';
+import { AREA } from '../ui/fields.js';
 
 /** The queued messages of a run (oldest first). */
 export function queuedOf(items: readonly RunInputRecord[] | undefined): RunInputRecord[] {
@@ -191,7 +192,7 @@ export function QueuedItem({
             onChange={(e) => setEditing(e.target.value)}
             aria-label={gone ? 'Edited message, not sent' : 'Queued message'}
             rows={Math.min(6, Math.max(2, editing.split('\n').length))}
-            className="w-full resize-y rounded-md border border-bd bg-bg px-2.5 py-1.5 text-[13px]"
+            className={AREA}
           />
           <div className="flex flex-wrap justify-end gap-2">
             <Button disabled={resend.isPending} onClick={() => setEditing(null)}>

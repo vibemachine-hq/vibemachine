@@ -129,7 +129,7 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
               aria-labelledby="template-picker-label"
               value={value}
               onChange={(e) => onChange(e.target.value)}
-              className="h-12 w-full min-w-0 rounded-md border border-bd bg-bg px-3 text-[15px] text-tx"
+              className={INPUT}
             >
               {list.map((t) => (
                 <option key={t.name} value={t.name}>
@@ -267,7 +267,12 @@ export function TemplateDialog({ template: t, onClose }: { template: ProjectTemp
   const b = t.bundle;
   const configKeys = Object.keys(b.config);
   return (
-    <Dialog title={`Template ${t.name}`} wide onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>
+    <Dialog
+      title={`Template ${t.name}`}
+      size="wide"
+      onClose={onClose}
+      actions={<Button onClick={onClose}>Close</Button>}
+    >
       <p className="text-tx [overflow-wrap:anywhere]">
         <span className="font-[650]">{t.title}</span> {t.builtin ? '· built-in' : '· custom'}
       </p>

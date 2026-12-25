@@ -8,7 +8,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
-import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
@@ -48,6 +48,8 @@ import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { CRITERIA_HINT } from '../../ui/criteria.js';
+import { AREA, INPUT } from '../../ui/fields.js';
+import { DrawerFrame, FRAME_BUTTON } from '../../ui/frames.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
@@ -363,34 +365,20 @@ function MilestoneDrawer({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
   return (
-    <aside
+    <DrawerFrame
       aria-label="Milestone details"
-      className="fixed inset-y-0 right-0 z-40 flex w-[380px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
-    >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
-        <span className="font-mono text-[12px] text-tx2">{m?.key ?? refKey}</span>
-        {m ? <StatusPill status={m.status} /> : null}
-        <div className="ml-auto flex items-center gap-1">
-          {m ? (
-            <button
-              type="button"
-              aria-label="Edit milestone"
-              onClick={() => onEdit(m)}
-              className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-            >
-              <Pencil size={14} aria-hidden="true" />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            aria-label="Close milestone"
-            onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-          >
-            <X size={16} aria-hidden="true" />
+      title={m?.key ?? refKey}
+      aside={m ? <StatusPill status={m.status} /> : null}
+      buttons={
+        m ? (
+          <button type="button" aria-label="Edit milestone" onClick={() => onEdit(m)} className={FRAME_BUTTON}>
+            <Pencil size={14} aria-hidden="true" />
           </button>
-        </div>
-      </header>
+        ) : null
+      }
+      onClose={onClose}
+      closeLabel="Close milestone"
+    >
       <div className="min-h-0 flex-1 overflow-y-auto">
         {m ? (
           <DrawerBody project={project} m={m} tasks={tasks} breakdown={breakdown} onClose={onClose} />
@@ -400,7 +388,7 @@ function MilestoneDrawer({
           <Note tone="red">{`Milestone ${refKey} not found.`}</Note>
         )}
       </div>
-    </aside>
+    </DrawerFrame>
   );
 }
 
@@ -589,8 +577,7 @@ function nextKey(all: readonly MilestoneView[]): string {
   return `M${nums.length ? Math.max(...nums) + 1 : 0}`;
 }
 
-const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+const input = INPUT;
 
 export function MilestoneFormDialog({
   project,
@@ -648,6 +635,7 @@ export function MilestoneFormDialog({
   const f = (name: string) => `${id}-${name}`;
   return (
     <Dialog
+      size="form"
       title={base.m ? `Edit ${base.m.key}` : 'New milestone'}
       onClose={onClose}
       actions={
@@ -707,7 +695,7 @@ export function MilestoneFormDialog({
             value={form.acceptance}
             rows={4}
             onChange={(e) => setForm((x) => ({ ...x, acceptance: e.target.value }))}
-            className="min-h-24 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3"
+            className={AREA}
           />
           <p className="text-[11px] text-tx3">
             {base.m?.checked || base.m?.failed_check

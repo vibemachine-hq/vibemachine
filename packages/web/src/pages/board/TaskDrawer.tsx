@@ -106,6 +106,7 @@ import {
   testRunOf,
   upsert,
 } from './model.js';
+import { AREA } from '../../ui/fields.js';
 
 export const taskRunsKey = (id: string) => ['runs', 'task', id] as const;
 export const taskInboxKey = (id: string) => ['inbox', 'task', id] as const;
@@ -1846,7 +1847,7 @@ export function NotePrompt({
         value={note}
         rows={4}
         onChange={(e) => setNote(e.target.value)}
-        className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
+        className={AREA}
       />
       {hint ? <p className="mt-1 text-[12px] text-tx3">{hint}</p> : null}
       {error ? <ErrorLine className="mt-2 text-[13px]">{error}</ErrorLine> : null}

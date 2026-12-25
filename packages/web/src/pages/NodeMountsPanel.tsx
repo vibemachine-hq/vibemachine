@@ -25,9 +25,9 @@ import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ErrorLine, Pill } from '../ui/kit.js';
 import { Button, Dialog, Segmented } from './controls.js';
+import { INPUT as FORM_INPUT } from '../ui/fields.js';
 
-const INPUT =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11';
+const INPUT = `${FORM_INPUT} font-mono`;
 
 /** `shop, lib` → ['shop', 'lib']. */
 function listOf(text: string): string[] {
@@ -305,6 +305,7 @@ function MountDialog({
   };
   return (
     <Dialog
+      size="form"
       title="Add mount"
       onClose={onClose}
       actions={
@@ -420,6 +421,7 @@ function EnvDialog({
   };
   return (
     <Dialog
+      size="form"
       title="Add env var"
       onClose={onClose}
       actions={

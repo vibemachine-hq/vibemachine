@@ -32,6 +32,7 @@ import {
   type ProfileAccount,
   type RunProfileForm,
 } from './runProfileModel.js';
+import { INPUT } from './fields.js';
 
 /** The accounts for the pickers (the Usage page's list); empty while loading or without the right to read them. */
 export function useProfileAccounts(): ProfileAccount[] {
@@ -69,8 +70,7 @@ export function RunProfileBadge({
   );
 }
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+const field = INPUT;
 
 /**
  * The Account, Model and Effort pickers and the fallback switch. The model list holds the account's provider's models
@@ -205,7 +205,7 @@ export function RunProfileDialog({
   return (
     <Dialog
       title={title}
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         <>

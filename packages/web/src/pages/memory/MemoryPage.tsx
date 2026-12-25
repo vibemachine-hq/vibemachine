@@ -62,6 +62,7 @@ import {
   kindSelectValue,
   kindsOfSelect,
 } from './model.js';
+import { INPUT, MONO_AREA } from '../../ui/fields.js';
 
 type MemoryPageData = { items: Memory[]; next_cursor?: string | null };
 
@@ -820,10 +821,8 @@ function EntryView({
   );
 }
 
-const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
-const textarea =
-  'min-h-40 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3';
+const input = INPUT;
+const textarea = `${MONO_AREA} min-h-40`;
 
 function LaneName({ id, projectId }: { id: string; projectId: string }) {
   const lane = useLanesById(projectId).get(id);
@@ -979,6 +978,7 @@ function EditDialog({ memory, project, onClose }: { memory: Memory; project: Pro
   });
   return (
     <Dialog
+      size="form"
       title="Edit entry"
       onClose={onClose}
       actions={
@@ -1047,6 +1047,7 @@ function EntryDialog({
   });
   return (
     <Dialog
+      size="form"
       title={supersedes ? `Supersede “${supersedes.title}”` : 'New memory entry'}
       onClose={onClose}
       actions={

@@ -354,7 +354,7 @@ function PruneDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       title="Prune registry beyond the policy"
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         del.data ? (

@@ -417,7 +417,7 @@ function ScheduleDialog({
   return (
     <Dialog
       title={schedule ? `Edit “${schedule.name}”` : 'New schedule'}
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         <>

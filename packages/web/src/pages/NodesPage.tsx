@@ -85,6 +85,7 @@ import { shortRun } from './runs/model.js';
 import { EntityLink } from '../ui/EntityLink.js';
 import { useSimple } from '../ui/uiMode.js';
 import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
+import { BAR_INPUT } from '../ui/fields.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -1724,7 +1725,7 @@ function RemoveNode({
                   data-discard-ok
                   aria-label="Node name to confirm"
                   autoComplete="off"
-                  className="h-8 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] max-md:h-11"
+                  className={`${BAR_INPUT} font-mono`}
                 />
               </label>
               {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
@@ -2474,6 +2475,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
   const box = 'h-4 w-4 accent-[var(--ac)]';
   return (
     <Dialog
+      size="form"
       // The name the list shows (VM-705): the label or GPU model, not the raw PCI name.
       title={`Device: ${deviceTitle(d)}`}
       onClose={onClose}

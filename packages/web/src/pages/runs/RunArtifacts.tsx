@@ -17,6 +17,7 @@ import { fileSize } from '../workbench/model.js';
 import { ImageCompare } from '../workbench/FileViewer.js';
 import { parseJunit, testTime, type JunitReport } from './junit.js';
 import { LIVE_STATUSES, shortRun } from './model.js';
+import { BAR_INPUT } from '../../ui/fields.js';
 
 export const runArtifactsKey = (runId: string) => ['artifacts', 'run', runId] as const;
 export const projectScreenshotsKey = (projectId: string) => ['artifacts', 'screenshots', projectId] as const;
@@ -405,7 +406,7 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
                     aria-label="Compare with run"
                     value={against ?? ''}
                     onChange={(e) => setAgainst(e.target.value || null)}
-                    className="h-8 max-w-[240px] min-w-0 rounded-md border border-bd bg-bg px-2 text-[12px] text-tx max-md:h-11"
+                    className={`${BAR_INPUT} max-w-[240px]`}
                   >
                     <option value="">Compare with run…</option>
                     {candidates.map((c) => (

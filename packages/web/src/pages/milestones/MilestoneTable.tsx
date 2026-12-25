@@ -29,6 +29,7 @@ import {
   type Breakdown,
   type MilestoneGroups,
 } from './model.js';
+import { AREA } from '../../ui/fields.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
@@ -525,13 +526,7 @@ export function CheckDialog({ m, onClose }: { m: MilestoneView; onClose: () => v
       <label htmlFor={id} className="mb-1 block text-[12px] text-tx2">
         Note (optional)
       </label>
-      <textarea
-        id={id}
-        value={note}
-        rows={3}
-        onChange={(e) => setNote(e.target.value)}
-        className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
-      />
+      <textarea id={id} value={note} rows={3} onChange={(e) => setNote(e.target.value)} className={AREA} />
       {save.error ? <ErrorLine className="mt-2">{errorMessage(save.error)}</ErrorLine> : null}
     </Dialog>
   );

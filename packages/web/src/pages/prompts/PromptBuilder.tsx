@@ -46,9 +46,10 @@ import {
   timingsLine,
 } from './model.js';
 import { dropSentTabDraft, readTabDraft, readTabJson, useTabDraft } from '../../ui/drafts.js';
+import { BAR_INPUT } from '../../ui/fields.js';
 
 // Inputs on --s1 like every form (VM-733, DESIGN §2).
-const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx disabled:opacity-60 max-md:h-11';
+const field = BAR_INPUT;
 
 /** What the tab keeps of unsaved options. */
 interface KeptDraft {

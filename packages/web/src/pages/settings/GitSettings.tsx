@@ -35,13 +35,13 @@ import { PipelineUsers, pipelineLabels } from '../integrations/PipelineUsers.js'
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 import { missingScopesOf } from '../../ui/connectionTest.js';
+import { INPUT } from '../../ui/fields.js';
 
 export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders };
 
 export const KNOWN_HOSTS_KEY = ['git', 'known-hosts'] as const;
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** What the Gitea token modes mean (task VM-64). */
 export const MODE_HINT: Record<'admin' | 'regular', string> = {
@@ -565,6 +565,7 @@ function ProviderDialog({
   };
   return (
     <Dialog
+      size="form"
       title={`Edit ${entry.name}`}
       onClose={onClose}
       actions={

@@ -24,6 +24,7 @@ import { ErrorLine } from '../ui/kit.js';
 import { fromIntegrationTest } from '../ui/connectionTest.js';
 import { TestConnection, useConnectionTest } from '../ui/TestConnection.js';
 import { INTEGRATIONS_KEY } from './integrations/query.js';
+import { INPUT } from '../ui/fields.js';
 
 export type Credential = 'secret' | 'node';
 
@@ -163,7 +164,7 @@ export function createBody(input: {
   };
 }
 
-const field = 'h-9 w-full rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx max-md:h-11';
+const field = INPUT;
 
 type Step = 'method' | 'details' | 'test';
 
@@ -269,7 +270,12 @@ export function AddAccountDialog({
 
   if (step === 'method') {
     return (
-      <Dialog title="Add an AI account" onClose={onClose} actions={<Button onClick={onClose}>Cancel</Button>}>
+      <Dialog
+        size="form"
+        title="Add an AI account"
+        onClose={onClose}
+        actions={<Button onClick={onClose}>Cancel</Button>}
+      >
         <p className="mb-3 text-[13px] text-tx2">How does this account sign in?</p>
         {/* A list of native buttons (VM-420): role=listitem on the button hid it from assistive tech as a button. */}
         <ul className="grid grid-cols-2 gap-2 max-md:grid-cols-1" aria-label="Sign-in methods">
@@ -294,6 +300,7 @@ export function AddAccountDialog({
 
   return (
     <Dialog
+      size="form"
       title={`Add ${m.heading ?? m.title}`}
       onClose={onClose}
       actions={

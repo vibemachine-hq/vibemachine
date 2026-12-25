@@ -20,6 +20,7 @@ import { SecretName } from '../../ui/SecretName.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { SecretsTransferButtons } from './SecretsTransfer.js';
 import { UnusedSecretsButton } from './UnusedSecrets.js';
+import { BAR_INPUT, INPUT } from '../../ui/fields.js';
 
 export const SECRETS_KEY = ['secrets', 'list'] as const;
 export const TOKENS_KEY = ['tokens', 'list'] as const;
@@ -45,8 +46,7 @@ export function SettingsHeader({ section, action }: { section: string; action?: 
   );
 }
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** Secret names follow environment variable names (they become run env). */
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -616,6 +616,7 @@ export function SecretDialog({
   const others = (projects.data ?? []).filter((p) => !scoped.includes(p.id));
   return (
     <Dialog
+      size="form"
       title={replacing ? `Replace ${replacing.name}` : 'Add secret'}
       onClose={onClose}
       actions={
@@ -888,7 +889,7 @@ function NewTokenBanner({ created }: { created: ApiTokenCreated }) {
         readOnly
         value={created.secret}
         onFocus={(e) => e.currentTarget.select()}
-        className="h-8 min-w-0 flex-1 basis-60 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11 max-md:basis-40"
+        className={`${BAR_INPUT} flex-1 basis-60 font-mono max-md:basis-40`}
       />
       <Button label={`Copy token ${name}`} onClick={() => copy(created.secret, field)}>
         <Copy size={14} aria-hidden="true" />
@@ -991,6 +992,7 @@ function CreateTokenDialog({ onClose, onCreated }: { onClose: () => void; onCrea
   };
   return (
     <Dialog
+      size="form"
       title="Create token"
       onClose={onClose}
       actions={

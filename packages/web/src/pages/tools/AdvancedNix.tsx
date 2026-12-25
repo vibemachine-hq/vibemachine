@@ -89,7 +89,7 @@ function MigrationBanner() {
       </div>
       {open ? (
         <Dialog
-          wide
+          size="wide"
           title="Migrate the package lists"
           onClose={() => setOpen(false)}
           actions={
@@ -242,7 +242,7 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
       </div>
       {open ? (
         <Dialog
-          wide
+          size="wide"
           title="Update nixpkgs"
           onClose={() => setOpen(false)}
           actions={

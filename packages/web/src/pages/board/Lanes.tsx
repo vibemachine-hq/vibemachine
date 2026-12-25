@@ -26,6 +26,7 @@ import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
 import { LaneOrder } from './LaneOrder.js';
 import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 import { useBackCloses } from '../../ui/backClose.js';
+import { AREA, INPUT } from '../../ui/fields.js';
 
 /**
  * Lane colours from the status-neutral set (DESIGN §5): blue and teal; gray stays the main stream's (VM-424). A third
@@ -681,10 +682,8 @@ export function LaneDetails({
   );
 }
 
-const input =
-  'h-8 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
-const area =
-  'w-full min-w-0 rounded-md border border-bd bg-s1 px-2 py-1.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3';
+const input = INPUT;
+const area = AREA;
 
 export function OpenLaneDialog({
   project,
@@ -749,7 +748,7 @@ export function OpenLaneDialog({
   return (
     <Dialog
       title="Open a lane"
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         <>

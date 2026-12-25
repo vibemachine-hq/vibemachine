@@ -49,6 +49,7 @@ import {
   type SecretDraft,
   withDraft,
 } from './model.js';
+import { DrawerFrame } from '../../ui/frames.js';
 
 /** Disabled fields (built-in servers) get a muted surface and text: opacity alone looked editable in dark (VM-422). */
 /** Inputs sit on `--s1` like every dialog (the shared `INPUT`; on `--bg` placeholders read like values, VM-735). */
@@ -220,28 +221,16 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
     : null;
 
   return (
-    <aside
+    <DrawerFrame
       ref={modalRoot}
       data-edit-scope
       role="dialog"
       aria-modal="true"
       aria-label={creating ? 'Add MCP server' : `MCP server ${server.name}`}
-      className="fixed inset-y-0 right-0 z-40 flex w-[420px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+      title={creating ? 'New MCP server' : server.name}
+      aside={server ? <Pill tone={mcpKind(server).tone}>{mcpKind(server).label}</Pill> : null}
+      onClose={requestClose}
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
-        <h2 className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">
-          {creating ? 'New MCP server' : server.name}
-        </h2>
-        {server ? <Pill tone={mcpKind(server).tone}>{mcpKind(server).label}</Pill> : null}
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={requestClose}
-          className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </header>
       <form
         className="flex min-h-0 flex-1 flex-col"
         onSubmit={(e) => {
@@ -592,7 +581,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
         </Dialog>
       ) : null}
       {question}
-    </aside>
+    </DrawerFrame>
   );
 }
 

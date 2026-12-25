@@ -356,6 +356,7 @@ function MirrorDialog({
   const id = useId();
   return (
     <Dialog
+      size="form"
       title={mirror ? `Edit mirror ${mirror.name}` : `Add a mirror to ${r.name}`}
       onClose={onClose}
       actions={

@@ -14,9 +14,9 @@ import { Button, Dialog } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { boardKey, loadBoard, STATUS_LABEL } from './model.js';
 import { SearchPick } from './SearchPick.js';
+import { AREA } from '../../ui/fields.js';
 
-const field =
-  'w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:min-h-11';
+const field = AREA;
 
 /** The tasks a cancelled one may double, by key or title: never itself nor a cancelled one; open ones first. */
 export function duplicateChoices(all: readonly Task[], task: Pick<Task, 'id'>, query: string): Task[] {
@@ -100,7 +100,7 @@ export function CancelTaskDialog({
             value={note}
             rows={2}
             onChange={(e) => setNote(e.target.value)}
-            className={`${field} py-1.5`}
+            className={field}
           />
         </div>
         {error ? <ErrorLine className="text-[13px]">{error}</ErrorLine> : null}
@@ -166,7 +166,7 @@ export function VerifyTaskDialog({
             required={noBrowser}
             aria-describedby={noBrowser ? `${id}-hint` : undefined}
             onChange={(e) => setNote(e.target.value)}
-            className={`${field} py-1.5`}
+            className={field}
           />
           {noBrowser ? (
             <p id={`${id}-hint`} className="text-[12px] text-tx3">

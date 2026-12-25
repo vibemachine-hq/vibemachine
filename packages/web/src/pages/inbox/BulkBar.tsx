@@ -16,8 +16,7 @@ import {
   type InboxType,
 } from '@vibem/shared';
 import { ChevronDown, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
-import { isTopModal, useModal } from '../../ui/useModal.js';
+import { useEffect, useRef, useState } from 'react';
 import { useDiscardGuard } from '../DiscardGuard.js';
 import { errorMessage } from '../../lib/api.js';
 import { toneVar } from '../../ui/kit.js';
@@ -41,6 +40,7 @@ import {
   type HeldBulkActions,
 } from './bulk-pending.js';
 import { useBackCloses } from '../../ui/backClose.js';
+import { DialogFrame } from '../../ui/frames.js';
 
 /** A selection checkbox (20 px; the label names what it selects). `mixed` for a head with some cards selected. */
 export function SelectBox({
@@ -388,159 +388,123 @@ export function BulkConfirmDialog({
   onCancel: () => void;
   onApply: (reason: string | undefined) => void;
 }) {
-  const id = useId();
   const [reason, setReason] = useState('');
-  const modalRoot = useRef<HTMLDivElement>(null);
-  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot, { onBack: () => requestClose() });
   const { requestClose, question } = useDiscardGuard({ dirty: !!reason.trim(), what: 'the reason', onClose: onCancel });
   const summary = bulkSummary(items, action, action === 'resolve' ? reason : null);
   const protectedCount = action === 'resolve' ? items.filter((i) => isProtected(i)).length : 0;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isTopModal(modalRoot.current)) {
-        e.preventDefault();
-        requestClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [requestClose]);
   const short = protectedCount > 0 && reason.trim().length > 0 && reason.trim().length < REASON_MIN;
 
   return (
-    <div
-      ref={modalRoot}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 max-md:items-end max-md:p-0"
-      style={{ background: 'var(--scrim)' }}
-    >
-      <button
-        type="button"
-        aria-label="Close"
-        tabIndex={-1}
-        className="absolute inset-0 cursor-default"
-        onClick={requestClose}
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={id}
+    <>
+      <DialogFrame
+        title={`Apply “${INBOX_BULK_LABELS[action]}” to ${summary.apply} of ${items.length} ${items.length === 1 ? 'item' : 'items'}?`}
+        size="form"
+        onClose={requestClose}
+        closeLabel="Cancel"
         data-testid="bulk-confirm"
-        className="relative flex max-h-full w-full max-w-[560px] flex-col rounded-lg border border-bd bg-s1 text-tx shadow-lg max-md:max-h-[92dvh] max-md:max-w-none max-md:rounded-t-[14px] max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0"
+        bodyClass="flex flex-col gap-3"
+        error={
+          error ? (
+            <p role="alert" className="shrink-0 px-4 pb-2 text-[12px] break-words text-red">
+              {error}
+            </p>
+          ) : null
+        }
+        actions={
+          <>
+            <Button onClick={requestClose}>Cancel</Button>
+            <Button
+              kind="primary"
+              disabled={busy || summary.apply === 0}
+              onClick={() => onApply(reason.trim() ? reason.trim() : undefined)}
+            >
+              {busy ? 'Applying…' : `${INBOX_BULK_LABELS[action]} · ${summary.apply}`}
+            </Button>
+          </>
+        }
       >
-        <div className="mx-auto mt-2 hidden h-1 w-10 shrink-0 rounded-full bg-s3 max-md:block" aria-hidden />
-        <header className="flex shrink-0 items-start gap-3 border-b border-bd px-4 py-3">
-          <h2 id={id} className="min-w-0 flex-1 text-[15px] leading-snug font-[650] break-words">
-            {`Apply “${INBOX_BULK_LABELS[action]}” to ${summary.apply} of ${items.length} ${items.length === 1 ? 'item' : 'items'}?`}
-          </h2>
-          <button
-            type="button"
-            aria-label="Cancel"
-            onClick={requestClose}
-            className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
-          >
-            <X size={16} aria-hidden />
-          </button>
-        </header>
-        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3 text-[13px]">
-          <table className="w-full table-fixed border-collapse text-[13px]" data-testid="bulk-summary">
-            <thead className="sr-only">
-              <tr>
-                <th>Type</th>
-                <th>Count</th>
-                <th>What happens</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.rows.flatMap((r) => {
-                const rows = [];
-                if (r.apply) {
-                  const answers = bulkAnswers(items, action, r.type);
-                  // One answer for all is said once; different ones are listed with their item (VM-2656).
-                  const differ = new Set(answers.map((a) => a.answer)).size > 1;
+        <table className="w-full table-fixed border-collapse text-[13px]" data-testid="bulk-summary">
+          <thead className="sr-only">
+            <tr>
+              <th>Type</th>
+              <th>Count</th>
+              <th>What happens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {summary.rows.flatMap((r) => {
+              const rows = [];
+              if (r.apply) {
+                const answers = bulkAnswers(items, action, r.type);
+                // One answer for all is said once; different ones are listed with their item (VM-2656).
+                const differ = new Set(answers.map((a) => a.answer)).size > 1;
+                rows.push(
+                  <tr key={`${r.type}-apply`} className={`align-top ${differ ? '' : 'border-b border-bd'}`}>
+                    <td className="w-[38%] py-1.5 pr-2 break-words">{typeLabel(r.type)}</td>
+                    <td className="w-10 py-1.5 pr-2 font-mono font-semibold">{r.apply}</td>
+                    <td className="py-1.5 break-words text-tx2">
+                      {differ
+                        ? 'each answered with:'
+                        : answers.length
+                          ? `${DOES.accept_recommended} ${answers[0]!.answer}`
+                          : DOES[action]}
+                    </td>
+                  </tr>,
+                );
+                if (differ) {
                   rows.push(
-                    <tr key={`${r.type}-apply`} className={`align-top ${differ ? '' : 'border-b border-bd'}`}>
-                      <td className="w-[38%] py-1.5 pr-2 break-words">{typeLabel(r.type)}</td>
-                      <td className="w-10 py-1.5 pr-2 font-mono font-semibold">{r.apply}</td>
-                      <td className="py-1.5 break-words text-tx2">
-                        {differ
-                          ? 'each answered with:'
-                          : answers.length
-                            ? `${DOES.accept_recommended} ${answers[0]!.answer}`
-                            : DOES[action]}
+                    <tr key={`${r.type}-answers`} className="border-b border-bd">
+                      <td colSpan={3} className="pb-2">
+                        <ul data-testid="bulk-answers" className="flex flex-col gap-1.5 border-l-2 border-bd pl-2.5">
+                          {answers.map((a) => (
+                            <li key={a.id} className="min-w-0 [overflow-wrap:anywhere]">
+                              <span className="text-tx3">{`${a.title} → `}</span>
+                              <span className="font-semibold">{a.answer}</span>
+                            </li>
+                          ))}
+                        </ul>
                       </td>
                     </tr>,
                   );
-                  if (differ) {
-                    rows.push(
-                      <tr key={`${r.type}-answers`} className="border-b border-bd">
-                        <td colSpan={3} className="pb-2">
-                          <ul data-testid="bulk-answers" className="flex flex-col gap-1.5 border-l-2 border-bd pl-2.5">
-                            {answers.map((a) => (
-                              <li key={a.id} className="min-w-0 [overflow-wrap:anywhere]">
-                                <span className="text-tx3">{`${a.title} → `}</span>
-                                <span className="font-semibold">{a.answer}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </td>
-                      </tr>,
-                    );
-                  }
                 }
-                if (r.skip) {
-                  rows.push(
-                    <tr key={`${r.type}-skip`} className="border-b border-bd bg-s2 align-top text-tx3">
-                      <td className="py-1.5 pr-2 pl-1 break-words">{typeLabel(r.type)}</td>
-                      <td className="py-1.5 pr-2 font-mono">{r.skip}</td>
-                      <td className="py-1.5 break-words">{`skipped: ${r.why.join('; ')}`}</td>
-                    </tr>,
-                  );
-                }
-                return rows;
-              })}
-            </tbody>
-          </table>
-          {action === 'resolve' ? (
-            <label className="flex flex-col gap-1">
-              <span className="text-[12px] text-tx2">
-                {protectedCount
-                  ? `Reason (needed for ${protectedCount} gated ${protectedCount === 1 ? 'approval or owner check' : 'approvals and owner checks'}, at least ${REASON_MIN} characters)`
-                  : 'Reason (optional, noted on each item)'}
-              </span>
-              <textarea
-                value={reason}
-                rows={3}
-                aria-invalid={short || undefined}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Why these items are not needed any more"
-                className={`w-full min-w-0 resize-y rounded-md border bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px] ${
-                  short ? 'border-red' : 'border-bd focus:border-ac'
-                }`}
-              />
-            </label>
-          ) : null}
-          {action === 'accept_recommended' || action === 'resolve' ? (
-            <p className="text-[12px] text-tx3">Gated approvals and owner checks are never approved in bulk.</p>
-          ) : null}
-        </div>
-        {error ? (
-          <p role="alert" className="shrink-0 px-4 pb-2 text-[12px] break-words text-red">
-            {error}
-          </p>
+              }
+              if (r.skip) {
+                rows.push(
+                  <tr key={`${r.type}-skip`} className="border-b border-bd bg-s2 align-top text-tx3">
+                    <td className="py-1.5 pr-2 pl-1 break-words">{typeLabel(r.type)}</td>
+                    <td className="py-1.5 pr-2 font-mono">{r.skip}</td>
+                    <td className="py-1.5 break-words">{`skipped: ${r.why.join('; ')}`}</td>
+                  </tr>,
+                );
+              }
+              return rows;
+            })}
+          </tbody>
+        </table>
+        {action === 'resolve' ? (
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx2">
+              {protectedCount
+                ? `Reason (needed for ${protectedCount} gated ${protectedCount === 1 ? 'approval or owner check' : 'approvals and owner checks'}, at least ${REASON_MIN} characters)`
+                : 'Reason (optional, noted on each item)'}
+            </span>
+            <textarea
+              value={reason}
+              rows={3}
+              aria-invalid={short || undefined}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why these items are not needed any more"
+              className={`w-full min-w-0 resize-y rounded-md border bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px] ${
+                short ? 'border-red' : 'border-bd focus:border-ac'
+              }`}
+            />
+          </label>
         ) : null}
-        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-bd px-4 py-3 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
-          <Button onClick={requestClose}>Cancel</Button>
-          <Button
-            kind="primary"
-            disabled={busy || summary.apply === 0}
-            onClick={() => onApply(reason.trim() ? reason.trim() : undefined)}
-          >
-            {busy ? 'Applying…' : `${INBOX_BULK_LABELS[action]} · ${summary.apply}`}
-          </Button>
-        </footer>
-      </div>
+        {action === 'accept_recommended' || action === 'resolve' ? (
+          <p className="text-[12px] text-tx3">Gated approvals and owner checks are never approved in bulk.</p>
+        ) : null}
+      </DialogFrame>
       {question}
-    </div>
+    </>
   );
 }

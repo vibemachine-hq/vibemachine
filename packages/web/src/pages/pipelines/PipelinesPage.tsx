@@ -757,7 +757,7 @@ function TestDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => 
     <Dialog
       title={`Test ${pipeline.name}`}
       onClose={onClose}
-      wide
+      size="wide"
       anchor="top"
       actions={
         <>

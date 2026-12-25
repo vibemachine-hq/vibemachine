@@ -30,6 +30,7 @@ import { NodeMountsPanel } from './NodeMountsPanel.js';
 import { STICKY_SAVE_BAR } from '../ui/phoneBars.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { draftsOf, useNodeDrafts } from './node-drafts.js';
+import { INPUT as FORM_INPUT } from '../ui/fields.js';
 
 /** The sections of the Settings tab (VM-220), in order; Mounts & env (VM-135) has its own lists. */
 export const NODE_SETTING_SECTIONS = [
@@ -709,8 +710,7 @@ function rangeText(m: NodeSettingMeta): string {
   return `${m.min}–${m.max}${m.unit ? ` ${m.unit}` : ''}`;
 }
 
-const INPUT =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11';
+const INPUT = `${FORM_INPUT} font-mono`;
 
 /** The dialog of a list setting; every other setting is edited in its row (VM-2787). */
 function SettingDialog({

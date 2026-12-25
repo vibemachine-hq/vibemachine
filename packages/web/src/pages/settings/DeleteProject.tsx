@@ -91,7 +91,7 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
   };
   return (
     <Dialog
-      wide
+      size="wide"
       title={`Delete ${project.name}?`}
       onClose={onClose}
       actions={

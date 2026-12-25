@@ -30,9 +30,9 @@ import {
   type McpToggleView,
 } from './model.js';
 import { INTEGRATIONS_KEY } from './query.js';
+import { INPUT } from '../../ui/fields.js';
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 export function McpForAgents({ entry: i }: { entry: Integration }) {
   const qc = useQueryClient();
@@ -296,6 +296,7 @@ function McpDialog({
   };
   return (
     <Dialog
+      size="form"
       title={`MCP for agents · ${i.name}`}
       onClose={onClose}
       anchor="top"

@@ -17,9 +17,9 @@ import { Segmented } from '../controls.js';
 import { followupsKey, followupText, REQUEST_ASKING, type FormField, type LaterForm, type TaskForm } from './model.js';
 import { SearchPick, type PickEntry } from './SearchPick.js';
 import { duplicateChoices } from './TaskDialogs.js';
+import { INPUT } from '../../ui/fields.js';
 
-const select =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx disabled:opacity-60 max-md:h-11';
+const select = INPUT;
 
 /** Follow-up task id → what it waits for; cards read it from the board. */
 export const Followups = createContext<ReadonlyMap<string, FollowupView>>(new Map());

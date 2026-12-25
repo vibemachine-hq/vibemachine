@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 import { useTemplates, TemplatePicker } from './templates/Templates.js';
 import { SecretField } from '../ui/SecretField.js';
 import { SshKeyField } from '../ui/SshKeyField.js';
+import { INPUT } from '../ui/fields.js';
 
 /** A repo name from a remote URL (`https://host/me/app.git` → `app`). */
 export function repoNameFromUrl(url: string): string {
@@ -84,8 +85,7 @@ export function firstProjectBody(f: FirstProjectForm): { body: Record<string, un
   return { body };
 }
 
-const field =
-  'h-9 w-full rounded-md border border-bd bg-s1 px-3 text-tx placeholder:text-tx3 aria-[invalid=true]:border-red max-md:h-12 max-md:text-[15px]';
+const field = INPUT;
 
 export function FirstProjectFields({
   form,
