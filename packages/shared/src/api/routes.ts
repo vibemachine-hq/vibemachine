@@ -2371,34 +2371,34 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/diagnostics/inspect',
     summary:
-      "Run a read-only command on a node's machine: as root through its probe, or without one read-only through the node (host / at /host, non-root, no network; journal, logs, configs; audited, inspection commands only)",
+      "Run a read-only command on a node's machine: as root through its probe, or without one read-only through the node (host / at /host, non-root, no network; journal, logs, configs; audited, inspection commands only); wait false answers with a job",
     tags: ['doctor'],
     scopes: [O, CG],
     body: DiagnosticsInspectRequest,
-    response: DiagnosticsInspectResult,
+    response: z.union([DiagnosticsInspectResult, JobAccepted]),
   },
   applyFix: {
     method: 'POST',
     path: '/diagnostics/fix',
     summary:
-      "Apply a fix plan as root on a node's machine through its probe, then re-run the self-test (a remote-access, disk or bootloader step must be a plan of its own); dry_run only checks the plan",
+      "Apply a fix plan as root on a node's machine through its probe, then re-run the self-test (a remote-access, disk or bootloader step must be a plan of its own); dry_run only checks the plan, wait false answers with a job",
     tags: ['doctor'],
     scopes: [O, CG],
     destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run !== true,
     body: FixPlanRequest,
-    response: FixPlanResult,
+    response: z.union([FixPlanResult, JobAccepted]),
   },
   updateNode: {
     method: 'POST',
     path: '/nodes/:id/update',
     summary:
-      "Apply an update plan as root on a node's machine through a probe there (cordoned meanwhile; the probe is removed afterwards, task VM-196)",
+      "Apply an update plan as root on a node's machine through a probe there (cordoned meanwhile; the probe is removed afterwards, task VM-196); wait false answers with a job",
     tags: ['nodes'],
     scopes: [O, CG],
     destructive: true,
     params: NodeParams,
     body: NodeUpdatePlanRequest,
-    response: NodeUpdatePlanResult,
+    response: z.union([NodeUpdatePlanResult, JobAccepted]),
   },
 
   // ── Memory ────────────────────────────────────────────────────────────────

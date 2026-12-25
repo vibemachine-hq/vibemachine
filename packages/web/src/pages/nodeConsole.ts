@@ -2,6 +2,7 @@
 import type {
   ActivityEntry,
   FixPlanRequest,
+  Job,
   JobLogLine,
   NodeUpdatePlanRequest,
   ProbeExecResult,
@@ -29,10 +30,30 @@ export function outcomeText(r: Pick<ProbeExecResult, 'error' | 'timed_out' | 'ex
   return r.exit_code !== null ? `exit ${r.exit_code}` : `killed (${r.signal ?? 'unknown signal'})`;
 }
 
-/** The output of an inspection or a plan step as one text. */
-export function resultText(r: ProbeExecResult): string {
-  const parts = [r.stdout, r.stderr].map((s) => s.trimEnd()).filter(Boolean);
-  return [...parts, ...(r.truncated ? ['(output cut)'] : [])].join('\n');
+/** The jobs of the console's commands and plans; their logs are the output. */
+export const CONSOLE_JOBS = 'machine.inspect,machine.fix,machine.update,node.exec';
+
+/**
+ * The jobs whose output the console shows, newest first: every running one (also after a reload, or started
+ * elsewhere) and the last one it has seen, so the output stays when the command ends.
+ */
+export function shownJobs(running: readonly Pick<Job, 'id'>[], last: string | null): string[] {
+  const ids = new Set(running.map((j) => j.id));
+  if (last) ids.add(last);
+  return [...ids].sort().reverse();
+}
+
+/** The newest job by id (ULIDs sort by time). */
+export const newestJob = (ids: readonly (string | null)[]): string | null =>
+  ids.reduce((a, b) => (b && (!a || b > a) ? b : a), null);
+
+/** What Cancel does to a job: a single command as the node runs it is stopped, the others end their command first. */
+export function cancelNote(kind: string): string | null {
+  if (kind === 'machine.inspect') return 'The command cannot be stopped: it ends by itself or at its time limit.';
+  if (kind === 'machine.fix' || kind === 'machine.update') {
+    return 'The running step ends first; no further step starts.';
+  }
+  return null;
 }
 
 /** A command job's log as text: without the stream marks of the output lines. */
@@ -75,7 +96,7 @@ export function planGap(d: PlanDraft): string | null {
 const planSteps = (d: PlanDraft) => d.steps.map((s) => ({ title: s.title.trim(), command: { script: s.command } }));
 
 export function fixBody(node: string, d: PlanDraft, dryRun: boolean): FixPlanRequest {
-  return { node, reason: d.reason.trim(), steps: planSteps(d), ...(dryRun ? { dry_run: true } : {}) };
+  return { node, reason: d.reason.trim(), steps: planSteps(d), ...(dryRun ? { dry_run: true } : { wait: false }) };
 }
 
 export function updatePlanBody(d: PlanDraft): NodeUpdatePlanRequest {
@@ -84,6 +105,7 @@ export function updatePlanBody(d: PlanDraft): NodeUpdatePlanRequest {
     downtime: d.downtime.trim(),
     steps: planSteps(d),
     drain_wait_s: Number(d.waitMin) * 60,
+    wait: false,
   };
 }
 

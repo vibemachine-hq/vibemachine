@@ -7883,8 +7883,10 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   command** (§17.41). Nothing runs before a dialog showed the exact commands and the target. A fix plan is first sent
   with `dry_run: true`: the master answers its refusals, the probe and each step's dangers, runs nothing and asks for no
   approval. The answers of inspect, fix and update plans are redacted like a job log. Commands run for a node carry its
-  `node_id` in the activity log, so `GET /activity?node=` lists them with their author; only node commands (jobs) keep
-  their output. Phones show Inspect and the earlier commands.
+  `node_id` in the activity log, so `GET /activity?node=` lists them with their author; commands that ran as jobs keep
+  their output. The console runs all of them as jobs (`wait: false`, VM-3036), so the output streams and survives a
+  reload; a node before VM-3036 sends the output of an inspection when it ends. Cancel cannot stop an inspection or a
+  running plan step; it keeps the next steps from starting. Phones show Inspect and the earlier commands.
 
 - **Health items** (task VM-125, part A): inbox type `health` ("System health"), raised and resolved by code — never by
   an LLM — through one helper (`packages/master/src/inbox/health.ts`): one open item per `dedup_key` (the episode,

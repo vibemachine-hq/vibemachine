@@ -1,22 +1,20 @@
 /**
  * Machine console (VM-2841; node page › System, expert mode, owner only): look at a node's machine and repair it
  * without SSH. Inspect runs one reading command, Fix plan steps as root through the machine's probe, Run a command one
- * shell command as a job. Each shows the exact command and the target and waits for a confirmation; the master refuses
+ * shell command. Each runs as a job, so its output streams and is still there after a reload (VM-3036). Each shows the exact command and the target and waits for a confirmation; the master refuses
  * and audits as for the CLI. Phones get Inspect and the earlier commands only.
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   type ActivityEntry,
-  type DiagnosticsInspectResult,
   type FixPlanResult,
-  type FixStepResult,
   type Job,
+  type JobAccepted,
   type JobLogLine,
   type Node,
-  type NodeUpdatePlanResult,
   type ProvisionDanger,
 } from '@vibem/shared';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useMe } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { readJobLog } from '../lib/jobLog.js';
@@ -30,15 +28,17 @@ import { useSimple } from '../ui/uiMode.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import {
+  cancelNote,
   CONSOLE_EVENTS,
+  CONSOLE_JOBS,
   dangerText,
   earlierCommand,
   EMPTY_PLAN,
   execText,
   fixBody,
-  outcomeText,
+  newestJob,
   planGap,
-  resultText,
+  shownJobs,
   updatePlanBody,
   wholeIn,
   type EarlierCommand,
@@ -68,6 +68,8 @@ export function NodeConsoleCard({ node }: { node: Node }) {
 export function ConsoleView({ node, owner, phone }: { node: Node; owner: boolean | null; phone: boolean }) {
   const [picked, setPicked] = useState<View>('inspect');
   const view = phone ? 'inspect' : picked;
+  const [started, setStarted] = useState<string | null>(null);
+  const onStarted = (a: JobAccepted) => setStarted(a.job_id);
   return (
     <Card>
       <CardHeader title="Machine console" />
@@ -91,19 +93,55 @@ export function ConsoleView({ node, owner, phone }: { node: Node; owner: boolean
             )}
             {/* All stay mounted: a draft or a running command outlives a look at another view. */}
             <div hidden={view !== 'inspect'}>
-              <InspectPanel node={node} />
+              <InspectPanel node={node} onStarted={onStarted} />
             </div>
             <div hidden={view !== 'fix'}>
-              <FixPanel node={node} />
+              <FixPanel node={node} onStarted={onStarted} />
             </div>
             <div hidden={view !== 'run'}>
-              <RunPanel node={node} />
+              <RunPanel node={node} onStarted={onStarted} />
             </div>
           </div>
+          <ConsoleOutput node={node} started={started} />
           <EarlierCommands node={node} />
         </div>
       )}
     </Card>
+  );
+}
+
+interface PanelProps {
+  node: Node;
+  /** The job of what was confirmed: its output shows below the panels. */
+  onStarted: (accepted: JobAccepted) => void;
+}
+
+/** Under `jobs`, so every job event refreshes it. */
+export const runningJobsKey = (id: string) => ['jobs', 'node-console-running', id] as const;
+
+/** The output of what runs on the machine now and of the last command that ran while the page was open. */
+export function ConsoleOutput({ node, started }: { node: Node; started: string | null }) {
+  const q = useQuery({
+    queryKey: runningJobsKey(node.id),
+    queryFn: async () =>
+      (await api.ops.listJobs({
+        query: { filter: { kind: CONSOLE_JOBS, node_id: node.id, status: 'running' }, limit: 20 } as never,
+      })) as ListPage<Job>,
+    enabled: nodeQueryEnabled(node.id),
+  });
+  const running = q.data?.items ?? [];
+  const newest = newestJob([started, ...running.map((j) => j.id)]);
+  const [last, setLast] = useState<string | null>(null);
+  useEffect(() => setLast((l) => newestJob([l, newest])), [newest]);
+  const shown = shownJobs(running, newestJob([last, newest]));
+  if (!shown.length && !q.error) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-4 px-4 py-3 text-[13px]">
+      {q.error && !q.data ? <QueryLoadError what="the running commands" q={q} /> : null}
+      {shown.map((id) => (
+        <JobOutput key={id} jobId={id} />
+      ))}
+    </div>
   );
 }
 
@@ -199,35 +237,6 @@ function CopyOutput({ text }: { text: string }) {
   );
 }
 
-/** One finished command: what ran, how it ended and its output. */
-export function CommandOutput({
-  command,
-  how,
-  outcome,
-  ok,
-  text,
-}: {
-  command: string;
-  how: string;
-  outcome: string;
-  ok: boolean;
-  text: string;
-}) {
-  return (
-    <section className="flex min-w-0 flex-col gap-1.5" aria-label="Command output">
-      <code className="font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]">{command}</code>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px]">
-        <span className={`min-w-0 [overflow-wrap:anywhere] ${ok ? 'text-tx2' : 'text-red'}`}>{outcome}</span>
-        <span className="text-tx3">{how}</span>
-        <span className="ml-auto">
-          <CopyOutput text={text} />
-        </span>
-      </div>
-      {text ? <Output text={text} label="Output" /> : <p className="text-[12px] text-tx3">No output.</p>}
-    </section>
-  );
-}
-
 // ── Inspect ─────────────────────────────────────────────────────────────────
 
 const VIA = ['node', 'probe'] as const;
@@ -239,17 +248,17 @@ const VIA_HINT: Record<Via, string> = {
 };
 const VIA_HOW: Record<Via, string> = { node: 'read only through the node', probe: 'as root through the probe' };
 
-function InspectPanel({ node }: { node: Node }) {
+function InspectPanel({ node, onStarted }: PanelProps) {
   const [command, setCommand] = useState('');
   const [via, setVia] = useState<Via>('node');
   const [asking, setAsking] = useState(false);
   const inspect = useMutation({
     mutationFn: (v: { command: string; via: Via }) =>
       api.ops.inspectMachine({
-        body: { node: node.id, via: v.via, command: { script: v.command } },
-      }) as Promise<DiagnosticsInspectResult>,
+        body: { node: node.id, via: v.via, command: { script: v.command }, wait: false },
+      }) as Promise<JobAccepted>,
+    onSuccess: onStarted,
   });
-  const result = inspect.data?.result;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Labelled label="Command that only reads">
@@ -269,19 +278,10 @@ function InspectPanel({ node }: { node: Node }) {
       </div>
       <div>
         <Button kind="primary" disabled={!command.trim() || inspect.isPending} onClick={() => setAsking(true)}>
-          {inspect.isPending ? 'Running…' : 'Inspect…'}
+          Inspect…
         </Button>
       </div>
       {inspect.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(inspect.error)}</ErrorLine> : null}
-      {result ? (
-        <CommandOutput
-          command={inspect.variables!.command}
-          how={VIA_HOW[inspect.data!.via]}
-          outcome={outcomeText(result)}
-          ok={result.ok}
-          text={resultText(result)}
-        />
-      ) : null}
       {asking ? (
         <ConfirmRun
           title={`Inspect ${node.name}?`}
@@ -301,9 +301,7 @@ function InspectPanel({ node }: { node: Node }) {
 
 // ── Fix plan ────────────────────────────────────────────────────────────────
 
-type PlanResult = FixPlanResult | NodeUpdatePlanResult;
-
-function FixPanel({ node }: { node: Node }) {
+function FixPanel({ node, onStarted }: PanelProps) {
   const [draft, setDraft] = useState<PlanDraft>(EMPTY_PLAN);
   const patch = (p: Partial<PlanDraft>) => setDraft((d) => ({ ...d, ...p }));
   const patchStep = (at: number, p: Partial<PlanDraft['steps'][number]>) =>
@@ -313,10 +311,11 @@ function FixPanel({ node }: { node: Node }) {
     mutationFn: (d: PlanDraft) => api.ops.applyFix({ body: fixBody(node.id, d, true) }) as Promise<FixPlanResult>,
   });
   const run = useMutation({
-    mutationFn: (d: PlanDraft): Promise<PlanResult> =>
-      d.update
-        ? (api.ops.updateNode({ params: { id: node.id }, body: updatePlanBody(d) }) as Promise<NodeUpdatePlanResult>)
-        : (api.ops.applyFix({ body: fixBody(node.id, d, false) }) as Promise<FixPlanResult>),
+    mutationFn: (d: PlanDraft) =>
+      (d.update
+        ? api.ops.updateNode({ params: { id: node.id }, body: updatePlanBody(d) })
+        : api.ops.applyFix({ body: fixBody(node.id, d, false) })) as Promise<JobAccepted>,
+    onSuccess: onStarted,
   });
   const gap = planGap(draft);
   const checked = check.data ? check.variables : undefined;
@@ -414,18 +413,12 @@ function FixPanel({ node }: { node: Node }) {
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-3">
         <Button kind="primary" disabled={gap !== null || busy} onClick={() => check.mutate(draft)}>
-          {check.isPending ? 'Checking…' : run.isPending ? 'Running…' : 'Review plan…'}
+          {check.isPending ? 'Checking…' : 'Review plan…'}
         </Button>
         {gap ? <span className="text-[12px] text-tx3">{gap}</span> : null}
-        {run.isPending ? (
-          <span role="status" className="text-[12px] text-tx3">
-            Finished steps show under Earlier commands; the output comes when the plan ends.
-          </span>
-        ) : null}
       </div>
       {check.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(check.error)}</ErrorLine> : null}
       {run.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(run.error)}</ErrorLine> : null}
-      {run.data ? <PlanOutcome result={run.data} /> : null}
       {checked ? (
         <ConfirmRun
           title={`Run this plan on ${node.name}?`}
@@ -452,38 +445,6 @@ function FixPanel({ node }: { node: Node }) {
   );
 }
 
-const STEP_OUTCOME = (s: FixStepResult) =>
-  s.result ? outcomeText(s.result) : s.status === 'skipped' ? 'not run: an earlier step failed' : s.status;
-
-export function PlanOutcome({ result }: { result: PlanResult }) {
-  const doctor = 'doctor' in result ? result.doctor : null;
-  return (
-    <section className="flex min-w-0 flex-col gap-3" aria-label="Plan result">
-      <p role="status" className={result.ok ? 'text-green' : 'text-red'}>
-        {result.ok ? 'All steps ran.' : 'A step failed; the steps after it did not run.'}
-      </p>
-      {result.steps.map((s, i) => (
-        <CommandOutput
-          key={i}
-          command={`${i + 1}. ${s.title}`}
-          how="as root through the probe"
-          outcome={STEP_OUTCOME(s)}
-          ok={s.status === 'ok'}
-          text={s.result ? resultText(s.result) : ''}
-        />
-      ))}
-      {doctor ? (
-        <p className="text-[12px] text-tx2">
-          {`Self-test afterwards: ${doctor.counts.fail} failing, ${doctor.counts.warn} warnings, ${doctor.counts.ok} ok.`}
-        </p>
-      ) : null}
-      {'probe_removed' in result && !result.probe_removed ? (
-        <p className="text-[12px] text-red">The probe could not be removed from the machine.</p>
-      ) : null}
-    </section>
-  );
-}
-
 // ── Run a command ───────────────────────────────────────────────────────────
 
 const AS = ['node', 'host'] as const;
@@ -491,7 +452,7 @@ type As = (typeof AS)[number];
 const AS_LABELS: Record<As, string> = { node: 'Node user', host: 'Root on the machine' };
 const AS_HOW: Record<As, string> = { node: 'as the node user', host: 'as root on the machine' };
 
-function RunPanel({ node }: { node: Node }) {
+function RunPanel({ node, onStarted }: PanelProps) {
   const [command, setCommand] = useState('');
   const [picked, setAs] = useState<As>('node');
   const [timeout, setTimeoutText] = useState('60');
@@ -505,7 +466,8 @@ function RunPanel({ node }: { node: Node }) {
     timeout_s === null ? 'Time limit: 1 to 600 seconds.' : memory_mb === null ? 'Memory limit: 16 to 4096 MB.' : null;
   const start = useMutation({
     mutationFn: (v: { command: string; as: As; timeout_s: number; memory_mb: number }) =>
-      api.ops.execNode({ params: { id: node.id }, body: v }),
+      api.ops.execNode({ params: { id: node.id }, body: v }) as Promise<JobAccepted>,
+    onSuccess: onStarted,
   });
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -554,7 +516,6 @@ function RunPanel({ node }: { node: Node }) {
         {gap ? <span className="text-[12px] text-tx3">{gap}</span> : null}
       </div>
       {start.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(start.error)}</ErrorLine> : null}
-      {start.data ? <JobOutput key={start.data.job_id} jobId={start.data.job_id} /> : null}
       {asking && timeout_s !== null && memory_mb !== null ? (
         <ConfirmRun
           title={`Run this command on ${node.name}?`}
@@ -601,6 +562,7 @@ export function JobOutput({ jobId }: { jobId: string }) {
   }
   const { job, lines } = q.data;
   const text = execText(lines);
+  const note = !ENDED.has(job.status) && job.cancel_requested ? cancelNote(job.kind) : null;
   return (
     <section className="flex min-w-0 flex-col gap-1.5" aria-label="Command output">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -614,6 +576,7 @@ export function JobOutput({ jobId }: { jobId: string }) {
           <CopyOutput text={text} />
         </span>
       </div>
+      {note ? <p className="text-[12px] text-tx3">{note}</p> : null}
       <QueryRefreshError what="the output" q={q} />
       {cancel.error ? <ErrorLine className="text-[12px]">{errorMessage(cancel.error)}</ErrorLine> : null}
       {job.status === 'failed' && job.error ? (

@@ -9,6 +9,7 @@
  */
 import type { ProbeCommand, ProbeExecResult } from '@vibem/shared';
 import { PROBE_OUTPUT_MAX, VIBEM_LABELS } from '@vibem/shared/node';
+import { LineSink, type NodeExecOutput } from './node-exec.js';
 
 /** Where the host's `/` is mounted in the inspection container. */
 export const HOST_ROOT = '/host';
@@ -20,7 +21,12 @@ const MB = 1024 * 1024;
 export interface HostInspectDocker {
   json<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T>;
   logsSplit(id: string, maxBytes: number): Promise<{ stdout: string; stderr: string; truncated: boolean }>;
+  /** The output while the command runs, until it ends; without it only the result has the output. */
+  followSplit?(id: string, onData: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;
 }
+
+/** How long the followed output may take to end after the command did. */
+const FOLLOW_GRACE_MS = 2000;
 
 export interface HostInspectorOptions {
   docker: HostInspectDocker;
@@ -92,8 +98,35 @@ export class HostInspector {
   private seq = 0;
   constructor(private readonly opts: HostInspectorOptions) {}
 
-  /** Runs one command; never throws for the command's own failure (the result says so), only for Docker errors. */
-  async run(command: ProbeCommand, timeoutS: number): Promise<ProbeExecResult> {
+  /** Sends the container's output on as it comes; the answer waits for its end, not for a stream that hangs. */
+  private follow(id: string, out: NodeExecOutput): (() => Promise<void>) | undefined {
+    const { docker } = this.opts;
+    if (!docker.followSplit) return undefined;
+    const max = this.opts.maxOutput ?? PROBE_OUTPUT_MAX;
+    // The agent redacts the node's token in what it sends.
+    const sink = (stream: 'stdout' | 'stderr') => new LineSink(stream, out, max, (s) => s);
+    const sinks = { stdout: sink('stdout'), stderr: sink('stderr') };
+    let ended = false;
+    const done = docker
+      .followSplit(id, (stream, chunk) => {
+        if (!ended) sinks[stream].write(chunk);
+      })
+      .catch((err: unknown) => this.opts.log?.(`host inspect: output not followed (${message(err)})`));
+    return async () => {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([done, new Promise((r) => (timer = setTimeout(r, FOLLOW_GRACE_MS)))]);
+      clearTimeout(timer);
+      ended = true;
+      sinks.stdout.end();
+      sinks.stderr.end();
+    };
+  }
+
+  /**
+   * Runs one command; never throws for the command's own failure (the result says so), only for Docker errors. `out`
+   * gets the output lines while it runs (VM-3036); the result has the output in any case.
+   */
+  async run(command: ProbeCommand, timeoutS: number, out?: NodeExecOutput): Promise<ProbeExecResult> {
     const { docker } = this.opts;
     const argv = inspectArgv(command);
     const name = `vibem-host-inspect-${Date.now().toString(36)}-${(this.seq++).toString(36)}`;
@@ -114,6 +147,7 @@ export class HostInspector {
         // e.g. the command does not exist in the image (OCI runtime: executable file not found).
         return errorResult(`the command did not start: ${message(err)}`);
       }
+      const followed = out ? this.follow(id, out) : undefined;
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -131,16 +165,17 @@ export class HostInspector {
       } finally {
         clearTimeout(timer);
       }
-      const out = await docker.logsSplit(id, this.opts.maxOutput ?? PROBE_OUTPUT_MAX);
+      await followed?.();
+      const logs = await docker.logsSplit(id, this.opts.maxOutput ?? PROBE_OUTPUT_MAX);
       const killed = timedOut || status === 137;
       return {
         ok: status === 0 && !timedOut,
         exit_code: killed ? null : status,
         signal: killed ? 'SIGKILL' : null,
         timed_out: timedOut,
-        stdout: out.stdout,
-        stderr: out.stderr,
-        truncated: out.truncated,
+        stdout: logs.stdout,
+        stderr: logs.stderr,
+        truncated: logs.truncated,
         error: timedOut ? `took longer than ${timeoutS} s` : null,
       };
     } finally {

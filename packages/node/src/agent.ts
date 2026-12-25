@@ -273,9 +273,10 @@ export interface NodeAgentOptions {
   removeSelf?: (input: { wipe: boolean }) => Promise<NodeRemoveResult>;
   /**
    * `host.inspect` (protocol 34, task VM-136): one read-only diagnostic command on this machine (a throwaway container,
-   * host `/` read-only at `/host`, non-root, no capabilities, no network).
+   * host `/` read-only at `/host`, non-root, no capabilities, no network); its output lines go out as
+   * `command.progress` with `stream` while it runs (VM-3036).
    */
-  inspectHost?: (input: { command: ProbeCommand; timeout_s: number }) => Promise<ProbeExecResult>;
+  inspectHost?: (input: { command: ProbeCommand; timeout_s: number }, out?: NodeExecOutput) => Promise<ProbeExecResult>;
   /**
    * `node.exec` (protocol 35, task VM-347): one shell command as the node's user or (owner-allowed) as root on the
    * machine; output lines go out as `command.progress` with `stream`, the node token redacted.
@@ -1057,7 +1058,11 @@ export class NodeAgent {
     if (msg.type === 'host.inspect') {
       const inspect = this.opts.inspectHost;
       const input = { command: msg.command, timeout_s: msg.timeout_s };
-      void this.command(ws, msg.request_id, inspect && (() => inspect(input)), 'this node cannot inspect its host');
+      const requestId = msg.request_id;
+      const out: NodeExecOutput = (stream, lines) => {
+        if (this.ws === ws && ws.readyState === OPEN) this.sendOutput(requestId, stream, lines);
+      };
+      void this.command(ws, requestId, inspect && (() => inspect(input, out)), 'this node cannot inspect its host');
       return;
     }
     if (msg.type === 'node.remove') {

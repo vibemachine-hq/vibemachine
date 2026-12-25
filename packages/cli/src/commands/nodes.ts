@@ -1,5 +1,6 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
 import type {
+  NodeUpdatePlanResult,
   ApiToken,
   Device,
   DevicePatch,
@@ -822,10 +823,10 @@ export const nodeCommands: Command[] = [
       const steps = ctx.strs('step').map(parseStep);
       if (!steps.length) throw new UsageError('give at least one --step "<title>=<command>"');
       const wait = ctx.int('drain-wait', { min: 0, max: 1800 });
-      const res = await ctx.call('updateNode', {
+      const res = (await ctx.call('updateNode', {
         params: { id: ctx.arg('node') as string },
         body: { reason, downtime, steps, ...(wait ? { drain_wait_s: wait } : {}) },
-      });
+      })) as NodeUpdatePlanResult;
       ctx.print(res, () => [
         ...res.steps.map(
           (s) =>

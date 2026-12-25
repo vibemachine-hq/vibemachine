@@ -7326,3 +7326,10 @@ The page has to name the dangers before the start, and only the master's guard k
 takes `dry_run: true`: the same refusals, the probe and each step's dangers, without running anything and without an
 approval. The answers of inspect, fix and update plans went out as the machine sent them; they are now redacted like a
 job log, for controllers too. Their commands carry the node in the activity log (`GET /activity?node=`).
+
+### 2026-12-25 — Inspections and plans run as jobs only when asked (agent decision, VM-3036)
+
+The machine console needs output while a command runs and after a reload, so inspect, fix and update take `wait: false`
+and answer with a job. The default stays the synchronous answer: the CLI, controllers and stored approvals read the
+result from it, and a controller's many inspections would fill the job list. The exit code of such a job is an answer to
+whoever started it, so it raises neither a failure diagnosis nor a "keeps failing" item.

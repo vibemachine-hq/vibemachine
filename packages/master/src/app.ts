@@ -19,7 +19,6 @@ import {
   buildOpenApi,
   ownerTimeZone,
   resolveConfig,
-  type ProbeCommand,
   routes,
   type ConfigOverrides,
   type JsonObject,
@@ -461,6 +460,7 @@ import {
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService } from './nodes/devices.js';
+import { MachineJobs } from './nodes/machine-jobs.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
@@ -6645,6 +6645,8 @@ export async function buildApp({
       // Diagnose with controller (SPEC §17.37, task VM-30): briefs for the global controller, probe inspection and fixes.
       if (db && doctor) {
         const probes = probeService;
+        const redact = (text: string) => redactor.redactString(text);
+        const machineJobs = jobs ? { machineJobs: new MachineJobs({ jobs, redact }) } : {};
         registerDiagnosticsRoutes(
           api,
           { repos: db.repos },
@@ -6659,11 +6661,12 @@ export async function buildApp({
             // Without a probe the machine is read through its node (read-only container, task VM-136).
             ...(nodeService
               ? {
-                  nodeInspect: (nodeId: string, command: ProbeCommand, timeoutS: number, actor: string) =>
-                    nodeService.inspectHost(nodeId, command, timeoutS, actor),
+                  nodeInspect: (...args: Parameters<typeof nodeService.inspectHost>) =>
+                    nodeService.inspectHost(...args),
                 }
               : {}),
-            redact: (text) => redactor.redactString(text),
+            redact,
+            ...machineJobs,
             ...(globalController ? { say: (text: string, actor: string) => globalController.say(text, actor) } : {}),
           }),
         );
@@ -6681,7 +6684,8 @@ export async function buildApp({
                   db.repos.runs.list({ node_id: nodeId, status }),
                 ),
               ...(bus ? { publish: (event) => bus.publish(event) } : {}),
-              redact: (text) => redactor.redactString(text),
+              redact,
+              ...machineJobs,
               now,
             }),
           );
