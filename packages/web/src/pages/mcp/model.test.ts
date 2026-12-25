@@ -1,6 +1,8 @@
 import type { McpCheck, McpServer } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../../lib/api.js';
 import {
+  checkEach,
   checkSummary,
   createBody,
   draftProblem,
@@ -237,5 +239,29 @@ describe('scroll cue (VM-404)', () => {
     expect(moreToRight({ scrollLeft: 0, clientWidth: 364, scrollWidth: 480 })).toBe(true);
     expect(moreToRight({ scrollLeft: 116, clientWidth: 364, scrollWidth: 480 })).toBe(false);
     expect(moreToRight({ scrollLeft: 0, clientWidth: 900, scrollWidth: 900 })).toBe(false);
+  });
+});
+
+describe('checkEach (VM-3014)', () => {
+  const noNode = new ApiError(409, 'conflict', 'no node is connected', { reason: 'node_unavailable' });
+
+  it('goes on after a failed server and names each', async () => {
+    const asked: string[] = [];
+    const failures = await checkEach(['a', 'b', 'c'], (name) => {
+      asked.push(name);
+      return name === 'c' ? Promise.resolve() : Promise.reject(new ApiError(502, 'upstream', 'it did not start'));
+    });
+    expect(asked).toEqual(['a', 'b', 'c']);
+    expect(failures).toEqual(['a: It did not start.', 'b: It did not start.']);
+  });
+
+  it('stops with one line when no node is connected', async () => {
+    const asked: string[] = [];
+    const failures = await checkEach(['a', 'b', 'c'], (name) => {
+      asked.push(name);
+      return name === 'a' ? Promise.resolve() : Promise.reject(noNode);
+    });
+    expect(asked).toEqual(['a', 'b']);
+    expect(failures).toEqual(['No node is connected.']);
   });
 });

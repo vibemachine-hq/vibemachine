@@ -1966,17 +1966,17 @@ export type SettingEdit = { kind: 'set'; value: unknown; invalid?: string } | { 
 
 /**
  * What a valid value chosen in a row's control does: a new edit, `undo` when it is the row's own value again, or `null`
- * when the row's edit has it already. A folded default's row carries its staged value (`foldModeRows`), so the same
- * value once more — a list entry typed twice — is no way back to the saved one (VM-3002).
+ * when the row's edit has it already. A folded default's row carries its staged value (`foldModeRows`): the same value
+ * once more — a list entry typed twice — is no way back (VM-3002), its value without the edit is (VM-3007).
  */
 export function changeOf(
-  rowValue: unknown,
+  row: Pick<ConfigRow, 'value' | 'unedited'>,
   edit: SettingEdit | undefined,
   value: unknown,
 ): SettingEdit | 'undo' | null {
   const same = (other: unknown) => JSON.stringify(other) === JSON.stringify(value);
   if (edit?.kind === 'set' && same(edit.value)) return null;
-  return same(rowValue) ? 'undo' : { kind: 'set', value };
+  return same((row.unedited ?? row).value) ? 'undo' : { kind: 'set', value };
 }
 
 /**
@@ -2067,7 +2067,7 @@ export function SettingField({
     const err = settingProblem(row.path, meta.control.kind, v);
     // In plain words with the unit (VM-2096): "at most 100 MB", not "Too big: expected number to be <=100".
     if (err) return onEdit({ kind: 'set', value: v, invalid: configIssueText(row.path, err) });
-    const next = changeOf(row.value, edit, v);
+    const next = changeOf(row, edit, v);
     if (next === 'undo') onUndo();
     else if (next) onEdit(next);
   };
