@@ -225,7 +225,7 @@ export function ProvisionsCard() {
                 {clearable ? (
                   <button
                     type="button"
-                    className="text-[12px] text-ac hover:underline disabled:opacity-50"
+                    className="text-[12px] text-blue hover:underline disabled:opacity-50"
                     onClick={() => {
                       clear.reset();
                       setClearing(true);
@@ -543,7 +543,7 @@ export function ProvisionInboxLink({
     <div className="flex flex-col gap-2">
       <Link
         to={`/nodes/provisions/${s.id}`}
-        className="inline-flex min-w-0 items-center gap-1.5 self-start text-[13px] font-[600] break-words text-ac hover:underline"
+        className="inline-flex min-w-0 items-center gap-1.5 self-start text-[13px] font-[600] break-words text-blue hover:underline"
       >
         <ExternalLink size={14} aria-hidden="true" className="shrink-0" />
         {`Open the session page: ${s.probe_name}`}
@@ -626,7 +626,7 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
         <Pill tone={s.probe_connected ? 'green' : 'red'}>{s.probe_connected ? 'probe online' : 'probe offline'}</Pill>
       )}
       {s.node_id ? (
-        <Link to={`/nodes/${s.node_id}`} className="text-[13px] text-ac">
+        <Link to={`/nodes/${s.node_id}`} className="text-[13px] text-blue hover:underline">
           node {s.node_name ?? s.node_id}
         </Link>
       ) : null}

@@ -217,7 +217,7 @@ function FailureRow({ d, project, owner }: { d: Diagnosis; project: Project; own
             {newest.length > runs.length ? (
               <button
                 type="button"
-                className={`text-ac hover:underline ${LINK}`}
+                className={`text-blue hover:underline ${LINK}`}
                 onClick={() => setAllRuns(true)}
                 aria-label={`Show ${newest.length - runs.length} more runs`}
               >

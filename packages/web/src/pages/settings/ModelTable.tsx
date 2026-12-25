@@ -264,7 +264,7 @@ export function ModelTable({
             {ruleCount
               ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts; on the research and design rows only rules naming the type change the model); a task's model override wins over them. `
               : "No model rules: every run uses its cell; a task's model override still wins. "}
-            <Link to={rulesHref} className="text-ac hover:underline">
+            <Link to={rulesHref} className="text-blue hover:underline">
               Model rules
             </Link>
           </p>

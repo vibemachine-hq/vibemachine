@@ -154,7 +154,7 @@ export interface VersionSummary {
   tone: Tone | null;
 }
 
-/** `2.1.325` · `2 versions` (yellow) · `failed on pi4` (red) · `on demand` · `—`. */
+/** `2.1.325` · `2 versions` (yellow) · `failed on pi4` (red) · `—`; empty for a tool that is not installed and need not be. */
 export function versionSummary(cells: readonly NodeCell[], wanted: boolean, source: string): VersionSummary {
   const failed = cells.find((c) => c.state === 'failed');
   if (failed) return { text: `failed on ${failed.node}`, tone: 'red' };
@@ -164,7 +164,7 @@ export function versionSummary(cells: readonly NodeCell[], wanted: boolean, sour
   const installing = cells.some((c) => c.state === 'installing');
   if (versions.length === 1) return { text: installing ? `${versions[0]} + installing` : versions[0]!, tone: null };
   if (installing) return { text: 'installing', tone: 'blue' };
-  if (!wanted) return { text: 'on demand', tone: 'tx3' };
+  if (!wanted) return { text: '', tone: null };
   return { text: '—', tone: 'tx3' };
 }
 

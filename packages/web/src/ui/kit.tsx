@@ -467,7 +467,7 @@ export function LoadError({
       {`Could not load ${what}: ${errorMessage(error)}`}{' '}
       <button
         type="button"
-        className="font-semibold text-ac hover:underline disabled:opacity-50"
+        className="font-semibold text-blue hover:underline disabled:opacity-50"
         disabled={retrying}
         onClick={onRetry}
       >
@@ -515,7 +515,7 @@ export function RefreshError({
       {'This is the last loaded state.'}{' '}
       <button
         type="button"
-        className="font-semibold text-ac hover:underline disabled:opacity-50"
+        className="font-semibold text-blue hover:underline disabled:opacity-50"
         disabled={retrying}
         onClick={onRetry}
       >

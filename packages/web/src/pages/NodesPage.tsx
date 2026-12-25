@@ -403,7 +403,7 @@ function NodeList() {
     testCount > 0 ? (
       <button
         type="button"
-        className="text-[12px] text-ac hover:underline max-md:min-h-11"
+        className="text-[12px] text-blue hover:underline max-md:min-h-11"
         aria-pressed={showTest}
         onClick={() =>
           setParams(

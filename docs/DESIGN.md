@@ -29,7 +29,7 @@ the shown theme's `--bg` (VM-2082).
 | `--tx3` | `#8B94A1` | `#5B6371` | labels, meta (passes 4.5:1 on s1) |
 | `--ac` / `--acTx` | `#FF8C42` / `#1A0F05` | `#A5370A` / `#FFFFFF` | primary button, active tab underline, owner-action badges, blocked, approvals |
 | `--ac2` | `#FFB07A` | `#832C0F` | accent hover / secondary orange (charts, focus ring) |
-| `--blue` | `#6CB6FF` | `#0A56AC` | in progress, dev mode, info, links |
+| `--blue` | `#6CB6FF` | `#0A56AC` | in progress, dev mode, info, all text links (also buttons that look like one; lint refuses orange ones, VM-2796) |
 | `--yellow` | `#E9C46A` | `#755A00` | review, test mode, proposals, warm temperature |
 | `--teal` | `#4FD1C5` | `#07636A` | verified, task-level provenance |
 | `--green` | `#5BD47A` | `#16682D` | done, ok, healthy |
