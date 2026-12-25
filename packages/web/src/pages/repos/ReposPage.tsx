@@ -538,9 +538,13 @@ function RepoRow({
             )}
           </span>
           <span className="flex min-w-0 flex-col text-[12px] text-tx2 @max-[640px]:col-span-2 @max-[640px]:row-start-3">
-            <span className={`${mono} [overflow-wrap:anywhere]`}>
-              {r.path === r.name ? branches : `${branches} · path ${r.path}`}
-            </span>
+            <span className={`${mono} [overflow-wrap:anywhere]`}>{branches}</span>
+            {/* Its own line, wrapped at the slashes: the column cut a long path inside a word (VM-3013). */}
+            {r.path === r.name ? null : (
+              <span className={`${mono} [overflow-wrap:anywhere]`} title={r.path}>
+                path <UrlText url={r.path} />
+              </span>
+            )}
             <span className="text-tx3">{[integration, mirrors].filter(Boolean).join(' · ')}</span>
           </span>
           <span className="flex shrink-0 items-center justify-end gap-1 @max-[640px]:col-start-2 @max-[640px]:row-start-1">
