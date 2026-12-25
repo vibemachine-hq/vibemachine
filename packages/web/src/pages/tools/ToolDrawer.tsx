@@ -25,7 +25,7 @@ import { shortRev } from './packages-model.js';
 import { CellLog, cellsOf, NodeStatusDots, useToolsRefresh, type NodeStates } from './parts.js';
 import { useProjectLists } from './ProjectsOverview.js';
 import { CustomToolDialog, listNames, RemoveCustomTool } from './CustomTool.js';
-import { ExpertOnly } from '../../ui/simple.js';
+import { ExpertOnly, useCatalogText, useKitMode } from '../../ui/simple.js';
 import { useProjects } from '../../ui/projects.js';
 import { DEFAULT_POLICY, POLICIES, toolsConfig } from './ToolsSection.js';
 import { latestError } from '../../lib/latestError.js';
@@ -63,6 +63,8 @@ export function ToolDrawer({
   packages: PackagesOverview | undefined;
   onClose: () => void;
 }) {
+  const simple = useKitMode() === 'simple';
+  const words = useCatalogText();
   const qc = useQueryClient();
   const refresh = useToolsRefresh();
   const cfg = toolsConfig(rows, editing);
@@ -148,7 +150,7 @@ export function ToolDrawer({
             <dt className="text-tx3">Category</dt>
             <dd>{categoryLabel(t.category)}</dd>
             <dt className="text-tx3">Size</dt>
-            <dd className="font-mono">{t.size_mb > 0 ? `${sizeLabel(t.size_mb)} per node` : '–'}</dd>
+            <dd className="font-mono">{t.size_mb > 0 ? words(`${sizeLabel(t.size_mb)} per node`) : '–'}</dd>
             <dt className="text-tx3">Licence</dt>
             <dd>{t.licence || '–'}</dd>
             <dt className="text-tx3">{nix ? 'nixpkgs attr' : 'Package'}</dt>
@@ -171,18 +173,22 @@ export function ToolDrawer({
               label={`Install ${t.name}`}
               value={wanted ? 'every' : 'demand'}
               options={['every', 'demand'] as const}
-              labels={{ every: 'Every node', demand: 'On demand' }}
+              labels={{ every: words('Every node'), demand: 'On demand' }}
               onChange={(v) => setInstall(v === 'every')}
               fill
             />
             <p className="text-[12px] text-tx2">
               {nix
-                ? 'Every node: in the every-node Nix profile of each node. On demand: only projects that list it, or runs whose request was approved, get it.'
-                : 'Every node: installed on each node now and kept current. On demand: installed on a node the first time a run there needs it.'}
+                ? words(
+                    'Every node: in the every-node Nix profile of each node. On demand: only projects that list it, or runs whose request was approved, get it.',
+                  )
+                : words(
+                    'Every node: installed on each node now and kept current. On demand: installed on a node the first time a run there needs it.',
+                  )}
             </p>
             {wanted && states.refs.length ? (
               <>
-                <ul className="flex flex-col gap-1" aria-label="Nodes that install it">
+                <ul className="flex flex-col gap-1" aria-label={words('Nodes that install it')}>
                   {states.refs.map((n) => {
                     const on = !(cfg.exclude[n.name] ?? []).includes(t.name);
                     return (
@@ -201,17 +207,23 @@ export function ToolDrawer({
                   })}
                 </ul>
                 <p className="text-[12px] text-tx3">
-                  Untick a node to skip it there (<span className="font-mono">tools.exclude.&lt;node&gt;</span>).
+                  {simple ? (
+                    'Untick a machine to skip it there.'
+                  ) : (
+                    <>
+                      Untick a node to skip it there (<span className="font-mono">tools.exclude.&lt;node&gt;</span>).
+                    </>
+                  )}
                 </p>
               </>
             ) : null}
           </Section>
         )}
-        <Section title="Versions on nodes">
+        <Section title={words('Versions on nodes')}>
           {cells.length === 0 ? (
-            <p className="text-[12px] text-tx3">No node has joined yet.</p>
+            <p className="text-[12px] text-tx3">{words('No node has joined yet.')}</p>
           ) : (
-            <ul className="flex flex-col divide-y divide-bd" aria-label={`${t.name} on nodes`}>
+            <ul className="flex flex-col divide-y divide-bd" aria-label={`${t.name} ${words('on nodes')}`}>
               {cells.map((c) => {
                 const older = c.versions.filter((v) => v !== c.version);
                 return (
@@ -230,7 +242,7 @@ export function ToolDrawer({
                               : 'tx3'
                       }
                     >
-                      {c.state === 'installed' ? 'ok' : CELL_LABEL[c.state]}
+                      {c.state === 'installed' ? 'ok' : words(CELL_LABEL[c.state])}
                     </Pill>
                     {t.source === 'tool' && older.length ? (
                       <Button
@@ -258,7 +270,7 @@ export function ToolDrawer({
               })}
             </ul>
           )}
-          {newest ? <p className="text-[12px] text-tx3">{`Newest on a node: ${newest}`}</p> : null}
+          {newest ? <p className="text-[12px] text-tx3">{`${words('Newest on a node')}: ${newest}`}</p> : null}
           {t.source === 'tool' ? <NewestVersion name={t.name} installed={newest} /> : null}
         </Section>
         {updatable ? (
@@ -272,8 +284,9 @@ export function ToolDrawer({
               fill
             />
             <p className="text-[12px] text-tx2">
-              Auto: a new version is smoke-tested on one node, then installed on all. Notify: it waits for you in the
-              Inbox. Manual: only when you update it.
+              {words(
+                'Auto: a new version is smoke-tested on one node, then installed on all. Notify: it waits for you in the Inbox. Manual: only when you update it.',
+              )}
             </p>
           </Section>
         ) : nix ? (
@@ -357,7 +370,7 @@ export function ToolDrawer({
         <Section title="Used by">
           <p className="text-[12px] text-tx2">
             {wanted
-              ? "On every node, so every project's runs have it."
+              ? words("On every node, so every project's runs have it.")
               : usedBy.length
                 ? 'On demand; these project lists add it:'
                 : 'On demand; no project list adds it.'}

@@ -159,9 +159,12 @@ export function plainCatalogText(text: string): string {
       )
       .replace(/(?<=\()(test|merge)(?=[,)])/g, plainMode)
       .replace(/(?<![\w./-])dev(?![\w/-]|\.\w| server)/gi, plainMode)
-      .replace(/(?<![\w./]|(?<!\bper)-)(n)ode(s?)(?![\w/-]|\.\w| and browsers)/gi, (_, n: string, s: string) => {
-        return `${n === 'N' ? 'M' : 'm'}achine${s}`;
-      })
+      .replace(
+        /(?<![\w./]|(?<!\b(?:per|every))-)(n)ode(s?)(?![\w/-]|\.\w| and browsers)/gi,
+        (_, n: string, s: string) => {
+          return `${n === 'N' ? 'M' : 'm'}achine${s}`;
+        },
+      )
   );
 }
 

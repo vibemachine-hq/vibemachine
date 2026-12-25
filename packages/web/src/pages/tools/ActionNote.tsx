@@ -6,6 +6,7 @@ import { useQueries } from '@tanstack/react-query';
 import type { Job, NodeToolChange } from '@vibem/shared';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { jobKey } from '../JobsPage.js';
 
 export type ActionResult = { text: string } | { what: string; jobs: readonly string[] };
@@ -52,6 +53,7 @@ export function toolChangeText(c: Pick<NodeToolChange, 'name' | 'node_name' | 'c
 }
 
 export function ActionNote({ result, className = '' }: { result: ActionResult | null; className?: string }) {
+  const words = useCatalogText();
   const ids = result && 'jobs' in result ? result.jobs : [];
   const jobs = useQueries({
     queries: ids.map((id) => ({
@@ -71,7 +73,9 @@ export function ActionNote({ result, className = '' }: { result: ActionResult | 
       : { text: result.text, failed: false, open: null };
   return (
     <p role="status" className={`text-[12px] [overflow-wrap:anywhere] text-tx2 ${className}`}>
-      <span className={line.failed ? 'text-red' : ''}>{line.text}</span>
+      <span className={line.failed ? 'text-red' : ''}>
+        {'jobs' in result && result.jobs.length !== 1 ? words(line.text) : line.text}
+      </span>
       {ids.length ? (
         <>
           {' '}

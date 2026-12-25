@@ -12,6 +12,7 @@ import { Markdown } from '../../transcript/markdown.js';
 import { Card, CardHeader, ErrorLine, Pill, toneVar } from '../../ui/kit.js';
 import { Button, INPUT } from '../controls.js';
 import { NODES_KEYS } from '../NodesPage.js';
+import { useCatalogText } from '../../ui/simple.js';
 import {
   CELL_LABEL,
   nodeCells,
@@ -125,12 +126,13 @@ const DOT: Record<CellState, string> = {
 
 /** One 9 px dot per node: green installed, blue installing, red failed, hollow not there, struck excluded. */
 export function NodeStatusDots({ cells }: { cells: readonly NodeCell[] }) {
+  const words = useCatalogText();
   return (
     <span className="inline-flex shrink-0 items-center gap-[3px]">
       {cells.map((c) => (
         <span
           key={c.node_id}
-          title={`${c.node}: ${CELL_LABEL[c.state]}${c.version ? ` ${c.version}` : ''}`}
+          title={`${c.node}: ${words(CELL_LABEL[c.state])}${c.version ? ` ${c.version}` : ''}`}
           className="relative inline-block size-[9px] rounded-full"
           style={{
             background: DOT[c.state],
@@ -185,6 +187,7 @@ export function NodeVersions({
 }
 
 export function DotsLegend({ nodes }: { nodes: readonly NodeRef[] }) {
+  const words = useCatalogText();
   const item = (state: CellState, label: string) => (
     <span className="inline-flex items-center gap-1">
       <NodeStatusDots cells={[{ node_id: state, node: label, state, version: null, versions: [], error: null }]} />
@@ -196,7 +199,7 @@ export function DotsLegend({ nodes }: { nodes: readonly NodeRef[] }) {
       {item('installed', 'installed')}
       {item('installing', 'installing')}
       {item('failed', 'failed')}
-      {item('missing', 'not on that node')}
+      {item('missing', words('not on that node'))}
       {item('excluded', 'excluded')}
       {nodes.length ? <span className="font-mono">{nodes.map((n) => n.name).join(' · ')}</span> : null}
     </p>

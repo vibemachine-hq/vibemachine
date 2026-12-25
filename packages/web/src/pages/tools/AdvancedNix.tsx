@@ -18,6 +18,7 @@ import { Card, CardHeader, ErrorLine, QueryLoadError, Note, Pill, StatusPill } f
 import { Button, Dialog, INPUT, Tag } from '../controls.js';
 import { configValue, stageValue } from '../settings/GeneralSettings.js';
 import { useNodeList } from '../NodesPage.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { NODE_STATE_TONE, nodeStateLabel, shortRev } from './packages-model.js';
 import { usePackages, useToolsRefresh } from './parts.js';
 import { latestError } from '../../lib/latestError.js';
@@ -65,6 +66,7 @@ function MigrationBanner() {
       refresh();
     },
   });
+  const words = useCatalogText();
   const m = dry.data;
   const changed = (m?.layers ?? []).filter((l) => JSON.stringify(l.before) !== JSON.stringify(l.after));
   if (!m || !changed.length) return null;
@@ -83,7 +85,8 @@ function MigrationBanner() {
         <p className="min-w-0 flex-1">
           {`Old package lists are not migrated yet (${plural(changed.length, 'layer')}). Their packages are still installed from `}
           <span className="font-mono">packages.shared</span> / <span className="font-mono">packages.project</span>, but
-          only the tool lists are edited now. The migration moves them into the tool lists; no node loses a package.
+          only the tool lists are edited now. The migration moves them into the tool lists;{' '}
+          {words('no node loses a package.')}
         </p>
         <Button
           onClick={() => {
@@ -132,7 +135,7 @@ function MigrationBanner() {
                 {`A profile would lose packages (${lost.map((p) => `${p.node_name ?? 'cluster'}: ${p.lost.join(', ')}`).join('; ')}) — apply is refused.`}
               </ErrorLine>
             ) : (
-              <p className="text-green">No node loses a package.</p>
+              <p className="text-green">{words('No node loses a package.')}</p>
             )}
             {apply.error ? <ErrorLine>{errorMessage(apply.error)}</ErrorLine> : null}
           </div>
@@ -312,6 +315,7 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
 }
 
 function StoresCard() {
+  const words = useCatalogText();
   const refresh = useToolsRefresh();
   const overview = usePackages(null);
   const nodes = useNodeList();
@@ -349,13 +353,13 @@ function StoresCard() {
   return (
     <Card>
       <CardHeader
-        title="Store and sync per node"
+        title={words('Store and sync per node')}
         wrap
         right={
           <>
             <Button onClick={() => sync.mutate(undefined)} disabled={sync.isPending}>
               <RefreshCw size={14} aria-hidden="true" className={sync.isPending ? 'animate-spin' : ''} />
-              Sync all nodes
+              {words('Sync all nodes')}
             </Button>
             <Button onClick={() => setGcOpen(true)} disabled={!connected.length}>
               Collect garbage…
@@ -364,8 +368,8 @@ function StoresCard() {
         }
       />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
-        Sync installs each node's profiles from the tool lists (runs automatically after every list change). Garbage
-        collection removes store paths no profile uses; it keeps the previous generation for rollback.
+        {words("Sync installs each node's profiles from the tool lists (runs automatically after every list change).")}{' '}
+        Garbage collection removes store paths no profile uses; it keeps the previous generation for rollback.
       </p>
       <ActionNote result={note} className="border-b border-bd px-4 py-2" />
       {latestError(sync, gc) ? (
@@ -378,9 +382,9 @@ function StoresCard() {
       ) : !o ? (
         <Note>Loading…</Note>
       ) : o.nodes.length === 0 ? (
-        <Note>No node has joined yet.</Note>
+        <Note>{words('No node has joined yet.')}</Note>
       ) : (
-        <ul className="divide-y divide-bd" aria-label="Nix per node">
+        <ul className="divide-y divide-bd" aria-label={words('Nix per node')}>
           {o.nodes.map((n) => {
             const mb = store(n.node_id);
             return (
@@ -427,7 +431,7 @@ function StoresCard() {
                 disabled={gc.isPending || picked.size === 0}
                 onClick={() => gc.mutate([...picked])}
               >
-                {`Collect on ${plural(picked.size, 'node')}`}
+                {words(`Collect on ${plural(picked.size, 'node')}`)}
               </Button>
             </>
           }

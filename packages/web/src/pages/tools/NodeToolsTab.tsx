@@ -341,7 +341,8 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
           <ul className="divide-y divide-bd border-t border-bd" aria-label="Nix profiles">
             {nix.profiles.map((p) => {
               const st = profileState(p, syncing);
-              const label = p.scope === 'shared' ? 'every-node profile' : `project · ${p.project_name ?? p.project_id}`;
+              const label =
+                p.scope === 'shared' ? words('every-node profile') : `project · ${p.project_name ?? p.project_id}`;
               return (
                 <li
                   key={p.project_id ?? 'shared'}
