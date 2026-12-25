@@ -1293,7 +1293,7 @@ test('nodes: node detail tabs, resource history, devices and logs', { tag: '@smo
         await check(page, w, info, `node-console-${width}`);
       }
       await page.setViewportSize(viewport);
-      const body = { node: node.id, via: 'node', command: { script: 'uptime' } };
+      const body = { node: node.id, via: 'node', command: { script: 'uptime' }, wait: false };
       expect(sent).toEqual([body, body]);
     },
   );
