@@ -539,6 +539,10 @@ palette still jumps to Activity, Jobs and History by name.
   with "Execution log: N today · all in Activity →"; the old tabs' URLs land on the section anchors (`#rules`,
   `#runbooks`, `automation/pipelines/…`). Settings › Automations and `/pipelines` use the same rows (with the full
   execution log; the global Pipeline button stays primary); a workshop's Runbooks tab too (+ Runbook primary).
+  Dialogs (VM-2768): a rule's When is a select of readable events with condition rows (field *is* value), a schedule's
+  When is every day / weekday / week / month at a time; the raw events and conditions or the cron expression are the
+  last choice, and what the selects cannot show opens there. Priority and the hourly limit sit under More. A missing
+  field is named once it was left or after the first try to save (`useFormProblems`, `FormMessage`), never on opening.
   Environments left with VM-991: deploys are pipelines.
 - **History & undo** (`History`): entity-type + project selects (skills and pipelines: one list, global and projects'
   own; VM-2541); version list of the selected entity; diff between

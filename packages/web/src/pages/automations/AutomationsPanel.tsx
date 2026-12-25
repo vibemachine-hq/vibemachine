@@ -15,12 +15,14 @@ import type {
 } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
 import { WORK_MODES } from '@vibem/shared';
-import { Activity, Plus, Zap } from 'lucide-react';
+import { Activity, Plus, X, Zap } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, sameDay } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, faultProps, LoadError, Note, StatusPill } from '../../ui/kit.js';
+import { FormMessage } from '../../ui/FormMessage.js';
+import { useFormProblems, type FormProblem } from '../../ui/formProblems.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { SECRETS_KEY } from '../settings/VaultSettings.js';
@@ -37,6 +39,17 @@ import {
   type ActionKind,
   type RuleTemplate,
 } from './model.js';
+import {
+  freeFields,
+  newRow,
+  rowProblem,
+  WHEN_EVENTS,
+  whenEvent,
+  whenFormOf,
+  whenOfForm,
+  withEvent,
+  type WhenForm,
+} from './whenForm.js';
 
 export const AUTOMATIONS_KEY = ['automations'] as const;
 export const execKey = (id: string) => ['automations', id, 'executions'] as const;
@@ -513,6 +526,8 @@ function RuleDialog({
 }) {
   const qc = useQueryClient();
   const [name, setName] = useState(draft.name);
+  // The selects (VM-2768), or null while the events and conditions are written as text.
+  const [form, setForm] = useState<WhenForm | null>(() => whenFormOf(draft.when));
   const [events, setEvents] = useState(draft.when.events.join(', '));
   const stored = formatConditions(draft.when.if);
   const [conditions, setConditions] = useState(stored);
@@ -535,18 +550,46 @@ function RuleDialog({
     !perHour || !Number.isInteger(perHourN) || perHourN < 1 || perHourN > 1000
       ? 'At most per hour: a whole number from 1 to 1000.'
       : null;
-  const problem = !name.trim()
-    ? 'Give the rule a name.'
-    : eventList.length === 0
+  const badEvent = eventList.find((e) => !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(e));
+  const eventProblem =
+    eventList.length === 0
       ? 'Name at least one event (run.ended, task.updated, …).'
-      : eventList.find((e) => !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(e))
-        ? `“${eventList.find((e) => !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(e))}” is not an event type.`
-        : (cond.error ?? act.problem ?? perHourProblem);
+      : badEvent
+        ? `“${badEvent}” is not an event type.`
+        : null;
+  const row = form ? rowProblem(form) : null;
+  const problems: FormProblem[] = [
+    { field: 'name', text: name.trim() ? null : 'Give the rule a name.' },
+    { field: 'events', text: form ? null : eventProblem },
+    { field: 'conditions', text: form ? row : cond.error },
+    { field: kind === 'webhook' ? 'url' : 'title', text: act.problem },
+    { field: 'max_per_hour', text: perHourProblem },
+  ].filter((p): p is FormProblem => p.text !== null);
+  const { shown, form: fieldsProps, attempt } = useFormProblems(problems);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const submit = () => {
+    // Its problem is not left behind the closed fold.
+    if (problems[0]?.field === 'max_per_hour') setMoreOpen(true);
+    attempt(() => save.mutate());
+  };
+  const pickEvent = (type: string) => {
+    if (type === WRITE) {
+      if (form) {
+        const when = whenOfForm(form);
+        setEvents(when.events.join(', '));
+        setConditions(formatConditions(when.if));
+      }
+      setForm(null);
+      return;
+    }
+    const rows = form ? form.rows : Object.entries(cond.value ?? {}).map(([path, value]) => ({ path, value }));
+    setForm(withEvent(rows, type));
+  };
   const save = useMutation({
     mutationFn: async () => {
       const body = {
         name: name.trim(),
-        when: { events: eventList, ...(cond.value ? { if: cond.value } : {}) },
+        when: form ? whenOfForm(form) : { events: eventList, ...(cond.value ? { if: cond.value } : {}) },
         then: withSecretInput(act.action!, newSecret),
         max_per_hour: perHourN,
       };
@@ -562,6 +605,8 @@ function RuleDialog({
   });
   const placeholders = kind !== 'start_run';
   const errId = `${useId()}-err`;
+  const perHourFault = faultProps(save.error, 'max_per_hour', errId);
+  const bad = (field: string) => (shown?.field === field ? { 'aria-invalid': true, 'aria-describedby': errId } : {});
   return (
     <Dialog
       title={rule ? `Edit “${rule.name}”` : 'New rule'}
@@ -570,46 +615,74 @@ function RuleDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={save.isPending || problem !== null} onClick={() => save.mutate()}>
+          <Button kind="primary" disabled={save.isPending} onClick={submit}>
             {rule ? 'Save' : 'Add rule'}
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-3 text-[12px] text-tx2">
+      <div {...fieldsProps} className="flex flex-col gap-3 text-[12px] text-tx2">
         <label className="flex flex-col gap-1">
           Name
           <input
             value={name}
+            data-field="name"
             {...faultProps(save.error, 'name', errId)}
+            {...bad('name')}
             maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             className={INPUT}
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span>
-            When — events (any of them; a prefix like <span className="font-mono">task</span> matches all task events)
-          </span>
-          <input
-            value={events}
+          When
+          <select
+            value={form ? form.event : WRITE}
             {...faultProps(save.error, 'when', errId)}
-            onChange={(e) => setEvents(e.target.value)}
-            placeholder="run.ended, task.updated"
-            className={`${INPUT} font-mono`}
-          />
+            onChange={(e) => pickEvent(e.target.value)}
+            className={INPUT}
+          >
+            {WHEN_EVENTS.map((e) => (
+              <option key={e.type} value={e.type}>
+                {e.label}
+              </option>
+            ))}
+            <option value={WRITE}>Write it yourself…</option>
+          </select>
         </label>
-        <label className="flex flex-col gap-1">
-          If — conditions, one per line, all must hold (optional)
-          <textarea
-            value={conditions}
-            {...faultProps(save.error, 'when', errId)}
-            rows={2}
-            onChange={(e) => setConditions(e.target.value)}
-            placeholder={'data.run.mode = dev\ndata.run.status = succeeded, stopped'}
-            className={`${AREA} font-mono`}
-          />
-        </label>
+        {form ? (
+          <ConditionRows form={form} onChange={setForm} invalid={bad('conditions')} />
+        ) : (
+          <>
+            <label className="flex flex-col gap-1">
+              <span>
+                Events (any of them; a prefix like <span className="font-mono">task</span> matches all task events)
+              </span>
+              <input
+                value={events}
+                data-field="events"
+                {...faultProps(save.error, 'when', errId)}
+                {...bad('events')}
+                onChange={(e) => setEvents(e.target.value)}
+                placeholder="run.ended, task.updated"
+                className={`${INPUT} font-mono`}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              Conditions, one per line, all must hold (optional)
+              <textarea
+                value={conditions}
+                data-field="conditions"
+                {...faultProps(save.error, 'when', errId)}
+                {...bad('conditions')}
+                rows={2}
+                onChange={(e) => setConditions(e.target.value)}
+                placeholder={'data.run.mode = dev\ndata.run.status = succeeded, stopped'}
+                className={`${AREA} font-mono`}
+              />
+            </label>
+          </>
+        )}
         <label className="flex flex-col gap-1">
           Then
           <select value={kind} onChange={(e) => setKind(e.target.value as ActionKind)} className={INPUT}>
@@ -624,6 +697,7 @@ function RuleDialog({
           kind={kind}
           fields={fields}
           set={set}
+          bad={bad}
           newSecret={newSecret}
           onSecret={setNewSecret}
           onRemoveSecret={() => {
@@ -637,23 +711,159 @@ function RuleDialog({
             <span className="font-mono">{'{{data.run.mode}}'}</span>, <span className="font-mono">{'{{actor}}'}</span>.
           </p>
         ) : null}
-        <label className="flex max-w-[220px] flex-col gap-1">
-          At most per hour
-          <input
-            value={perHour}
-            {...faultProps(save.error, 'max_per_hour', errId)}
-            inputMode="numeric"
-            onChange={(e) => setPerHour(e.target.value.replace(/\D/g, ''))}
-            className={INPUT}
-          />
-        </label>
-        {problem ? (
-          <p className="text-yellow">{problem}</p>
-        ) : save.error ? (
-          <ErrorLine id={errId}>{errorMessage(save.error)}</ErrorLine>
-        ) : null}
+        <details
+          className="group min-w-0 rounded-md border border-bd"
+          // Opens over a value the master refused.
+          open={moreOpen || 'aria-invalid' in perHourFault}
+          onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+        >
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[13px] text-tx max-md:min-h-11">
+            <span className="text-tx3 transition-transform group-open:rotate-90" aria-hidden="true">
+              ▸
+            </span>
+            More
+            <span className="ml-auto min-w-0 truncate text-[12px] text-tx3 group-open:hidden">
+              {moreSummary(kind, fields, perHour)}
+            </span>
+          </summary>
+          <div className="grid min-w-0 grid-cols-2 gap-3 border-t border-bd px-3 py-3">
+            {kind === 'create_task' ? (
+              <label className="flex min-w-0 flex-col gap-1">
+                Priority
+                <select value={fields.priority} onChange={(e) => set('priority')(e.target.value)} className={INPUT}>
+                  <option value="">default</option>
+                  {['0', '1', '2', '3'].map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+            ) : kind === 'inbox' ? (
+              <label className="flex min-w-0 flex-col gap-1">
+                Urgency
+                <select value={fields.urgency} onChange={(e) => set('urgency')(e.target.value)} className={INPUT}>
+                  {['low', 'normal', 'urgent'].map((u) => (
+                    <option key={u}>{u}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <label className="flex min-w-0 flex-col gap-1">
+              At most per hour
+              <input
+                value={perHour}
+                data-field="max_per_hour"
+                {...perHourFault}
+                {...bad('max_per_hour')}
+                inputMode="numeric"
+                onChange={(e) => setPerHour(e.target.value.replace(/\D/g, ''))}
+                className={INPUT}
+              />
+            </label>
+          </div>
+        </details>
+        <FormMessage id={errId} problem={shown?.text} error={save.error ? errorMessage(save.error) : null} />
       </div>
     </Dialog>
+  );
+}
+
+/** The When choice that opens the text fields. */
+const WRITE = 'write';
+
+/** What the closed More holds: "priority default · at most 20 per hour". */
+export function moreSummary(kind: ActionKind, f: Pick<ActionFields, 'priority' | 'urgency'>, perHour: string): string {
+  const first =
+    kind === 'create_task'
+      ? `priority ${f.priority || 'default'} · `
+      : kind === 'inbox'
+        ? `urgency ${f.urgency} · `
+        : '';
+  return `${first}at most ${perHour || '–'} per hour`;
+}
+
+/** The conditions of the picked event: a field, a value and remove per row; all must hold. */
+function ConditionRows({
+  form,
+  onChange,
+  invalid,
+}: {
+  form: WhenForm;
+  onChange: (f: WhenForm) => void;
+  invalid: { 'aria-invalid'?: boolean; 'aria-describedby'?: string };
+}) {
+  const all = whenEvent(form.event)?.fields ?? [];
+  const free = freeFields(form);
+  const setRow = (i: number, r: WhenForm['rows'][number]) =>
+    onChange({ ...form, rows: form.rows.map((x, j) => (j === i ? r : x)) });
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-2">
+      <legend className="mb-1">Only if (optional{form.rows.length > 1 ? ', all must hold' : ''})</legend>
+      {form.rows.map((r, i) => {
+        const field = all.find((f) => f.path === r.path)!;
+        const empty = r.value === '';
+        return (
+          <div
+            key={r.path}
+            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2"
+          >
+            <select
+              value={r.path}
+              aria-label={`Condition ${i + 1}`}
+              onChange={(e) => setRow(i, newRow(all.find((f) => f.path === e.target.value)!))}
+              className={INPUT}
+            >
+              {all
+                .filter((f) => f === field || free.includes(f))
+                .map((f) => (
+                  <option key={f.path} value={f.path}>
+                    {f.label}
+                  </option>
+                ))}
+            </select>
+            <span>is</span>
+            {field.options ? (
+              <select
+                value={String(r.value)}
+                aria-label={`${field.label} is`}
+                onChange={(e) =>
+                  setRow(i, { ...r, value: field.options!.find((o) => String(o) === e.target.value) ?? null })
+                }
+                className={INPUT}
+              >
+                {field.options.map((o) => (
+                  <option key={String(o)} value={String(o)}>
+                    {String(o).replace(/_/g, ' ')}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                value={String(r.value)}
+                maxLength={500}
+                aria-label={`${field.label} is`}
+                {...(empty ? { 'data-field': 'conditions', ...invalid } : {})}
+                onChange={(e) => setRow(i, { ...r, value: e.target.value })}
+                className={INPUT}
+              />
+            )}
+            <Button
+              square
+              label={`Remove condition ${i + 1}`}
+              onClick={() => onChange({ ...form, rows: form.rows.filter((_, j) => j !== i) })}
+            >
+              <X size={13} aria-hidden="true" />
+            </Button>
+          </div>
+        );
+      })}
+      {free.length ? (
+        <span>
+          <Button onClick={() => onChange({ ...form, rows: [...form.rows, newRow(free[0]!)] })}>
+            <Plus size={13} aria-hidden="true" /> Condition
+          </Button>
+        </span>
+      ) : null}
+    </fieldset>
   );
 }
 
@@ -661,6 +871,7 @@ function ActionEditor({
   kind,
   fields: f,
   set,
+  bad,
   newSecret,
   onSecret,
   onRemoveSecret,
@@ -668,6 +879,8 @@ function ActionEditor({
   kind: ActionKind;
   fields: ActionFields;
   set: (k: keyof ActionFields) => (v: string) => void;
+  /** The marks of a field whose problem is shown. */
+  bad: (field: string) => { 'aria-invalid'?: boolean; 'aria-describedby'?: string };
   /** The webhook's signing secret input (inline secrets, task VM-82): a pasted value, or null = keep / none. */
   newSecret: SecretInput | null;
   onSecret: (v: SecretInput | null) => void;
@@ -678,6 +891,8 @@ function ActionEditor({
       {label}
       <input
         value={f[k]}
+        data-field={k}
+        {...bad(k)}
         onChange={(e) => set(k)(e.target.value)}
         placeholder={placeholder}
         className={`${INPUT} ${mono ? 'font-mono' : ''}`}
@@ -694,26 +909,6 @@ function ActionEditor({
             {kind === 'inbox' ? 'Context' : 'Description'}
             <textarea value={f.body} rows={2} onChange={(e) => set('body')(e.target.value)} className={AREA} />
           </label>
-          {kind === 'inbox' ? (
-            <label className="flex max-w-[220px] flex-col gap-1">
-              Urgency
-              <select value={f.urgency} onChange={(e) => set('urgency')(e.target.value)} className={INPUT}>
-                {['low', 'normal', 'urgent'].map((u) => (
-                  <option key={u}>{u}</option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <label className="flex max-w-[220px] flex-col gap-1">
-              Priority
-              <select value={f.priority} onChange={(e) => set('priority')(e.target.value)} className={INPUT}>
-                <option value="">default</option>
-                {['0', '1', '2', '3'].map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-            </label>
-          )}
         </>
       );
     case 'start_run':

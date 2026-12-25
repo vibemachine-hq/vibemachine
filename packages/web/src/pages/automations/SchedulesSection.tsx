@@ -15,7 +15,7 @@ import {
   TEXT_LIMITS,
 } from '@vibem/shared';
 import { CalendarClock, Play, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { REOPEN_WAY, saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -23,6 +23,9 @@ import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { isPutAway } from '../../ui/projects.js';
 import { cronWeekdayNumbers, describeCron } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
+import { FormMessage } from '../../ui/FormMessage.js';
+import { useFormProblems, type FormProblem } from '../../ui/formProblems.js';
+import { cronFormOf, cronOfForm, EVERY, EVERY_LABELS, type CronForm, type Every } from './cronForm.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
 import { latestError } from '../../lib/latestError.js';
 
@@ -334,6 +337,9 @@ export function RunbookScheduleDialog({
   return <ScheduleDialog project={project} schedule={null} tz={tz} onClose={onClose} preset={runbook} />;
 }
 
+/** The When choice that opens the cron field. */
+const CRON = 'cron';
+
 function ScheduleDialog({
   project,
   schedule,
@@ -351,7 +357,13 @@ function ScheduleDialog({
   const a: ScheduleAction | undefined =
     schedule?.action ?? (preset ? { kind: 'runbook', runbook_id: preset.id } : undefined);
   const [name, setName] = useState(schedule?.name ?? (preset ? preset.name : ''));
-  const [cron, setCron] = useState(schedule?.cron ?? (preset ? '0 9 1 * *' : '0 3 * * *'));
+  const stored = schedule?.cron ?? (preset ? '0 9 1 * *' : '0 3 * * *');
+  const [cronText, setCronText] = useState(stored);
+  // "Every day at 03:00" as selects (VM-2768), or null while the cron expression itself is written.
+  const [every, setEvery] = useState<CronForm | null>(() => cronFormOf(stored));
+  const start = cronFormOf(stored);
+  // Times nobody changed go back as they are stored (`@daily`, `mon`).
+  const cron = !every ? cronText : start && cronOfForm(start) === cronOfForm(every) ? stored : cronOfForm(every);
   const [kind, setKind] = useState<Kind>(a?.kind ?? (project ? 'start_run' : 'inbox'));
   const [title, setTitle] = useState(a && 'title' in a ? a.title : '');
   const [text, setText] = useState(
@@ -364,7 +376,7 @@ function ScheduleDialog({
   const runbooks = useRunbooks(project, kind === 'runbook');
   const picked = runbooks.data?.find((r) => r.id === runbookId);
   const inputs = runbookInputs(picked, values);
-  const cronError = cronProblem(cron);
+  const cronError = every && !cron ? 'Pick a time.' : cronProblem(cron);
   const preview = cronError ? [] : nextCronTimes(cron, Date.now(), tz, 3);
   const action: ScheduleAction | null =
     kind === 'create_task'
@@ -382,17 +394,21 @@ function ScheduleDialog({
             : kind === 'integration_smoke'
               ? { kind, ...(a?.kind === 'integration_smoke' && a.providers ? { providers: a.providers } : {}) }
               : { kind: 'event' };
-  const problem = !name.trim()
-    ? 'Give the schedule a name.'
-    : cronError
-      ? `Cron: ${cronError}.`
-      : !action
-        ? kind === 'runbook'
-          ? picked
-            ? inputs.error
-            : 'Pick the runbook.'
-          : 'Give it a title.'
-        : null;
+  const missing = kind === 'runbook' ? (picked ? inputs.error : 'Pick the runbook.') : 'Give it a title.';
+  const problems: FormProblem[] = [
+    { field: 'name', text: name.trim() ? null : 'Give the schedule a name.' },
+    { field: 'cron', text: cronError ? (every ? cronError : `Cron: ${cronError}.`) : null },
+    { field: kind === 'runbook' ? (picked ? 'inputs' : 'runbook') : 'title', text: action ? null : missing },
+  ].filter((p): p is FormProblem => p.text !== null);
+  const { shown, form, attempt } = useFormProblems(problems);
+  const errId = `${useId()}-err`;
+  const bad = (field: string) => (shown?.field === field ? { 'aria-invalid': true, 'aria-describedby': errId } : {});
+  const pickEvery = (v: string) => {
+    if (v === CRON) {
+      setCronText(cron);
+      setEvery(null);
+    } else setEvery({ ...(every ?? cronFormOf(cronText) ?? cronFormOf('0 3 * * *')!), every: v as Every });
+  };
   const base = useBaseVersion(schedule?.version, true);
   const save = useMutation({
     mutationFn: async () => {
@@ -422,29 +438,97 @@ function ScheduleDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={save.isPending || problem !== null} onClick={() => save.mutate()}>
+          <Button kind="primary" disabled={save.isPending} onClick={() => attempt(() => save.mutate())}>
             {schedule ? 'Save' : 'Add schedule'}
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-3 text-[12px] text-tx2">
+      <div {...form} className="flex flex-col gap-3 text-[12px] text-tx2">
         <label className="flex flex-col gap-1">
           Name
           <input
             value={name}
+            data-field="name"
+            {...bad('name')}
             maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Nightly test"
             className={INPUT}
           />
         </label>
-        <label className="flex flex-col gap-1">
-          <span>
-            When — cron: minute hour day month weekday (<span className="font-mono">0 3 * * *</span> = every night at 3,{' '}
-            <span className="font-mono">0 6 * * mon</span>, <span className="font-mono">@weekly</span>)
-          </span>
-          <input value={cron} onChange={(e) => setCron(e.target.value)} className={`${INPUT} font-mono`} />
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+            <label className="flex min-w-[200px] flex-1 flex-col gap-1">
+              When
+              <select value={every?.every ?? CRON} onChange={(e) => pickEvery(e.target.value)} className={INPUT}>
+                {EVERY.map((v) => (
+                  <option key={v} value={v}>
+                    {EVERY_LABELS[v]}
+                  </option>
+                ))}
+                <option value={CRON}>Write a cron expression…</option>
+              </select>
+            </label>
+            {every?.every === 'week' ? (
+              <label className="flex min-w-[130px] flex-1 flex-col gap-1">
+                On
+                <select
+                  value={every.weekday}
+                  onChange={(e) => setEvery({ ...every, weekday: Number(e.target.value) })}
+                  className={INPUT}
+                >
+                  {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+                    <option key={d} value={d}>
+                      {WEEKDAYS[d]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : every?.every === 'month' ? (
+              <label className="flex min-w-[110px] flex-1 flex-col gap-1">
+                Day of the month
+                <select
+                  value={every.day}
+                  onChange={(e) => setEvery({ ...every, day: Number(e.target.value) })}
+                  className={INPUT}
+                >
+                  {Array.from({ length: 31 }, (_, i) => (
+                    <option key={i + 1}>{i + 1}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {every ? (
+              <label className="flex w-[130px] flex-col gap-1">
+                At
+                <input
+                  type="time"
+                  value={every.time}
+                  data-field="cron"
+                  {...bad('cron')}
+                  onChange={(e) => setEvery({ ...every, time: e.target.value })}
+                  className={`${INPUT} font-mono`}
+                />
+              </label>
+            ) : null}
+          </div>
+          {every ? null : (
+            <label className="mt-2 flex flex-col gap-1">
+              <span>
+                Cron: minute hour day month weekday (<span className="font-mono whitespace-nowrap">0 6 * * mon</span>,{' '}
+                <span className="font-mono whitespace-nowrap">*/30 * * * *</span>,{' '}
+                <span className="font-mono">@hourly</span>)
+              </span>
+              <input
+                value={cronText}
+                data-field="cron"
+                {...bad('cron')}
+                onChange={(e) => setCronText(e.target.value)}
+                className={`${INPUT} font-mono`}
+              />
+            </label>
+          )}
           <span className={cronError ? 'text-yellow' : 'text-tx3'}>
             {cronError
               ? cronError
@@ -452,7 +536,10 @@ function ScheduleDialog({
                 ? `${words ? `${words} · ` : ''}next: ${preview.map((t) => when(new Date(t).toISOString(), tz)).join(' · ')} (${tz})`
                 : 'This expression never fires.'}
           </span>
-        </label>
+          {every?.every === 'month' && every.day > 28 ? (
+            <span className="text-tx3">{`Months without a day ${every.day} are skipped.`}</span>
+          ) : null}
+        </div>
         <label className="flex flex-col gap-1">
           Then
           <select value={kind} onChange={(e) => setKind(e.target.value as Kind)} className={INPUT}>
@@ -469,6 +556,8 @@ function ScheduleDialog({
               Title
               <input
                 value={title}
+                data-field="title"
+                {...bad('title')}
                 maxLength={300}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={kind === 'inbox' ? 'Weekly review' : 'Update dependencies'}
@@ -507,6 +596,8 @@ function ScheduleDialog({
               Runbook
               <select
                 value={runbookId}
+                data-field="runbook"
+                {...bad('runbook')}
                 onChange={(e) => setRunbookId(e.target.value)}
                 disabled={!runbooks.data?.length}
                 className={INPUT}
@@ -533,6 +624,9 @@ function ScheduleDialog({
                     </span>
                     <input
                       value={values[i.name] ?? ''}
+                      {...(i.default === undefined && !values[i.name]?.trim()
+                        ? { 'data-field': 'inputs', ...bad('inputs') }
+                        : {})}
                       maxLength={2000}
                       onChange={(e) => setValues((v) => ({ ...v, [i.name]: e.target.value }))}
                       placeholder={i.default !== undefined ? `default: ${i.default || '(empty)'}` : 'value'}
@@ -564,11 +658,11 @@ function ScheduleDialog({
         {!project ? (
           <p className="text-tx3">Global schedules can ask in the inbox, fire the event or run the live smoke tests.</p>
         ) : null}
-        {problem ? (
-          <p className="text-yellow">{problem}</p>
-        ) : save.error ? (
-          <ErrorLine>{saveErrorText(save.error, REOPEN_WAY)}</ErrorLine>
-        ) : null}
+        <FormMessage
+          id={errId}
+          problem={shown?.text}
+          error={save.error ? saveErrorText(save.error, REOPEN_WAY) : null}
+        />
       </div>
     </Dialog>
   );

@@ -18,6 +18,8 @@ import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { AREA, INPUT } from '../../ui/fields.js';
+import { FormMessage } from '../../ui/FormMessage.js';
+import { useFormProblems, type FormProblem } from '../../ui/formProblems.js';
 
 /**
  * One schedule on a runbook card: the cron in words, prefixed with the schedule's name when another schedule of the
@@ -360,6 +362,10 @@ function RunDialog({
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const missing = rb.inputs.filter((i) => i.default === undefined && !values[i.name]?.trim()).map((i) => i.name);
+  const { shown, form, attempt } = useFormProblems(
+    missing.length ? [{ field: missing[0]!, text: `Fill ${missing.join(', ')}.` }] : [],
+  );
+  const errId = `${useId()}-err`;
   const inputs = Object.fromEntries(
     Object.entries(values)
       .map(([k, v]) => [k, v.trim()] as const)
@@ -372,13 +378,13 @@ function RunDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={pending || missing.length > 0} onClick={() => onRun(inputs)}>
+          <Button kind="primary" disabled={pending} onClick={() => attempt(() => onRun(inputs))}>
             <Play size={13} aria-hidden="true" /> Run now
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-3 text-[12px] text-tx2">
+      <div {...form} className="flex flex-col gap-3 text-[12px] text-tx2">
         {rb.inputs.map((i) => (
           <label key={i.name} className="flex flex-col gap-1">
             <span>
@@ -388,6 +394,8 @@ function RunDialog({
             </span>
             <input
               value={values[i.name] ?? ''}
+              data-field={i.name}
+              {...(shown?.field === i.name ? { 'aria-invalid': true, 'aria-describedby': errId } : {})}
               maxLength={2000}
               onChange={(e) => setValues((v) => ({ ...v, [i.name]: e.target.value }))}
               placeholder={i.default !== undefined ? `default: ${i.default || '(empty)'}` : 'value'}
@@ -397,11 +405,7 @@ function RunDialog({
           </label>
         ))}
         <p className="text-tx3">It opens a chat with the steps; you can follow and answer it there.</p>
-        {missing.length ? (
-          <p className="text-yellow">{`Fill ${missing.join(', ')}.`}</p>
-        ) : error ? (
-          <ErrorLine>{errorMessage(error)}</ErrorLine>
-        ) : null}
+        <FormMessage id={errId} problem={shown?.text} error={error ? errorMessage(error) : null} />
       </div>
     </Dialog>
   );
@@ -412,7 +416,6 @@ export type InputRow = { name: string; default: string; hasDefault: boolean; des
 const INPUT_NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const PLACEHOLDER = /\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g;
 
-/** Problems of the runbook form, the first one shown (mirrors the master's checks, task 460). */
 /** `when TCL TV comes online` — a runbook's trigger in words (task VM-31). */
 export function triggerText(trigger: RunbookTrigger): string {
   return `when ${trigger.device} comes online`;
@@ -425,16 +428,36 @@ export function runbookTriggerProblem(device: string, rows: readonly InputRow[])
   return missing.length ? `A device trigger needs a default for every input (${missing.join(', ')}).` : null;
 }
 
-export function runbookFormProblem(name: string, steps: string, rows: readonly InputRow[]): string | null {
-  if (!name.trim()) return 'Give the runbook a name.';
-  if (!steps.trim()) return 'Write the steps.';
+/** Problems of the runbook form, in the order they are shown (mirrors the master's checks, task 460). */
+export function runbookFormProblems(
+  name: string,
+  steps: string,
+  rows: readonly InputRow[],
+  device = '',
+): FormProblem[] {
   const names = rows.map((r) => r.name.trim());
   const bad = names.find((n) => !INPUT_NAME.test(n));
-  if (bad !== undefined) return `Input “${bad}”: lower-case letters, digits and _, starting with a letter.`;
-  if (new Set(names).size !== names.length) return 'Input names must be unique.';
   const undeclared = [...new Set([...steps.matchAll(PLACEHOLDER)].map((m) => m[1]!))].filter((n) => !names.includes(n));
-  if (undeclared.length) return `The steps use ${undeclared.map((n) => `{{${n}}}`).join(', ')} — add it as an input.`;
-  return null;
+  return [
+    { field: 'name', text: name.trim() ? null : 'Give the runbook a name.' },
+    { field: 'steps', text: steps.trim() ? null : 'Write the steps.' },
+    {
+      field: 'inputs',
+      text:
+        bad !== undefined
+          ? `Input “${bad}”: lower-case letters, digits and _, starting with a letter.`
+          : new Set(names).size !== names.length
+            ? 'Input names must be unique.'
+            : null,
+    },
+    {
+      field: 'steps',
+      text: undeclared.length
+        ? `The steps use ${undeclared.map((n) => `{{${n}}}`).join(', ')} — add it as an input.`
+        : null,
+    },
+    { field: 'device', text: runbookTriggerProblem(device, rows) },
+  ].filter((p): p is FormProblem => p.text !== null);
 }
 
 function RunbookDialog({
@@ -460,8 +483,9 @@ function RunbookDialog({
   const [needs, setNeeds] = useState(runbook?.requires.tools.join(', ') ?? '');
   const [expect, setExpect] = useState(runbook?.expected_result ?? '');
   const [device, setDevice] = useState(runbook?.trigger?.device ?? '');
-  const problem = runbookFormProblem(name, steps, rows) ?? runbookTriggerProblem(device, rows);
+  const { shown, form, attempt } = useFormProblems(runbookFormProblems(name, steps, rows, device));
   const errId = `${useId()}-err`;
+  const bad = (field: string) => (shown?.field === field ? { 'aria-invalid': true, 'aria-describedby': errId } : {});
   const base = useBaseVersion(runbook?.version, true);
   const save = useMutation({
     mutationFn: async () => {
@@ -510,18 +534,20 @@ function RunbookDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={save.isPending || problem !== null} onClick={() => save.mutate()}>
+          <Button kind="primary" disabled={save.isPending} onClick={() => attempt(() => save.mutate())}>
             {runbook ? 'Save' : 'Add runbook'}
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-3 text-[12px] text-tx2">
+      <div {...form} className="flex flex-col gap-3 text-[12px] text-tx2">
         <label className="flex flex-col gap-1">
           Name
           <input
             value={name}
+            data-field="name"
             {...faultProps(save.error, 'name', errId)}
+            {...bad('name')}
             maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Re-apply debloat"
@@ -534,7 +560,9 @@ function RunbookDialog({
           </span>
           <textarea
             value={steps}
+            data-field="steps"
             {...faultProps(save.error, 'prompt', errId)}
+            {...bad('steps')}
             rows={5}
             onChange={(e) => setSteps(e.target.value)}
             placeholder={'Connect to the TV at {{ip}} with adb.\nUninstall the packages in debloat.txt.\nReboot.'}
@@ -550,6 +578,8 @@ function RunbookDialog({
             >
               <input
                 value={r.name}
+                data-field="inputs"
+                {...bad('inputs')}
                 onChange={(e) => setRow(i, { name: e.target.value })}
                 placeholder="name"
                 aria-label={`Input ${i + 1} name`}
@@ -611,7 +641,9 @@ function RunbookDialog({
           Run when this device comes online (its label, name or vendor:product; empty = never)
           <input
             value={device}
+            data-field="device"
             {...faultProps(save.error, 'trigger', errId)}
+            {...bad('device')}
             maxLength={100}
             onChange={(e) => setDevice(e.target.value)}
             placeholder="TCL TV"
@@ -623,11 +655,11 @@ function RunbookDialog({
             Devices: <Pill tone="teal">{runbook.requires.devices.join(', ')}</Pill>
           </p>
         ) : null}
-        {problem ? (
-          <p className="text-yellow">{problem}</p>
-        ) : save.error ? (
-          <ErrorLine id={errId}>{saveErrorText(save.error, REOPEN_WAY)}</ErrorLine>
-        ) : null}
+        <FormMessage
+          id={errId}
+          problem={shown?.text}
+          error={save.error ? saveErrorText(save.error, REOPEN_WAY) : null}
+        />
       </div>
     </Dialog>
   );

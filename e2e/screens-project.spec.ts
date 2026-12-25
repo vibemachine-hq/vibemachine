@@ -1000,7 +1000,7 @@ test('workshop: automations and schedules', async ({ page }, info) => {
     await page.getByRole('button', { name: 'Add rule' }).click();
     const dialog = page.getByRole('dialog', { name: 'New rule' });
     await dialog.getByLabel('Name').fill('notify ci');
-    await dialog.getByPlaceholder('run.ended, task.updated').fill('run.ended');
+    await expect(dialog.getByRole('combobox', { name: 'When', exact: true })).toHaveValue('run.ended');
     await dialog.locator('label:has-text("Then") select').selectOption('webhook');
     await dialog.getByPlaceholder('https://example.com/hooks/vibemachine').fill('https://hooks.example.test/in');
     await dialog.getByLabel('Signing secret (optional) value').fill('pasted-hmac-0123456789');
@@ -1024,9 +1024,12 @@ test('workshop: automations and schedules', async ({ page }, info) => {
       .getByRole('button', { name: 'Run Re-apply debloat now' })
       .click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('button', { name: 'Run now' })).toBeDisabled();
+    // What is missing shows after the first try (VM-2768).
+    await expect(dialog.getByText('Fill ip.')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Run now' }).click();
+    await expect(dialog.getByText('Fill ip.')).toBeVisible();
     await dialog.getByLabel('Input ip').fill('10.0.1.61');
-    await expect(dialog.getByRole('button', { name: 'Run now' })).toBeEnabled();
+    await expect(dialog.getByText('Fill ip.')).toHaveCount(0);
     await check(page, w, info, 'runbook-run-dialog');
   });
 

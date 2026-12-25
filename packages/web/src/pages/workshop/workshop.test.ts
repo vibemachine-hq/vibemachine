@@ -5,7 +5,7 @@ import { afterFailure, repoNameOf, workshopName } from './NewWorkshop.js';
 import type { Repo, Schedule } from '@vibem/shared';
 import {
   inputsText,
-  runbookFormProblem,
+  runbookFormProblems,
   runbooksEmptyText,
   runbookTriggerProblem,
   scheduleSummary,
@@ -38,14 +38,13 @@ describe('workshop UI (task 331)', () => {
 
   it('checks the runbook form like the master', () => {
     const row = (name: string) => ({ name, default: '', hasDefault: false, description: '' });
-    expect(runbookFormProblem('', 'x', [])).toBe('Give the runbook a name.');
-    expect(runbookFormProblem('n', ' ', [])).toBe('Write the steps.');
-    expect(runbookFormProblem('n', 'adb {{ip}}', [row('IP')])).toMatch(/Input “IP”/);
-    expect(runbookFormProblem('n', 'adb', [row('a'), row('a')])).toBe('Input names must be unique.');
-    expect(runbookFormProblem('n', 'adb {{ip}} {{port}}', [row('ip')])).toBe(
-      'The steps use {{port}} — add it as an input.',
-    );
-    expect(runbookFormProblem('n', 'adb {{ ip }}', [row('ip')])).toBeNull();
+    const first = (...a: Parameters<typeof runbookFormProblems>) => runbookFormProblems(...a)[0]?.text ?? null;
+    expect(first('', 'x', [])).toBe('Give the runbook a name.');
+    expect(first('n', ' ', [])).toBe('Write the steps.');
+    expect(first('n', 'adb {{ip}}', [row('IP')])).toMatch(/Input “IP”/);
+    expect(first('n', 'adb', [row('a'), row('a')])).toBe('Input names must be unique.');
+    expect(first('n', 'adb {{ip}} {{port}}', [row('ip')])).toBe('The steps use {{port}} — add it as an input.');
+    expect(first('n', 'adb {{ ip }}', [row('ip')])).toBeNull();
   });
 
   it('a device trigger needs a default for every input (task VM-31)', () => {
