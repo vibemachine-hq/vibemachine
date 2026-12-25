@@ -202,7 +202,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await page.getByTestId('save-bar').getByRole('button', { name: 'Save' }).click();
         await expect(page.getByTestId('save-bar')).toHaveCount(0);
         expect(await gatesOf()).toEqual(['publish', 'delete_data', 'hardware_write', 'send_email']);
-        await expect(gates.getByText('project', { exact: true }).first()).toBeVisible();
+        await expect(gates.getByText('this project', { exact: true }).first()).toBeVisible();
         await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
         await page.reload();
         await settle(page);

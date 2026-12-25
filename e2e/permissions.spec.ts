@@ -136,7 +136,7 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await showing('Changed from default');
   await expect(bulk).toHaveValue('allow');
   await expect(page.getByText('tasks.read', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('global · nodes.host_exec').first()).toBeVisible();
+  await expect(page.getByText('platform · nodes.host_exec').first()).toBeVisible();
   await expect(page.getByText(/until /).first()).toBeVisible();
   await shot(page, info, 'permissions-changed');
 
@@ -144,9 +144,9 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await page.getByRole('radio', { name: 'Sources' }).click();
   const source = page.locator('[data-cell="dev nodes.host_exec"]');
   await expect(source).toContainText('allow');
-  await expect(source).toContainText('global');
+  await expect(source).toContainText('platform');
   await expect(source).toContainText('⏱');
-  await expect(page.locator('[data-cell="dev tasks.cancel"]')).toContainText('global');
+  await expect(page.locator('[data-cell="dev tasks.cancel"]')).toContainText('platform');
   await source.scrollIntoViewIfNeeded();
   await shot(page, info, 'permissions-sources');
   await page.getByRole('radio', { name: 'Matrix' }).click();

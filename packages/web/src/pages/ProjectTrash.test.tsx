@@ -49,7 +49,7 @@ const task = {
   updated_at: '2026-12-20T18:00:00.000Z',
 } as unknown as Task;
 
-const pages = (project: Project, tab: string) =>
+const pages = (project: Project, tab: string, tasks: Task[] = [task]) =>
   Object.values(
     renderBothModes(
       <Routes>
@@ -59,7 +59,7 @@ const pages = (project: Project, tab: string) =>
         location: `/projects/shop/${tab}`,
         seed: (c) => {
           c.setQueryData(projectKey('shop'), project);
-          c.setQueryData(boardKey(project.id), [task]);
+          c.setQueryData(boardKey(project.id), tasks);
         },
       },
     ),
@@ -86,6 +86,20 @@ describe('a project in the trash', () => {
     }
     for (const html of pages(shop, 'board')) {
       expect(html).toContain('title="New task"');
+      expect(html).not.toContain('data-testid="project-trash"');
+    }
+  });
+
+  it('offers no new task on an empty board either; other projects have it in the message', () => {
+    for (const html of pages(trashed, 'board', [])) {
+      expect(html).not.toContain('title="New task"');
+      expect(html).not.toContain('+ Task');
+      expect(html).not.toContain('No tasks yet');
+    }
+    for (const html of pages(shop, 'board', [])) {
+      // An empty board has the button in its message (VM-2742).
+      expect(html).toContain('No tasks yet');
+      expect(html).toMatch(/Task<\/button>/);
       expect(html).not.toContain('data-testid="project-trash"');
     }
   });
