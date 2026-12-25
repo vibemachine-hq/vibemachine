@@ -6,6 +6,8 @@ import { errorLine, failedTests, flakyFailures, flakyTests, githubReport } from 
 import {
   classify,
   failedFiles,
+  FILE_FAILURE,
+  flakyReports,
   leakedErrors,
   leakNote,
   loadFactor,
@@ -55,6 +57,38 @@ describe('vitest rerun of failed files (VM-530)', () => {
     // No usable rerun report or an error outside the files: nothing counts as flaky.
     expect(classify(first, null).flaky).toEqual([]);
     expect(classify(first, { files: [], unattributed: true }).flaky).toEqual([]);
+  });
+  it('reports a file whose hook or import failed once, with its error (VM-3041)', () => {
+    const { files } = failedFiles(
+      {
+        success: false,
+        testResults: [
+          {
+            name: '/repo/hook.test.ts',
+            status: 'failed',
+            message: 'Hook timed out in 10000ms.\n    at hook (hook.test.ts:3)',
+            assertionResults: [
+              { status: 'skipped', fullName: 'a > x', failureMessages: [] },
+              { status: 'skipped', fullName: 'a > y', failureMessages: [] },
+            ],
+          },
+          {
+            name: '/repo/b.test.ts',
+            status: 'failed',
+            message: '',
+            assertionResults: [{ status: 'failed', fullName: 'b > x', failureMessages: ['Error: no'] }],
+          },
+        ],
+      },
+      '/repo',
+    );
+    expect(flakyReports(files)).toEqual([
+      { file: 'hook.test.ts', name: FILE_FAILURE, error: 'Hook timed out in 10000ms.' },
+      { file: 'b.test.ts', name: 'b > x', error: 'Error: no' },
+    ]);
+    // Never tolerated: with the hook failing none of the file's tests ran.
+    const q = [{ file: 'hook.test.ts', name: FILE_FAILURE }];
+    expect(splitQuarantined([files[0]], q).tolerated).toEqual([]);
   });
   it('keeps the options, drops file filters and the shard', () => {
     expect(rerunOptions(['packages/master', '-t', 'flips', '--shard', '1/2', '--bail=1', '--silent'])).toEqual([
