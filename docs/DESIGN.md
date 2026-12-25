@@ -668,7 +668,8 @@ luminance sits in 0.145–0.245, which keeps ≥ 3:1 against `--bg`, `--s1` and 
   colour never means two things), Dashboard accounts card (bars) and
   live run cards, runs list and run page (account), Usage › Breakdown › Accounts, the account pickers in settings.
 - A new account takes the first index no other account uses (all taken: the least used); the owner picks another in
-  the account's Edit dialog (8 × 8 swatch radio group, arrow keys move; a dot marks colours other accounts use) or
+  the account's Edit dialog (one square with "Change" beside the name, VM-2802; it opens the 8 × 8 swatch radio group in
+  a popover: arrow keys move, a click picks and closes; a dot marks colours other accounts use) or
   with `vibem account set <a> --color <n>`.
 ## Containers tab (SPEC §17.28, added 2026-11-25, drawn: `Containers`)
 Drawn as a project tab (`ProjectTabs` gains **Containers** after Workbench): summary line (counts, image/volume
