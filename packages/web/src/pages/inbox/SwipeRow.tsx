@@ -2,12 +2,21 @@
  * `SwipeRow` (task VM-935, design VM-928 artboard 11): the phone gestures of an inbox card. Touch (and pen) only — a
  * mouse never swipes. A horizontal drag moves the card over its under-layer (right: green, left: red, Open: neutral)
  * and arms at 40 % of the width; letting go armed runs the action. A vertical move is the page's scroll. A press held
- * still for `LONG_PRESS_MS` selects the card for bulk actions; text fields keep both for themselves. The click that ends a swipe or a long press is
- * swallowed, so the card does not open as well.
+ * still for `LONG_PRESS_MS` selects the card for bulk actions; text fields keep both for themselves. The click that
+ * ends a swipe or a long press is swallowed wherever it lands (`clickEater`), so the card does not open or lose its
+ * selection.
  */
 import { Check, ExternalLink, X } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { armedSide, gestureAxis, LONG_PRESS_MS, swipeOffset, type SwipeAction, type SwipeActions } from './swipe.js';
+import {
+  armedSide,
+  clickEater,
+  gestureAxis,
+  LONG_PRESS_MS,
+  swipeOffset,
+  type SwipeAction,
+  type SwipeActions,
+} from './swipe.js';
 
 interface Gesture {
   id: number;
@@ -87,15 +96,7 @@ export function SwipeRow({
   const box = useRef<HTMLDivElement>(null);
   const g = useRef<Gesture | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The click that follows a swipe or a long press must not open the card. Only that one: a gesture that ends without
-  // a click (most touch drags) must not eat the next tap, so it expires.
-  const swallow = useRef(false);
-  const swallowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const eatNextClick = () => {
-    swallow.current = true;
-    if (swallowTimer.current) clearTimeout(swallowTimer.current);
-    swallowTimer.current = setTimeout(() => (swallow.current = false), 600);
-  };
+  const [eater] = useState(() => clickEater(() => window, inOverlay));
   const [dx, setDx] = useState(0);
   const [settling, setSettling] = useState(false);
   const swipes = !disabled && (!!actions.right || !!actions.left);
@@ -107,7 +108,7 @@ export function SwipeRow({
   useEffect(
     () => () => {
       clear();
-      if (swallowTimer.current) clearTimeout(swallowTimer.current);
+      eater.disarm();
     },
     [],
   );
@@ -120,15 +121,11 @@ export function SwipeRow({
   };
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (inOverlay(e.target) || inTextField(e.target)) {
-      swallow.current = false;
-      return;
-    }
+    if (inOverlay(e.target) || inTextField(e.target)) return;
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
     // Buttons, checkboxes and links inside the card keep their own taps; a long press still works on them.
     const width = box.current?.getBoundingClientRect().width ?? 0;
     g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, width, pressed: false };
-    swallow.current = false;
     setSettling(false);
     clear();
     if (onLongPress) {
@@ -136,7 +133,7 @@ export function SwipeRow({
         const cur = g.current;
         if (!cur || cur.axis) return;
         cur.pressed = true;
-        eatNextClick();
+        eater.hold();
         navigator.vibrate?.(20);
         onLongPress();
       }, LONG_PRESS_MS);
@@ -169,7 +166,7 @@ export function SwipeRow({
     const cur = g.current;
     if (!cur || cur.id !== e.pointerId) return;
     if (cur.axis === 'x') {
-      eatNextClick();
+      eater.release();
       const side = armedSide(e.clientX - cur.x0, cur.width, actions);
       const action = side ? actions[side] : null;
       reset();
@@ -177,7 +174,12 @@ export function SwipeRow({
       return;
     }
     // The click comes when the finger lifts, however long it was held (VM-2911).
-    if (cur.pressed) eatNextClick();
+    if (cur.pressed) eater.release();
+    reset();
+  };
+
+  const cancel = () => {
+    if (g.current?.pressed) eater.release();
     reset();
   };
 
@@ -192,17 +194,7 @@ export function SwipeRow({
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
-      onPointerCancel={reset}
-      onContextMenu={(e) => {
-        // The phone's own long-press menu would cover the selection.
-        if (g.current?.pressed || swallow.current) e.preventDefault();
-      }}
-      onClickCapture={(e) => {
-        if (!swallow.current || inOverlay(e.target)) return;
-        swallow.current = false;
-        e.preventDefault();
-        e.stopPropagation();
-      }}
+      onPointerCancel={cancel}
     >
       {dx > 0 && actions.right ? <Layer action={actions.right} side="right" armed={armed === 'right'} /> : null}
       {dx < 0 && actions.left ? <Layer action={actions.left} side="left" armed={armed === 'left'} /> : null}

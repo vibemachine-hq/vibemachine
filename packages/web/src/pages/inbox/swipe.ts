@@ -82,3 +82,49 @@ export function gestureAxis(dx: number, dy: number): 'x' | 'y' | null {
   if (Math.abs(dx) < SLOP_PX && Math.abs(dy) < SLOP_PX) return null;
   return Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
 }
+
+/** A gesture that ends without a click (most touch drags) must not eat a later one: the wait for it ends after this. */
+export const CLICK_WAIT_MS = 600;
+
+/** An object, not `true`: Node's EventTarget (unit tests) does not remove a listener by the bare boolean. */
+const CAPTURE = { capture: true };
+
+/**
+ * Swallows the one click that ends a swipe or a long press. It listens on the window, not on the card: selection mode
+ * moves the card aside, so the finger may lift over the new checkbox next to it (VM-3030). While it waits it also keeps
+ * the phone's own long-press menu closed. A new press ends the wait: its click is its own. `skip`: targets whose clicks
+ * are never swallowed.
+ */
+export function clickEater(win: () => EventTarget, skip: (target: EventTarget | null) => boolean) {
+  let on: EventTarget | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const click = (e: Event) => {
+    if (skip(e.target)) return;
+    disarm();
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const menu = (e: Event) => e.preventDefault();
+  const disarm = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    on?.removeEventListener('click', click, CAPTURE);
+    on?.removeEventListener('contextmenu', menu, CAPTURE);
+    on?.removeEventListener('pointerdown', disarm, CAPTURE);
+    on = null;
+  };
+  /** The gesture is decided but the finger is still down: wait as long as it is held (VM-2911). */
+  const hold = () => {
+    disarm();
+    on = win();
+    on.addEventListener('click', click, CAPTURE);
+    on.addEventListener('contextmenu', menu, CAPTURE);
+    on.addEventListener('pointerdown', disarm, CAPTURE);
+  };
+  /** The finger lifted: its click comes now or never. */
+  const release = () => {
+    hold();
+    timer = setTimeout(disarm, CLICK_WAIT_MS);
+  };
+  return { hold, release, disarm };
+}
