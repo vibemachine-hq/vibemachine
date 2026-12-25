@@ -13,7 +13,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Chip, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE, QueryLoadError } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
@@ -174,10 +174,7 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
       {catalog.error ? (
         <Card>
           <CardHeader title="Catalog" />
-          <ErrorLine className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px]">
-            {`The catalog did not load: ${errorMessage(catalog.error)}`}
-            <Button onClick={() => void catalog.refetch()}>Retry</Button>
-          </ErrorLine>
+          <QueryLoadError what="the catalog" q={catalog} />
         </Card>
       ) : !catalog.data ? (
         <CatalogSkeleton />

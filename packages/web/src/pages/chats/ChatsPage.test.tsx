@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { renderBothModes } from '../../ui/renderModes.js';
 import { runbooksKey } from '../workshop/RunbooksPage.js';
 import {
   chatListQuery,
@@ -40,20 +41,27 @@ describe('chat queries (task 433)', () => {
 });
 
 describe('New chat dialog', () => {
+  const project = { id: 'P1', slug: 'shop', name: 'Shop', kind: 'product' } as unknown as Project;
+  const both = () => renderBothModes(<NewChatDialog project={project} onClose={() => undefined} href={() => '/'} />);
+
   it("opens on the project's defaults, not on Claude (VM-2613)", () => {
-    const project = { id: 'P1', slug: 'shop', name: 'Shop', kind: 'product' } as unknown as Project;
-    const html = renderToString(
-      <QueryClientProvider client={new QueryClient()}>
-        <StaticRouter location="/projects/shop/chats">
-          <NewChatDialog project={project} onClose={() => undefined} href={() => '/'} />
-        </StaticRouter>
-      </QueryClientProvider>,
-    );
-    const radios = [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)].map((m) => m[0]);
-    expect(radios).toHaveLength(3);
-    expect(radios.map((r) => r.includes('aria-checked="true"'))).toEqual([true, false, false]);
+    const { expert } = both();
+    expect(expert).toContain('<option value="default" selected="">Default</option>');
     // A model belongs to a provider: none is asked for with the default.
-    expect(html).not.toContain('default of the project');
+    expect(expert).not.toContain('aria-label="Model"');
+  });
+
+  it('the message comes first; what runs the chat is folded in simple mode, open in expert mode (VM-2770)', () => {
+    const { simple, expert } = both();
+    for (const html of [simple, expert]) {
+      expect(html).toContain('New chat · Shop');
+      expect(html.indexOf('<textarea')).toBeLessThan(html.indexOf('<select'));
+    }
+    expect(simple).toMatch(/<details data-on-demand="true" class[^>]*>.*More options/);
+    expect(simple).toContain('Thinking depth');
+    expect(simple).toContain('Machine');
+    expect(expert).not.toContain('<details');
+    expect(expert).toContain('Effort');
   });
 });
 

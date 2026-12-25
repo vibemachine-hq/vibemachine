@@ -10,7 +10,7 @@ import type { McpCheckList, McpServer } from '@vibem/shared';
 import { Check, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, toneVar, QueryLoadError } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { ROW, RowButton, RowLink, rowProps } from '../../ui/rowlink.js';
 import { ChoiceButton } from '../../ui/ChoiceButton.js';
@@ -104,7 +104,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
       <Card>
         <CardHeader title="MCP servers" right={<span className="font-mono">{servers.length || ''}</span>} />
         {catalog.error ? (
-          <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(catalog.error)}</ErrorLine>
+          <QueryLoadError what="the MCP servers" q={catalog} />
         ) : !catalog.data ? (
           <Note>Loading…</Note>
         ) : servers.length === 0 ? (

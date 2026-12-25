@@ -19,7 +19,7 @@ import { Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, type Tone } from '../ui/kit.js';
+import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, type Tone, QueryLoadError } from '../ui/kit.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { useGoneProjectName, useProjectMap, useProjects } from '../ui/projects.js';
 import { bringActiveIntoView } from '../ui/scroll.js';
@@ -637,16 +637,7 @@ export function SearchPage() {
         </Card>
       ) : search.isError ? (
         <Card>
-          <Note tone="red">
-            {`Search failed: ${errorMessage(search.error)}`}{' '}
-            <button
-              type="button"
-              className="font-semibold text-ac hover:underline"
-              onClick={() => void search.refetch()}
-            >
-              Retry
-            </button>
-          </Note>
+          <QueryLoadError what="the results" q={search} />
         </Card>
       ) : items.length === 0 ? (
         <Card>
@@ -744,7 +735,7 @@ function FileResults({ q, project }: { q: string; project: { id: string; slug: s
   if (files.isError) {
     return (
       <Card>
-        <Note tone="red">{`File search failed: ${errorMessage(files.error)}`}</Note>
+        <QueryLoadError what="the matching files" q={files} />
       </Card>
     );
   }

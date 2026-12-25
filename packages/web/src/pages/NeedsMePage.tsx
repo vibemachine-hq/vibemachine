@@ -1,27 +1,33 @@
 /**
  * 'Needs me' (task VM-1752): every open owner action of every project in one queue — inbox questions, decisions,
  * approvals, assumptions, owner checks, health items and the chat requests that wait (plans, diffs, owner actions,
- * sign-ins) — most blocking first, each with what it blocks, the recommended answer and its answer controls in place.
+ * sign-ins) — most blocking first, each with what it blocks and its answer controls in place, in the Inbox's own card
+ * (`inbox/ItemCard.tsx`).
  * *Accept all recommended* answers the safe kinds at once (never approvals, owner checks or chat requests). The Inbox
  * and the chats stay; each card opens its item there.
  */
-import { needsMeKindLabel, type InboxItem, type NeedsMeItem } from '@vibem/shared';
+import { needsMeKindLabel, type ChatRequest, type InboxItem, type NeedsMeItem } from '@vibem/shared';
 import { hideMarkers } from '@vibem/shared/light';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, CircleCheck, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { CircleCheck, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { useId, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ChatRequestCard } from '../transcript/ChatRequestCard.js';
+import { RequestFrameless } from '../transcript/chatRequestParts.js';
 import { Markdown } from '../transcript/markdown.js';
-import { ENTITY_HIT, EntityLink } from '../ui/EntityLink.js';
-import { ago, plural } from '../ui/format.js';
-import { Chip, EmptyState, ErrorLine, LoadError, Pill, type Tone } from '../ui/kit.js';
+import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
+import { ago, fullTime, plural } from '../ui/format.js';
+import { Chip, EmptyState, ErrorLine, LoadError, Pill, SCROLL_FADE } from '../ui/kit.js';
+import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { useProjectByRef } from '../ui/projects.js';
-import { ExpertOnly, useKitMode } from '../ui/simple.js';
+import { SHEET_FIELD, Sheet } from '../ui/Sheet.js';
+import { useKitMode } from '../ui/simple.js';
 import { Button, INPUT } from './controls.js';
 import { sendInChunks } from './inbox/bulk-pending.js';
-import { CardAnswers } from './inbox/CardAnswers.js';
+import { cardControls } from './inbox/answers.js';
+import { CARD_LINK } from './inbox/CardAnswers.js';
+import { CardFrame, ItemCard, Pills } from './inbox/ItemCard.js';
 import {
   acceptPlan,
   blockHref,
@@ -38,13 +44,6 @@ import {
 } from './needs-me/model.js';
 import { useNeedsMe } from './needs-me/query.js';
 import { latestError } from '../lib/latestError.js';
-
-function kindTone(item: NeedsMeItem): Tone {
-  if (item.kind === 'approval' || item.kind === 'owner_task') return 'ac';
-  if (item.kind === 'health' || item.kind === 'limit' || item.kind === 'node') return 'red';
-  if (item.source === 'chat_request') return 'blue';
-  return 'gray';
-}
 
 export function NeedsMePage() {
   const q = useNeedsMe();
@@ -75,6 +74,31 @@ export function NeedsMePage() {
     setParams(next, { replace: true });
   };
   const plan = acceptPlan(shown);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const projectSelect =
+    projects.length > 1 || project ? (
+      <select
+        aria-label="Project"
+        className={`${INPUT} h-8 w-auto max-w-[220px] max-md:h-11 max-md:w-full max-md:max-w-none`}
+        value={project ?? ''}
+        onChange={(e) => setParam('project', e.target.value || null)}
+      >
+        <option value="">Every project</option>
+        {projects.map((p) => (
+          <option key={p.slug} value={p.slug}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    ) : null;
+  const chips = NEEDS_ME_GROUPS.map((g) =>
+    g === 'all' || g === group || counts[g] ? (
+      <Chip key={g} active={group === g} count={counts[g]} onClick={() => setParam('show', g === 'all' ? null : g)}>
+        {NEEDS_ME_GROUP_LABELS[g]}
+      </Chip>
+    ) : null,
+  );
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: needsMeKey });
@@ -155,35 +179,54 @@ export function NeedsMePage() {
       ) : null}
 
       {all.length ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Show">
-          {projects.length > 1 || project ? (
-            <select
-              aria-label="Project"
-              className={`${INPUT} h-8 w-auto max-w-[220px] max-md:h-11 max-md:w-full max-md:max-w-none`}
-              value={project ?? ''}
-              onChange={(e) => setParam('project', e.target.value || null)}
+        phone && projectSelect ? (
+          // One row on phones, the kinds in a sheet, as in the Inbox (VM-2767).
+          <div className="flex min-w-0 items-center gap-2" role="group" aria-label="Show">
+            <div className="min-w-0 flex-1">{projectSelect}</div>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={group === 'all' ? 'Filter' : `Filter (${NEEDS_ME_GROUP_LABELS[group]})`}
+              onClick={() => setSheetOpen(true)}
+              className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2"
             >
-              <option value="">Every project</option>
-              {projects.map((p) => (
-                <option key={p.slug} value={p.slug}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          ) : null}
-          {NEEDS_ME_GROUPS.map((g) =>
-            g === 'all' || g === group || counts[g] ? (
-              <Chip
-                key={g}
-                active={group === g}
-                count={counts[g]}
-                onClick={() => setParam('show', g === 'all' ? null : g)}
-              >
-                {NEEDS_ME_GROUP_LABELS[g]}
-              </Chip>
-            ) : null,
-          )}
-        </div>
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              {group === 'all' ? null : (
+                <span className="absolute -top-1 -right-1 min-w-4 rounded-full bg-ac px-1 text-center font-mono text-[10px] leading-4 font-semibold text-ac-tx">
+                  1
+                </span>
+              )}
+            </button>
+          </div>
+        ) : (
+          <div
+            className={`flex min-w-0 items-center gap-1.5 md:flex-wrap max-md:overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}
+            role="group"
+            aria-label="Show"
+          >
+            {projectSelect}
+            {chips}
+          </div>
+        )
+      ) : null}
+      {phone && sheetOpen ? (
+        <Sheet
+          title="Filter"
+          label="Filter"
+          aside={
+            <button type="button" onClick={showEveryProject} className="h-11 px-2 text-[13px] text-blue">
+              Reset
+            </button>
+          }
+          onClose={() => setSheetOpen(false)}
+        >
+          <div className="flex flex-col gap-1 px-4 pb-3">
+            <span className={SHEET_FIELD}>Kind</span>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Kind">
+              {chips}
+            </div>
+          </div>
+        </Sheet>
       ) : null}
 
       {q.error && !q.data ? (
@@ -223,7 +266,7 @@ export function NeedsMePage() {
       <ul className="flex min-w-0 flex-col gap-2" aria-label="Owner actions">
         {shown.map((item) => (
           <li key={`${item.source}:${item.id}`}>
-            <NeedsMeCard item={item} onDone={refresh} />
+            <NeedsMeCard item={item} acceptAll={plan.ids.length > 0} onDone={refresh} />
           </li>
         ))}
       </ul>
@@ -231,156 +274,217 @@ export function NeedsMePage() {
   );
 }
 
-/**
- * One owner action. Simple mode (VM-2202) drops what repeats inside the card: the "Recommended X" line (the ★ on the
- * option button says it), a health item's "Blocks node …" (the title names the node) and "Open in Inbox" (the head
- * has Open ↗); "Blocks" reads "Holds up".
- */
-export function NeedsMeCard({ item, onDone }: { item: NeedsMeItem; onDone: () => void }) {
-  const navigate = useNavigate();
-  const simple = useKitMode() === 'simple';
-  const href = itemHref(item);
-  const blocks = simple && item.kind === 'health' ? item.blocks.filter((b) => b.type !== 'node') : item.blocks;
+/** Opens the item where it lives: its Inbox card, or the chat it was asked in. */
+function OpenLink({ item }: { item: NeedsMeItem }) {
   return (
-    <article
-      className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
-      aria-label={item.title}
-      data-testid="needs-me-item"
-      data-kind={item.kind}
+    <Link
+      to={itemHref(item)}
+      className="absolute top-1 right-1.5 z-[1] inline-flex h-8 items-center rounded-md px-2 text-[12px] text-tx2 hover:bg-s3 hover:text-tx max-md:h-11 max-md:px-3"
+      aria-label={`Open ${item.title}`}
     >
-      <div className="flex min-w-0 flex-col gap-1 px-3 pt-2.5 pb-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-tx3">
-          <Pill tone={kindTone(item)}>{needsMeKindLabel(item.kind)}</Pill>
-          {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
-          {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
+      Open
+    </Link>
+  );
+}
+const OPEN_ROOM = 'pr-16';
+
+/** What an item holds up. */
+function BlocksLine({ item }: { item: NeedsMeItem }) {
+  const simple = useKitMode() === 'simple';
+  const blocks = simple && item.kind === 'health' ? item.blocks.filter((b) => b.type !== 'node') : item.blocks;
+  if (!blocks.length) return null;
+  return (
+    <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-tx2" data-testid="needs-me-blocks">
+      <span className="text-tx3">{simple ? 'Holds up' : 'Blocks'}</span>
+      {blocks.map((b, i) => {
+        const to = blockHref(b, item.project);
+        const text = b.status && b.type === 'task' ? `${b.label} (${b.status.replace(/_/g, ' ')})` : b.label;
+        return (
+          <span key={`${b.type}:${b.id}`} className="min-w-0 [overflow-wrap:anywhere]">
+            {i > 0 ? <span className="mr-1.5 text-tx3">·</span> : null}
+            {to ? (
+              <Link className="hover:underline" to={to}>
+                {text}
+              </Link>
+            ) : (
+              text
+            )}
+          </span>
+        );
+      })}
+    </p>
+  );
+}
+
+/**
+ * One owner action. An inbox item is the Inbox's own card (`ItemCard`, VM-2767) with what it blocks, its details and
+ * Open; a chat request is its window, full width, in the same frame. Simple mode (VM-2202): "Blocks" reads "Holds up"
+ * and a health item's "Blocks node …" is left out (the title names the node). `acceptAll`: the page offers *Accept all
+ * recommended*, so an item it skips says so.
+ */
+export function NeedsMeCard({
+  item,
+  acceptAll = false,
+  onDone,
+}: {
+  item: NeedsMeItem;
+  acceptAll?: boolean;
+  onDone: () => void;
+}) {
+  if (item.inbox) return <InboxItemCard item={item} inbox={item.inbox} acceptAll={acceptAll} onDone={onDone} />;
+  if (item.request) return <RequestItemCard item={item} request={item.request} />;
+  return null;
+}
+
+function frameOf(item: NeedsMeItem) {
+  return {
+    'aria-label': item.title,
+    'data-testid': 'needs-me-item',
+    'data-kind': item.kind,
+    className: 'border-bd bg-s1',
+  };
+}
+
+function RequestItemCard({ item, request }: { item: NeedsMeItem; request: ChatRequest }) {
+  return (
+    <CardFrame {...frameOf(item)} tone="ac">
+      <OpenLink item={item} />
+      <div className={`flex min-w-0 flex-wrap items-center gap-1.5 px-3 pt-2.5 text-[12px] text-tx3 ${OPEN_ROOM}`}>
+        <Pill tone="blue">{needsMeKindLabel(item.kind).toLowerCase()}</Pill>
+        {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
+        {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
+        <span className="flex min-w-0 flex-1 basis-32 items-center gap-1 md:justify-end">
           {item.project ? (
-            <EntityLink
-              to={{ kind: 'project', slug: item.project.slug, internal: item.project.internal }}
-              className={`min-w-0 break-words [overflow-wrap:anywhere] ${ENTITY_HIT}`}
-            >
-              {item.project.name}
-            </EntityLink>
+            <span className={ENTITY_TRUNCATE}>
+              <EntityLink
+                to={{ kind: 'project', slug: item.project.slug, internal: item.project.internal }}
+                className={ENTITY_HIT}
+                title={item.project.name}
+              >
+                {item.project.name}
+              </EntityLink>
+            </span>
           ) : (
             <span>Global</span>
           )}
           <span aria-hidden>·</span>
-          <span className="shrink-0">{ago(item.created_at)}</span>
-          <span className="flex-1" />
-          <Link
-            to={href}
-            className="inline-flex shrink-0 items-center gap-0.5 text-tx2 hover:text-tx max-md:min-h-11"
-            aria-label={`Open ${item.title}`}
-          >
-            Open <ArrowUpRight size={13} aria-hidden />
-          </Link>
-        </div>
-        {/* A chat request's window below carries its title. */}
-        {item.request ? null : (
-          <h3 className="text-[14px] font-semibold break-words [overflow-wrap:anywhere]">{item.title}</h3>
-        )}
-        {blocks.length ? (
-          <p
-            className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-tx2"
-            data-testid="needs-me-blocks"
-          >
-            <span className="text-tx3">{simple ? 'Holds up' : 'Blocks'}</span>
-            {blocks.map((b, i) => {
-              const to = blockHref(b, item.project);
-              const text = b.status && b.type === 'task' ? `${b.label} (${b.status.replace(/_/g, ' ')})` : b.label;
-              return (
-                <span key={`${b.type}:${b.id}`} className="min-w-0 [overflow-wrap:anywhere]">
-                  {i > 0 ? <span className="mr-1.5 text-tx3">·</span> : null}
-                  {to ? (
-                    <Link className="hover:underline" to={to}>
-                      {text}
-                    </Link>
-                  ) : (
-                    text
-                  )}
-                </span>
-              );
-            })}
-          </p>
-        ) : null}
-        {item.recommended && !simple ? (
-          <p className="text-[12px] text-tx2" data-testid="needs-me-recommended">
-            <span className="text-tx3">Recommended</span> {item.recommended.label}
-            {!item.accept && item.accept_skip && item.source === 'inbox' ? (
-              <span className="text-tx3"> · answered one by one</span>
-            ) : null}
-          </p>
-        ) : null}
+          <time dateTime={item.created_at} title={fullTime(item.created_at)} className="shrink-0 font-mono">
+            {ago(item.created_at)}
+          </time>
+        </span>
       </div>
-      {item.inbox ? (
-        <InboxAnswer item={item.inbox} onDone={onDone} onOpen={() => navigate(href)} />
-      ) : item.request ? (
-        <div className="min-w-0 px-3 pb-2.5">
-          <ChatRequestCard request={item.request} />
-        </div>
-      ) : null}
-    </article>
+      <div className="min-w-0 px-3 pt-1.5 pb-2.5">
+        <RequestFrameless value={true}>
+          <ChatRequestCard request={request} />
+        </RequestFrameless>
+      </div>
+    </CardFrame>
   );
 }
 
-/** The inbox card's own answer controls; health and items answered in the card (secrets, re-logins) open the Inbox. */
-function InboxAnswer({ item, onDone, onOpen }: { item: InboxItem; onDone: () => void; onOpen: () => void }) {
+/** The Inbox's card with its answer controls; items answered in the full card (secrets, re-logins) open the Inbox. */
+function InboxItemCard({
+  item,
+  inbox,
+  acceptAll,
+  onDone,
+}: {
+  item: NeedsMeItem;
+  inbox: InboxItem;
+  acceptAll: boolean;
+  onDone: () => void;
+}) {
+  const navigate = useNavigate();
+  const open = () => navigate(itemHref(item));
   const [details, setDetails] = useState(false);
+  const detailsId = useId();
   const answer = useMutation({
     mutationFn: (v: { option: string; text?: string | undefined }) =>
       api.ops.answerInboxItem({
-        params: { id: item.id },
+        params: { id: inbox.id },
         body: { option: v.option, ...(v.text ? { text: v.text } : {}) },
       }) as Promise<InboxItem>,
     onSuccess: onDone,
   });
   const acknowledge = useMutation({
-    mutationFn: () => api.ops.acknowledgeInboxItems({ body: { ids: [item.id] } }),
+    mutationFn: () => api.ops.acknowledgeInboxItems({ body: { ids: [inbox.id] } }),
     onSuccess: onDone,
   });
-  const context = hideMarkers(item.context);
+  const sending = answer.isPending || acknowledge.isPending;
+  const error = latestError(answer, acknowledge);
+  const context = hideMarkers(inbox.context);
+  const toggle = context ? (
+    <button
+      type="button"
+      className={CARD_LINK}
+      aria-expanded={details}
+      aria-controls={detailsId}
+      onClick={() => setDetails((d) => !d)}
+    >
+      {details ? 'Hide details' : inbox.type === 'owner_task' ? 'Show steps' : 'Show details'}
+    </button>
+  ) : null;
+  // The answer row holds the toggle beside Add note; a card without one has its own row of buttons.
+  const answers = cardControls(inbox).layout !== 'none';
+  const button =
+    inbox.type === 'health' ? (
+      <Button onClick={() => acknowledge.mutate()}>Got it</Button>
+    ) : inbox.has_owner_value || inbox.account_id || inbox.type === 'node' ? (
+      <Button onClick={open}>Answer in the Inbox</Button>
+    ) : null;
+  const row = button || (!answers && toggle);
   return (
-    <>
-      {context ? (
-        <div className="px-3 pb-2">
-          <button
-            type="button"
-            className="text-[12px] text-tx3 hover:text-tx max-md:min-h-11"
-            aria-expanded={details}
-            onClick={() => setDetails((d) => !d)}
-          >
-            {details ? 'Hide details' : item.type === 'owner_task' ? 'Show steps' : 'Show details'}
-          </button>
-          {details ? <Markdown text={context} className="mt-1 text-[13px]" /> : null}
-        </div>
-      ) : null}
-      {answer.isPending || acknowledge.isPending ? (
-        <p className="px-3 pb-2.5 text-[12px] text-tx3">Sending…</p>
-      ) : (
-        <CardAnswers
-          item={item}
-          focused={false}
-          armed={null}
-          onAnswer={(option, text) => answer.mutate({ option, text })}
-          onWords={onOpen}
+    <ItemCard
+      item={inbox}
+      frame={frameOf(item)}
+      corner={<OpenLink item={item} />}
+      cornerRoom={OPEN_ROOM}
+      pills={
+        <Pills
+          item={inbox}
+          project={item.project?.name ?? 'Global'}
+          projectLink={item.project ? { slug: item.project.slug, internal: item.project.internal, exists: true } : null}
         />
-      )}
-      {item.type === 'health' ? (
-        <div className="flex flex-wrap gap-2 px-3 pb-2.5">
-          <Button disabled={acknowledge.isPending} onClick={() => acknowledge.mutate()}>
-            Got it
-          </Button>
-          <ExpertOnly>
-            <Button onClick={onOpen}>Open in Inbox</Button>
-          </ExpertOnly>
-        </div>
-      ) : item.has_owner_value || item.account_id || item.type === 'node' ? (
-        <div className="flex flex-wrap gap-2 px-3 pb-2.5">
-          <Button onClick={onOpen}>Answer in the Inbox</Button>
-        </div>
-      ) : null}
-      {latestError(answer, acknowledge) ? (
-        <ErrorLine className="px-3 pb-2.5 text-[12px]">{errorMessage(latestError(answer, acknowledge))}</ErrorLine>
-      ) : null}
-    </>
+      }
+      actions={
+        sending ? (
+          <p className="px-3 pb-2.5 text-[12px] text-tx3">Sending…</p>
+        ) : row ? (
+          <div className="flex flex-wrap items-center gap-2 px-3 pb-2.5">
+            {button}
+            {answers ? null : toggle}
+          </div>
+        ) : null
+      }
+      answers={
+        answers && !sending
+          ? {
+              focused: false,
+              armed: null,
+              onAnswer: (option, text) => answer.mutate({ option, text }),
+              onWords: open,
+              beside: toggle,
+              footStart:
+                acceptAll && item.recommended && !item.accept ? (
+                  <span data-testid="needs-me-not-accepted" title={item.accept_skip ?? undefined}>
+                    not in Accept all
+                  </span>
+                ) : null,
+            }
+          : undefined
+      }
+      footer={
+        <>
+          {details && context ? (
+            <div id={detailsId} className="px-3 pb-2.5">
+              <Markdown text={context} className="text-[13px]" />
+            </div>
+          ) : null}
+          {error ? <ErrorLine className="px-3 pb-2.5 text-[12px]">{errorMessage(error)}</ErrorLine> : null}
+        </>
+      }
+    >
+      <BlocksLine item={item} />
+    </ItemCard>
   );
 }

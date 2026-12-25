@@ -28,7 +28,18 @@ import { Composer } from '../../ui/Composer.js';
 import { draftSent, useDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
-import { Card, CardHeader, ErrorLine, LoadError, Note, Pill, RefreshError, type Tone } from '../../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  ErrorLine,
+  LoadError,
+  Note,
+  Pill,
+  RefreshError,
+  type Tone,
+  QueryLoadError,
+  QueryRefreshError,
+} from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, ConfirmDialog, Dialog } from '../controls.js';
 import { INPUT_FIT } from '../../ui/fields.js';
@@ -197,7 +208,7 @@ export function ProvisionsCard() {
   });
   const [clearing, setClearing] = useState(false);
   // A failed refresh keeps the last list, with its open dialog (VM-2568).
-  if (probes.error && !probes.data) return <Note tone="red">{errorMessage(probes.error)}</Note>;
+  if (probes.error && !probes.data) return <QueryLoadError what="the machines being added" q={probes} />;
   const list = probes.data ?? [];
   const latest = (probeId: string) => (sessions.data ?? []).find((s) => s.probe_id === probeId);
   const clearable = (sessions.data ?? []).filter((s) => s.status === 'cancelled' || s.status === 'failed').length;
@@ -228,7 +239,7 @@ export function ProvisionsCard() {
               </span>
             }
           />
-          {probes.error ? <Note tone="red">{`Could not refresh: ${errorMessage(probes.error)}`}</Note> : null}
+          <QueryRefreshError what="the machines being added" q={probes} />
           {sessions.error && !sessions.data ? (
             <LoadError
               what="the provisioning sessions"
@@ -419,7 +430,7 @@ export function ProvisionDetail() {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
         <BackLink />
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the session" q={q} />
       </div>
     );
   }

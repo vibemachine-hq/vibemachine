@@ -37,8 +37,7 @@ import { ConfigSyncFact, ConfigSyncPanel, useConfigSync } from './ConfigSyncPane
 import { SaveAsTemplateRow } from '../templates/Templates.js';
 import { ExportProjectRow } from '../projects/ProjectArchive.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, StatusPill } from '../../ui/kit.js';
-import { ConfigLoadError } from './ConfigLoadError.js';
+import { Card, CardHeader, ErrorLine, Note, StatusPill, QueryLoadError } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
@@ -171,15 +170,7 @@ export function ProjectSettings({ project }: { project: Project }) {
   const rows = rowsOf(doc.data);
   // A failed read of the project config (VM-2088): the sections that describe or edit it say so with Retry instead of
   // showing the platform defaults as this project's values.
-  const loadError =
-    doc.error && !doc.data ? (
-      <ConfigLoadError
-        error={doc.error}
-        what="the project's settings"
-        retrying={doc.isFetching}
-        onRetry={() => void doc.refetch()}
-      />
-    ) : null;
+  const loadError = doc.error && !doc.data ? <QueryLoadError what="the project's settings" q={doc} /> : null;
   const plainNav = useKitMode() === 'simple';
   const counts = new Map<string, number>();
   counts.set(

@@ -10,10 +10,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UsageBreakdown, UsageGroup } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
 import { CsvButton, csvName } from '../../ui/csv.js';
-import { Card, CardHeader, Chip, ModePill, Note, SCROLL_FADE, StatusPill } from '../../ui/kit.js';
+import { ModePill, Card, CardHeader, Chip, Note, SCROLL_FADE, StatusPill, QueryLoadError } from '../../ui/kit.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
 import { AccountDot } from '../../ui/accountColors.js';
 import { useUsageAccounts } from '../../ui/usageAccounts.js';
@@ -253,7 +253,7 @@ function SpendCard({
         </div>
       </div>
       {q.error && !q.data ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the spending" q={q} />
       ) : !b ? (
         <Note>Loading…</Note>
       ) : b.groups.length === 0 ? (
@@ -440,7 +440,7 @@ function TopTasks({ win, project }: PeriodProps) {
         wrap
       />
       {q.error && !q.data ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the most expensive tasks" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
@@ -524,7 +524,7 @@ function TopRuns({ win, slug, project }: PeriodProps) {
         wrap
       />
       {q.error && !q.data ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the most expensive runs" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (

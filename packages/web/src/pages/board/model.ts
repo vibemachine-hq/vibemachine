@@ -406,17 +406,17 @@ export interface Flag {
   tone: FlagTone;
 }
 
-/** `merged 1a2b3c4` (the newest repo merge; `+N` more repos) or `not merged yet` (VM-1647). */
-export function mergedFlag(t: Pick<Task, 'merged'>): Flag {
+/** `merged 1a2b3c4` (the newest repo merge; `+N` more repos, VM-1647); null before the merge, normal in Review (VM-2751). */
+export function mergedFlag(t: Pick<Task, 'merged'>): Flag | null {
   const merges = Object.values(t.merged ?? {}).sort((a, b) => (a.at < b.at ? 1 : -1));
-  if (!merges.length) return { label: 'not merged yet', tone: 'tx2' };
+  if (!merges.length) return null;
   const more = merges.length > 1 ? ` +${merges.length - 1}` : '';
   return { label: `merged ${merges[0]!.sha.slice(0, 7)}${more}`, tone: 'green' };
 }
 
 /**
- * Card flags (DESIGN TaskCard): blocked, waiting, verified, rejected (attempts > 0 while open), owner review, merged /
- * not merged yet on review cards.
+ * Card flags (DESIGN TaskCard): blocked, waiting, verified, rejected (attempts > 0 while open), owner review, merged on
+ * review cards.
  */
 export function taskFlags(t: Task): Flag[] {
   const flags: Flag[] = [];
@@ -429,8 +429,9 @@ export function taskFlags(t: Task): Flag[] {
   if (t.owner_review && t.status !== 'done' && t.status !== 'cancelled') {
     flags.push({ label: 'owner review', tone: 'yellow' });
   }
-  // Workflow v2 per-task merge (VM-1647): a review card says whether its work is on the merge branch yet.
-  if (t.status === 'review') flags.push(mergedFlag(t));
+  // Workflow v2 per-task merge (VM-1647): a review card says when its work is on the merge branch.
+  const merged = t.status === 'review' ? mergedFlag(t) : null;
+  if (merged) flags.push(merged);
   // Untrusted external content (VM-844): until approved it never becomes work for a run.
   if (t.untrusted) flags.push({ label: 'untrusted', tone: t.trust_approved_by ? 'yellow' : 'red' });
   return flags;
@@ -1315,7 +1316,7 @@ export function priorityOption(p: number, mode: UiMode): string {
 export interface CardMeta {
   /** The priority pill's text; null = no pill (Normal in simple mode). */
   priority: string | null;
-  /** The source tag (owner / agent / project:…). */
+  /** The source in the last line (agent / project:…; the owner's own tasks name none). */
   source: boolean;
   /** The cost: always when there is one, or only an outlier. */
   cost: 'always' | 'outlier';

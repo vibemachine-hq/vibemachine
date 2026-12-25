@@ -14,9 +14,9 @@ import type {
   MasterUpdateTask,
 } from '@vibem/shared';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, type Tone, QueryLoadError } from '../../ui/kit.js';
 
 export const MASTER_UPDATES_KEY = ['system', 'updates'] as const;
 
@@ -184,7 +184,7 @@ export function WhatsNewCard() {
         right={updates[0] ? <Pill tone="green">{`updated ${ago(updates[0].at)}`}</Pill> : null}
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the updates" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : updates.length === 0 ? (

@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, QueryLoadError } from '../../ui/kit.js';
 import { useTrash } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
 
@@ -197,7 +197,7 @@ export function TrashList() {
     },
   });
   const items = trash.data ?? [];
-  if (trash.error) return <Note tone="red">{errorMessage(trash.error)}</Note>;
+  if (trash.error) return <QueryLoadError what="the trash" q={trash} />;
   if (trash.isPending) return <Note>Loading…</Note>;
   if (!items.length) {
     return <EmptyState title="The trash is empty">Deleted projects stay here until they are purged.</EmptyState>;

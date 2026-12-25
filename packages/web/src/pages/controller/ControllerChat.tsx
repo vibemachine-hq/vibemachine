@@ -54,7 +54,7 @@ import {
   useRunTranscript,
   type ExpandAllControl,
 } from '../../transcript/Transcript.js';
-import { ErrorLine, Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { ErrorLine, Note, Pill, RunStatusPill, QueryLoadError } from '../../ui/kit.js';
 import { useKitMode, usePlain } from '../../ui/simple.js';
 import { usd } from '../../ui/format.js';
 import type { TranscriptStats } from '../../transcript/model.js';
@@ -938,7 +938,7 @@ export function ControllerChat({
           ) : null}
           {confirmActor ? <Confirmations actor={confirmActor} /> : null}
           {session.error ? (
-            <Note tone="red">{errorMessage(session.error)}</Note>
+            <QueryLoadError what="the chat" q={session} />
           ) : session.isPending ? (
             <Note>Loading…</Note>
           ) : (

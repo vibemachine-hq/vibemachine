@@ -9,7 +9,7 @@ import { useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useNow } from '../lib/pageClock.js';
 import { ago } from '../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError, errorWithoutData, QueryRefreshError } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';
 
 export const JOIN_TOKENS_KEY = ['tokens', 'join'] as const;
@@ -165,7 +165,8 @@ export function JoinTokensCard() {
   return (
     <Card>
       <CardHeader title="Join tokens" right={<span className="font-mono">{q.data ? tokens.length : ''}</span>} />
-      {q.error ? <Note tone="red">{errorMessage(q.error)}</Note> : null}
+      {errorWithoutData(q) ? <QueryLoadError what="the join tokens" q={q} /> : null}
+      <QueryRefreshError what="the join tokens" q={q} />
       {q.isPending ? <Note>Loading…</Note> : null}
       {q.data && tokens.length === 0 ? (
         <Note>

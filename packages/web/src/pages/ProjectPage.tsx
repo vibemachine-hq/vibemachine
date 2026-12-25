@@ -11,7 +11,16 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Form
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
-import { EmptyState, ErrorLine, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
+import {
+  EmptyState,
+  ErrorLine,
+  FullAccessPill,
+  Note,
+  Pill,
+  SCROLL_FADE,
+  StatusPill,
+  QueryLoadError,
+} from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type IndicatorBox } from '../ui/motion.js';
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
@@ -256,14 +265,7 @@ export function ProjectPage() {
   if (notFound || (q.error && q.data === undefined)) {
     return (
       <EmptyState title={notFound ? 'Project not found' : 'Project not loaded'}>
-        {notFound ? `There is no project “${slug}”.` : errorMessage(q.error)}{' '}
-        {notFound ? null : (
-          <>
-            <Button onClick={() => void q.refetch()} disabled={q.isFetching}>
-              {q.isFetching ? 'Retrying…' : 'Retry'}
-            </Button>{' '}
-          </>
-        )}
+        {notFound ? `There is no project “${slug}”.` : <QueryLoadError what="the project" q={q} />}{' '}
         <Link className="text-blue hover:underline" to="/projects">
           All projects
         </Link>

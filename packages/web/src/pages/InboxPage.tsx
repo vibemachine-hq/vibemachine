@@ -19,7 +19,6 @@ import type {
   Project,
   PipelineRunDetail,
   UiMode,
-  Urgency,
 } from '@vibem/shared';
 import {
   CONTROLLER_REQUEST_CAUSE_LABELS,
@@ -56,13 +55,13 @@ import { api, ApiError, errorMessage, isNotFound } from '../lib/api.js';
 import { listInboxAll, type InboxList } from '../lib/inbox.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { Markdown } from '../transcript/markdown.js';
-import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
+import { ago, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { shortcutKey } from '../ui/shortcutKey.js';
-import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, toneVar, type Tone } from '../ui/kit.js';
-import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
-import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
-import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink, type EntityRef } from '../ui/EntityLink.js';
+import { Card, Chip, EmptyState, Note, SCROLL_FADE, StatusPill, toneVar, QueryLoadError } from '../ui/kit.js';
+import { OnDemand, useKitMode } from '../ui/simple.js';
+import { ROW, rowProps } from '../ui/rowlink.js';
+import { ENTITY_HIT, EntityLink, type EntityRef } from '../ui/EntityLink.js';
 import { useAllProjects, useProjects } from '../ui/projects.js';
 import { useComposerKeys } from '../ui/composerKeys.js';
 import { afterSend } from '../ui/drafts.js';
@@ -90,14 +89,8 @@ import { ReasonDialog, type ReasonSend } from './inbox/ReasonDialog.js';
 import { BulkBar, GroupSelectBox, SelectBox, useSelection } from './inbox/BulkBar.js';
 import { DiscussPanel, SuggestionStrip } from './inbox/DiscussPanel.js';
 import { controllerName, type SuggestionView } from './inbox/discuss.js';
-import {
-  AnsweredRow,
-  CardAnswers,
-  DefaultMark,
-  RecommendedMark,
-  UndoToast,
-  useCardOutOfView,
-} from './inbox/CardAnswers.js';
+import { AnsweredRow, DefaultMark, RecommendedMark, UndoToast, useCardOutOfView } from './inbox/CardAnswers.js';
+import { edgeTone, healthOutcome, ItemCard, Pills, untilText, type ProjectInfo } from './inbox/ItemCard.js';
 import { swipeActions, type SwipeAction } from './inbox/swipe.js';
 import { SwipeRow } from './inbox/SwipeRow.js';
 import { useHeldAnswers, type HeldAnswer, type HeldAnswers } from './inbox/pending.js';
@@ -197,89 +190,6 @@ export function parseType(v: string | null): InboxType | null {
 /** A, B, C … Z, then 27, 28 … */
 export function optionLetter(index: number): string {
   return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
-}
-
-/** Colour of the type pill: approvals and blocked orange, questions/decisions blue, proposals yellow, limits red. */
-export function typeTone(type: InboxType): Tone {
-  switch (type) {
-    case 'approval':
-    case 'blocked':
-    case 'owner_task':
-      return 'ac';
-    // Updates (task VM-486), the morning digest (task VM-200) and notices (task VM-882) are calm information, never
-    // red: failures are `health` items.
-    case 'question':
-    case 'decision':
-    case 'update':
-    case 'digest':
-    case 'report':
-    case 'notice':
-      return 'blue';
-    case 'proposal':
-      return 'yellow';
-    case 'limit':
-    case 'health':
-      return 'red';
-    default:
-      return 'gray';
-  }
-}
-
-/** Colour of the card's left edge: urgent items red, else the type colour. */
-export function edgeTone(type: InboxType, urgency: Urgency): Tone {
-  return urgency === 'urgent' ? 'red' : typeTone(type);
-}
-
-export function typeLabel(type: InboxType): string {
-  // Health items (task VM-125) read as "System health".
-  if (type === 'health') return 'system health';
-  // `vibem assume` items (task VM-97) read as "agent decision".
-  if (type === 'assumption') return 'agent decision';
-  // The updates digest and the summary of automatic updates (task VM-486).
-  if (type === 'update') return 'updates';
-  // The morning digest item (task VM-200).
-  if (type === 'digest') return 'morning digest';
-  // The weekly project report (task VM-1778).
-  if (type === 'report') return 'weekly report';
-  return type.replace(/_/g, ' ');
-}
-
-/**
- * How a system health item's episode ended (task VM-145): the "Recovered after <duration>" line the health helper
- * appends when the check passes again, or the owner's mute while it lasts. Null for other items and open episodes.
- */
-export type HealthOutcome =
-  | { kind: 'recovered'; after: string }
-  | { kind: 'muted'; until: string }
-  | { kind: 'acknowledged'; by: string }
-  | { kind: 'expired' };
-export function healthOutcome(
-  item: Pick<InboxItem, 'type' | 'status' | 'context' | 'muted_until'> & Partial<Pick<InboxItem, 'answer'>>,
-  now = Date.now(),
-): HealthOutcome | null {
-  if (item.type !== 'health') return null;
-  // "Got it" (task VM-447): acknowledged by the owner (its quiet period is not a mute); one-shot items expire.
-  if (item.status === 'resolved' && item.answer?.option === 'acknowledged') {
-    return { kind: 'acknowledged', by: item.answer.by };
-  }
-  if (item.status === 'resolved' && item.answer?.option === 'expired') return { kind: 'expired' };
-  if (item.muted_until && Date.parse(item.muted_until) > now) return { kind: 'muted', until: item.muted_until };
-  if (item.status === 'open') return null;
-  const all = [...item.context.matchAll(/(?:^|\n)Recovered after ([^:.\n]+)/g)];
-  const after = all.at(-1)?.[1]?.trim();
-  return after ? { kind: 'recovered', after } : null;
-}
-
-/** When a mute ends: the time today, else `3 Dec, 14:05`. */
-export function untilText(iso: string, now = Date.now()): string {
-  if (sameDay(iso, new Date(now).toISOString())) return clock(iso);
-  return new Date(iso).toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
 }
 
 /**
@@ -1515,16 +1425,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             </Card>
           ) : list.isError ? (
             <Card>
-              <Note tone="red">
-                Could not load the inbox: {errorMessage(list.error)}{' '}
-                <button
-                  type="button"
-                  className="font-semibold text-ac hover:underline"
-                  onClick={() => void list.refetch()}
-                >
-                  Retry
-                </button>
-              </Note>
+              <QueryLoadError what="the inbox" q={list} />
             </Card>
           ) : items.length === 0 && view === 'open' && !filtered ? (
             <EmptyState
@@ -1903,120 +1804,6 @@ function ExpandedCard({
 
 // ── List card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function Pills({
-  item,
-  project,
-  projectLink = null,
-  beside = false,
-}: {
-  item: InboxItem;
-  project?: string;
-  /** The project's page (VM-2160): the expanded card only; a list card's pills sit inside its open button. */
-  projectLink?: ProjectInfo | null;
-  /** Beside the task's name on a wide card (VM-2760): one line, as wide as its content. */
-  beside?: boolean;
-}) {
-  const outcome = healthOutcome(item);
-  return (
-    <div
-      className={`flex flex-wrap items-center gap-1.5 text-[12px] text-tx3 ${beside ? '@min-[640px]:flex-nowrap' : ''}`}
-    >
-      <Pill tone={typeTone(item.type)}>
-        {item.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
-        {item.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
-        {item.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
-        {item.type === 'report' ? <CalendarRange size={12} aria-hidden="true" /> : null}
-        {typeLabel(item.type)}
-      </Pill>
-      {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
-      {item.urgency === 'low' ? (
-        <ExpertOnly>
-          <Pill tone="gray">low</Pill>
-        </ExpertOnly>
-      ) : null}
-      {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
-      {item.status === 'open' && item.stale_reason ? (
-        <Pill tone="gray" title={`Stale: ${item.stale_reason}`}>
-          stale
-        </Pill>
-      ) : null}
-      {item.status === 'open' && item.handled_by ? (
-        <Pill
-          tone="tx2"
-          title="The Controller is doing this check (inbox.owner_checks: controller first); it comes back to you only if it needs you"
-        >
-          with the Controller
-        </Pill>
-      ) : null}
-      {outcome?.kind === 'recovered' ? (
-        <Pill tone="green" title="The check passed again and the item resolved itself">
-          {`recovered after ${outcome.after}`}
-        </Pill>
-      ) : outcome?.kind === 'acknowledged' ? (
-        <Pill tone="tx2" title="You resolved it with Got it; the check stays quiet until it recovers (at most 24 h)">
-          <Check size={12} aria-hidden="true" />
-          {`acknowledged by ${outcome.by}`}
-        </Pill>
-      ) : outcome?.kind === 'expired' ? (
-        <Pill tone="gray" title="A one-shot report nobody answered: resolved after 7 days">
-          expired
-        </Pill>
-      ) : outcome?.kind === 'muted' ? (
-        <Pill tone="gray" title={`Muted until ${fullTime(outcome.until)}`}>
-          <BellOff size={12} aria-hidden="true" />
-          {`muted until ${untilText(outcome.until)}`}
-        </Pill>
-      ) : item.status !== 'open' ? (
-        <Pill tone="tx2">{item.status}</Pill>
-      ) : null}
-      {(item.tasks?.length ?? 0) > 1 ? (
-        <span
-          className="rounded border border-bd px-1 font-mono text-[11px] text-tx2"
-          title={item
-            .tasks!.slice(1)
-            .map((t) => `${t.key} ${t.title}`)
-            .join('\n')}
-        >
-          {`+${item.tasks!.length - 1} task${item.tasks!.length > 2 ? 's' : ''}`}
-        </span>
-      ) : null}
-      <span
-        className={`flex min-w-0 flex-1 basis-32 items-center gap-1 md:justify-end ${beside ? '@min-[640px]:flex-none' : ''}`}
-      >
-        {project ? (
-          <>
-            {projectLink ? (
-              // One line (VM-2534): beside the pills on a phone a long name would wrap into a narrow column.
-              <span className={ENTITY_TRUNCATE}>
-                <EntityLink
-                  to={{ kind: 'project', slug: projectLink.slug, internal: projectLink.internal }}
-                  exists={projectLink.exists}
-                  className={ENTITY_HIT}
-                  title={project}
-                >
-                  {project}
-                </EntityLink>
-              </span>
-            ) : (
-              <span className="min-w-0 truncate" title={project}>
-                {project}
-              </span>
-            )}
-            <span aria-hidden>·</span>
-          </>
-        ) : null}
-        <time
-          dateTime={item.created_at}
-          title={fullTime(item.created_at)}
-          className="shrink-0 font-mono whitespace-nowrap"
-        >
-          {ago(item.created_at)}
-        </time>
-      </span>
-    </div>
-  );
-}
-
 function InboxCard({
   item,
   task = null,
@@ -2109,42 +1896,40 @@ function InboxCard({
       onLongPress={item.status === 'open' && onLongPress ? onLongPress : null}
       disabled={selecting}
     >
-      <article
-        {...rowProps()}
-        id={`inbox-item-${item.id}`}
-        data-inbox-card={item.id}
-        {...(needsDoubleKey(item) ? { 'data-double-key': '' } : {})}
-        className={`${ROW} ${fresh ? 'vm-fade-in' : ''} @container min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
-          selected ? 'border-tx3 bg-s2' : 'border-bd'
-        }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}${
-          focused || discussing ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''
-        } relative`}
-        style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
-      >
-        {onDiscuss ? (
-          // Discuss with the controller beside the list (task VM-932, key `c`).
-          <button
-            type="button"
-            data-discuss=""
-            aria-label="Discuss this card"
-            title="Discuss with the controller (c)"
-            aria-pressed={discussing}
-            onClick={onDiscuss}
-            className={`absolute top-1.5 right-1.5 z-[1] grid size-8 place-items-center rounded-md hover:bg-s3 hover:text-tx max-md:size-11 ${
-              discussing ? 'text-ac' : 'text-tx3'
-            }`}
-          >
-            <MessageSquare size={15} aria-hidden />
-          </button>
-        ) : null}
-        <RowButton
-          onClick={onSelect}
-          aria-current={selected ? 'true' : undefined}
-          className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-start hover:bg-s2 max-md:min-h-12 ${
-            onDiscuss ? 'pr-11 max-md:pr-14' : ''
-          }`}
-        >
-          {task ? (
+      <ItemCard
+        item={item}
+        frame={{
+          ...rowProps(),
+          id: `inbox-item-${item.id}`,
+          'data-inbox-card': item.id,
+          ...(needsDoubleKey(item) ? { 'data-double-key': '' } : {}),
+          className: `${ROW} ${fresh ? 'vm-fade-in' : ''} ${selected ? 'border-tx3 bg-s2' : 'border-bd bg-s1'}${
+            item.status === 'open' && item.stale_reason ? ' border-dashed' : ''
+          }${focused || discussing ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''}`,
+        }}
+        onOpen={onSelect}
+        current={selected}
+        cornerRoom={onDiscuss ? 'pr-11 max-md:pr-14' : ''}
+        corner={
+          onDiscuss ? (
+            // Discuss with the controller beside the list (task VM-932, key `c`).
+            <button
+              type="button"
+              data-discuss=""
+              aria-label="Discuss this card"
+              title="Discuss with the controller (c)"
+              aria-pressed={discussing}
+              onClick={onDiscuss}
+              className={`absolute top-1.5 right-1.5 z-[1] grid size-8 place-items-center rounded-md hover:bg-s3 hover:text-tx max-md:size-11 ${
+                discussing ? 'text-ac' : 'text-tx3'
+              }`}
+            >
+              <MessageSquare size={15} aria-hidden />
+            </button>
+          ) : null
+        }
+        pills={
+          task ? (
             <span className="flex w-full min-w-0 flex-col gap-1.5 @min-[640px]:flex-row @min-[640px]:items-center @min-[640px]:gap-3">
               <span
                 className="flex min-w-0 items-center gap-2 text-[12px] text-tx2 @min-[640px]:flex-1"
@@ -2164,74 +1949,79 @@ function InboxCard({
             </span>
           ) : (
             <Pills item={item} />
-          )}
-          <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
-          {item.status === 'open' && item.stale_reason ? (
-            <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
-              {`Stale: ${item.stale_reason}`}
-            </span>
-          ) : null}
-          {item.refs?.length && !simple && !digest ? <RefChips refs={item.refs} /> : null}
-          {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
-          {item.options.length > 0 && !infoActions && !answerable && !digest && !(simple && isFyi(item.type)) ? (
-            <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
-              {item.options.map((o, i) => (
-                <span key={o.key} className="min-w-0 break-words">
-                  {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}
-                  {item.options.length > 1 ? <span className="font-mono text-tx3">{optionLetter(i)} </span> : null}
-                  {o.label}
-                  <OptionMark item={item} option={o.key} />
-                </span>
-              ))}
-            </span>
-          ) : null}
-        </RowButton>
-        {digest ? (
-          <div className="px-3 pb-2.5">
-            <button
-              type="button"
-              onClick={onSelect}
-              className="inline-flex h-8 items-center rounded-md border border-bd bg-s1 px-3 text-[13px] hover:bg-s2 max-md:h-11 max-md:w-full max-md:justify-center"
-            >
-              Open
-            </button>
-          </div>
+          )
+        }
+        actions={
+          <>
+            {digest ? (
+              <div className="px-3 pb-2.5">
+                <button
+                  type="button"
+                  onClick={onSelect}
+                  className="inline-flex h-8 items-center rounded-md border border-bd bg-s1 px-3 text-[13px] hover:bg-s2 max-md:h-11 max-md:w-full max-md:justify-center"
+                >
+                  Open
+                </button>
+              </div>
+            ) : null}
+            {isUpdateDigest(item) ? (
+              <div className="px-3 pb-2.5">
+                <UpdateAll />
+              </div>
+            ) : null}
+            {isMasterUpdateItem(item) ? (
+              <div className="px-3 pb-2.5">
+                <SkipMasterRelease />
+              </div>
+            ) : null}
+            {item.type === 'health' && item.status === 'open' ? (
+              <div className="px-3 pb-2.5" data-testid="got-it">
+                <GotIt item={item} similar={similar} mutations={mutations} />
+              </div>
+            ) : null}
+            {infoActions ? (
+              <div className="px-3 pb-2.5" data-testid="info-actions">
+                <InfoActions item={item} mutations={mutations} />
+              </div>
+            ) : null}
+            {onApplySuggestion && onDiscuss ? (
+              <SuggestionStrip item={item} name={controller} onApply={onApplySuggestion} onOpen={onDiscuss} />
+            ) : null}
+          </>
+        }
+        answers={
+          answerable
+            ? {
+                focused,
+                armed,
+                onAnswer,
+                onWords: onSelect,
+                reasonRequest: reasonKey,
+                onReasonClosed: () => setReasonKey(null),
+              }
+            : undefined
+        }
+      >
+        {item.status === 'open' && item.stale_reason ? (
+          <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
+            {`Stale: ${item.stale_reason}`}
+          </span>
         ) : null}
-        {isUpdateDigest(item) ? (
-          <div className="px-3 pb-2.5">
-            <UpdateAll />
-          </div>
+        {item.refs?.length && !simple && !digest ? <RefChips refs={item.refs} /> : null}
+        {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
+        {item.options.length > 0 && !infoActions && !answerable && !digest && !(simple && isFyi(item.type)) ? (
+          <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
+            {item.options.map((o, i) => (
+              <span key={o.key} className="min-w-0 break-words">
+                {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}
+                {item.options.length > 1 ? <span className="font-mono text-tx3">{optionLetter(i)} </span> : null}
+                {o.label}
+                <OptionMark item={item} option={o.key} />
+              </span>
+            ))}
+          </span>
         ) : null}
-        {isMasterUpdateItem(item) ? (
-          <div className="px-3 pb-2.5">
-            <SkipMasterRelease />
-          </div>
-        ) : null}
-        {item.type === 'health' && item.status === 'open' ? (
-          <div className="px-3 pb-2.5" data-testid="got-it">
-            <GotIt item={item} similar={similar} mutations={mutations} />
-          </div>
-        ) : null}
-        {infoActions ? (
-          <div className="px-3 pb-2.5" data-testid="info-actions">
-            <InfoActions item={item} mutations={mutations} />
-          </div>
-        ) : null}
-        {onApplySuggestion && onDiscuss ? (
-          <SuggestionStrip item={item} name={controller} onApply={onApplySuggestion} onOpen={onDiscuss} />
-        ) : null}
-        {answerable && onAnswer ? (
-          <CardAnswers
-            item={item}
-            focused={focused}
-            armed={armed}
-            onAnswer={onAnswer}
-            onWords={onSelect}
-            reasonRequest={reasonKey}
-            onReasonClosed={() => setReasonKey(null)}
-          />
-        ) : null}
-      </article>
+      </ItemCard>
     </SwipeRow>
   );
 }
@@ -2422,7 +2212,7 @@ function InboxDetail({
     return (
       <div className="relative">
         {back}
-        <Card>{q.isError ? <Note tone="red">{errorMessage(q.error)}</Note> : <Note>Loading the item…</Note>}</Card>
+        <Card>{q.isError ? <QueryLoadError what="the item" q={q} /> : <Note>Loading the item…</Note>}</Card>
       </div>
     );
   }
@@ -2441,9 +2231,6 @@ function InboxDetail({
     </div>
   );
 }
-
-/** An item's project as a link target (VM-2160): slug, the internal project, deleted = `exists: false`. */
-type ProjectInfo = { slug: string; internal: boolean; exists: boolean };
 
 /** QuestionGroup's project link props (VM-2160). */
 function questionGroupProject(info: ProjectInfo | null) {
@@ -2611,7 +2398,7 @@ function SecretSection({ itemId }: { itemId: string }) {
       ) : secret.isPending ? (
         <p className="text-[13px] text-tx3">Loading…</p>
       ) : secret.isError ? (
-        <Note tone="red">{errorMessage(secret.error)}</Note>
+        <QueryLoadError what="the line" q={secret} />
       ) : (
         <div className="flex flex-col gap-3">
           {secret.data.entries.map((e) => (

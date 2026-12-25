@@ -21,10 +21,10 @@ import { isSshRemoteUrl } from '@vibem/shared/light';
 import { ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
+import { api, errorMessage, ApiError, errorField } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { ErrorLine, Pill, Card, CardHeader, EmptyState, Note, QueryLoadError } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
@@ -369,7 +369,7 @@ export function ReposPage({ project }: { project: Project }) {
         </div>
       ) : null}
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the repositories" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : repos.length === 0 ? (

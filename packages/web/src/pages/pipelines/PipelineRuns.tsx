@@ -12,7 +12,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ENTITY_HIT, EntityLink, type EntityRef } from '../../ui/EntityLink.js';
-import { EmptyState, ErrorLine, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
+import { Pill, EmptyState, ErrorLine, Note, QueryRefreshError, QueryLoadError } from '../../ui/kit.js';
 import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../../ui/LoadOlder.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
@@ -59,7 +59,7 @@ export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base:
   const runs = pageItems(q.data);
   const projects = useProjectMap();
   const slug = pipeline.project_id ? projects.get(pipeline.project_id)?.slug : undefined;
-  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <QueryLoadError what="the runs" q={q} />;
   if (q.isPending) return <Note>Loading…</Note>;
   const failed = <QueryRefreshError what="the runs" q={refreshOf(q)} />;
   if (runs.length === 0) {
@@ -195,7 +195,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   if (q.error && (!q.data || isNotFound(q.error))) {
     return (
       <EmptyState title={isNotFound(q.error) ? 'Run not found' : 'Run not loaded'}>
-        {isNotFound(q.error) ? 'This pipeline run does not exist.' : errorMessage(q.error)} {back}
+        {isNotFound(q.error) ? 'This pipeline run does not exist.' : <QueryLoadError what="the run" q={q} />} {back}
       </EmptyState>
     );
   }

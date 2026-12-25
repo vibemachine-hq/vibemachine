@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, PeakMemoryStats, Project, ProjectMemoryStats } from '@vibem/shared';
 import { MEMORY_SUGGESTION_MIN_RUNS } from '@vibem/shared';
 import { api, errorMessage } from '../../lib/api.js';
-import { ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { Pill, ErrorLine, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 
 const mbText = (v: number | null | undefined) =>
@@ -143,7 +143,7 @@ export function MemoryStats({ project, doc }: { project: Project; doc: ConfigDoc
   const measured = !!q.data?.modes.some((m) => m.suggestion);
   const s = q.data?.suggestion;
   const applied = !!s && now.request === s.request_mb && now.limit === s.limit_mb;
-  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <QueryLoadError what="the memory use" q={q} />;
   if (!q.data?.overall) return null;
   return (
     <div className="mt-1 min-w-0 rounded-md border border-bd bg-s2/40 px-3 py-2 text-[13px]" data-testid="memory-stats">

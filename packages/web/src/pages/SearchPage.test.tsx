@@ -326,7 +326,7 @@ describe('search screen (task 72)', () => {
         </StaticRouter>
       </QueryClientProvider>,
     );
-    expect(html).toContain('Search failed: Master down.');
+    expect(html).toContain('Could not load the results: Master down.');
     expect(html).toContain('Retry');
   });
 });

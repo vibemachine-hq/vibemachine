@@ -19,7 +19,7 @@ import { api, ApiError, errorMessage } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
-import { Card, CardHeader, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, Pill, StatusPill, QueryLoadError } from '../../ui/kit.js';
 import { bytes } from '../containers/model.js';
 import { Button, Dialog } from '../controls.js';
 import { MoveMasterCard } from './MoveMasterCard.js';
@@ -137,10 +137,12 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
             ) : null
           }
         />
-        {list.error ? (
+        {forbidden ? (
           <p role="alert" className="px-4 py-3 text-[13px] text-red">
-            {forbidden ? 'Only the owner sees and takes backups.' : errorMessage(list.error)}
+            Only the owner sees and takes backups.
           </p>
+        ) : list.error ? (
+          <QueryLoadError what="the backups" q={list} />
         ) : !data ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : !data.dir ? (

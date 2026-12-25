@@ -15,7 +15,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
 import { ago } from '../../ui/format.js';
-import { ErrorLine, Note, Pill, RunStatusPill, runStatusWord } from '../../ui/kit.js';
+import { ErrorLine, Note, Pill, RunStatusPill, runStatusWord, QueryLoadError } from '../../ui/kit.js';
 import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { DRAFT_DOT_CLASS, swapDrafts, useHasDraft } from '../../ui/drafts.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
@@ -269,7 +269,7 @@ export function GlobalChats({
         </div>
         {blocked ? <p className="px-4 pt-2 text-[12px] text-tx3">{blocked}</p> : null}
         {list.error ? (
-          <Note tone="red">{errorMessage(list.error)}</Note>
+          <QueryLoadError what="the chats" q={list} />
         ) : list.isPending ? (
           <Note>Loading…</Note>
         ) : (
@@ -316,6 +316,7 @@ export function GlobalChats({
   );
 }
 
+/** The same order as a project's New chat (`ChatsPage`, VM-2770): message, the rest, one line about the chat. */
 function NewChatDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
@@ -333,36 +334,44 @@ function NewChatDialog({ onClose, onDone }: { onClose: () => void; onDone: () =>
   });
   return (
     <Dialog
-      title="New chat with the Controller"
+      title="New chat · Controller"
+      size="form"
       onClose={onClose}
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button kind="primary" onClick={() => create.mutate()} disabled={create.isPending}>
-            {text.trim() ? 'Start chat' : 'Open chat'}
+            Start chat
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-3 text-[13px]">
-        <p className="text-tx2">
-          A chat of its own: its own session and context. Memory, the inbox and the workspace are shared with the other
-          chats; inbox cards and notices keep landing in the main chat.
-        </p>
+      <div className="flex flex-col gap-3 text-[12px] text-tx2">
         <label className="flex flex-col gap-1">
-          <span className="text-tx2">Title (optional: the first line of the message)</span>
-          <input className={INPUT} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-tx2">First message (optional: starts the chat now)</span>
+          First message
           <textarea
+            autoFocus
             className={AREA}
-            rows={4}
+            rows={3}
             value={text}
             maxLength={20_000}
+            placeholder="What should the Controller do? Leave it empty to write later."
             onChange={(e) => setText(e.target.value)}
           />
         </label>
+        <label className="flex flex-col gap-1">
+          Title (optional)
+          <input
+            className={INPUT}
+            value={title}
+            maxLength={120}
+            placeholder="The first line of the message"
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        <p className="text-tx3" title="Inbox cards and notices keep landing in the main chat.">
+          Its own session; memory, inbox and workspace are shared with the other chats.
+        </p>
         {create.error ? <ErrorLine className="text-[12px]">{errorMessage(create.error)}</ErrorLine> : null}
       </div>
     </Dialog>

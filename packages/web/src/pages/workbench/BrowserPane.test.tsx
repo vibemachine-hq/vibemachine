@@ -21,8 +21,9 @@ const session = {
   cdp_path: '/api/v1/browsers/01BRSESSION000000000000001/cdp',
 } as BrowserSession;
 
-function render(sessions: BrowserSession[], runs: Run[] = []) {
+function render(sessions: BrowserSession[], runs: Run[] = [], nodes?: unknown[]) {
   const c = new QueryClient();
+  if (nodes) c.setQueryData(['nodes', 'list'], nodes);
   c.setQueryData(browsersKey(project.id), sessions);
   c.setQueryData(['runs', 'live', project.id], runs);
   return renderToString(
@@ -39,6 +40,18 @@ describe('BrowserPane', () => {
     const html = render([]);
     expect(html).toContain('No browser open');
     expect(html).toContain('Open browser');
+  });
+
+  it('without a ready node: one box that names the node, no button (VM-2769)', () => {
+    const html = render([], [], [{ id: '01NODE', name: 'pi5-master', status: 'unreachable', last_heartbeat: null }]);
+    expect(html).toContain('No browser open');
+    expect(html).toContain('pi5-master is unreachable — ');
+    expect(html).toMatch(/href="\/nodes\/01NODE"[^>]*>Open node</);
+    expect(html).not.toContain('Open browser');
+    expect(html).not.toContain('No node is ready');
+    const none = render([], [], []);
+    expect(none).toContain('No node has joined yet.');
+    expect(none).toMatch(/href="\/nodes"[^>]*>Add node</);
   });
 
   it('a session: one bar with the node, Take control and Screenshot, the rest behind icons (VM-2809)', () => {

@@ -25,7 +25,7 @@ import {
   useConfigEditing,
   type ConfigEditing,
 } from '../../ui/ConfigEditor.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { Secrets, SettingsHeader, Tokens } from './VaultSettings.js';
 import { NOTIFICATION_CARD_KEYS, NotificationsSettings } from './NotificationsSettings.js';
@@ -45,7 +45,6 @@ import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { SchedulesSection } from '../automations/SchedulesSection.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
-import { ConfigLoadError } from './ConfigLoadError.js';
 import { RulesPanel } from '../prompts/RulesPanel.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { TemplatesSettings } from '../templates/Templates.js';
@@ -287,7 +286,7 @@ export function GlobalSettings() {
             />
             <UnknownSectionNote shown={SETTINGS_NAV.find((n) => n.key === section)!.label} />
             {NEEDS_CONFIG.includes(section) && doc.error && !doc.data ? (
-              <ConfigLoadError error={doc.error} retrying={doc.isFetching} onRetry={() => void doc.refetch()} />
+              <QueryLoadError what="the settings" q={doc} />
             ) : NEEDS_CONFIG.includes(section) && !doc.data ? (
               <Note>Loading…</Note>
             ) : section === 'general' ? (

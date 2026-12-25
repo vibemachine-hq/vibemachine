@@ -10,7 +10,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { ActionRow, Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { ActionRow, Card, CardHeader, ErrorLine, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -206,7 +206,7 @@ export function TemplatesSettings() {
           </span>
         </p>
         {templates.error ? (
-          <Note tone="red">{errorMessage(templates.error)}</Note>
+          <QueryLoadError what="the templates" q={templates} />
         ) : templates.isPending ? (
           <Note>Loading…</Note>
         ) : (

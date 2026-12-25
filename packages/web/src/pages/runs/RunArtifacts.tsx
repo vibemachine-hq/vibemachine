@@ -8,10 +8,19 @@ import { useQuery } from '@tanstack/react-query';
 import type { Artifact, Project, Run } from '@vibem/shared';
 import { Columns2, ExternalLink, X } from 'lucide-react';
 import { useState } from 'react';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { SortTh, useTableSort } from '../../ui/sort.js';
-import { Card, CardHeader, EmptyState, Note, Pill, QueryRefreshError, type Tone } from '../../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  EmptyState,
+  Note,
+  Pill,
+  QueryRefreshError,
+  type Tone,
+  QueryLoadError,
+} from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { fileSize } from '../workbench/model.js';
 import { ImageCompare } from '../workbench/FileViewer.js';
@@ -88,7 +97,7 @@ const kindLabel = (k: Artifact['kind']) => k.replace('_', ' ');
 
 export function RunArtifacts({ run, project }: { run: Run; project: Project }) {
   const q = useRunArtifacts(run.id);
-  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <QueryLoadError what="the artifacts" q={q} />;
   if (!q.data) return <Note>Loading…</Note>;
   const items = q.data;
   if (items.length === 0) {
@@ -148,7 +157,7 @@ function TestReportCard({ artifact }: { artifact: Artifact }) {
         }
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the test report" q={q} />
       ) : report === undefined ? (
         <Note>Loading…</Note>
       ) : report === null ? (

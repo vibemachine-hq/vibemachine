@@ -15,11 +15,11 @@ import type { Memory, MemoryExportResult, Project, ProjectState, Repo, SimilarDe
 import { Check, ChevronLeft, Download, EllipsisVertical, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { api, ApiError, errorMessage, isNotFound } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, Chip, EmptyState, ErrorLine, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, QueryLoadError } from '../../ui/kit.js';
 import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { useLanesById } from '../board/Lanes.js';
@@ -349,7 +349,7 @@ export function MemoryPage({ project }: { project: Project }) {
           ) : null}
           {list.error && !list.data ? (
             <li>
-              <Note tone="red">{errorMessage(list.error)}</Note>
+              <QueryLoadError what="the memory" q={list} />
             </li>
           ) : list.isPending ? (
             <li>
@@ -604,6 +604,7 @@ function EntryById({
 }) {
   const q = useEntry(id, project);
   if (q.isPending) return <Note>Loading…</Note>;
+  if (q.error && !q.data && !isNotFound(q.error)) return <QueryLoadError what="this entry" q={q} />;
   if (!q.data) return <EmptyState title="Entry not found">{q.error ? errorMessage(q.error) : null}</EmptyState>;
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -1297,7 +1298,7 @@ function StateView({
     setDraft(null);
     save.reset();
   };
-  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <QueryLoadError what="the project state" q={q} />;
   if (!q.data) return <Note>Loading…</Note>;
   return (
     <div className="flex min-w-0 flex-col gap-3">

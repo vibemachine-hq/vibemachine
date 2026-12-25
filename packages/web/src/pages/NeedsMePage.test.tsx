@@ -3,9 +3,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import type { NeedsMeItem } from '@vibem/shared';
+import type { InboxItem, NeedsMeItem } from '@vibem/shared';
 import { projectKey } from '../ui/projects.js';
 import { renderBothModes } from '../ui/renderModes.js';
+import { Pills } from './inbox/ItemCard.js';
 import { needsMeKey } from './needs-me/model.js';
 import { NeedsMeCard, NeedsMePage } from './NeedsMePage.js';
 
@@ -20,6 +21,34 @@ function render(fill: (c: QueryClient) => void, location = '/needs-me') {
     </QueryClientProvider>,
   );
 }
+
+const inbox = (over: Record<string, unknown>) => ({
+  id: '01MA3JA8ZSWYMCMSPYTW3WH1H1',
+  version: 1,
+  project_id: '01MA3JA8ZSWYMCMSPYTW3WH1G2',
+  type: 'question',
+  title: 'Which DB?',
+  context: '',
+  options: [
+    { key: 'a', label: 'Postgres' },
+    { key: 'b', label: 'SQLite' },
+  ],
+  default_option: 'a',
+  recommended_option: 'a',
+  urgency: 'normal',
+  blocking: true,
+  task_ids: [],
+  run_id: null,
+  gate: null,
+  status: 'open',
+  auto_resolve_after: null,
+  auto_resolve_at: null,
+  answer: null,
+  thread: [],
+  created_by: 'owner',
+  created_at: '2026-12-18T00:00:00.000Z',
+  ...over,
+});
 
 describe('NeedsMePage (VM-2087)', () => {
   it('says Loading… while the queue loads', () => {
@@ -53,6 +82,7 @@ describe('NeedsMePage (VM-2087)', () => {
       recommended: null,
       accept: false,
       accept_skip: null,
+      inbox: inbox({ id, title: `Item ${id}` }),
     });
     const html = render((c) =>
       c.setQueryData(needsMeKey, {
@@ -76,7 +106,7 @@ describe('NeedsMePage (VM-2087)', () => {
     );
     expect(html).toMatch(/<a [^>]*data-entity="project" href="\/projects\/shop"[^>]*>Shop<\/a>/);
     expect(html).toMatch(/<a [^>]*data-entity="project" href="\/controller"[^>]*>Controller<\/a>/);
-    expect(html).toContain('<span>Global</span>');
+    expect(html).toContain('title="Global">Global</span>');
   });
 });
 
@@ -94,6 +124,7 @@ describe('NeedsMePage filters with nothing left (VM-2670)', () => {
     recommended: null,
     accept: false,
     accept_skip: null,
+    inbox: inbox({ id, title: `Item ${id}` }),
   });
   const page = (location: string, items: unknown[], fill?: (c: QueryClient) => void) =>
     render((c) => {
@@ -134,33 +165,6 @@ describe('NeedsMePage filters with nothing left (VM-2670)', () => {
 });
 
 describe('NeedsMeCard in both modes (VM-2202)', () => {
-  const inbox = (over: Record<string, unknown>) => ({
-    id: '01MA3JA8ZSWYMCMSPYTW3WH1H1',
-    version: 1,
-    project_id: '01MA3JA8ZSWYMCMSPYTW3WH1G2',
-    type: 'question',
-    title: 'Which DB?',
-    context: '',
-    options: [
-      { key: 'a', label: 'Postgres' },
-      { key: 'b', label: 'SQLite' },
-    ],
-    default_option: 'a',
-    recommended_option: 'a',
-    urgency: 'normal',
-    blocking: true,
-    task_ids: [],
-    run_id: null,
-    gate: null,
-    status: 'open',
-    auto_resolve_after: null,
-    auto_resolve_at: null,
-    answer: null,
-    thread: [],
-    created_by: 'owner',
-    created_at: '2026-12-18T00:00:00.000Z',
-    ...over,
-  });
   const card = (over: Record<string, unknown>) =>
     ({
       source: 'inbox',
@@ -179,22 +183,21 @@ describe('NeedsMeCard in both modes (VM-2202)', () => {
       ...over,
     }) as unknown as NeedsMeItem;
 
-  it('a question: "Recommended X" is expert only (the ★ stays), "Blocks" reads "Holds up"', () => {
+  it('a question: the ★ on the option is the only word on the recommendation; "Blocks" reads "Holds up"', () => {
     const { simple, expert } = renderBothModes(<NeedsMeCard item={card({})} onDone={() => {}} />);
-    expect(expert).toContain('data-testid="needs-me-recommended"');
     expect(expert).toContain('>Blocks</span>');
-    expect(simple).not.toContain('needs-me-recommended');
     expect(simple).not.toContain('>Blocks<');
     expect(simple).toContain('>Holds up</span>');
     for (const html of [simple, expert]) {
-      expect(html).toContain(' Recommended</span>');
+      expect(html.match(/Recommended</g)).toHaveLength(1);
+      expect(html).not.toContain('not in Accept all');
       expect(html).toMatch(/<a [^>]*href="\/projects\/shop\/tasks\/SHO-1"|SHO-1 Checkout \(in progress\)/);
       expect(html).toContain('data-answer-key="a"');
       expect(html).toContain('aria-label="Open Which DB?"');
     }
   });
 
-  it('a health item: "Blocks node …", "Open in Inbox" and gate names are expert only; Got it stays', () => {
+  it('a health item: "Blocks node …" is expert only; one way to the Inbox, Got it stays (VM-2767)', () => {
     const health = card({
       kind: 'health',
       title: 'Node pi5 is offline',
@@ -204,10 +207,62 @@ describe('NeedsMeCard in both modes (VM-2202)', () => {
     });
     const { simple, expert } = renderBothModes(<NeedsMeCard item={health} onDone={() => {}} />);
     expect(expert).toContain('node pi5');
-    expect(expert).toContain('>Open in Inbox</button>');
     expect(simple).not.toContain('needs-me-blocks');
-    expect(simple).not.toContain('Open in Inbox');
     expect(simple).not.toContain('deploy');
-    for (const html of [simple, expert]) expect(html).toContain('>Got it</button>');
+    for (const html of [simple, expert]) {
+      expect(html).toContain('>Got it</button>');
+      expect(html).not.toContain('Open in Inbox');
+      expect(html.match(/>Open<\/a>/g)).toHaveLength(1);
+    }
+  });
+
+  it('says "not in Accept all" only where the page offers it and skips the item (VM-2767)', () => {
+    const skipped = card({ accept: false, accept_skip: 'blocked items are answered one by one' });
+    const html = (item: NeedsMeItem, acceptAll: boolean) =>
+      renderBothModes(<NeedsMeCard item={item} acceptAll={acceptAll} onDone={() => {}} />).expert;
+    expect(html(skipped, true)).toContain('not in Accept all');
+    expect(html(skipped, false)).not.toContain('not in Accept all');
+    expect(html(card({}), true)).not.toContain('not in Accept all');
+  });
+
+  it("draws an inbox item with the Inbox's pills and Show details beside Add note (VM-2767)", () => {
+    const item = inbox({ type: 'blocked', urgency: 'urgent', context: 'Why it waits' }) as unknown as InboxItem;
+    const { expert } = renderBothModes(
+      <NeedsMeCard item={card({ kind: 'blocked', urgency: 'urgent', inbox: item })} onDone={() => {}} />,
+    );
+    const pills = renderBothModes(<Pills item={item} />).expert;
+    // The type, urgent and blocking pills are the Inbox's, in its order.
+    expect(expert).toContain(pills.slice(pills.indexOf('<span'), pills.indexOf('>blocking<')));
+    expect(expert).toMatch(/Add note<\/button><button [^>]*aria-expanded="false"[^>]*>Show details<\/button>/);
+  });
+
+  it('a chat request: its window has no frame of its own and no Blocks line (VM-2767)', () => {
+    const request = {
+      id: '01MA3JA8ZSWYMCMSPYTW3WH1R1',
+      run_id: '01MA3JA8ZSWYMCMSPYTW3WH1R2',
+      kind: 'text',
+      state: 'pending',
+      spec: { title: 'Which region?' },
+      created_by: 'controller:x',
+      created_at: '2026-12-18T00:00:00.000Z',
+    };
+    const { expert } = renderBothModes(
+      <NeedsMeCard
+        item={card({
+          source: 'chat_request',
+          kind: 'chat:text',
+          title: 'Which region?',
+          inbox: undefined,
+          request,
+          blocks: [{ type: 'session', id: 's1', label: 'Controller chat', status: null, mode: 'controller' }],
+        })}
+        onDone={() => {}}
+      />,
+    );
+    expect(expert).toContain('chat question</span>');
+    expect(expert).toContain('Request from the controller');
+    expect(expert).not.toContain('max-w-[72ch]');
+    expect(expert).not.toContain('needs-me-blocks');
+    expect(expert).not.toContain('Controller chat');
   });
 });

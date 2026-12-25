@@ -8,7 +8,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Tag } from '../controls.js';
 import { configValue } from '../settings/GeneralSettings.js';
@@ -50,7 +50,7 @@ export function ProjectsOverview({ rows, editing }: { rows: readonly ConfigRow[]
           node; tools and MCP servers install on a node before a run of the project starts there.
         </p>
         {projects.error ? (
-          <Note tone="red">{errorMessage(projects.error)}</Note>
+          <QueryLoadError what="the projects" q={projects} />
         ) : !projects.data ? (
           <Note>Loading…</Note>
         ) : lists.length === 0 ? (

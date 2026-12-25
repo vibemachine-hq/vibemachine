@@ -13,7 +13,7 @@ import { Composer } from '../../ui/Composer.js';
 import { ChevronLeft, ChevronRight, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
+import { api, ApiError, errorMessage, isNotFound } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago, clock, fullTime, tokens, usd } from '../../ui/format.js';
@@ -27,6 +27,7 @@ import {
   RunPlacePills,
   RunStatusPill,
   StatusPill,
+  QueryLoadError,
 } from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
 import { Segmented } from '../controls.js';
@@ -156,7 +157,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             There is no run “<span className="font-mono text-[12px] break-all">{runId}</span>” in {project.name}.
           </>
         ) : (
-          errorMessage(q.error)
+          <QueryLoadError what="the run" q={q} />
         )}{' '}
         <Link className="text-blue hover:underline" to={back}>
           Runs of {project.name}
@@ -1036,8 +1037,8 @@ function RunPermissions({ run }: { run: Run }) {
           {q.isPending ? (
             '…'
           ) : q.error ? (
-            <span role="alert" className="text-red">
-              {errorMessage(q.error)}
+            <span className="-mx-4 -my-3 block">
+              <QueryLoadError what="the permissions" q={q} />
             </span>
           ) : changed.length === 0 ? (
             'Shipped defaults'

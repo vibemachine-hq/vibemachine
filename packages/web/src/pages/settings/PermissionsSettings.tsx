@@ -33,7 +33,7 @@ import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { fullTime, until as untilText } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
-import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { ScrollX } from '../../ui/ScrollX.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 
@@ -338,7 +338,7 @@ export function PermissionsSettings({
       </Card>
 
       {view.error ? (
-        <Note tone="red">{errorMessage(view.error)}</Note>
+        <QueryLoadError what="the permissions" q={view} />
       ) : !view.data ? (
         <Note>Loading…</Note>
       ) : mode === 'changed' ? (

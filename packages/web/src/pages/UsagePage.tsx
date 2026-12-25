@@ -9,13 +9,24 @@
  * most expensive tasks, with Tokens, the spend on failed work, the cost per finished task and the per-day chart in one
  * Details fold. Nodes, Average run, Cache reads, the run list, Where the money goes, Run ends and the CSV buttons are expert only.
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type { Project, RunGroup, RunStats, UsageReport } from '@vibem/shared';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
-import { Card, CardHeader, Chip, errorWithoutData, Kpi, Note, SCROLL_FADE, toneVar } from '../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  Chip,
+  errorWithoutData,
+  Kpi,
+  Note,
+  SCROLL_FADE,
+  toneVar,
+  QueryLoadError,
+} from '../ui/kit.js';
+import { PageReads } from '../ui/PageReads.js';
 import { PageRefreshError } from '../ui/PageRefreshError.js';
 import { PROJECTS_KEY, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountsSection } from './usage/AccountsSection.js';
@@ -310,11 +321,14 @@ export function ProjectScopeNote({
   projects,
   error,
   onClear,
+  onRetry,
 }: {
   project: string | null;
   projects: readonly Pick<Project, 'slug' | 'name'>[] | undefined;
   error: unknown;
   onClear: () => void;
+  /** Reads the project list again. */
+  onRetry?: () => void;
 }) {
   const state = projectScope(project, projects, error);
   const message =
@@ -332,6 +346,14 @@ export function ProjectScopeNote({
       style={{ color: toneVar(state === 'unknown' ? 'yellow' : 'red') }}
     >
       {message}
+      {onRetry && state !== 'unknown' ? (
+        <>
+          {' '}
+          <button type="button" className="font-semibold text-ac hover:underline max-md:py-2" onClick={onRetry}>
+            Retry
+          </button>
+        </>
+      ) : null}
       {project ? (
         <>
           {' '}
@@ -348,6 +370,9 @@ export function ProjectScopeNote({
 
 /** The queries behind the page's one "could not refresh" line (VM-2910). */
 const REFRESHED = [['usage'], ['runs', 'stats', 'usage-page'], PROJECTS_KEY];
+
+/** The page's own reads: when all of them fail, the page says so once (VM-2738). */
+const READS = [['usage'], ['runs', 'stats', 'usage-page']];
 
 export function UsagePage() {
   const [params, setParams] = useLiveSearchParams();
@@ -379,7 +404,6 @@ export function UsagePage() {
   const scope = projectScope(project, projectList.data, listError);
   const ready = scope !== 'loading' && scope !== 'unknown';
   const totals = useStats(period, project, ready);
-  const totalsError = errorWithoutData(totals);
   const sum = totals.data ? sumGroups(totals.data.groups) : null;
   const prevTotals = useStats(prev, project, ready);
   const prevSum = prevTotals.data ? sumGroups(prevTotals.data.groups) : null;
@@ -444,172 +468,173 @@ export function UsagePage() {
           projects={projectList.data}
           error={listError}
           onClear={() => set('project', null)}
+          onRetry={() => void projectList.refetch()}
         />
         {/* The note above is the whole page for a slug that is no project; the list loading is one line (VM-2085). */}
         {scope === 'loading' ? <Note>Loading…</Note> : null}
-        {ready && simple ? (
-          <>
-            {totalsError ? <Note tone="red">{errorMessage(totalsError)}</Note> : null}
-            <div className="grid grid-cols-3 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
-              <Kpi
-                label="Cost"
-                value={sum ? usd(sum.cost_usd) : '…'}
-                delta={<Delta cur={sum?.cost_usd} prev={prevSum?.cost_usd} format={usd} good="down" vs={vs} />}
-                sub={report.data?.totals.unpriced ? `excl. ${report.data.totals.unpriced} unpriced` : null}
-              />
-              <Kpi
-                label="Runs"
-                value={sum ? sum.runs : '…'}
-                delta={<Delta cur={sum?.runs} prev={prevSum?.runs} format={String} vs={vs} />}
-                sub={
-                  sum ? (
-                    <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
-                      {runsSub(sum)}
-                    </span>
-                  ) : null
-                }
-                wrap
-              />
-              <TasksDoneKpi win={period} prev={prev} vs={vs} project={project} />
-            </div>
-            <UsageChart
-              report={report.data}
-              prevReport={prevReport.data}
-              error={errorWithoutData(report)}
-              metric={metric}
-              onMetric={(m) => set('metric', m === 'cost' ? null : m)}
-              split={false}
-              onSplit={() => undefined}
-              period={period}
-              vs={vs}
-            />
-            <AccountsSection query={historyQuery(period)} slug={slug} />
-            <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
-              <Breakdown win={period} project={project} />
-              {/* Simple mode renders only its most expensive tasks. */}
-              <SpendSection win={period} prev={prev} vs={vs} slug={slug} project={project} />
-            </div>
-            <OnDemand label="Details">
-              <EfficiencyDetails
-                win={period}
-                prev={prev}
+        <PageReads what="the usage" keys={READS}>
+          {ready && simple ? (
+            <>
+              {errorWithoutData(totals) ? <QueryLoadError what="the totals" q={totals} /> : null}
+              <div className="grid grid-cols-3 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
+                <Kpi
+                  label="Cost"
+                  value={sum ? usd(sum.cost_usd) : '…'}
+                  delta={<Delta cur={sum?.cost_usd} prev={prevSum?.cost_usd} format={usd} good="down" vs={vs} />}
+                  sub={report.data?.totals.unpriced ? `excl. ${report.data.totals.unpriced} unpriced` : null}
+                />
+                <Kpi
+                  label="Runs"
+                  value={sum ? sum.runs : '…'}
+                  delta={<Delta cur={sum?.runs} prev={prevSum?.runs} format={String} vs={vs} />}
+                  sub={
+                    sum ? (
+                      <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
+                        {runsSub(sum)}
+                      </span>
+                    ) : null
+                  }
+                  wrap
+                />
+                <TasksDoneKpi win={period} prev={prev} vs={vs} project={project} />
+              </div>
+              <UsageChart
+                read={report}
+                prevReport={prevReport.data}
+                metric={metric}
+                onMetric={(m) => set('metric', m === 'cost' ? null : m)}
+                split={false}
+                onSplit={() => undefined}
+                period={period}
                 vs={vs}
-                slug={slug}
-                project={project}
-                lead={
-                  <Kpi
-                    label="Tokens"
-                    value={sum ? tokens(totalTokens(sum)) : '…'}
-                    delta={
-                      <Delta
-                        cur={sum ? totalTokens(sum) : null}
-                        prev={prevSum ? totalTokens(prevSum) : null}
-                        format={tokens}
-                        vs={vs}
-                      />
-                    }
-                    sub={sum ? tokenParts(sum).join(' · ') : null}
-                    wrap
-                  />
-                }
               />
-            </OnDemand>
-          </>
-        ) : ready ? (
-          <>
-            {totalsError ? <Note tone="red">{errorMessage(totalsError)}</Note> : null}
-            <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
-              <Kpi
-                label="Cost"
-                value={sum ? usd(sum.cost_usd) : '…'}
-                delta={<Delta cur={sum?.cost_usd} prev={prevSum?.cost_usd} format={usd} good="down" vs={vs} />}
-                sub={report.data?.totals.unpriced ? `excl. ${report.data.totals.unpriced} unpriced` : 'priced usage'}
+              <AccountsSection query={historyQuery(period)} slug={slug} />
+              <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
+                <Breakdown win={period} project={project} />
+                {/* Simple mode renders only its most expensive tasks. */}
+                <SpendSection win={period} prev={prev} vs={vs} slug={slug} project={project} />
+              </div>
+              <OnDemand label="Details">
+                <EfficiencyDetails
+                  win={period}
+                  prev={prev}
+                  vs={vs}
+                  slug={slug}
+                  project={project}
+                  lead={
+                    <Kpi
+                      label="Tokens"
+                      value={sum ? tokens(totalTokens(sum)) : '…'}
+                      delta={
+                        <Delta
+                          cur={sum ? totalTokens(sum) : null}
+                          prev={prevSum ? totalTokens(prevSum) : null}
+                          format={tokens}
+                          vs={vs}
+                        />
+                      }
+                      sub={sum ? tokenParts(sum).join(' · ') : null}
+                      wrap
+                    />
+                  }
+                />
+              </OnDemand>
+            </>
+          ) : ready ? (
+            <>
+              {errorWithoutData(totals) ? <QueryLoadError what="the totals" q={totals} /> : null}
+              <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
+                <Kpi
+                  label="Cost"
+                  value={sum ? usd(sum.cost_usd) : '…'}
+                  delta={<Delta cur={sum?.cost_usd} prev={prevSum?.cost_usd} format={usd} good="down" vs={vs} />}
+                  sub={report.data?.totals.unpriced ? `excl. ${report.data.totals.unpriced} unpriced` : 'priced usage'}
+                />
+                <Kpi
+                  label="Tokens"
+                  value={sum ? tokens(totalTokens(sum)) : '…'}
+                  delta={
+                    <Delta
+                      cur={sum ? totalTokens(sum) : null}
+                      prev={prevSum ? totalTokens(prevSum) : null}
+                      format={tokens}
+                      vs={vs}
+                    />
+                  }
+                  sub={
+                    sum ? (
+                      <span title={tokenParts(sum).join(' · ')}>
+                        {tokenParts(sum).map((p, i) => (
+                          // Wraps between the parts only (phone: the tile is half the width).
+                          <Fragment key={p}>
+                            {i > 0 ? ' · ' : null}
+                            <span className="whitespace-nowrap">{p}</span>
+                          </Fragment>
+                        ))}
+                      </span>
+                    ) : null
+                  }
+                  wrap
+                />
+                <Kpi
+                  label="Runs"
+                  value={sum ? sum.runs : '…'}
+                  delta={<Delta cur={sum?.runs} prev={prevSum?.runs} format={String} vs={vs} />}
+                  sub={
+                    sum ? (
+                      <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
+                        <span className="whitespace-nowrap">{runsSub(sum)}</span>
+                        {testTasksSub(sum) ? (
+                          <span
+                            title={`${sum.test_tasks!.tasks} tasks verified or rejected in ${sum.test_tasks!.runs} ended test runs`}
+                          >
+                            {' · '}
+                            <span className="whitespace-nowrap">{testTasksSub(sum)}</span>
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null
+                  }
+                  wrap
+                />
+                <Kpi
+                  label="Average run"
+                  value={sum ? shortDuration(avg(sum)) : '…'}
+                  delta={
+                    sum && prevSum && avg(sum) !== null && avg(prevSum) !== null ? (
+                      <Delta cur={avg(sum)} prev={avg(prevSum)} format={shortDuration} vs={vs} />
+                    ) : null
+                  }
+                  sub={
+                    sum ? (
+                      <span title="Ended runs and sessions with a start and an end time">
+                        {`${sum.timed} timed run${sum.timed === 1 ? '' : 's'}`}
+                      </span>
+                    ) : null
+                  }
+                />
+              </div>
+              <UsageChart
+                read={report}
+                prevReport={prevReport.data}
+                metric={metric}
+                onMetric={(m) => set('metric', m === 'cost' ? null : m)}
+                split={split}
+                onSplit={(on) => set('split', on ? 'account' : null)}
+                period={period}
+                vs={vs}
               />
-              <Kpi
-                label="Tokens"
-                value={sum ? tokens(totalTokens(sum)) : '…'}
-                delta={
-                  <Delta
-                    cur={sum ? totalTokens(sum) : null}
-                    prev={prevSum ? totalTokens(prevSum) : null}
-                    format={tokens}
-                    vs={vs}
-                  />
-                }
-                sub={
-                  sum ? (
-                    <span title={tokenParts(sum).join(' · ')}>
-                      {tokenParts(sum).map((p, i) => (
-                        // Wraps between the parts only (phone: the tile is half the width).
-                        <Fragment key={p}>
-                          {i > 0 ? ' · ' : null}
-                          <span className="whitespace-nowrap">{p}</span>
-                        </Fragment>
-                      ))}
-                    </span>
-                  ) : null
-                }
-                wrap
-              />
-              <Kpi
-                label="Runs"
-                value={sum ? sum.runs : '…'}
-                delta={<Delta cur={sum?.runs} prev={prevSum?.runs} format={String} vs={vs} />}
-                sub={
-                  sum ? (
-                    <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
-                      <span className="whitespace-nowrap">{runsSub(sum)}</span>
-                      {testTasksSub(sum) ? (
-                        <span
-                          title={`${sum.test_tasks!.tasks} tasks verified or rejected in ${sum.test_tasks!.runs} ended test runs`}
-                        >
-                          {' · '}
-                          <span className="whitespace-nowrap">{testTasksSub(sum)}</span>
-                        </span>
-                      ) : null}
-                    </span>
-                  ) : null
-                }
-                wrap
-              />
-              <Kpi
-                label="Average run"
-                value={sum ? shortDuration(avg(sum)) : '…'}
-                delta={
-                  sum && prevSum && avg(sum) !== null && avg(prevSum) !== null ? (
-                    <Delta cur={avg(sum)} prev={avg(prevSum)} format={shortDuration} vs={vs} />
-                  ) : null
-                }
-                sub={
-                  sum ? (
-                    <span title="Ended runs and sessions with a start and an end time">
-                      {`${sum.timed} timed run${sum.timed === 1 ? '' : 's'}`}
-                    </span>
-                  ) : null
-                }
-              />
-            </div>
-            <UsageChart
-              report={report.data}
-              prevReport={prevReport.data}
-              error={errorWithoutData(report)}
-              metric={metric}
-              onMetric={(m) => set('metric', m === 'cost' ? null : m)}
-              split={split}
-              onSplit={(on) => set('split', on ? 'account' : null)}
-              period={period}
-              vs={vs}
-            />
-            {/* Per account: limit windows, plan, capacity, forecast and their history (VM-1008). */}
-            <AccountsSection query={historyQuery(period)} slug={slug} />
-            {/* Per node: CPU, memory used vs reserved by runs, disk and runs, with the runs behind a bucket (VM-1011). */}
-            <NodesSection query={historyQuery(period)} slug={slug} />
-            {/* Where the money goes: work vs sessions, by project, model, account, task, mode, lane or milestone, top runs (VM-1009, VM-2777). */}
-            <SpendSection win={period} prev={prev} vs={vs} slug={slug} project={project} />
-            {/* Cache share and savings, wasted spend, cost per finished task and throughput (VM-1010). */}
-            <EfficiencySection win={period} prev={prev} vs={vs} slug={slug} project={project} />
-          </>
-        ) : null}
+              {/* Per account: limit windows, plan, capacity, forecast and their history (VM-1008). */}
+              <AccountsSection query={historyQuery(period)} slug={slug} />
+              {/* Per node: CPU, memory used vs reserved by runs, disk and runs, with the runs behind a bucket (VM-1011). */}
+              <NodesSection query={historyQuery(period)} slug={slug} />
+              {/* Where the money goes: work vs sessions, by project, model, account, task, mode, lane or milestone, top runs (VM-1009, VM-2777). */}
+              <SpendSection win={period} prev={prev} vs={vs} slug={slug} project={project} />
+              {/* Cache share and savings, wasted spend, cost per finished task and throughput (VM-1010). */}
+              <EfficiencySection win={period} prev={prev} vs={vs} slug={slug} project={project} />
+            </>
+          ) : null}
+        </PageReads>
       </div>
     </ComparableContext>
   );
@@ -642,9 +667,8 @@ export function chartCsv(
 export const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 function UsageChart({
-  report,
+  read,
   prevReport,
-  error,
   metric,
   onMetric,
   split,
@@ -652,9 +676,8 @@ function UsageChart({
   period,
   vs,
 }: {
-  report: UsageReport | undefined;
+  read: UseQueryResult<UsageReport>;
   prevReport: UsageReport | undefined;
-  error: unknown;
   metric: Metric;
   onMetric: (m: Metric) => void;
   split: boolean;
@@ -662,6 +685,7 @@ function UsageChart({
   period: UsagePeriod;
   vs: string;
 }) {
+  const report = read.data;
   const [hover, setHover] = useState<number | null>(null);
   const simple = useKitMode() === 'simple';
   const accounts = useUsageAccounts().data ?? [];
@@ -720,8 +744,8 @@ function UsageChart({
           </span>
         }
       />
-      {error ? (
-        <Note tone="red">{errorMessage(error)}</Note>
+      {errorWithoutData(read) ? (
+        <QueryLoadError what="the chart" q={read} />
       ) : !report ? (
         <Note>Loading…</Note>
       ) : total === 0 ? (
@@ -840,7 +864,7 @@ function Breakdown({ win, project }: { win: UsageWindow; project: string | null 
     <Card>
       <CardHeader title="Breakdown" />
       {stats.error && !stats.data ? (
-        <Note tone="red">{errorMessage(stats.error)}</Note>
+        <QueryLoadError what="the breakdown" q={stats} />
       ) : !stats.data ? (
         <Note>Loading…</Note>
       ) : groups.length === 0 ? (

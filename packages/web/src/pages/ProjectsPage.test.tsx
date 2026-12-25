@@ -146,6 +146,24 @@ describe('ProjectsPage (task 62)', () => {
     expect(html).toContain('> New');
   });
 
+  it('the row knows nothing before its reads answered, and says why after they failed (VM-2738)', () => {
+    const keys = [PROJECTS_PAGE_KEYS.runs, PROJECTS_PAGE_KEYS.stats, currentTaskKey('P1'), milestonesKey('P1')];
+    const page = (fail: boolean) =>
+      render('/projects', (c) => {
+        c.setQueryData(PROJECTS_KEY, [project({})]);
+        if (!fail) return;
+        c.setDefaultOptions({ queries: { retryOnMount: false } });
+        for (const queryKey of keys)
+          c.getQueryCache()
+            .build(c, { queryKey: queryKey as readonly unknown[] })
+            .setState({ status: 'error', error: new Error('Database is locked.'), fetchStatus: 'idle' });
+      });
+    for (const html of [page(false), page(true)])
+      for (const made of ['no milestone', 'no runs yet', 'no task in progress']) expect(html).not.toContain(made);
+    expect(page(false).match(/…/g)!.length).toBeGreaterThanOrEqual(4);
+    expect(page(true).match(/title="Could not load: Database is locked."/g)).toHaveLength(4);
+  });
+
   it('empty list invites to create a project', () => {
     expect(render('/projects', (c) => c.setQueryData(PROJECTS_KEY, []))).toContain('No projects yet');
   });

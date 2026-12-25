@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, Pill, type Tone, QueryLoadError, ErrorLine, Note } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 
 export const REGISTRY_USAGE_KEY = ['registry', 'usage'] as const;
@@ -151,7 +151,7 @@ export function RegistryUsageCard() {
         }
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the registry usage" q={q} />
       ) : !u ? (
         <div className="space-y-2 px-4 py-3" aria-label="Loading">
           {[0, 1, 2].map((i) => (

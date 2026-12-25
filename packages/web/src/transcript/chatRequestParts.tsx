@@ -3,7 +3,7 @@
 import { answerNoteOf, CHAT_ANSWER_NOTE_KINDS, chatRequestNeedsMe, type ChatRequest } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, CircleSlash, MessageSquareMore } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { messageFullTime, messageTime } from '../ui/format.js';
 import type { Block } from './model.js';
@@ -94,6 +94,12 @@ export function useRequestActions(request: ChatRequest) {
 }
 
 /**
+ * True where the list around a request already draws its card (Needs me, VM-2767): the window then has no frame, tint,
+ * width limit or time of its own.
+ */
+export const RequestFrameless = createContext(false);
+
+/**
  * The card's frame: who asks and when, the title, then the kind's body. Orange (frame, tint, icon) only while it waits
  * for the owner's answer; what is only shown (tables, charts, files, watched runs, follow-ups) has the normal border
  * (VM-2762, DESIGN palette rule).
@@ -117,6 +123,7 @@ export function RequestShell({
 }) {
   const titleId = `chat-request-${request.id}`;
   const asks = state === 'pending' && chatRequestNeedsMe(request);
+  const frameless = useContext(RequestFrameless);
   return (
     <section
       data-testid="chat-request"
@@ -124,17 +131,23 @@ export function RequestShell({
       data-kind={request.kind}
       aria-labelledby={titleId}
       data-asks={asks || undefined}
-      className={`max-w-[72ch] min-w-0 rounded-lg border bg-s1 px-3 py-2.5 ${asks ? 'border-l-[3px] border-ac' : 'border-bd'}`}
-      style={asks ? { background: 'color-mix(in srgb, var(--ac) 6%, var(--s1))' } : undefined}
+      className={
+        frameless
+          ? 'min-w-0'
+          : `max-w-[72ch] min-w-0 rounded-lg border bg-s1 px-3 py-2.5 ${asks ? 'border-l-[3px] border-ac' : 'border-bd'}`
+      }
+      style={asks && !frameless ? { background: 'color-mix(in srgb, var(--ac) 6%, var(--s1))' } : undefined}
     >
       <p className="flex items-center gap-1.5 text-[11px] text-tx3">
         <span className={`flex shrink-0 ${asks ? 'text-ac' : ''}`}>
           {icon ?? <MessageSquareMore size={13} aria-hidden="true" />}
         </span>
-        <span>{`${lead} ${senderOf(request.created_by)} · `}</span>
-        <time dateTime={request.created_at} title={messageFullTime(request.created_at)}>
-          {messageTime(request.created_at)}
-        </time>
+        <span>{`${lead} ${senderOf(request.created_by)}${frameless ? '' : ' · '}`}</span>
+        {frameless ? null : (
+          <time dateTime={request.created_at} title={messageFullTime(request.created_at)}>
+            {messageTime(request.created_at)}
+          </time>
+        )}
       </p>
       <h3 id={titleId} className="mt-1 text-[14px] font-semibold [overflow-wrap:anywhere] text-tx">
         {title}

@@ -31,6 +31,10 @@ import {
 import type { HeldAnswer } from './pending.js';
 import { ReasonDialog } from './ReasonDialog.js';
 
+/** A quiet text button in a card's answer row (Add note, Show details): side by side on phones. */
+export const CARD_LINK =
+  'inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[12px] text-blue hover:underline max-md:h-11 max-md:flex-1 max-md:justify-center';
+
 export function AutoAnswerHint({ item }: { item: InboxItem }) {
   // Re-render each minute so "in 38 min" counts down.
   const [, tick] = useState(0);
@@ -333,6 +337,7 @@ export function CardAnswers({
   armed,
   onAnswer,
   onWords,
+  beside,
   footStart,
   reasonRequest = null,
   onReasonClosed,
@@ -344,6 +349,8 @@ export function CardAnswers({
   onAnswer: (option: string, text: string | undefined, label: string, attachments?: MessageAttachment[]) => void;
   /** "Answer in words…": the expanded card. */
   onWords: () => void;
+  /** Beside *Add note* (Needs me: Show details). */
+  beside?: React.ReactNode;
   footStart?: React.ReactNode;
   /** A swipe left on the phone (VM-935): open the ReasonDialog of this negative option. */
   reasonRequest?: string | null;
@@ -390,10 +397,11 @@ export function CardAnswers({
           <button
             type="button"
             onClick={onWords}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-11 max-md:w-full max-md:justify-center"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-11 max-md:flex-1 max-md:justify-center"
           >
             <PencilLine size={14} aria-hidden /> Answer in words…
           </button>
+          {beside}
         </div>
       ) : (
         <div
@@ -412,14 +420,15 @@ export function CardAnswers({
               onClick={() => click(c)}
             />
           ))}
-          {!noteOpen ? (
-            <button
-              type="button"
-              onClick={() => setNoteOpen(true)}
-              className="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[12px] text-blue hover:underline max-md:col-span-2 max-md:h-11 max-md:w-full max-md:justify-center"
-            >
-              <PencilLine size={12} aria-hidden /> Add note
-            </button>
+          {!noteOpen || beside ? (
+            <span className="inline-flex items-center gap-2 max-md:col-span-2 max-md:w-full">
+              {!noteOpen ? (
+                <button type="button" onClick={() => setNoteOpen(true)} className={CARD_LINK}>
+                  <PencilLine size={12} aria-hidden /> Add note
+                </button>
+              ) : null}
+              {beside}
+            </span>
           ) : null}
         </div>
       )}

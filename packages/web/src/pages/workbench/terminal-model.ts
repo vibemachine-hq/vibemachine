@@ -105,3 +105,25 @@ export function chosenTarget<T extends { value: string; label: string }>(
   const instead = first ? ` “${first.label}” is chosen instead.` : '';
   return { selected: first, gone: `“${choice.label}” is not available any more.${instead}` };
 }
+
+/**
+ * What the form says under *Where* about the chosen target, and only about it (VM-2769). `merge` = the project's
+ * `terminal.merge`, undefined while it loads.
+ */
+export function targetHint(
+  target: { kind: Terminal['kind'] },
+  { takenOver = false, merge }: { takenOver?: boolean; merge?: string | undefined } = {},
+): string {
+  switch (target.kind) {
+    case 'workspace':
+      if (merge === 'auto') return 'A new branch; your changes are merged when you close it.';
+      if (merge === 'manual') return 'A new branch; it is pushed when you close it, and merging it is up to you.';
+      return 'A new branch; your changes are committed when you close it.';
+    case 'run':
+      return takenOver ? 'You took this run over, so you can type here.' : 'Read-only until you take the run over.';
+    case 'node':
+      return 'A shell on the node itself, outside any container. Its use is recorded in Activity.';
+    default:
+      return 'A shell inside this running container.';
+  }
+}

@@ -9,10 +9,9 @@ import { pinsOfKind } from '@vibem/shared';
 import { Plus, Search, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE, QueryLoadError } from '../../ui/kit.js';
 import { Button, INPUT, Segmented, Tag } from '../controls.js';
 import { configValue, recordValue, stageList, stageValue } from '../settings/GeneralSettings.js';
 import {
@@ -132,7 +131,7 @@ export function ProjectTools({
           {`Added to ${project.name}'s runs on top of the every-node list. Nix packages go into the project's profile on every node; tools and MCP servers install on a node before a ${project.name} run starts there.`}
         </p>
         {catalog.error ? (
-          <Note tone="red">{errorMessage(catalog.error)}</Note>
+          <QueryLoadError what="the tools catalog" q={catalog} />
         ) : !catalog.data ? (
           <Note>Loading…</Note>
         ) : list.length === 0 ? (

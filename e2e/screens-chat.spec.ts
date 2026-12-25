@@ -197,9 +197,9 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, inf
       await expect(title).toContainText('Node pi — swap and load');
       // A third chat opens empty, then closes; the main chat cannot be closed (no Close in its bar).
       await page.getByRole('button', { name: 'New chat' }).first().click();
-      const create = page.getByRole('dialog', { name: 'New chat with the Controller' });
+      const create = page.getByRole('dialog', { name: 'New chat · Controller' });
       await create.getByRole('textbox', { name: /Title/ }).fill('Release notes');
-      await create.getByRole('button', { name: 'Open chat' }).click();
+      await create.getByRole('button', { name: 'Start chat' }).click();
       await expect(create).toBeHidden();
       await expect(title).toContainText('Release notes');
       await expect(page.getByText('Your first message starts the session.').first()).toBeVisible();

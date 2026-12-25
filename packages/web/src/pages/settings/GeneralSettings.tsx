@@ -9,8 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
-import { Button } from '../controls.js';
+import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { CleanUpCard } from './CleanUpCard.js';
@@ -19,7 +18,7 @@ import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
 import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Pill, LoadError } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { ACCOUNTS_KEYS, poolOrder, priorityRanks, rankTitle, stateTone } from '../AccountsPage.js';
 import { AccountLabel } from '../../ui/accountColors.js';
@@ -286,15 +285,7 @@ export function AccountPriorityCard({
           }
         />
         {!list && error ? (
-          <ErrorLine
-            className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px]"
-            data-testid="account-priority-error"
-          >
-            {`Could not load the accounts: ${errorMessage(error)}`}
-            <Button onClick={onRetry} disabled={retrying}>
-              {retrying ? 'Retrying…' : 'Retry'}
-            </Button>
-          </ErrorLine>
+          <LoadError what="the accounts" error={error} retrying={retrying} onRetry={onRetry} />
         ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : accounts.length === 0 ? (

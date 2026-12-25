@@ -5,11 +5,10 @@
  * push devices and the built-in channels' switches and tests (their settings are integrations since VM-1693); AI: the Accounts page; MCP: the MCP catalog; Trackers: the issue intake (VM-1757). Config cards share one Save bar.
  */
 import type { ReactNode } from 'react';
-import { errorMessage } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ConfigSaveBar, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { DanglingProvider } from '../../ui/dangling.js';
-import { Note } from '../../ui/kit.js';
+import { Note, QueryLoadError } from '../../ui/kit.js';
 import { AccountsPage } from '../AccountsPage.js';
 import { IssueIntakeCard } from './IssueIntake.js';
 import { McpSettings } from '../mcp/McpSettings.js';
@@ -23,7 +22,7 @@ import { RegistryUsageCard } from '../settings/RegistryUsageCard.js';
 /** A panel built from the global config: waits for it, then shares one edit state and Save bar. */
 function ConfigPanel({ children }: { children: (rows: readonly ConfigRow[], editing: ConfigEditing) => ReactNode }) {
   const { doc, rows, editing } = useGlobalSettingsEditing();
-  if (doc.error) return <Note tone="red">{errorMessage(doc.error)}</Note>;
+  if (doc.error) return <QueryLoadError what="the settings" q={doc} />;
   if (!doc.data) return <Note>Loading…</Note>;
   return (
     <DanglingProvider projectId={null}>

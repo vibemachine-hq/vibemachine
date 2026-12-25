@@ -463,7 +463,7 @@ describe('a failed read of the project config (VM-2088)', () => {
     const html = render('/projects/shop/settings', failed);
     expect(html).toContain('unknown — the project’s settings could not be loaded');
     expect(html).not.toContain('nothing — this project uses the platform settings');
-    expect(html).toContain('data-testid="config-load-error"');
+    expect(html).toContain('data-testid="load-error"');
     expect(html).toContain('Could not load the project&#x27;s settings: Permission denied.');
     expect(html).toContain('Retry');
   });
@@ -472,7 +472,7 @@ describe('a failed read of the project config (VM-2088)', () => {
     'the %s section shows the error with Retry instead of describing the config',
     (section) => {
       const html = render(`/projects/shop/settings?section=${section}`, failed);
-      expect(html).toContain('data-testid="config-load-error"');
+      expect(html).toContain('data-testid="load-error"');
       expect(html).not.toContain('>DEFAULT<');
     },
   );

@@ -12,12 +12,21 @@ import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SortTh, statusRank, useTableSort, type SortColumns } from '../../ui/sort.js';
 import { HeldItems, useLiveList } from '../../ui/liveList.js';
-import { Card, EmptyState, Note, Pill, RunPlacePills, RunStatusPill, StatusPill } from '../../ui/kit.js';
+import {
+  Card,
+  EmptyState,
+  Note,
+  Pill,
+  RunPlacePills,
+  RunStatusPill,
+  StatusPill,
+  QueryLoadError,
+} from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
@@ -300,7 +309,7 @@ export function RunsPage({ project }: { project: Project }) {
         keys={[['runs', 'list', project.id], cycleStatsKey(project.id), scorecardKey(project.id), flakyKey(project.id)]}
       />
       {q.error && !q.data ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the runs" q={q} />
       ) : q.isPending ? (
         <Note>Loading…</Note>
       ) : runs.length === 0 ? (

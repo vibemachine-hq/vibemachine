@@ -3,10 +3,10 @@
 import type { InboxItem } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { renderBothModes } from '../../ui/renderModes.js';
-import { Pills } from '../InboxPage.js';
 import { CardAnswers } from './CardAnswers.js';
 import type { TaskGroup } from './grouping.js';
 import { FyiBundle, TaskGroupView } from './InboxGroups.js';
+import { Pills } from './ItemCard.js';
 
 let n = 0;
 const item = (over: Partial<InboxItem>): InboxItem => ({

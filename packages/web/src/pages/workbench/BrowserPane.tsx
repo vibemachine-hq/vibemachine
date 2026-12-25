@@ -14,7 +14,7 @@ import type { Artifact, BrowserSession, Project, Run } from '@vibem/shared';
 import { ArrowLeft, ArrowRight, Camera, Info, Maximize2, Plus, RotateCw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { EmptyState, Note, Pill } from '../../ui/kit.js';
+import { EmptyState, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../../ui/EntityLink.js';
 import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button } from '../controls.js';
@@ -78,21 +78,15 @@ export function BrowserPane({ project }: { project: Project }) {
   });
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {session ? null : (
-        <div className="flex justify-end">
-          <Button kind="primary" disabled={open.isPending || hasNode === false} onClick={() => open.mutate()}>
-            <Plus size={14} aria-hidden="true" />
-            {open.isPending ? 'Starting…' : 'Open browser'}
-          </Button>
-        </div>
-      )}
-      {hasNode === false ? <NoReadyNode>No node is ready: browser sessions run on a node.</NoReadyNode> : null}
+      {session && hasNode === false ? (
+        <NoReadyNode>No node is ready: browser sessions run on a node.</NoReadyNode>
+      ) : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
       {close.error ? (
         <Note tone="red">{`Could not close ${nameOf(list, close.variables)}: ${errorMessage(close.error)}`}</Note>
       ) : null}
       {sessions.error ? (
-        <Note tone="red">{errorMessage(sessions.error)}</Note>
+        <QueryLoadError what="the browser sessions" q={sessions} />
       ) : !sessions.data ? (
         <Note>Loading…</Note>
       ) : session ? (
@@ -147,8 +141,18 @@ export function BrowserPane({ project }: { project: Project }) {
         />
       ) : (
         <EmptyState title="No browser open">
-          Open a headless Chromium on a node for this project. Runs that start while it is open use it through their
-          Playwright MCP, so you can watch them here and take control.
+          {/* One box (VM-2769): the button once a node is ready, else what is wrong with the nodes. */}
+          {hasNode === false ? (
+            <NoReadyNode plain>No node has joined yet.</NoReadyNode>
+          ) : (
+            <>
+              <p className="mb-3">Runs that start while it is open use it too: watch them here and take control.</p>
+              <Button kind="primary" disabled={open.isPending} onClick={() => open.mutate()}>
+                <Plus size={14} aria-hidden="true" />
+                {open.isPending ? 'Starting…' : 'Open browser'}
+              </Button>
+            </>
+          )}
         </EmptyState>
       )}
     </div>
