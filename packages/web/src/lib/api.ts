@@ -4,6 +4,7 @@
  */
 import { ApiError, createClient, type FetchLike } from '@vibem/shared/light';
 import { noteMasterTime } from './masterClock.js';
+import { capitalFirst } from './capitalFirst.js';
 
 export const api = createClient({
   baseUrl: '',
@@ -131,8 +132,7 @@ export function plainIssue(message: string): string {
 function sentence(msg: string): string {
   const t = msg.trim();
   if (!t) return t;
-  // A leading identifier (a config key like `controllers.allow_approvals`, a path) keeps its case (VM-656).
-  const cap = /^[a-z][\w-]*[._/][\w./-]*/.test(t) ? t : t[0]!.toUpperCase() + t.slice(1);
+  const cap = capitalFirst(t);
   return /[.!?…)]$/.test(cap) ? cap : `${cap}.`;
 }
 

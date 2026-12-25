@@ -32,8 +32,10 @@ import {
 } from './bulk.js';
 import {
   bulkItemLabel,
+  BulkPartialError,
   retryRequest,
   sendInChunks,
+  withoutSent,
   type BulkItemLabel,
   type BulkOutcome,
   type BulkRequest,
@@ -238,6 +240,10 @@ export function BulkBar({
         // What failed stays selected for Retry; the rest leaves the selection.
         selection.only(retryRequest(r).ids);
       },
+      onError: (e) => {
+        // Some pieces went through: the next Retry sends only the rest.
+        if (e instanceof BulkPartialError) setResult(withoutSent(failed, e.done));
+      },
     });
 
   return (
@@ -323,26 +329,12 @@ export function BulkBar({
         </div>
       ) : null}
       {result ? (
-        <p
-          role="status"
-          data-testid="bulk-result"
-          className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] break-words"
-          style={{ color: result.failed ? toneVar('red') : toneVar('green') }}
-        >
-          <span>{`${INBOX_BULK_LABELS[result.action]}: ${resultText(result)}`}</span>
-          {result.failed ? (
-            <>
-              <span className="text-tx3">{result.results.find((r) => r.outcome === 'failed')?.message ?? ''}</span>
-              <button
-                type="button"
-                className="font-semibold text-blue hover:underline max-md:min-h-11"
-                onClick={() => retry(result)}
-              >
-                Retry
-              </button>
-            </>
-          ) : null}
-        </p>
+        <BulkResultLine
+          result={result}
+          retrying={apply.isPending}
+          error={apply.isError ? apply.error : null}
+          onRetry={() => retry(result)}
+        />
       ) : null}
       {confirm ? (
         <BulkConfirmDialog
@@ -356,6 +348,57 @@ export function BulkBar({
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The per-item result of the last action. A Retry that failed as a whole (VM-2995) says so under it; the result stays,
+ * so Retry can be pressed again.
+ */
+export function BulkResultLine({
+  result,
+  retrying,
+  error,
+  onRetry,
+}: {
+  result: BulkOutcome;
+  retrying: boolean;
+  /** Why the last Retry did not go out. */
+  error: unknown;
+  onRetry: () => void;
+}) {
+  return (
+    <>
+      <p
+        role="status"
+        data-testid="bulk-result"
+        className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] break-words"
+        style={{ color: result.failed ? toneVar('red') : toneVar('green') }}
+      >
+        <span>{`${INBOX_BULK_LABELS[result.action]}: ${resultText(result)}`}</span>
+        {result.failed ? (
+          <>
+            <span className="text-tx3">{result.results.find((r) => r.outcome === 'failed')?.message ?? ''}</span>
+            <button
+              type="button"
+              // Not `disabled`: the button keeps the keyboard focus for the next try.
+              aria-disabled={retrying || undefined}
+              className="font-semibold text-blue hover:underline aria-disabled:opacity-60 max-md:min-h-11"
+              onClick={() => {
+                if (!retrying) onRetry();
+              }}
+            >
+              {retrying ? 'Retrying…' : 'Retry'}
+            </button>
+          </>
+        ) : null}
+      </p>
+      {error ? (
+        <p role="alert" data-testid="bulk-retry-error" className="min-w-0 text-[12px] break-words text-red">
+          {`${error instanceof BulkPartialError ? 'Retry stopped' : 'Retry not sent'}: ${errorMessage(error)}`}
+        </p>
+      ) : null}
+    </>
   );
 }
 

@@ -586,6 +586,7 @@ describe('integrations model (VM-1037)', () => {
     expect(cardHealthError(health, false, null)).toBeNull();
     expect(cardHealthError({ error: null }, true, 'x')).toBeNull();
     expect(sentence('the registry is unreachable')).toBe('The registry is unreachable');
+    expect(sentence('ntfy is unreachable (connection refused)')).toBe('ntfy is unreachable (connection refused)');
     expect(sentence('')).toBe('');
   });
 
