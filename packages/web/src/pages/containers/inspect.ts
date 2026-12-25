@@ -46,6 +46,7 @@ const PAIR = /([A-Za-z_][\w.-]{0,100})(?:[ \t]{1,8}={1,3}[ \t]{0,8}|=[ \t]{0,8})
 /** With a space before the `=` the value goes on to the end of the line, else to the next space. */
 const WIDE_VALUE = /"[^"]*"|'[^']*'|[^\s;"'][^\r\n;"']*/y;
 const VALUE = /"[^"]*"|'[^']*'|[^\s&;"']+/y;
+const URL_START = /["']?https?:\/\//iy;
 
 /** The values of secret names hidden; the search goes on inside the others: `user = a password = b`. */
 function maskPairs(text: string): string {
@@ -55,10 +56,14 @@ function maskPairs(text: string): string {
     const at = m.index + m[0].length;
     if (m.index < done) continue;
     const name = m[1]!;
+    const secret = secretName(name);
+    // Read a value only where it may be hidden: in `a=a=a=…` each one goes on to the end of the text.
+    URL_START.lastIndex = at;
+    if (!secret && !(/webhook/i.test(name) && URL_START.test(text))) continue;
     const value = /[ \t]/.test(m[0][name.length]!) ? WIDE_VALUE : VALUE;
     value.lastIndex = at;
     const found = value.exec(text)?.[0];
-    const hidden = found && (secretName(name) ? HIDDEN : maskHook(name, found));
+    const hidden = found && (secret ? HIDDEN : maskHook(name, found));
     if (!found || !hidden) continue;
     out += text.slice(done, at) + hidden;
     done = at + found.length;
@@ -104,7 +109,7 @@ function maskShapes(text: string): string {
     .replace(/([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi, `$1${HIDDEN}@`)
     .replace(/(authorization:\s*(?:\w+\s+)?)[^\s"']+/gi, `$1${HIDDEN}`);
   return maskPairs(hidden).replace(
-    /(--?([A-Za-z][\w-]*)\s+)(?!-)("[^"]*"|'[^']*'|\S+)/g,
+    /(--?([A-Za-z][\w-]{0,100})\s+)(?!-)("[^"]*"|'[^']*'|\S+)/g,
     (all, flag: string, name: string, value: string) => {
       const hidden = secretName(name) ? HIDDEN : maskHook(name, value);
       return hidden === null ? all : `${flag}${hidden}`;
