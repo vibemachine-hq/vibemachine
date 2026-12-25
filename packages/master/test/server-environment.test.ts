@@ -1,6 +1,7 @@
 // GET /system/environment (VM-2847): who may read it, and that no secret value is in the answer.
 import type { ServerEnvironment } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
@@ -21,7 +22,7 @@ beforeAll(async () => {
     VIBEM_SETUP_CODE: SETUP_CODE,
     VIBEM_GITEA_URL: 'https://bot:made-up-pass@gitea.example.com/', // secret-scan: allow (fake)
   });
-  app = await buildApp({ env, logger: false, db, tokens });
+  app = await buildApp({ env, logger: pino({ level: 'silent' }), db, tokens });
 });
 afterAll(async () => {
   await app?.close();
