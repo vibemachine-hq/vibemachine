@@ -232,6 +232,7 @@ describe('ProjectPage frame (task 62)', () => {
     expect(moved('runbooks', '', 'workshop')).toBeNull();
     expect(moved('repos', '', 'workshop')).toBe('/projects/shop/settings?section=repos');
     expect(movedTab('product', 'shop', 'lanes', '')?.text).toBe('Lanes moved to Board › Lanes.');
+    expect(movedTab('product', 'shop', 'repos', '')?.text).toBe('Repos moved to Settings › Repos & Git.');
   });
 
   it('a task page path (VM-1017) belongs to the Board tab and names its task', () => {

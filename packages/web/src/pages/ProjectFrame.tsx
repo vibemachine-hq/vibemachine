@@ -81,7 +81,7 @@ export function movedTab(kind: Project['kind'], slug: string, rest: string, sear
       return {
         key: 'repos',
         to: query(`${base}/settings`, { section: 'repos' }),
-        text: 'Repos moved to Settings › Repos.',
+        text: 'Repos moved to Settings › Repos & Git.',
       };
     case 'pipelines':
       return {
