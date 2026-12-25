@@ -313,6 +313,8 @@ export type SettingControl =
   | { kind: 'model'; providerPath?: string }
   /** `model_policy.rules`: ordered rule cards, what a rule sets with provider/model/effort pickers (task VM-100). */
   | { kind: 'policy_rules' }
+  /** `integrations.issue_intake.rules`: one sentence per rule, who files the issue and what happens (VM-2803). */
+  | { kind: 'intake_rules' }
   /** A provider; `allowNone` adds `none`. */
   | { kind: 'provider'; allowNone?: boolean }
   | { kind: 'effort' }
@@ -2809,7 +2811,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         '{trust: owner|collaborator|contributor|anyone, min_merged_prs?, labels?, repos?, mode: auto|confirm|ignore, ' +
         'status?: backlog|ready}. auto = a task at once, confirm = an inbox card to create, merge into a task or ' +
         'decline. Default: you and collaborators get a backlog task, everyone else a card. Only you can change it.',
-      control: json,
+      control: { kind: 'intake_rules' },
       effect: 'immediate',
     },
     'integrations.issue_intake.rate_limit_per_day': {

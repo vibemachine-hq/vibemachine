@@ -325,25 +325,43 @@ function BuiltinInfo({ row }: { row?: Integration | undefined }) {
     queryFn: () => api.ops.getRegistryUsage({ query: {} }) as Promise<RegistryUsage>,
   });
   const address = usage.data?.address ?? null;
+  /** The master knows no address of its own and none is set: said at the field that sets it (VM-2803). */
+  const missing = usage.data?.configured === false && usage.data.reason === 'incomplete';
   return (
     <div className="border-t border-bd px-4 py-2.5 text-[13px]" data-testid="registry-builtin">
-      <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
-        <span className="text-tx">Address</span>
-        {address ? (
-          <span className="font-mono text-[12px] break-all text-tx2">{address}</span>
-        ) : usage.data && !usage.data.configured ? (
-          <span className="text-[12px] text-red">{usage.data.message}</span>
-        ) : (
-          <span className="text-[12px] text-tx3">…</span>
-        )}
-      </div>
-      <p className="max-w-[72ch] text-[12px] text-tx3">
-        The master serves the registry itself (no extra container). Machines that join and the nodes put the master's CA
-        into <span className="font-mono">/etc/docker/certs.d/&lt;address&gt;/ca.crt</span> — no daemon.json change, no
-        Docker restart. Nodes get short-lived tokens from the master; there is no token to paste. It holds the images
-        projects build; VibeMachine's own images come from GHCR. Images do not move when you pick another registry.
-      </p>
-      {row ? <BuiltinEditor row={row} /> : null}
+      {missing && row ? null : (
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-tx">Address</span>
+          {address ? (
+            <span className="font-mono text-[12px] break-all text-tx2">{address}</span>
+          ) : missing ? (
+            <span className="text-[12px] text-red">
+              {'No address yet. The owner enters it on '}
+              <Link to="/integrations/registry" className="text-blue hover:underline">
+                Integrations › Registry
+              </Link>
+              .
+            </span>
+          ) : usage.data && !usage.data.configured ? (
+            <span className="text-[12px] text-red">{usage.data.message}</span>
+          ) : (
+            <span className="text-[12px] text-tx3">…</span>
+          )}
+        </div>
+      )}
+      {row ? <BuiltinEditor row={row} missing={missing} /> : null}
+      <details className="mt-2">
+        <summary className="cursor-pointer text-[12px] text-tx2 select-none max-md:min-h-11 max-md:content-center">
+          How it works
+        </summary>
+        <p className="mt-1 max-w-[72ch] text-[12px] text-tx3">
+          The master serves the registry itself (no extra container). Machines that join and the nodes put the master's
+          CA into <span className="font-mono">/etc/docker/certs.d/&lt;address&gt;/ca.crt</span> — no daemon.json change,
+          no Docker restart. Nodes get short-lived tokens from the master; there is no token to paste. It holds the
+          images projects build; VibeMachine's own images come from GHCR. Images do not move when you pick another
+          registry.
+        </p>
+      </details>
     </div>
   );
 }
@@ -376,7 +394,7 @@ function NewerNote({ stored }: { stored: string }) {
 }
 
 /** The built-in row's registry address (empty = the master URL nodes use) and namespace (empty = vibemachine). */
-function BuiltinEditor({ row }: { row: Integration }) {
+function BuiltinEditor({ row, missing }: { row: Integration; missing: boolean }) {
   const qc = useQueryClient();
   const ns = typeof row.settings.namespace === 'string' ? row.settings.namespace : '';
   // Fields without an edit follow the entry: a save never puts back a value nobody touched here (VM-2646).
@@ -410,17 +428,23 @@ function BuiltinEditor({ row }: { row: Integration }) {
   useHoldReload(changed);
   const field = 'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx max-md:h-11';
   return (
-    <div className="mt-2.5 flex max-w-[720px] flex-col gap-2" data-testid="registry-builtin-edit">
+    <div className="mt-2 flex max-w-[720px] flex-col gap-2" data-testid="registry-builtin-edit">
       <label className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3">
         <span className="text-[12px] text-tx2 md:w-40 md:shrink-0">Address nodes use</span>
         <input
           className={field}
           value={url.value}
-          placeholder="the master URL nodes use"
+          placeholder={missing ? 'https://192.0.2.10:3100' : 'the master URL nodes use'}
+          aria-describedby={missing ? 'registry-no-address' : undefined}
           aria-label="Built-in registry address"
           onChange={(e) => setUrlEdit(typed(urlEdit, e.target.value, row.url ?? ''))}
         />
       </label>
+      {missing ? (
+        <p id="registry-no-address" className="text-[12px] text-red md:pl-[172px]">
+          No address yet. Enter the address your nodes use to reach this master.
+        </p>
+      ) : null}
       {url.newer ? <NewerNote stored={row.url ?? ''} /> : null}
       <label className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3">
         <span className="text-[12px] text-tx2 md:w-40 md:shrink-0">Namespace</span>

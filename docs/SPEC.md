@@ -8817,7 +8817,8 @@ like `notifications.*`: a controller that could re-point a role could route code
 - Where they are edited (VM-1757): the global value of each role is "Used for" on the card of an integration of its
   kind (Integrations page; a single role moves to the checked integration, unchecking leaves it unset); a project's own
   choice is in its Settings › Integrations. The issue intake (`integrations.issue_intake.*`) is on the Trackers tab and
-  in the project's Integrations section. Neither is a row of the settings groups any more.
+  in the project's Integrations section; its rules are one line each in words (who files the issue, what happens), JSON
+  only behind a link in expert mode (VM-2803). Neither is a row of the settings groups any more.
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
   `wrong_kind`), the `registry` role only one with all a registry needs (address, namespace, login; else 400
   `incomplete` naming the setting, VM-2393); deleting or narrowing an integration that a role uses is refused (409 with the users), as git

@@ -159,9 +159,28 @@ describe('guided first run (VM-1657)', () => {
     );
     expect(html).toContain('2 / 5');
     expect(html).toContain('Add an AI account');
-    expect(html).toContain('Continue — first project');
     expect(html).toContain('>Skip<');
     expect(html).not.toContain('>Back<');
+  });
+  it('the AI account step: Add is the only main button without an account, Continue comes with one (VM-2805)', () => {
+    const footer = (accounts: Partial<Account>[]) => {
+      const client = new QueryClient();
+      client.setQueryData(ACCOUNTS_KEYS.list, accounts);
+      const html = renderToString(
+        <QueryClientProvider client={client}>
+          <SetupWizard resume />
+        </QueryClientProvider>,
+      );
+      return [...html.split('<footer')[1]!.matchAll(/<button type="(\w+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);
+    };
+    expect(footer([])).toEqual([
+      ['button', 'Skip'],
+      ['button', 'Add an AI account'],
+    ]);
+    expect(footer([{ id: 'A1', name: 'a', provider: 'claude', kind: 'api_key', nodes: [], node_states: {} }])).toEqual([
+      ['button', 'Skip'],
+      ['submit', 'Continue — first project'],
+    ]);
   });
   it('from a description: a new project carrying it; without one it cannot be sent', () => {
     expect(firstProjectBody(form({ source: 'description', sample: false, description: ' Syncs playlists ' }))).toEqual({
@@ -324,7 +343,8 @@ describe('the ready check screen (VM-1750)', () => {
     expect(html).toContain('5 / 5');
     expect(html).toContain('Ready check');
     expect(html).toContain('SYNC-1 Plan Sync');
-    expect(html).toContain('Start the first run');
+    // Start is the footer's main button (VM-2805).
+    expect(html.split('<footer')[1]).toContain('Start the first run');
     expect(html).toContain('>Finish later<');
     expect(html).not.toContain('Continue —');
   });
