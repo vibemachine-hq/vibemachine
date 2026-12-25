@@ -109,10 +109,10 @@ export const ENTITY_HIT =
  * One cut-off line (VM-2163) that keeps an `ENTITY_HIT` inside it on phones: `truncate` clips with `overflow: hidden`,
  * which also cuts a link's 44 px `::after`; `overflow: clip` with a 22 px clip margin on phones lets it reach out on every
  * side while the text still ends in an ellipsis at the box edge. Safari has no `overflow-clip-margin`: there it is clipped
- * sideways only, which keeps the height (VM-2708).
+ * sideways only, which keeps the height (VM-2708); `vm-cut` gives the line side room there (styles.css, VM-3005).
  */
 export const ENTITY_TRUNCATE =
-  'min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap max-md:supports-[overflow-clip-margin:22px]:overflow-clip max-md:supports-[overflow-clip-margin:22px]:[overflow-clip-margin:22px]';
+  'vm-cut min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap max-md:supports-[overflow-clip-margin:22px]:overflow-clip max-md:supports-[overflow-clip-margin:22px]:[overflow-clip-margin:22px]';
 
 /** For a value already drawn as a pill or tag: no underline at rest, one on hover and focus. */
 export const ENTITY_LINK_QUIET = 'hover:underline focus-visible:underline';
