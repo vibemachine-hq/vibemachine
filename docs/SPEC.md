@@ -5238,7 +5238,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   one SQL statement (`POST /admin/db/sql`, several statements refused; only SELECT/WITH/VALUES/EXPLAIN, reading
   PRAGMAs and INSERT/UPDATE/DELETE/REPLACE/CREATE/DROP/ALTER — PRAGMA settings, ATTACH/DETACH, VACUUM, ANALYZE,
   REINDEX and transaction control are refused before the statement is even compiled): reads by default (rows redacted, 200 rows,
-  at most 1000), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
+  at most 1000; the values of columns with secrets, their hashes or sealed forms — and of what a statement computes or unites
+  from them — read `[hidden]` for everyone, named in `hidden`, VM-2842), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
   reports the rows it would change, with the rows foreign keys delete along with them, per table (`removed`), and the
   tables whose references are cleared (`cleared`; VM-2466). Every repair (migrations, node status, a SQL write) takes a copy first and refuses
   without one (an in-memory database); every action is audited as event `db.maintenance` (action, what, the copy;
@@ -5249,7 +5250,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   **In the UI** (task VM-2835, expert mode, owner): Settings › Diagnostics › Database has the integrity check, the copies
   with Copy now, the pending migrations with Apply and the secret scan; a node's page has "Set status…" with a reason in
   its menu. The actions block the master while they run, so the result of the last run of each (or its error) is kept in
-  the master's memory (`GET /admin/db/last`) and a page reloaded meanwhile shows it. SQL stays with the CLI.
+  the master's memory (`GET /admin/db/last`) and a page reloaded meanwhile shows it. **SQL…** (task VM-2842) opens a dialog for one statement:
+  read-only after every opening, the rows as a table (cards on a phone) with a CSV download. Changes need the switch, a dry
+  run of the same statement that says how many rows change, and the owner's confirmation; the result names the copy.
+  A phone only reads.
 - **Database statistics** (task VM-1135, part 1 of VM-1065): what the master's SQLite file looks like and how it
   grows, read-only and without SQL. Every minute (with the master's own memory history, `server.ts` only) the master
   samples the file and `-wal` size, `page_size`/`page_count` and `freelist_count` (stat calls and pragmas: about 0.1 ms)

@@ -80,7 +80,8 @@ export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
   {
     key: 'diagnostics',
     label: 'Diagnostics',
-    keywords: 'diagnostics log database health samples maintenance memory heap statistics wal slow statements',
+    keywords:
+      'diagnostics log database health samples maintenance memory heap statistics wal slow statements sql query',
   },
   { key: 'about', label: 'About', keywords: 'version commit build image uptime' },
   {

@@ -7287,3 +7287,10 @@ A chat request keeps its own window, which on Needs me has no frame of its own.
 Expert mode had a DEFAULT badge on nearly every row; a mark on every row says nothing. A row now has a badge only when
 the platform or the project set a value that differs from the built-in one, or put the built-in one back over another
 layer's. The source of any value stays in the row's explanation (click the label) and Reset stays where it was.
+
+### 2026-12-25 — SQL reads hide columns with secrets for the owner too (VM-2842)
+
+`POST /admin/db/sql` got a dialog in Settings › Diagnostics. The redactor covers vault values and token shapes, not
+password and token hashes, sealed values or the owner-only values of inbox items. The master now hides those columns by
+their origin, in the UI and in `vibem admin db sql`. A statement that computes on such a column or unites it with others
+gets its results hidden as a whole, because SQLite does not name their origin; counts and other columns stay readable.

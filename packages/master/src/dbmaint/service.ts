@@ -33,6 +33,7 @@ import { migrationReport, runMigrations } from '../db/database.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { classifySql, precheckSql, stripSqlComments } from './sql-guard.js';
+import { HIDDEN, hiddenColumns, readsSecrets } from './sql-secrets.js';
 import type { EventBus } from '../events/index.js';
 
 /** Database copies kept by maintenance (older ones are pruned after each new copy). */
@@ -318,7 +319,7 @@ export class DbMaintenance {
   }
 
   /**
-   * One statement. Reads: rows with secrets redacted (credential tables refused for controllers). Writes need
+   * One statement. Reads: rows with secrets redacted and secret columns hidden (credential tables refused for controllers). Writes need
    * `read_only: false`: a dry run rolls back and reports the rows it would change; a real write takes a copy first.
    */
   sql(
@@ -329,20 +330,36 @@ export class DbMaintenance {
     const { stmt, kind } = this.check(input.statement, actor);
     if (kind === 'read') {
       const limit = input.limit ?? SQL_ROWS_DEFAULT;
-      const columns = stmt.columns().map((c) => c.name);
+      const defs = stmt.columns();
+      const columns = defs.map((c) => c.name);
+      const hide = hiddenColumns(input.statement, defs, this.views());
+      const hidden = [...new Set(columns.filter((_, i) => hide[i]))];
       const rows: unknown[][] = [];
       let truncated = false;
-      for (const row of stmt.raw(true).iterate() as Iterable<unknown[]>) {
-        if (rows.length >= limit) {
-          truncated = true;
-          break;
+      try {
+        for (const row of stmt.raw(true).iterate() as Iterable<unknown[]>) {
+          if (rows.length >= limit) {
+            truncated = true;
+            break;
+          }
+          rows.push(row.map((v, i) => (hide[i] && v !== null ? HIDDEN : this.cell(v))));
         }
-        rows.push(row.map((v) => this.cell(v)));
+      } catch (err) {
+        throw this.failed(err, input.statement);
       }
       this.audit(actor, 'sql_read', `read: ${this.shown(input.statement)} (${rows.length} rows)`, {
         statement: this.shown(input.statement),
       });
-      return { read_only: true, dry_run: false, columns, rows, truncated, changes: 0, backup: null };
+      return {
+        read_only: true,
+        dry_run: false,
+        columns,
+        rows,
+        truncated,
+        ...(hidden.length ? { hidden } : {}),
+        changes: 0,
+        backup: null,
+      };
     }
     if (input.read_only) {
       throw new HttpError(400, 'validation_failed', 'this statement writes: send it with read_only: false');
@@ -352,7 +369,12 @@ export class DbMaintenance {
       return { read_only: false, dry_run: true, columns: [], rows: [], truncated: false, ...effect, backup: null };
     }
     const backup = this.takeCopy(actor, 'before a SQL write');
-    const effect = sqlite.transaction(() => this.write(stmt, input.statement))();
+    let effect: WriteEffect;
+    try {
+      effect = sqlite.transaction(() => this.write(stmt, input.statement))();
+    } catch (err) {
+      throw this.failed(err, input.statement);
+    }
     this.audit(actor, 'sql_write', `write: ${this.shown(input.statement)} — ${effectText(effect, 'changed')}`, {
       statement: this.shown(input.statement),
       ...effect,
@@ -429,11 +451,23 @@ export class DbMaintenance {
         throw rollback;
       })();
     } catch (err) {
-      if (err !== rollback) {
-        throw new HttpError(400, 'validation_failed', `SQL: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      if (err !== rollback) throw this.failed(err, statement);
     }
     return effect;
+  }
+
+  /** Views of the database: SQLite's text of one may read any table. */
+  private views(): string[] {
+    const rows = this.opts.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'view'").all();
+    return (rows as { name: string }[]).map((v) => v.name);
+  }
+
+  /** A statement that failed while it ran: SQLite quotes values in some messages (`bad JSON path: '…'`). */
+  private failed(err: unknown, statement: string): HttpError {
+    const why = readsSecrets(statement, this.views())
+      ? 'the statement failed on a column with secrets, so its message is not shown'
+      : this.opts.redactor.redactString(err instanceof Error ? err.message : String(err));
+    return new HttpError(400, 'validation_failed', `SQL: ${why}`);
   }
 
   /** Credential tables a statement names (word match on the identifiers, quoted or not). */

@@ -1304,6 +1304,32 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await page.setViewportSize({ width: 1280, height: 860 });
     },
   );
+
+  await step(page, 'settings diagnostics: SQL reads, a dry run, a confirmed change (VM-2842)', async () => {
+    const w = watch(page);
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    await settle(page);
+    await page.getByRole('button', { name: 'SQL…', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: "SQL on the master's database" });
+    const text = dialog.getByLabel('One statement');
+    await text.fill('SELECT id, password_hash FROM owner');
+    await dialog.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(dialog.getByRole('cell', { name: '[hidden]' })).toBeVisible();
+    await text.fill("UPDATE projects SET description = 'by SQL' WHERE slug = 'shop'");
+    await dialog.getByRole('switch', { name: 'Allow changes' }).click();
+    await dialog.getByRole('button', { name: 'Dry run' }).click();
+    await expect(dialog.getByText('Dry run: 1 row would change.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Change 1 row…' }).click();
+    await page.getByRole('dialog', { name: 'Change 1 row?' }).getByRole('button', { name: 'Copy and change' }).click();
+    await expect(dialog.getByText('1 row changed.')).toBeVisible();
+    await expect(dialog.getByText('Copy taken first:')).toBeVisible();
+    await check(page, w, info, 'diagnostics-sql-changed');
+    // Read only again after every opening.
+    await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await page.getByRole('button', { name: 'SQL…', exact: true }).click();
+    await expect(dialog.getByRole('switch', { name: 'Allow changes' })).not.toBeChecked();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  });
 });
 
 test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {

@@ -73,7 +73,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe('DatabaseMaintenanceCard', () => {
   it('nothing run yet: the actions, no copies, nothing to apply', () => {
     const html = render(<DatabaseMaintenanceCard />, { last: NONE });
-    for (const b of ['Check integrity', 'Copy now', 'Scan for secrets']) expect(disabled(html, b), b).toBe(false);
+    for (const b of ['Check integrity', 'Copy now', 'Scan for secrets', 'SQL…'])
+      expect(disabled(html, b), b).toBe(false);
     expect(html).toContain('No copies yet.');
     expect(html).toContain('All 1 migrations of this version are applied.');
     expect(html).not.toContain('Apply…');
@@ -143,7 +144,7 @@ describe('DatabaseMaintenanceCard', () => {
     ['a 403', { error: new ApiError(403, 'forbidden', 'no') }],
   ])('refused (%s): every action disabled with the reason, no copies', (_, opts) => {
     const html = render(<DatabaseMaintenanceCard />, { ...opts, copies: { ...COPIES, items: [copy] } });
-    for (const b of ['Check integrity', 'Copy now', 'Apply…', 'Scan for secrets'])
+    for (const b of ['Check integrity', 'Copy now', 'Apply…', 'Scan for secrets', 'SQL…'])
       expect(disabled(html, b), b).toBe(true);
     expect(html).toContain(NOT_ALLOWED);
     expect(html).not.toContain(copy.path);
