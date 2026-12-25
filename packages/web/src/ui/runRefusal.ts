@@ -23,6 +23,9 @@ export const nodesFix = (mode: UiMode) => ({
   label: mode === 'simple' ? 'Open Machines' : 'Open Nodes',
 });
 
+/** The name of the Add node dialog and of the buttons that open it; simple mode: Add machine (VM-3046). */
+export const addNodeLabel = (mode: UiMode) => `Add ${plainTerm('node', mode)}`;
+
 const PROVIDER: Record<string, string> = { claude: 'Claude', codex: 'Codex' };
 const providerName = (p: string) => PROVIDER[p] ?? p;
 const other = (p: string) => (p === 'claude' ? 'Codex' : p === 'codex' ? 'Claude' : 'another provider');

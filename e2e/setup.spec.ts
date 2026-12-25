@@ -239,12 +239,12 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 
   // The dashboard checklist mirrors the wizard until the first run reaches review. This master has no node, so
-  // "A machine" is the next step with the page's only Add node button; the ready check comes after it (VM-2817).
+  // "A machine" is the next step with the page's only Add machine button (a new install is in simple mode); the ready check comes after it (VM-2817).
   await page.goto(`${base}/`);
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
   await expect(page.getByTestId('first-run-progress')).toHaveText('4 of 6 done');
   await expect(page.getByRole('list', { name: 'First run checklist' }).getByRole('listitem')).toHaveCount(6);
-  await expect(page.getByRole('button', { name: 'Add node' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Add machine' })).toHaveCount(1);
   await expect(page.getByRole('list', { name: 'Ready check' })).toHaveCount(0);
   await shot('setup-6-checklist');
 

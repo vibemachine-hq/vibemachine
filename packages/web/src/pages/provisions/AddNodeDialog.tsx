@@ -24,6 +24,8 @@ import { ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
 import { fullTime, until } from '../../ui/format.js';
+import { addNodeLabel } from '../../ui/runRefusal.js';
+import { useKitMode } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { AddAccountDialog } from '../AccountAdd.js';
 import { NotJoinedHints, notJoinedYet, useTokenEnd } from '../JoinTokensCard.js';
@@ -608,6 +610,7 @@ export function defaultMethod(usable: boolean | null): Method {
 }
 
 export function AddNodeDialog({ onClose }: { onClose: () => void }) {
+  const mode = useKitMode();
   const [picked, setPicked] = useState<Method | null>(null);
   const [adding, setAdding] = useState(false);
   const accounts = useQuery({
@@ -624,7 +627,7 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
   if (!seen.includes(method)) setSeen([...seen, method]);
   return (
     <Dialog
-      title="Add node"
+      title={addNodeLabel(mode)}
       onClose={onClose}
       size="wide"
       anchor="top"

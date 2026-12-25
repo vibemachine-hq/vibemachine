@@ -54,6 +54,7 @@ import { PageReads } from '../ui/PageReads.js';
 import { PageRefreshError } from '../ui/PageRefreshError.js';
 import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { PROJECTS_KEY, runHref, useProjectMap, useProjects } from '../ui/projects.js';
+import { addNodeLabel } from '../ui/runRefusal.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
 import { monitorPollMs, shortRun, timeLimit } from './runs/model.js';
@@ -936,7 +937,10 @@ function NodesCard({ read, simple = false }: { read: Read<Node[]>; simple?: bool
                 ? 'No machine has joined yet. Agents work on a machine you add.'
                 : 'No node has joined yet. Its meters and runs show here.'}
             </Note>
-            <AddAction label="Add node" dialog={(close) => <AddNodeDialog onClose={close} />} />
+            <AddAction
+              label={addNodeLabel(simple ? 'simple' : 'expert')}
+              dialog={(close) => <AddNodeDialog onClose={close} />}
+            />
           </>
         ) : (
           <ul className="divide-y divide-bd">

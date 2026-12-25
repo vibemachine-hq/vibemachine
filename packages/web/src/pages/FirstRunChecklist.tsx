@@ -16,6 +16,8 @@ import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { addNodeLabel, nodesFix } from '../ui/runRefusal.js';
+import { useKitMode } from '../ui/simple.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog, loginConfirmed } from './AccountLogins.js';
 import { Button, buttonLook, Dialog } from './controls.js';
@@ -200,6 +202,7 @@ export function FirstRunChecklist({ onState }: { onState?: (state: ChecklistStat
 function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | undefined }) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const mode = useKitMode();
   const [dialog, setDialog] = useState<'machine' | 'account' | 'login' | 'project' | null>(null);
   const accounts = useQuery({
     queryKey: ['accounts', 'first-run'],
@@ -293,8 +296,10 @@ function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | u
         {label}
       </Link>
     );
-    if (s.key === 'machine')
-      return machines?.offline.length ? link('Open Nodes', '/nodes') : open('Add node', 'machine');
+    if (s.key === 'machine') {
+      const nodesPage = nodesFix(mode);
+      return machines?.offline.length ? link(nodesPage.label, nodesPage.href) : open(addNodeLabel(mode), 'machine');
+    }
     if (s.key === 'account') return pending ? open('Log in', 'login') : open('Add account', 'account');
     if (s.key === 'project') return open('New project', 'project');
     if (s.key === 'task' && project) return link('Open the board', board);

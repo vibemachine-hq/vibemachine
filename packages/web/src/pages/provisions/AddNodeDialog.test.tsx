@@ -4,6 +4,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PREFERENCES_KEY } from '../../ui/pins.js';
+import { renderBothModes } from '../../ui/renderModes.js';
 import {
   AddNodeDialog,
   defaultMethod,
@@ -111,6 +112,13 @@ describe('Add node dialog (task 422)', () => {
       expect(isLoopbackOrigin(o)).toBe(true);
     for (const o of ['http://10.0.1.140:3100', 'http://vm.lan', 'http://128.0.0.1', 'nonsense'])
       expect(isLoopbackOrigin(o)).toBe(false);
+  });
+
+  it('is called Add machine in simple mode, as the buttons that open it (VM-3046)', () => {
+    const { simple, expert } = renderBothModes(<AddNodeDialog onClose={() => undefined} />, { location: '/nodes' });
+    expect(simple).toContain('Add machine');
+    expect(simple).not.toContain('Add node');
+    expect(expert).toContain('Add node');
   });
 
   it('opens on the autonomous method with the owner steps and the bootstrap form', () => {
