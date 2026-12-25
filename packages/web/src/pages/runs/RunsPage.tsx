@@ -67,6 +67,7 @@ import {
 } from './model.js';
 import { useProjectTaskNames } from './taskNames.js';
 import { useSimple } from '../../ui/uiMode.js';
+import { refusalText } from '../../ui/runRefusal.js';
 import { plainTerm, useKitMode, usePlain } from '../../ui/simple.js';
 import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
 import { useLanesById } from '../board/Lanes.js';
@@ -401,6 +402,7 @@ export function RunsPage({ project }: { project: Project }) {
  * desktop header has its own orange Run now, so this one is grey there; a phone has it in the menu only.
  */
 function NoRunsYet({ project }: { project: Project }) {
+  const mode = useKitMode();
   const workshop = project.kind === 'workshop';
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   const navigate = useNavigate();
@@ -459,7 +461,9 @@ function NoRunsYet({ project }: { project: Project }) {
         : startable
           ? 'Runs appear here when the scheduler or “Run now” starts one for this project.'
           : 'This project has had no runs.'}
-      {run.error ? <ErrorLine className="mt-2 text-[13px]">{errorMessage(run.error)}</ErrorLine> : null}
+      {run.error ? (
+        <ErrorLine className="mt-2 text-[13px]">{refusalText(errorMessage(run.error), mode)}</ErrorLine>
+      ) : null}
     </EmptyState>
   );
 }

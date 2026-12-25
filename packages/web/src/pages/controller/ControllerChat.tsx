@@ -55,6 +55,7 @@ import {
   type ExpandAllControl,
 } from '../../transcript/Transcript.js';
 import { ErrorLine, Note, Pill, RunStatusPill, QueryLoadError } from '../../ui/kit.js';
+import { refusalText } from '../../ui/runRefusal.js';
 import { useKitMode, usePlain } from '../../ui/simple.js';
 import { usd } from '../../ui/format.js';
 import type { TranscriptStats } from '../../transcript/model.js';
@@ -154,16 +155,19 @@ export function sessionHint(
   nodeDown?: string | null,
   hadEarlier = false,
   nodeUnread: 'loading' | 'failed' | null = null,
+  simple = false,
 ): string {
   // Earlier sessions on the page (task VM-613): the next message starts a new one, not the first.
   if (!run) return hadEarlier ? 'Your next message starts a new session.' : 'Your first message starts the session.';
   if (nodeDown && (run.status === 'running' || run.status === 'idle')) {
-    return `Node ${nodeDown} is not connected — messages reach the session once it is back.`;
+    return simple
+      ? `Machine ${nodeDown} is offline — your message waits until it is back.`
+      : `Node ${nodeDown} is not connected — messages reach the session once it is back.`;
   }
   // Whether the node is connected is not read (VM-2628): no promise about the next message.
   if (nodeUnread && (run.status === 'running' || run.status === 'idle')) {
     return nodeUnread === 'failed'
-      ? 'Could not read whether the session’s node is connected — a message waits if it is not.'
+      ? `Could not read whether the session’s ${simple ? 'machine' : 'node'} is connected — a message waits if it is not.`
       : 'Loading the session…';
   }
   switch (run.status) {
@@ -446,6 +450,7 @@ export function ControllerChat({
     return { window, threshold: t.warn, source } as const;
   }, [run?.context_window, refreshConfig]);
   const pastThreshold = Boolean(run && open && meter.threshold && used >= meter.threshold);
+  const simple = useKitMode() === 'simple';
   // The phone frame's status strip (VM-1626) takes the node-offline line and the refresh-threshold note.
   const inStrip = usePageStatus(`chat:${scope}`, [
     ...(run && nodeDown
@@ -454,7 +459,9 @@ export function ControllerChat({
             key: `chat-node`,
             tone: 'red' as const,
             short: `${nodeDown} offline`,
-            text: `Node ${nodeDown} offline — messages reach the session once it is back.`,
+            text: simple
+              ? `Machine ${nodeDown} is offline — your message waits until it is back.`
+              : `Node ${nodeDown} offline — messages reach the session once it is back.`,
             order: STATUS_ORDER.node,
           },
         ]
@@ -494,12 +501,11 @@ export function ControllerChat({
             session.isError
             ? 'Could not read the session state.'
             : 'Loading the session…'
-          : sessionHint(run, nodeDown, hadEarlier, nodeUnread);
+          : sessionHint(run, nodeDown, hadEarlier, nodeUnread, simple);
   // The status bar's slot for the transcript's filters and stats (task VM-76).
   const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);
   // Simple mode (VM-2203): the conversation, not the session — housekeeping, stats and the model in the ⋯ menu.
-  const simple = useKitMode() === 'simple';
   const plain = usePlain();
   const [stats, setStats] = useState<TranscriptStats | null>(null);
   const [expandAll, setExpandAll] = useState<ExpandAllControl | null>(null);
@@ -1075,7 +1081,7 @@ export function ControllerChat({
               }
               error={
                 say.error
-                  ? errorMessage(say.error)
+                  ? refusalText(errorMessage(say.error), simple ? 'simple' : 'expert')
                   : doRerun.error
                     ? `Edit failed: ${errorMessage(doRerun.error)}`
                     : doStopTurn.error

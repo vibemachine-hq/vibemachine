@@ -326,12 +326,14 @@ describe('simple mode, rest of page B (VM-2214)', () => {
   it('drawerExtras, assumption pills and the pause label per mode', () => {
     expect(drawerExtras('expert')).toEqual({
       acceptanceTitle: 'Acceptance',
+      noAcceptance: 'No acceptance criteria.',
       verificationTitle: 'Verification',
       assumptionsTitle: 'Assumptions',
       runDetail: true,
     });
     expect(drawerExtras('simple')).toEqual({
       acceptanceTitle: 'Done when',
+      noAcceptance: 'Nothing set yet.',
       verificationTitle: 'Extra checks',
       assumptionsTitle: "Agent's decisions",
       runDetail: false,
@@ -427,6 +429,10 @@ describe('simple mode, rest of page B (VM-2214)', () => {
     const stop = renderBothModes(<PauseAfterDialog projectId={P} target={target} onClose={close} />);
     expect(stop.simple).toContain('Stop after SH-3');
     expect(stop.simple).toContain('>Stop after this task</button>');
+    // Simple mode has no Inbox entry (VM-2977).
+    expect(stop.simple).toContain('Needs me');
+    expect(stop.simple).not.toMatch(/inbox/i);
+    expect(stop.expert).toContain('the inbox');
     expect(stop.expert).toContain('Pause after SH-3');
     expect(stop.expert).toContain('>Add pause point</button>');
     // A milestone's button says Pause after this in both modes, and so does its dialog.

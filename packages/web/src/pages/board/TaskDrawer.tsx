@@ -969,7 +969,7 @@ export function DrawerBody({
               ))}
             </ul>
           ) : (
-            <p className="text-[13px] text-tx3">No acceptance criteria.</p>
+            <p className="text-[13px] text-tx3">{extras.noAcceptance}</p>
           )}
         </Section>
         {task.verification?.trim() ? (

@@ -372,7 +372,8 @@ export function PauseAfterDialog({
           {target.kind === 'task'
             ? `The project pauses when ${target.key} reaches ${on}.`
             : `The project pauses when every task of ${target.key} is done.`}{' '}
-          A running run finishes its own tasks but takes no new one, and the inbox asks you to check and resume.
+          A running run finishes its own tasks but takes no new one, and {expert ? 'the inbox' : 'Needs me'} asks you to
+          check and resume.
         </p>
         {target.kind === 'task' ? (
           <div className="flex flex-wrap items-center gap-2">

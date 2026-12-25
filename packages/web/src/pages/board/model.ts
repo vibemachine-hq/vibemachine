@@ -1502,6 +1502,8 @@ export function drawerSections(mode: UiMode): DrawerSections {
 /** More of the drawer per mode (VM-2214, rest of VM-2180 page B): section titles, Pause after this, Run on it. */
 export interface DrawerExtras {
   acceptanceTitle: string;
+  /** Under that title when the task has none. */
+  noAcceptance: string;
   verificationTitle: string;
   assumptionsTitle: string;
   /** Run on it: the mode pill and the model id of the run working on the task (expert only). */
@@ -1512,6 +1514,7 @@ export function drawerExtras(mode: UiMode): DrawerExtras {
   const simple = mode === 'simple';
   return {
     acceptanceTitle: plainTerm('Acceptance', mode),
+    noAcceptance: simple ? 'Nothing set yet.' : 'No acceptance criteria.',
     verificationTitle: simple ? 'Extra checks' : 'Verification',
     assumptionsTitle: plainTerm('Assumptions', mode),
     runDetail: !simple,

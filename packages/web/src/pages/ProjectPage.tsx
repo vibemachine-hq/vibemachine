@@ -52,6 +52,7 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
+import { refusalText } from '../ui/runRefusal.js';
 import { ExpertOnly, useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
@@ -973,7 +974,7 @@ function ProjectHeader({
           ) : null}
           {error ? (
             <p role="alert" className="text-[13px] text-red">
-              {errorMessage(error)}
+              {refusalText(errorMessage(error), simple ? 'simple' : 'expert')}
             </p>
           ) : null}
           {forceRun ? (
@@ -1052,7 +1053,7 @@ function ProjectHeader({
       </header>
       {error ? (
         <p role="alert" className="text-[13px] text-red">
-          {errorMessage(error)}
+          {refusalText(errorMessage(error), simple ? 'simple' : 'expert')}
         </p>
       ) : null}
       {forceRun ? (

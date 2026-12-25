@@ -43,6 +43,11 @@ describe('controller chat (task 406)', () => {
       'Node pi is not connected — messages reach the session once it is back.',
     );
     expect(sessionHint(run({ status: 'stopped' }), 'pi')).toMatch(/starts a new one/);
+    // Simple mode's words (VM-2977).
+    expect(sessionHint(run({ status: 'idle' }), 'pi', false, null, true)).toBe(
+      'Machine pi is offline — your message waits until it is back.',
+    );
+    expect(sessionHint(run({ status: 'idle' }), null, false, 'failed', true)).toContain('the session’s machine is');
   });
 
   it('follows a session the platform started in place of the shown one (VM-453)', () => {

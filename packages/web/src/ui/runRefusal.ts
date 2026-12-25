@@ -4,6 +4,7 @@
  * internals; the owner reads what is wrong and where to fix it. Unknown messages give null: the caller shows the raw
  * message as before.
  */
+import type { UiMode } from '@vibem/shared';
 import { fullTime } from './format.js';
 
 export interface PlainRefusal {
@@ -36,6 +37,29 @@ function parts(message: string): [string, string][] {
 function accountWhy(why: string): { provider: string; detail: string } | null {
   const m = /no usable (\w+) account \((.*)\)\s*$/.exec(why);
   return m ? { provider: m[1]!, detail: m[2]! } : null;
+}
+
+/** The word node in a reason, not in a name such as `node-1` or a key. */
+const NODE_WORD = /(?<![\w.-])node(s?)(?![\w-])/g;
+
+/**
+ * A start refusal as shown in `mode` (VM-2977): simple mode says machine and offline ("No machine can take the run:
+ * pi is offline."), node names stay. Expert mode and any other message: unchanged.
+ */
+export function refusalText(message: string, mode: UiMode): string {
+  if (mode !== 'simple') return message;
+  if (/^no nodes have joined this master\.?$/i.test(message)) return 'No machine has joined yet.';
+  const prefix = /^no node can take the run:\s*/i.exec(message);
+  if (!prefix) return message;
+  const all = parts(message.slice(prefix[0].length).replace(/\.$/, ''));
+  if (all.length === 0) return message;
+  const offline = (why: string) => /^(unreachable|not connected)/.test(why);
+  const why = all.every(([name, w]) => name && offline(w))
+    ? `${new Intl.ListFormat('en-GB').format(all.map(([name]) => name))} ${all.length === 1 ? 'is' : 'are'} offline`
+    : all
+        .map(([name, w]) => `${name ? `${name}: ` : ''}${offline(w) ? 'offline' : w.replace(NODE_WORD, 'machine$1')}`)
+        .join('; ');
+  return `No machine can take the run: ${why}.`;
 }
 
 export function plainRefusal(message: string | null | undefined): PlainRefusal | null {

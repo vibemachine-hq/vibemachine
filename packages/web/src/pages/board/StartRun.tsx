@@ -31,6 +31,8 @@ import { createContext, useState } from 'react';
 import { Link } from 'react-router';
 import { useMe } from '../../auth/AuthGate.js';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { refusalText } from '../../ui/runRefusal.js';
+import { useKitMode } from '../../ui/simple.js';
 import { ModePill, StatusPill } from '../../ui/kit.js';
 import { ACTIVE_RUN } from '../../ui/slots.js';
 import { forceableOf, overcommitWarning, StartAnyway, type Forceable } from '../../ui/StartAnyway.js';
@@ -542,12 +544,13 @@ export function StartError({
   pending: boolean;
   onForce: () => void;
 }) {
+  const mode = useKitMode();
   if (!error) return null;
   const forceable = owner ? forceableOf(error) : null;
   return (
     <>
       <p role="alert" className="text-[13px] break-words text-red">
-        {errorMessage(error)}
+        {refusalText(errorMessage(error), mode)}
       </p>
       {forceable ? <StartAnyway forceable={forceable} pending={pending} onForce={onForce} /> : null}
     </>
