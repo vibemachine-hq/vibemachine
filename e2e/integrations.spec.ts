@@ -79,7 +79,8 @@ test(
       const git = page.getByRole('list', { name: 'Git integrations' });
       const card = git.getByRole('listitem').filter({ hasText: name });
       await expect(card).toBeVisible();
-      await card.getByRole('button', { name: `Test ${name}` }).click();
+      // A notify integration (the fake one is too) has Check where others have Test (VM-2800).
+      await card.getByRole('button', { name: `Check ${name}` }).click();
       await expect(card.getByRole('status')).toContainText('Ok · version 1.0.0-fake'); // a sentence since VM-1250
       await expect(card.getByLabel('Capabilities')).toContainText('repos.read');
       await shot(page, info, 'integrations-card-tested');
