@@ -869,8 +869,11 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   icon button, and the order tag and run profile stand on a second row; wider, they are cut before the name.
   **Settings** opens the **LaneDrawer**
   (`?lane_settings=<key>`; 420 px side drawer at 1280, a full-screen sheet on phones; ✕ or Escape closes it) with
-  every setting of the old Lanes tab: name, preferred model and node, owned paths (Save / Discard), the paused line,
-  the task order (Ordered / Unordered, policy, wait for merge, drag, add/remove), why it is independent, Close lane….
+  every setting of the lane (VM-2752): the title "Lane A · <name>" with the state and progress beside it, the paused
+  line, section "Lane" (name, preferred model and node, owned paths, ending in Save / Discard), section "Order" (saved
+  at once: "In this order | By priority", for an order what happens when the first task is held and wait for merge, then
+  the tasks with the title on a line of its own, drag, add/remove), why it is independent, and at the very end Close
+  lane… as a red button.
 - **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 lanes in use" with Change max lanes… and
   + Lane (off at the limit, with the reason as its tooltip); the **Lanes panel** (VM-481, VM-1441): one "Lanes: N open ▾" chip in the
   board's chip row, with a yellow/red (paused/stuck) and a blue (running) dot, that opens the panel; it starts collapsed

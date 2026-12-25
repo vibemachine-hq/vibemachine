@@ -99,8 +99,11 @@ describe('Lanes tab (VM-1014)', () => {
     expect(html).toMatch(/value="pi"/);
     // Order, policy, wait-for-merge, add and remove: the lane order editor; Close lane; the justification.
     expect(html).toContain('aria-label="Lane A task order"');
-    expect(html).toContain('strict: runs take the first unfinished task');
-    expect(html).toContain('Close lane…');
+    expect(html).toContain('Runs take the first unfinished task of the list.');
+    // The lane's name is the title; closing it is the last thing of the drawer (VM-2752).
+    expect(html).toMatch(/<h2[^>]*>Lane A · Web<\/h2>/);
+    expect(html).toContain('0/1 done');
+    expect(html.indexOf('Close lane…')).toBeGreaterThan(html.indexOf('Why it is independent'));
     expect(html).toContain('Web touches only its own package');
     // Save stays off until something changed.
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Save<\/button>/);
