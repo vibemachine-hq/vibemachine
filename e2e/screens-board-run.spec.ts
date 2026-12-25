@@ -1354,6 +1354,10 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     ).toBeVisible();
     expect(calls).toBe(1);
     await check(page, w, info, 'accounts-refreshed');
+    // The answer is there in the other layout too (VM-3032).
+    await page.setViewportSize({ width: size.width < 768 ? 1280 : 390, height: size.height });
+    await expect(page.getByText('Refreshed on pi5-master').filter({ visible: true })).toBeVisible();
+    await page.setViewportSize(size);
   });
   await step(
     page,

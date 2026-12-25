@@ -78,6 +78,7 @@ import { startOfToday } from './DashboardPage.js';
 import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { useNodeList } from './NodesPage.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { useSharedMutation } from '../ui/sharedMutation.js';
 
 export const ACCOUNTS_KEYS = {
   list: ['accounts', 'list'] as const,
@@ -699,7 +700,7 @@ const offCls = (a: Account) => (a.enabled === false ? 'opacity-55' : '');
  */
 function EnabledSwitch({ a }: { a: Account }) {
   const qc = useQueryClient();
-  const set = useMutation({
+  const set = useSharedMutation(['accounts', a.id, 'enabled'], {
     mutationFn: (enabled: boolean) =>
       api.ops.updateAccount({ params: { id: a.id }, body: { enabled } }) as Promise<Account>,
     onSuccess: (updated) =>
@@ -873,7 +874,7 @@ export function refreshOutcome(r: Pick<AccountRefreshResult, 'status' | 'reason'
 function useRefreshLimits(a: Account, now: number) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
-  const refresh = useMutation({
+  const refresh = useSharedMutation(['accounts', a.id, 'refresh-limits'], {
     mutationFn: () => api.ops.refreshAccountLimits({ params: { id: a.id }, body: {} }) as Promise<AccountRefreshResult>,
     // The answer carries the stored account: no refetch needed.
     onSuccess: (r) => {
@@ -920,7 +921,7 @@ function useRefreshLimits(a: Account, now: number) {
  */
 function useCheckLogin(a: Account) {
   const qc = useQueryClient();
-  const check = useMutation({
+  const check = useSharedMutation(['accounts', a.id, 'check-login'], {
     mutationFn: () => api.ops.checkAccountLogin({ params: { id: a.id } }) as Promise<AccountLoginCheckResult>,
     onSuccess: (r) => {
       qc.setQueryData<Account[]>(ACCOUNTS_KEYS.list, (list) =>
@@ -997,7 +998,7 @@ const overPage = (dialog: ReactNode) => (dialog ? createPortal(dialog, document.
 
 /**
  * The actions of an account: `menu` ends its row or tops its card, `outcome` (what the last ones answered) goes under its
- * name. `fix` is Re-login / Replace token in sight, only while the account is broken without it (simple mode: also
+ * name; the table row and the card show the same state (`useSharedMutation`, VM-3032). `fix` is Re-login / Replace token in sight, only while the account is broken without it (simple mode: also
  * Re-login per machine).
  */
 function useAccountActions(a: Account, ctx: RowCtx) {

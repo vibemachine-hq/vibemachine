@@ -1,9 +1,9 @@
 // Accounts (task 71): pool order, usage windows with resets, nodes/projects, on-limit policy.
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Account, UsageWindow } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { limitedUntil, nextLimitReset, shownState } from '../ui/limits.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { createBody, credentialOptions, keyCheckProblem, suggestName } from './AccountAdd.js';
@@ -801,5 +801,36 @@ describe('a failed background refresh (VM-2568)', () => {
       expect(html).toContain('Could not refresh the accounts: ');
       expect(html).toContain(list.length ? 'pool: 1 account' : 'No provider account yet');
     }
+  });
+});
+
+describe('an action pressed in one layout (VM-3032)', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it('shows its busy line and its failure in the table row and in the phone card', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+    const client = new QueryClient();
+    client.setQueryData(ACCOUNTS_KEYS.list, [account({})]);
+    const html = () =>
+      renderToString(
+        <QueryClientProvider client={client}>
+          <StaticRouter location="/accounts">
+            <AccountsPage />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    const count = (text: string) => html().split(text).length - 1;
+    const send = (action: string, mutationFn: () => Promise<unknown>) =>
+      new MutationObserver(client, { mutationKey: ['accounts', '01A1', action], mutationFn }).mutate();
+    void send('refresh-limits', () => new Promise(() => {}));
+    await send('check-login', () => Promise.reject(new ApiError(409, 'conflict', 'The node is gone.'))).catch(
+      () => undefined,
+    );
+    expect(count('Asking the provider…')).toBe(2);
+    expect(count('The node is gone.')).toBe(2);
+    // The next visit starts without them.
+    vi.setSystemTime(NOW + 1000);
+    expect(count('Asking the provider…')).toBe(0);
+    expect(count('The node is gone.')).toBe(0);
   });
 });
