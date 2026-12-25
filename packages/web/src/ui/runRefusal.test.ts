@@ -1,6 +1,6 @@
 // Run start refusals in plain words (VM-1850): what is wrong, what to do and where.
 import { describe, expect, it } from 'vitest';
-import { plainRefusal, refusalText } from './runRefusal.js';
+import { plainRefusal, reasonWords, refusalText } from './runRefusal.js';
 
 describe('plainRefusal (VM-1850)', () => {
   const nope = (why: string) => `no node can take the run: pi: ${why}`;
@@ -50,6 +50,37 @@ describe('plainRefusal (VM-1850)', () => {
     );
   });
 
+  it('simple mode says machine, Build and Check (VM-3031)', () => {
+    const simple = (m: string) => plainRefusal(m, 'simple');
+    const fix = { href: '/nodes', label: 'Open Machines' };
+    expect(simple('no nodes have joined this master')).toEqual({
+      text: 'No machine has joined yet: add a machine so runs have somewhere to run.',
+      fix,
+    });
+    expect(simple('no node can take the run: pi: not connected')).toEqual({
+      text: 'No machine is connected (pi): start the machine or check it on the Machines page.',
+      fix,
+    });
+    expect(simple(nope('no usable claude account (no claude account for dev runs)'))?.text).toMatch(
+      /^No AI account can take Build runs yet\./,
+    );
+    expect(
+      simple(nope('no usable codex account (no codex account for test runs (the others are reserved for other modes))'))
+        ?.text,
+    ).toMatch(/so Check runs have none\. Allow one for Check runs,/);
+    expect(simple(nope('no usable claude account (c1 not usable on this node or project)'))?.text).toMatch(
+      /Sign it in on that machine,/,
+    );
+  });
+
+  it('reasonWords rewords node and run modes, not names and keys', () => {
+    const m = "node-1: run limits above the node's max; merge runs use only c1 (limits.accounts.merge)";
+    expect(reasonWords(m, 'simple')).toBe(
+      "node-1: run limits above the machine's max; Merge in runs use only c1 (limits.accounts.merge)",
+    );
+    expect(reasonWords(m, 'expert')).toBe(m);
+  });
+
   it('anything else stays as it is (null)', () => {
     expect(plainRefusal(null)).toBeNull();
     expect(plainRefusal('task VM-1 waits: account c (task VM-1 run profile) cannot take the run')).toBeNull();
@@ -76,7 +107,7 @@ describe('refusalText (VM-2977)', () => {
         'No node can take the run: node-1: unreachable; node: dev runs not allowed (node setting runtime.allowed_modes); c: no usable claude account (a not usable on this node or project).',
       ),
     ).toBe(
-      'No machine can take the run: node-1: offline; node: dev runs not allowed (machine setting runtime.allowed_modes); c: no usable claude account (a not usable on this machine or project).',
+      'No machine can take the run: node-1: offline; node: Build runs not allowed (machine setting runtime.allowed_modes); c: no usable claude account (a not usable on this machine or project).',
     );
   });
 

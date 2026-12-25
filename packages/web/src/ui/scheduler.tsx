@@ -4,7 +4,7 @@
  * `config.changed`, project and run lifecycle events invalidate it (query root `scheduler`, VM-2050); the poll is the
  * fallback.
  */
-import { plainRefusal } from './runRefusal.js';
+import { plainRefusal, reasonWords, refusalText } from './runRefusal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
 import {
@@ -203,7 +203,8 @@ export function ProjectSchedulerLine({
   const open = unfolded || linesOpen;
   const detailsId = useId();
   // Simple mode (VM-2198): no lane / side-slot fold, and the Running line names the task instead of the run mode.
-  const simple = useKitMode() === 'simple';
+  const mode = useKitMode();
+  const simple = mode === 'simple';
   const working = simple ? workingTaskId(runs.data ?? [], projectId) : null;
   const task = useQuery({
     queryKey: ['tasks', 'by-id', working],
@@ -217,7 +218,7 @@ export function ProjectSchedulerLine({
   const down = runsOnDownNodes(runs.data ?? [], nodes.data ?? [], projectId);
   const downNote = down.length ? (
     <span data-testid="project-node-down" className="text-red">
-      {` · ${down.length > 1 ? `${down.length} runs: ` : ''}${[...new Set(down.map((d) => nodeDownText(d.node, simple ? 'simple' : 'expert')))].join(', ')}`}
+      {` · ${down.length > 1 ? `${down.length} runs: ` : ''}${[...new Set(down.map((d) => nodeDownText(d.node, mode)))].join(', ')}`}
     </span>
   ) : null;
   const label = STATE_LABEL[entry.state];
@@ -291,7 +292,8 @@ export function ProjectSchedulerLine({
   // Runs cannot start for a reason the owner has to fix (task VM-117): a banner instead of a quiet line, never folded.
   if (entry.cannot_start) {
     // In plain words with the page that fixes it (VM-1850); the raw reason stays below for the details.
-    const plain = plainRefusal(entry.cannot_start.reason);
+    const plain = plainRefusal(entry.cannot_start.reason, mode);
+    const raw = reasonWords(refusalText(entry.cannot_start.reason, mode), mode);
     return (
       <>
         <div
@@ -303,12 +305,12 @@ export function ProjectSchedulerLine({
           <span className="flex min-w-0 flex-col gap-0.5 break-words">
             <span>
               <span className="font-semibold text-tx">Runs cannot start:</span>{' '}
-              <span data-testid="project-cannot-start-text">{plain ? plain.text : entry.cannot_start.reason}</span>{' '}
+              <span data-testid="project-cannot-start-text">{plain ? plain.text : raw}</span>{' '}
               <Link to={plain?.fix?.href ?? `/projects/${entry.slug}/settings`} className="text-blue hover:underline">
                 {plain?.fix?.label ?? 'Settings'}
               </Link>
             </span>
-            {plain ? <span className="font-mono text-[11px] text-tx3">{entry.cannot_start.reason}</span> : null}
+            {plain ? <span className="font-mono text-[11px] text-tx3">{raw}</span> : null}
           </span>
         </div>
         {toggle ? <div className="flex min-w-0">{toggle}</div> : null}
@@ -347,7 +349,7 @@ export function ProjectSchedulerLine({
               ) : (
                 <>
                   <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
-                  {entry.reason}
+                  {reasonWords(entry.reason, mode)}
                 </>
               )}
               {downNote}

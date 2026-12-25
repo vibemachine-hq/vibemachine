@@ -12,6 +12,7 @@ import {
   schedulerOff,
   schedulerSummary,
 } from './scheduler.js';
+import { renderBothModes } from './renderModes.js';
 
 /** The detail lines expanded (VM-737): the stored choice of this browser. */
 function expanded(open = true) {
@@ -112,6 +113,36 @@ describe('scheduler UI (task 530)', () => {
     expect(html).toContain('Open Accounts');
     expect(html).not.toContain('href="/projects/demo/settings"');
     expect(html).toContain('no usable claude account (no claude account for dev runs)');
+  });
+
+  it('simple mode words the cannot-start banner and its raw reason; expert mode is unchanged (VM-3031)', () => {
+    const both = (reason: string) =>
+      renderBothModes(<ProjectSchedulerLine projectId="P1" />, {
+        seed: (c) =>
+          c.setQueryData(
+            SCHEDULER_KEY,
+            status({
+              projects: [
+                {
+                  project_id: 'P1',
+                  slug: 'demo',
+                  state: 'waiting',
+                  reason,
+                  cannot_start: { reason, since: '2026-12-13T10:00:00.000Z' },
+                },
+              ],
+            }),
+          ),
+      });
+    const known = both('no node can take the run: pi: no usable claude account (no claude account for dev runs)');
+    expect(known.simple).toContain('No AI account can take Build runs yet.');
+    expect(known.simple).toContain('No machine can take the run: pi: no usable claude account');
+    expect(known.simple).not.toMatch(/dev runs|\bnode\b/);
+    expect(known.expert).toContain('No AI account can take dev runs yet.');
+    expect(known.expert).toContain('no node can take the run: pi: no usable claude account');
+    const raw = both('pi: run limits above the node per-run max (cpus 4 CPUs > 3 CPUs)');
+    expect(raw.simple).toContain('pi: run limits above the machine per-run max');
+    expect(raw.expert).toContain('pi: run limits above the node per-run max');
   });
 });
 

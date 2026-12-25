@@ -3,8 +3,8 @@
  * that stopped reporting, an account at its limit, else what runs and where the work cycle stands. The rest opens on a
  * click on it. Pure, so the order is tested without a browser.
  */
-import type { SchedulerStatus } from '@vibem/shared';
-import { plainRefusal } from './runRefusal.js';
+import type { SchedulerStatus, UiMode } from '@vibem/shared';
+import { plainRefusal, reasonWords, refusalText } from './runRefusal.js';
 import { WORK_MODES } from './slots.js';
 import type { StatusItem } from './status.js';
 
@@ -60,15 +60,17 @@ export function projectHeadline(input: {
   phase: string | null;
   /** The entry waits only for the scheduler the banner above says is off. */
   bannerSaysIt: boolean;
+  /** Simple mode words the reasons (VM-3031). */
+  mode?: UiMode;
 }): Headline {
-  const { entry, items } = input;
+  const { entry, items, mode = 'expert' } = input;
   const find = (test: (i: StatusItem) => boolean) => items.find(test);
   if (entry?.cannot_start) {
-    const plain = plainRefusal(entry.cannot_start.reason);
+    const plain = plainRefusal(entry.cannot_start.reason, mode);
     return {
       kind: 'blocked',
       tone: 'red',
-      text: `Runs cannot start: ${plain?.text ?? entry.cannot_start.reason}`,
+      text: `Runs cannot start: ${plain?.text ?? reasonWords(refusalText(entry.cannot_start.reason, mode), mode)}`,
       action: {
         label: plain?.fix?.label ?? 'Settings',
         to: plain?.fix?.href ?? `/projects/${encodeURIComponent(input.slug)}/settings`,
@@ -85,6 +87,6 @@ export function projectHeadline(input: {
   const review = find((i) => i.key === 'review-queue') ?? find((i) => i.key === 'review-skipped');
   if (review) return { kind: 'review', tone: 'yellow', text: review.text };
   if (entry && !input.bannerSaysIt)
-    return { kind: 'state', tone: null, text: `${LABEL[entry.state]}: ${entry.reason}` };
+    return { kind: 'state', tone: null, text: `${LABEL[entry.state]}: ${reasonWords(entry.reason, mode)}` };
   return { kind: 'none', tone: null, text: withPhase('No run now') };
 }
