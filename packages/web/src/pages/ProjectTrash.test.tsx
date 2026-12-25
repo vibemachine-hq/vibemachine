@@ -1,11 +1,13 @@
 // A project in the trash (VM-2600): its pages say so with Restore, and offer no new task, run, chat or message.
-import type { Project, Runbook, Schedule, Task } from '@vibem/shared';
+import type { Automation, Pipeline, Project, Runbook, Schedule, Task } from '@vibem/shared';
 import { Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { fullTime } from '../ui/format.js';
 import { renderBothModes } from '../ui/renderModes.js';
+import { AUTOMATIONS_KEY, execKey } from './automations/AutomationsPanel.js';
 import { schedulesKey } from './automations/SchedulesSection.js';
 import { boardKey } from './board/model.js';
+import { pipelinesKey } from './pipelines/PipelinesPage.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
 import { TRASHED_COMPOSER } from './ProjectTrash.js';
 import { runbooksKey } from './workshop/RunbooksPage.js';
@@ -71,6 +73,26 @@ const schedule = {
   action: { kind: 'runbook', runbook_id: runbook.id },
 } as unknown as Schedule;
 
+const pipeline = {
+  id: '01JPIPE0000000000000000001',
+  project_id: shop.id,
+  name: 'release',
+  enabled: true,
+  triggers: [],
+  steps: [{}],
+  version: 1,
+} as unknown as Pipeline;
+const rule = {
+  id: '01JRULE0000000000000000001',
+  project_id: shop.id,
+  name: 'Test after dev',
+  enabled: true,
+  when: { events: ['run.ended'] },
+  then: { kind: 'start_run', mode: 'test' },
+  max_per_hour: 10,
+  version: 1,
+} as unknown as Automation;
+
 const pages = (project: Project, tab: string, tasks: Task[] = [task]) =>
   Object.values(
     renderBothModes(
@@ -84,6 +106,9 @@ const pages = (project: Project, tab: string, tasks: Task[] = [task]) =>
           c.setQueryData(boardKey(project.id), tasks);
           c.setQueryData(runbooksKey(project.id), [runbook]);
           c.setQueryData(schedulesKey(project.id), [schedule]);
+          c.setQueryData(pipelinesKey(project.id), [pipeline]);
+          c.setQueryData(AUTOMATIONS_KEY, [rule]);
+          c.setQueryData(execKey(rule.id), []);
         },
       },
     ),
@@ -160,5 +185,32 @@ describe('a project in the trash', () => {
     // The switch is there to look at: on the Runbooks page in both modes.
     for (const html of at(trashed, 'runbooks')) expect(policy(html)).toContain('disabled=""');
     for (const html of at(shop, 'runbooks')) expect(policy(html)).not.toContain('disabled=""');
+  });
+
+  it('shows pipelines, rules and schedules without Run, add, edit or a live switch (VM-3034)', () => {
+    const offered = [
+      'Run release…',
+      'release: edit, test, runs, delete',
+      'New pipeline',
+      'Test after dev: edit, delete',
+      'Add rule',
+      'Run Monthly now',
+      'Monthly: edit, delete',
+      'Add schedule',
+    ];
+    const toggle = (html: string, name: string) =>
+      (html.match(/<button[^>]*>/g) ?? []).find((b) => b.includes(`aria-label="${name} enabled"`));
+    for (const html of pages(trashed, 'automation')) {
+      for (const row of ['Pipeline release', 'Rule Test after dev', 'Schedule Monthly'])
+        expect(html).toContain(`aria-label="${row}"`);
+      for (const label of offered) expect(html).not.toContain(`aria-label="${label}"`);
+      expect(html).toContain('aria-label="release: runs"');
+      expect(html).toContain('off in the trash');
+      for (const name of ['Test after dev', 'Monthly']) expect(toggle(html, name)).toContain('disabled=""');
+    }
+    for (const html of pages(shop, 'automation')) {
+      for (const label of offered) expect(html).toContain(`aria-label="${label}"`);
+      for (const name of ['Test after dev', 'Monthly']) expect(toggle(html, name)).not.toContain('disabled=""');
+    }
   });
 });

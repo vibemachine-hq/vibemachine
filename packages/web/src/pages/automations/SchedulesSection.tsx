@@ -23,6 +23,7 @@ import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { isPutAway } from '../../ui/projects.js';
 import { cronWeekdayNumbers, describeCron } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
+import { inTrash } from '../ProjectTrash.js';
 import { FormMessage } from '../../ui/FormMessage.js';
 import { useFormProblems, type FormProblem } from '../../ui/formProblems.js';
 import { cronFormOf, cronOfForm, EVERY, EVERY_LABELS, type CronForm, type Every } from './cronForm.js';
@@ -139,7 +140,9 @@ export function SchedulesSection({ project }: { project: Project | null }) {
   );
   const runbookName = (a: ScheduleAction) =>
     a.kind === 'runbook' ? runbooks.data?.find((r) => r.id === a.runbook_id)?.name : undefined;
-  const add = (
+  // The trash is read-only (VM-3034): nothing to add, run or change until the project is restored.
+  const trashed = project !== null && inTrash(project);
+  const add = trashed ? null : (
     <Button onClick={() => setEditing('new')} label="Add schedule">
       <Plus size={14} aria-hidden="true" />
       <span>Schedule</span>
@@ -189,6 +192,7 @@ export function SchedulesSection({ project }: { project: Project | null }) {
               key={s.id}
               schedule={s}
               tz={tz}
+              trashed={trashed}
               putAway={project && isPutAway(project) ? project.status : null}
               runbookName={runbookName(s.action)}
               onEdit={() => setEditing(s)}
@@ -212,12 +216,15 @@ function useRunbooks(project: Project | null, enabled: boolean) {
 function ScheduleRow({
   schedule: s,
   tz,
+  trashed,
   putAway,
   runbookName,
   onEdit,
 }: {
   schedule: Schedule;
   tz: string;
+  /** Its project is in the trash: it does not fire there. */
+  trashed: boolean;
   /** The status of an archived or done project: the schedule does not fire there (VM-2716). */
   putAway: Project['status'] | null;
   runbookName: string | undefined;
@@ -240,7 +247,7 @@ function ScheduleRow({
   return (
     <AutomationRow
       label={`Schedule ${s.name}`}
-      off={!s.enabled || putAway !== null}
+      off={!s.enabled || trashed || putAway !== null}
       narrow={s.project_id === null}
       icon={<CalendarClock size={14} aria-hidden="true" />}
       name={<span title={s.name}>{s.name}</span>}
@@ -255,11 +262,13 @@ function ScheduleRow({
           <span>
             {!s.enabled
               ? 'disabled'
-              : putAway
-                ? `off while ${putAway}`
-                : s.next_run_at
-                  ? `next ${when(s.next_run_at, tz)}`
-                  : 'never fires'}
+              : trashed
+                ? 'off in the trash'
+                : putAway
+                  ? `off while ${putAway}`
+                  : s.next_run_at
+                    ? `next ${when(s.next_run_at, tz)}`
+                    : 'never fires'}
           </span>
           {s.last_run_at ? (
             <span className="inline-flex items-center gap-1.5">
@@ -275,35 +284,42 @@ function ScheduleRow({
         <>
           <Toggle
             on={s.enabled}
+            disabled={trashed}
             saving={toggle.isPending}
             onChange={() => toggle.mutate()}
             label={`${s.name} enabled`}
           />
-          <button
-            type="button"
-            className={ROW_BUTTON}
-            onClick={() => run.mutate()}
-            disabled={run.isPending}
-            aria-label={`Run ${s.name} now`}
-          >
-            <Play size={12} aria-hidden="true" />
-            <span className="max-md:sr-only">Run</span>
-          </button>
+          {trashed ? null : (
+            <button
+              type="button"
+              className={ROW_BUTTON}
+              onClick={() => run.mutate()}
+              disabled={run.isPending}
+              aria-label={`Run ${s.name} now`}
+            >
+              <Play size={12} aria-hidden="true" />
+              <span className="max-md:sr-only">Run</span>
+            </button>
+          )}
         </>
       }
       menuLabel={`${s.name}: edit, delete`}
-      menu={[
-        { label: 'Edit…', aria: `Edit ${s.name}`, onSelect: onEdit },
-        {
-          label: 'Delete…',
-          aria: `Delete ${s.name}`,
-          danger: true,
-          onSelect: () => {
-            openClean(remove);
-            setRemoving(true);
-          },
-        },
-      ]}
+      menu={
+        trashed
+          ? []
+          : [
+              { label: 'Edit…', aria: `Edit ${s.name}`, onSelect: onEdit },
+              {
+                label: 'Delete…',
+                aria: `Delete ${s.name}`,
+                danger: true,
+                onSelect: () => {
+                  openClean(remove);
+                  setRemoving(true);
+                },
+              },
+            ]
+      }
       extra={
         error || failed ? (
           <span className={error || s.last_status === 'failed' ? 'text-red' : 'text-tx3'}>

@@ -19,6 +19,7 @@ import { useAllProjects, useProjects } from '../../ui/projects.js';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { RowLink } from '../../ui/rowlink.js';
 import { AREA, Button, Dialog, Segmented } from '../controls.js';
+import { inTrash } from '../ProjectTrash.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { PipelineEditor } from './PipelineEditor.js';
 import { PipelineRunView, PipelineRunsList, RunStatus } from './PipelineRuns.js';
@@ -96,7 +97,9 @@ function PipelineList({ project, base }: { project: Project | null; base: string
   const projectOf = (id: string | null) =>
     id ? (project?.id === id ? project : projects.data?.find((p) => p.id === id)) : undefined;
   // One primary per view: the global page's; on the Automation tab every add button is secondary (VM-1445).
-  const add = (
+  // The trash is read-only (VM-3034): its pipelines can be looked at, not run or changed.
+  const trashed = project !== null && inTrash(project);
+  const add = trashed ? null : (
     <Button
       kind={project ? 'secondary' : 'primary'}
       onClick={() => navigate(`${base}/${NEW_SEGMENT}`)}
@@ -117,7 +120,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
       empty={
         none && project ? (
           <>
-            <span>{`No pipelines yet. ${about} Ask the controller to plan one with you, or add one here.`}</span>
+            <span>{`No pipelines yet. ${about}${trashed ? '' : ' Ask the controller to plan one with you, or add one here.'}`}</span>
             {add}
           </>
         ) : undefined
@@ -150,7 +153,15 @@ function PipelineList({ project, base }: { project: Project | null; base: string
                 ? `${pipelinesBase(owner.slug)}/${p.name}`
                 : null
               : `${pipelinesBase(null)}/${p.name}`;
-            return <PipelineRow key={p.id} pipeline={p} href={href} owner={project ? undefined : (owner ?? null)} />;
+            return (
+              <PipelineRow
+                key={p.id}
+                pipeline={p}
+                href={href}
+                trashed={trashed}
+                owner={project ? undefined : (owner ?? null)}
+              />
+            );
           })}
         </AutomationRows>
       )}
@@ -163,12 +174,15 @@ function PipelineRow({
   pipeline: p,
   href,
   owner,
+  trashed,
 }: {
   pipeline: Pipeline;
   /** Its page; null when its project is not listed. */
   href: string | null;
   /** The global list: its project (null = a project not listed); undefined on a project's page. */
   owner?: Pick<Project, 'slug' | 'name'> | null | undefined;
+  /** Its project is in the trash: only its definition and runs open. */
+  trashed: boolean;
 }) {
   const navigate = useNavigate();
   const [dialog, setDialog] = useState<'test' | 'run' | 'delete' | null>(null);
@@ -224,7 +238,7 @@ function PipelineRow({
       }
       last={<LastRun pipeline={p} href={href} />}
       actions={
-        href ? (
+        href && !trashed ? (
           <button
             type="button"
             className={ROW_BUTTON}
@@ -240,16 +254,18 @@ function PipelineRow({
       }
       // Below the row: beside the name it would leave no room for it.
       extra={p.missing_secrets?.length ? <NeedsSecrets names={p.missing_secrets} /> : null}
-      menuLabel={`${p.name}: edit, test, runs, delete`}
+      menuLabel={trashed ? `${p.name}: runs` : `${p.name}: edit, test, runs, delete`}
       menu={
-        href
-          ? [
-              { label: 'Edit', aria: `Edit ${p.name}`, onSelect: () => navigate(href) },
-              { label: 'Test…', aria: `Test ${p.name}`, onSelect: () => setDialog('test') },
-              { label: 'Runs', aria: `Runs of ${p.name}`, onSelect: () => navigate(`${href}/runs`) },
-              { label: 'Delete…', aria: `Delete ${p.name}`, danger: true, onSelect: () => setDialog('delete') },
-            ]
-          : []
+        href && trashed
+          ? [{ label: 'Runs', aria: `Runs of ${p.name}`, onSelect: () => navigate(`${href}/runs`) }]
+          : href
+            ? [
+                { label: 'Edit', aria: `Edit ${p.name}`, onSelect: () => navigate(href) },
+                { label: 'Test…', aria: `Test ${p.name}`, onSelect: () => setDialog('test') },
+                { label: 'Runs', aria: `Runs of ${p.name}`, onSelect: () => navigate(`${href}/runs`) },
+                { label: 'Delete…', aria: `Delete ${p.name}`, danger: true, onSelect: () => setDialog('delete') },
+              ]
+            : []
       }
     >
       {dialog === 'test' ? <TestDialog pipeline={p} onClose={() => setDialog(null)} /> : null}
