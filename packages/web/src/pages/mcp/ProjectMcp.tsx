@@ -4,11 +4,12 @@
  * per mode from `GET /projects/:id/mcp?mode=` (tool schemas per session, unchecked/failing servers), and Reset to global.
  */
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import type { ConfigDocument, Project, ProjectMcp as ProjectMcpView } from '@vibem/shared';
+import type { ConfigLayer, ConfigDocument, Project, ProjectMcp as ProjectMcpView } from '@vibem/shared';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf } from '../../ui/config.js';
 import { Card, CardHeader, Note, Pill, toneVar, QueryLoadError } from '../../ui/kit.js';
+import { ProvenanceBadge } from '../../ui/Provenance.js';
 import { Button, Toggle } from '../controls.js';
 import { projectConfigKey } from '../settings/ProjectSettings.js';
 import { useMcpCatalog } from './McpSettings.js';
@@ -29,9 +30,16 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
   const lists = Object.fromEntries(
     MCP_MODES.map((m) => {
       const row = rows.find((r) => r.path === `mcp.${m}`);
-      return [m, { names: Array.isArray(row?.value) ? (row.value as string[]) : [], own: row?.source === 'project' }];
+      return [
+        m,
+        {
+          names: Array.isArray(row?.value) ? (row.value as string[]) : [],
+          own: row?.source === 'project',
+          source: row?.source ?? 'default',
+        },
+      ];
     }),
-  ) as Record<(typeof MCP_MODES)[number], { names: string[]; own: boolean }>;
+  ) as Record<(typeof MCP_MODES)[number], { names: string[]; own: boolean; source: ConfigLayer }>;
   const save = useMutation({
     mutationFn: (v: { mode: string; names: string[] | null }) =>
       api.ops.patchProjectConfig(
@@ -86,7 +94,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                           m
                         )}
                       </span>
-                      <span className="text-[11px]">{lists[m].own ? 'project' : 'global'}</span>
+                      <ProvenanceBadge source={lists[m].source} />
                     </span>
                   </th>
                 ))}

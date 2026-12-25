@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE, QueryLoadError } from '../../ui/kit.js';
+import { ProvenanceBadge, resetTitle } from '../../ui/Provenance.js';
 import { Button, INPUT, Segmented, Tag } from '../controls.js';
 import { configValue, recordValue, stageList, stageValue } from '../settings/GeneralSettings.js';
 import {
@@ -116,13 +117,16 @@ export function ProjectTools({
               <span>{`${list.length} tool${list.length === 1 ? '' : 's'}${totalMb ? ` · ≈ ${sizeLabel(totalMb)}` : ''}`}</span>
               {source === 'project' ? (
                 <>
-                  <Pill tone="blue">project</Pill>
-                  <Button onClick={() => editing.edit('tools.project', { kind: 'reset' })}>
-                    Reset to platform default
+                  <ProvenanceBadge source="project" />
+                  <Button
+                    onClick={() => editing.edit('tools.project', { kind: 'reset' })}
+                    title={resetTitle('project')}
+                  >
+                    Reset
                   </Button>
                 </>
               ) : (
-                <Pill tone="tx3">inherited</Pill>
+                <ProvenanceBadge source={source ?? 'default'} />
               )}
             </>
           }
@@ -290,9 +294,7 @@ export function ProjectTools({
           right={
             <>
               <Pill tone="tx3">owner-only</Pill>
-              <Pill tone={policyRow?.source === 'project' ? 'blue' : 'tx3'}>
-                {policyRow?.source === 'project' ? 'project' : 'inherited'}
-              </Pill>
+              <ProvenanceBadge source={policyRow?.source ?? 'default'} />
             </>
           }
         />
@@ -310,7 +312,12 @@ export function ProjectTools({
               onChange={(v) => stageValue(rows, editing, 'tools.agent_policy', v)}
             />
             {policyRow?.source === 'project' ? (
-              <Button onClick={() => editing.edit('tools.agent_policy', { kind: 'reset' })}>Reset to inherited</Button>
+              <Button
+                onClick={() => editing.edit('tools.agent_policy', { kind: 'reset' })}
+                title={resetTitle('project')}
+              >
+                Reset
+              </Button>
             ) : null}
           </span>
           <p className="text-[12px] text-tx3">{AGENT_POLICY_HINT}</p>

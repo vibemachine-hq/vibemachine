@@ -291,7 +291,7 @@ describe('SettingField', () => {
     expect(html).toContain('Effort (dev, Claude)');
     expect(html).toContain('models.dev.claude.effort');
     expect(html).toContain('aria-label="Help: Effort (dev, Claude)"');
-    expect(html).toContain('>default</span>');
+    expect(html).toContain('>built-in</span>');
     expect(html).not.toContain('>Reset</button>');
     const own = field(
       row({
@@ -302,7 +302,7 @@ describe('SettingField', () => {
       }),
       'project',
     );
-    expect(own).toContain('title="Reset to inherited"');
+    expect(own).toContain('title="Reset to the platform value"');
     expect(own).toMatch(/line-through[^>]*>medium/);
   });
 
@@ -583,20 +583,21 @@ describe('SettingField in simple mode (VM-2206)', () => {
     const { simple, expert } = both(r);
     expect(simple).not.toMatch(/font-mono text-\[11px\] break-words text-tx3/);
     expect(simple).not.toContain('>careful<');
-    expect(simple).not.toMatch(/uppercase"[^>]*>global</);
+    expect(simple).not.toContain('data-provenance');
     expect(simple).not.toContain('<wbr/>mode');
     expect(expert).toContain('<wbr/>mode');
     expect(simple).toContain('>Reset<');
     // Expert: as before.
     expect(expert).toMatch(/font-mono text-\[11px\] break-words text-tx3/);
     expect(expert).toContain('>careful<');
-    expect(expert).toMatch(/uppercase"[^>]*>global</);
+    expect(expert).toMatch(/data-provenance="global"[^>]*>platform</);
   });
 
-  it('dangerous and inherited-from-platform stay', () => {
+  it('dangerous stays; a project row says where a value that is not built-in comes from', () => {
     const { simple } = both({ path: 'budget.daily_usd', value: 10, source: 'global', overridden: [] }, 'project');
     expect(simple).toContain('>dangerous<');
-    expect(simple).toContain('inherited from platform');
+    expect(simple).toMatch(/data-provenance="global"[^>]*>platform</);
+    expect(simple).toContain('Platform setting →');
   });
 });
 

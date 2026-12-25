@@ -41,12 +41,11 @@ import {
 import { dropSavedDraft, dropSavedEdits, registerEditor, withoutSaved } from './configDrafts.js';
 import { readTabDraft, useTabDraft } from './drafts.js';
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
-import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
+import { ProvenanceBadge } from './Provenance.js';
+import { SettingField, type SettingContext } from './SettingField.js';
 import { useActiveInView } from './scroll.js';
 import { useSimple } from './uiMode.js';
 import { STICKY_SAVE_BAR } from './phoneBars.js';
-
-export { ProvenanceBadge } from './SettingField.js';
 
 /** A 44 px icon beside the phone picker. */
 const PHONE_ICON = 'inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd hover:bg-s2';
