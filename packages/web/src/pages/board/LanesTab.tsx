@@ -1,6 +1,6 @@
 /**
  * Lanes on Board › Lanes (task VM-1014, SPEC §17.35; VM-1442 moved them from the Lanes tab): `LanesTab` is the bar on
- * top — the owner-set `workflow.max_dev_runs` with where to change it, + Lane — `ClosedLanes` the folded line under the
+ * top — one row: the lanes in use of `workflow.max_dev_runs`, Change limit, + Lane (VM-2750) — `ClosedLanes` the folded line under the
  * swimlanes (VM-1458), and
  * `LaneDrawer` holds every lane setting the CLI has: name, owned paths, preferred model and node (Save), strict order
  * with its policy, wait-for-merge, the task order with drag and drop, adding and removing tasks (`LaneOrder`), Close
@@ -19,14 +19,14 @@ import { Button } from '../controls.js';
 import { allPages } from '../../lib/allPages.js';
 import { LaneOrder } from './LaneOrder.js';
 import {
+  AddLaneButton,
   CloseLaneDialog,
   freeTasks,
+  idleSentence,
   LaneBadge,
   LanesChip,
-  lanesChipStyle,
   laneColor,
   lanesKey,
-  MAX_LANES_PLACE,
   maxLanesHref,
   OpenLaneDialog,
   PausedLine,
@@ -125,32 +125,30 @@ export function LanesTab({ project }: { project: Project }) {
   const open = lanes.data ?? [];
   const allTasks = (tasks.data ?? []) as Task[];
   const ms = [...((milestones.data ?? []) as MilestoneView[])].sort((a, b) => a.order - b.order);
-  const full = typeof maxLanes === 'number' && open.length >= maxLanes;
-  const chip = lanesChipStyle(maxLanes);
   return (
     <div className="flex min-w-0 flex-col gap-3" aria-label="Lane controls" role="region">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] ${chip.className}`}
-          style={chip.style}
-          data-testid="lanes-limit"
-        >
-          <LanesChip open={open.length} maxLanes={maxLanes} />
-        </span>
-        <span className="text-[12px] text-tx3">
-          <code className="font-mono">workflow.max_dev_runs</code> is set by you in{' '}
-          <Link to={maxLanesHref(project)} className="text-blue hover:underline">
-            {MAX_LANES_PLACE}
-          </Link>
-          ; merges are serialized and test sessions run exclusively.
+        <span className="text-[13px] text-tx2">
+          <span data-testid="lanes-limit">
+            <LanesChip open={open.length} maxLanes={maxLanes} hint />
+          </span>
+          {maxLanes === null || (maxLanes ?? 1) > 1 ? (
+            <>
+              {' · '}
+              <Link
+                to={maxLanesHref(project)}
+                className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+              >
+                Change limit
+              </Link>
+            </>
+          ) : null}
         </span>
         <span className="grow" />
         {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. */}
         {/* A limit that is not read says neither (VM-2628): the master refuses a lane too many. */}
         {maxLanes === undefined ? null : maxLanes === null || maxLanes > 1 ? (
-          <Button onClick={() => setOpening(true)} disabled={full}>
-            {full ? '+ Lane (limit reached)' : '+ Lane'}
-          </Button>
+          <AddLaneButton open={open.length} maxLanes={maxLanes} onClick={() => setOpening(true)} />
         ) : (
           <Link
             to={maxLanesHref(project)}
@@ -177,7 +175,7 @@ export function LanesTab({ project }: { project: Project }) {
             ? ''
             : maxLanes > 1
               ? `Its controller (or you) may open up to ${maxLanes} lanes for independent work.`
-              : 'Raise workflow.max_dev_runs above 1 in Settings to allow lanes.'}
+              : 'Allow more than one dev run at a time in Settings to open lanes.'}
         </Note>
       ) : null}
       {opening ? (
@@ -395,7 +393,7 @@ function LaneSettings({
             running
           </Link>
         ) : lane.idle_reason ? (
-          <span className="text-[12px] text-tx3" title={lane.idle_reason}>
+          <span className="text-[12px] text-tx3" title={idleSentence(lane.idle_reason)}>
             idle
           </span>
         ) : null}
@@ -421,7 +419,7 @@ function LaneSettings({
         </p>
       ) : null}
       {!run && !lane.paused && lane.idle_reason ? (
-        <p className="text-[12px] break-words text-tx2">{lane.idle_reason}</p>
+        <p className="text-[12px] break-words text-tx2">{idleSentence(lane.idle_reason)}</p>
       ) : null}
       <form onSubmit={submit} className="grid grid-cols-1 gap-y-2">
         <label className="flex flex-col gap-1">

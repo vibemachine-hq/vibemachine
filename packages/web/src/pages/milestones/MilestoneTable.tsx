@@ -33,9 +33,13 @@ import { AREA } from '../../ui/fields.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
-/** Grid of the header and the rows: phone = key · name · chevron (progress on a second line). */
+/**
+ * Grid of the header and the rows: phone = key · name · chevron (progress on a second line); below 900 px (VM-2749) no
+ * Done by and Status columns, so the name has room. The two ranges must not overlap: Tailwind may put `md:` (rem) after
+ * `min-[900px]:` (px).
+ */
 const GRID =
-  'grid grid-cols-[40px_minmax(0,1fr)_32px] gap-x-3 gap-y-1.5 md:grid-cols-[44px_minmax(0,1fr)_200px_148px_92px_32px]';
+  'grid grid-cols-[40px_minmax(0,1fr)_32px] gap-x-3 gap-y-1.5 md:max-[900px]:grid-cols-[44px_minmax(0,1fr)_200px_32px] min-[900px]:grid-cols-[44px_minmax(0,1fr)_200px_148px_92px_32px]';
 
 /** A draggable row (the open group in plan order). */
 interface RowDrag {
@@ -188,8 +192,8 @@ export function MilestoneTable({
         <span>Key</span>
         <span>Milestone</span>
         <span>Progress</span>
-        <span>Done by</span>
-        <span>Status</span>
+        <span className="max-[900px]:hidden">Done by</span>
+        <span className="max-[900px]:hidden">Status</span>
         <span />
       </div>
       {groups.current ? (
@@ -364,7 +368,9 @@ function MilestoneRow({
       >
         <span className="font-mono text-[12px] text-tx3">{m.key}</span>
         <span className="min-w-0" title={m.title}>
-          <b className="block truncate leading-[18px] font-semibold text-tx">{m.title}</b>
+          <b className="block leading-[18px] font-semibold text-tx max-md:truncate md:max-[900px]:line-clamp-2 min-[900px]:truncate">
+            {m.title}
+          </b>
           <small className="block truncate text-[12px] leading-4 text-tx3" data-testid="milestone-status-line">
             {statusLine(m, info)}
           </small>
@@ -377,13 +383,13 @@ function MilestoneRow({
           >{`${done}/${total}`}</span>
         </span>
         <span
-          className="text-[12px] text-tx2 max-md:hidden"
+          className="text-[12px] text-tx2 max-[900px]:hidden"
           data-testid="milestone-eta"
           title={info.eta && info.eta !== '—' ? 'Expected finish at the pace of the last 7–28 days' : undefined}
         >
           {info.eta ?? ''}
         </span>
-        <span className="max-md:hidden">
+        <span className="max-[900px]:hidden">
           {check ? (
             <Button onClick={onCheck} title={`Check the acceptance of ${m.key}`}>
               Check…
@@ -399,7 +405,7 @@ function MilestoneRow({
           onClick={onToggle}
           aria-expanded={open}
           aria-label={`${open ? 'Collapse' : 'Expand'} ${m.key}`}
-          className="col-start-3 row-start-1 flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s3 hover:text-tx md:col-start-6 max-md:row-span-2 max-md:size-11"
+          className="col-start-3 row-start-1 flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s3 hover:text-tx md:max-[900px]:col-start-4 min-[900px]:col-start-6 max-md:row-span-2 max-md:size-11"
         >
           {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
         </button>
