@@ -138,7 +138,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `TemplatePicker` | 3-column grid of template buttons (name + at most five words), on phones a select; selected = orange border, its full description once below (VM-2747) |
 | `MilestoneTable` / `MilestoneRow` | VM-1443 (replaces `MilestoneCard`): grouped dense table (Current → Open, work left → Nothing left, check acceptance → Done) of 44 px rows — key, name + status line, `StackedProgress` (6 px, done green, verified teal, review yellow, in progress blue, blocked orange) with done/total, done by, status or **Check…**, chevron — expanding in place to acceptance + Tasks / Details / Check acceptance…; see **Board › Milestones** |
 | `SegmentedProgress` | 10 px bar split by status colours (milestones, test reports) |
-| `ChatList` / `ChatItem` | list of manual chats (title over up to two lines and a draft dot, under it state and age; the model is in the open chat only, VM-2766); "New chat" dialog with provider segmented (Default first: the project's own provider and model, VM-2613), model, effort, node. **VM-1444:** in a product's Controller tab a 248 px list — the Controller item pinned first, then "Chats N" with New, the open one on s2 (`?chat=<id>`; none = the controller); phones: `ChatSwitcher`, a select of the same list ("Controller · N chats") with a square New button above the conversation. A workshop's Chat tab keeps its 300 px right column |
+| `ChatList` / `ChatItem` | list of manual chats (title over up to two lines and a draft dot, under it state and age; the model is in the open chat only, VM-2766); "New chat" dialog (below, Chats; the provider starts at Default: the project's own provider and model, VM-2613). **VM-1444:** in a product's Controller tab a 248 px list — the Controller item pinned first, then "Chats N" with New, the open one on s2 (`?chat=<id>`; none = the controller); phones: `ChatSwitcher`, a select of the same list ("Controller · N chats") with a square New button above the conversation. A workshop's Chat tab keeps its 300 px right column |
 | `MemoryItem` / `MarkdownViewer` | list rows (key, title, superseded pill) + rendered markdown (h1/h2, code, pre, lists) with tags/tasks and export line |
 | `RepoCard` | (VM-1446: a row that opens in place, see Settings › Repos & Git) name, role pill (workspace orange, code blue, reference gray), read-only pill, key/value grid (remote, path, branches, agent branch, push allow green / deny red, integration segmented direct/PR, mirrors per node) |
 | `FileList` / `DiffFile` | changed files with status letter (A green, M teal, D red) and +n; diff card with inline review comment |
@@ -365,8 +365,10 @@ palette still jumps to Activity, Jobs and History by name.
   critical path (longest chain of unfinished tasks) with orange borders and thick arrows, blocked chains (a blocked or
   waiting task and what waits on it) red; milestone select, "Show done" switch, a node opens the task drawer; the
   graph scrolls sideways in its own box on phones.
-- **Chats** (`Chats`; since VM-1444 inside the Controller tab of a product, `ChatList` above): left `ChatList` with "New chat" popover (provider Default/Claude/Codex, model, effort, node; note
-  that with an active run the chat gets its own worktree `vibem/chat-<n>`); right: chat header (title, provider ·
+- **Chats** (`Chats`; since VM-1444 inside the Controller tab of a product, `ChatList` above): left `ChatList` with the "New chat · <project>" dialog (VM-2770: first message with the
+  cursor in it and attachments, then provider, model, effort and node in one row — in simple mode closed under "More
+  options" —, one line about the chat's branch, Start chat; the Controller's "New chat · Controller" has the same order:
+  message, title, one line, Start chat); right: chat header (title, provider ·
   model pill, branch pill, node · tokens, Open in Workbench, Merge changes), transcript with collapsed tool calls,
   `Composer` with the session's model · effort chip in its toolbar (the model is chosen in New chat; no per-message
   model select yet).

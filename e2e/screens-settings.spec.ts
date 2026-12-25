@@ -2421,7 +2421,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await settle(page);
       await page.getByRole('button', { name: 'New chat' }).first().click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('radio', { name: 'Codex' }).click();
+      await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('codex');
       const model = dialog.getByRole('combobox', { name: 'Model' });
       await model.click();
       await expect(dialog.getByRole('listbox').getByRole('option')).toHaveText([
