@@ -5,6 +5,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ProjectTemplate } from '@vibem/shared';
+import { ChevronRight } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { api, conflictVersion } from '../../lib/api.js';
 import { useFormProblems } from '../../ui/formProblems.js';
@@ -24,7 +25,7 @@ import {
   type ListKey,
   type TemplateSource,
 } from './model.js';
-import { TEMPLATES_KEY, TEMPLATE_NAME_RE, saveErrorMessage, skillName } from './shared.js';
+import { TEMPLATES_KEY, TEMPLATE_NAME_RE, saveErrorMessage, saveTemplate, skillName } from './shared.js';
 
 const LABEL = 'flex min-w-0 flex-col gap-1 text-[12px] text-tx2';
 
@@ -105,8 +106,9 @@ function Item({
 }) {
   return (
     <li className="min-w-0 rounded-md border border-bd">
-      <details open={open}>
+      <details open={open} className="group">
         <summary className="flex min-h-9 cursor-pointer items-center px-3 py-1 text-[13px] text-tx [overflow-wrap:anywhere] max-md:min-h-11">
+          <ChevronRight size={14} aria-hidden="true" className="mr-1.5 shrink-0 text-tx3 group-open:rotate-90" />
           {name}
         </summary>
         <div className="flex min-w-0 flex-col gap-2 border-t border-bd p-3">
@@ -217,12 +219,7 @@ export function EditTemplateDialog({ template: t, onClose }: { template: Project
   const [version, setVersion] = useState(t.version);
   const [added, setAdded] = useState<ReadonlySet<number>>(new Set());
   const save = useMutation({
-    mutationFn: (body: NonNullable<ReturnType<typeof changesOf>>) =>
-      api.ops.updateTemplate({
-        params: { name: t.name },
-        body,
-        ...(version ? { ifMatch: version } : {}),
-      }) as Promise<ProjectTemplate>,
+    mutationFn: (body: NonNullable<ReturnType<typeof changesOf>>) => saveTemplate(t.name, body, version),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: TEMPLATES_KEY });
       onClose();
@@ -270,7 +267,12 @@ export function EditTemplateDialog({ template: t, onClose }: { template: Project
         </>
       }
     >
-      <div ref={form.form.ref} onBlur={form.form.onBlur} className="flex min-w-0 flex-col gap-3">
+      <div
+        ref={form.form.ref}
+        onBlur={form.form.onBlur}
+        // The message pinned at the end must not cover the field that gets the focus.
+        className="flex min-w-0 flex-col gap-3 [&_[data-field]]:scroll-mb-24"
+      >
         <label className={LABEL}>
           Title
           <input
@@ -397,13 +399,14 @@ export function EditTemplateDialog({ template: t, onClose }: { template: Project
         </ListSection>
         {kept.length ? (
           <p className="border-t border-bd pt-3 text-[12px] text-tx3">
-            {`Its ${kept.join(', ')} stay as they are. To change them, download the template, edit the file and create it again with Replace.`}
+            {`Not edited here and kept: ${kept.join(', ')}. To change that, download the template, edit the file and create it again with Replace.`}
           </p>
         ) : null}
-        {form.shown ? <ErrorLine>{form.shown.text}</ErrorLine> : null}
-        {save.error ? (
-          <ErrorLine className="[overflow-wrap:anywhere]">{templateErrorMessage(save.error)}</ErrorLine>
-        ) : null}
+        {/* In view wherever the form is scrolled to: the field at fault may be far above its end. */}
+        <div className="sticky -bottom-px z-10 flex flex-col gap-1 bg-s1 py-2 [overflow-wrap:anywhere] empty:hidden">
+          {form.shown ? <ErrorLine>{form.shown.text}</ErrorLine> : null}
+          {save.error ? <ErrorLine>{templateErrorMessage(save.error)}</ErrorLine> : null}
+        </div>
       </div>
     </Dialog>
   );

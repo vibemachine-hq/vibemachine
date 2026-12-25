@@ -4,11 +4,12 @@ import { BUILTIN_TEMPLATES, type Project, type ProjectTemplate } from '@vibem/sh
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { ApiError } from '../../lib/api.js';
 import { UiModeProvider } from '../../ui/simple.js';
 import { EditTemplateDialog, NewTemplateDialog, freeName } from './TemplateEditor.js';
+import { saveTemplate } from './shared.js';
 import {
   SaveAsTemplateDialog,
   SaveAsTemplateRow,
@@ -224,7 +225,7 @@ describe('creating and changing templates (VM-2843)', () => {
     const html = render(<EditTemplateDialog template={t} onClose={() => undefined} />);
     for (const text of ['value="Full"', 'text A', 'tests pass', 'Be brief', '>lint<', 'Add files…'])
       expect(html).toContain(text);
-    expect(html).toContain('Its extra repos, config stay as they are.');
+    expect(html).toContain('Not edited here and kept: extra repos, config.');
     expect(html).not.toContain('role="alert"');
   });
 
@@ -237,7 +238,18 @@ describe('creating and changing templates (VM-2843)', () => {
       'No prompts of its own',
     ])
       expect(html).toContain(text);
-    expect(html).not.toContain('stay as they are');
+    expect(html).not.toContain('Not edited here');
+  });
+
+  it('a change names the version it was made on', async () => {
+    const sent = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json(LIST[0]));
+    vi.stubGlobal('fetch', sent);
+    try {
+      await saveTemplate('zeta', { title: 'Z' }, 4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(new Headers(sent.mock.calls[0]![1]!.headers).get('if-match')).toBe('"4"');
   });
 
   it('New template: a file, or a copy under a free name', () => {

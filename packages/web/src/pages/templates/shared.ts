@@ -1,5 +1,6 @@
 /** What the template list and its dialogs share (VM-776, VM-2843). */
-import { ApiError } from '../../lib/api.js';
+import type { ProjectTemplate, ProjectTemplatePatch } from '@vibem/shared';
+import { ApiError, api } from '../../lib/api.js';
 import { templateErrorMessage } from './model.js';
 
 export const TEMPLATES_KEY = ['templates', 'list'] as const;
@@ -22,4 +23,16 @@ export function skillName(content: string): string | null {
   const m = /^---\s*\n([\s\S]*?)\n---/.exec(content);
   const name = m?.[1] ? /^name:\s*(.+)$/m.exec(m[1])?.[1] : undefined;
   return name ? name.trim().replace(/^["']|["']$/g, '') : null;
+}
+
+/** Changes a custom template; refused (409) when it is no longer at `version`. */
+export function saveTemplate(
+  name: string,
+  body: ProjectTemplatePatch,
+  version: number | null,
+): Promise<ProjectTemplate> {
+  return api.ops.updateTemplate(
+    { params: { name }, body },
+    version ? { ifVersion: version } : {},
+  ) as Promise<ProjectTemplate>;
 }
