@@ -185,6 +185,26 @@ describe('undo by actor and time range', () => {
     expect((await history(mine.key))[0]).toMatchObject({ version: 4, actor: 'owner' });
   });
 
+  it('a preview with until lists only what was changed in the range (VM-2846)', async () => {
+    const early = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'early' })).body;
+    const until = (await history(early.key))[0]!.at;
+    // The next change gets a later millisecond.
+    while (Date.now() <= Date.parse(until)) await Promise.resolve();
+    const late = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'late' })).body;
+    const ids = async (range: object) =>
+      (
+        await call<HistoryUndoResult>('POST', '/history/undo', {
+          actor: 'owner',
+          since: '2000-01-01T00:00:00.000Z',
+          ...range,
+        })
+      ).body.items.map((i) => i.entity_id);
+    expect(await ids({})).toEqual(expect.arrayContaining([early.id, late.id]));
+    const ranged = await ids({ until });
+    expect(ranged).toContain(early.id);
+    expect(ranged).not.toContain(late.id);
+  });
+
   // VM-2645: read from the versions, so other activity cannot push anyone off the list.
   it('lists everyone who changed something in a range, the latest first', async () => {
     const actors = async (q: string, bearer = owner) =>

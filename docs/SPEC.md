@@ -2564,7 +2564,8 @@ task gets the 409. The run page shows a work run's context against its window wi
 › Efficiency › Run ends; VM-1681). The internal 60 % guard
 (`context_full`) stays as the safety net.
 
-**Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*), `vibem project
+**Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*, which in expert
+mode asks for `fixups` first, VM-2846), `vibem project
 pause --after-cycle [--fixups include]` or `vibem pause-point add --after-cycle` add a pause point of kind `cycle` over
 the work in flight (tasks in progress or in review, and the active runs' tasks). While it is pending the project
 **drains**: `tasks/next` gives dev and side-mode runs no new task (so no new run or lane starts; the reason says the

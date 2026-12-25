@@ -19,7 +19,7 @@ import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { ExpertOnly, useKitMode } from '../../ui/simple.js';
-import { Button, Dialog, INPUT, Segmented, Tag } from '../controls.js';
+import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { boardKey, loadBoard, pauseAfterLabel } from '../board/model.js';
@@ -211,9 +211,10 @@ export function AllowPicker({
         <ul aria-label="Tasks that may still run" className="flex min-w-0 flex-wrap gap-1.5">
           {value.map((key) => (
             <li key={key} className="max-w-full">
-              <Tag onRemove={() => onChange(value.filter((k) => k !== key))} removeLabel={`Remove ${key}`}>
-                {key}
-              </Tag>
+              <Button label={`Remove ${key}`} onClick={() => onChange(value.filter((k) => k !== key))}>
+                <span className="font-mono">{key}</span>
+                <X size={12} aria-hidden="true" />
+              </Button>
             </li>
           ))}
         </ul>
