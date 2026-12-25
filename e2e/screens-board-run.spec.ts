@@ -2383,16 +2383,16 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           })
           .toEqual([`${before.name} renamed`, 'docs/lane-a.md', 'claude-haiku-5-5']);
         await expect(a.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-        // Order settings: policy and wait-for-merge, then unordered and ordered again.
+        // Order settings: policy and wait-for-merge, then by priority and in order again.
         const order = a.getByRole('region', { name: 'Lane A task order' });
         const policy = before.order_policy === 'stop' ? 'skip' : 'stop';
         await order.getByRole('combobox', { name: 'When the first task is held' }).selectOption(policy);
         await expect.poll(async () => (await now()).order_policy).toBe(policy);
         await order.getByRole('checkbox', { name: 'wait for merge' }).click(); // controlled: flips once the master answers
         await expect.poll(async () => (await now()).wait_for_merge).toBe(!before.wait_for_merge);
-        await order.getByRole('button', { name: 'Unordered' }).click();
+        await order.getByRole('radio', { name: 'By priority' }).click();
         await expect.poll(async () => (await now()).ordered).toBe(false);
-        await order.getByRole('button', { name: 'Run in this order' }).click();
+        await order.getByRole('radio', { name: 'In this order' }).click();
         await expect.poll(async () => (await now()).ordered).toBe(true);
         // Close lane… asks first; Cancel keeps it open.
         await a.getByRole('button', { name: 'Close lane…' }).click();

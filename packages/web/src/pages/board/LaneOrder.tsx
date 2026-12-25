@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { StatusPill } from '../../ui/kit.js';
+import { Segmented } from '../controls.js';
 import { laneSaved } from './model.js';
 
 type LaneTask = LaneView['tasks'][number];
@@ -105,17 +106,34 @@ export function LaneOrder({
   let listedSeen = 0;
   let number = 0;
   return (
-    <section aria-label={`Lane ${lane.key} task order`} className="flex min-w-0 flex-col gap-1.5 pt-0.5">
+    <section
+      aria-label={`Lane ${lane.key} task order`}
+      className={`flex min-w-0 flex-col pt-0.5 ${inline ? 'gap-1.5' : '@container gap-2'}`}
+    >
       {inline ? null : (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">
-            {lane.ordered ? 'Order' : 'Tasks'}
-          </span>
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+            <h3 className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Order</h3>
+            <span className="text-[12px] text-tx3">saved at once</span>
+          </div>
+          <Segmented
+            label={`How runs of lane ${lane.key} pick tasks`}
+            options={['order', 'priority'] as const}
+            labels={{ order: 'In this order', priority: 'By priority' }}
+            value={lane.ordered ? 'order' : 'priority'}
+            saving={busy}
+            unavailable={!lane.ordered && list.length === 0 ? { order: 'The lane lists no task of its own yet' } : {}}
+            onChange={(v) => save.mutate({ ordered: v === 'order' })}
+          />
+          <p className="text-[12px] text-tx2">
+            {lane.ordered
+              ? 'Runs take the first unfinished task of the list.'
+              : 'Runs take the ready task with the highest priority.'}
+          </p>
           {lane.ordered ? (
-            <>
-              <span className="text-[12px] text-tx2">strict: runs take the first unfinished task</span>
-              <label className="inline-flex items-center gap-1 text-[12px] text-tx3">
-                when it is held
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-tx2">
+              <label className="inline-flex items-center gap-1.5">
+                When it is held
                 <select
                   className={control}
                   value={lane.order_policy}
@@ -127,41 +145,18 @@ export function LaneOrder({
                   <option value="skip">skip it</option>
                 </select>
               </label>
-              <label className="inline-flex items-center gap-1 text-[12px] text-tx3 max-md:min-h-11">
+              <label className="inline-flex items-center gap-1.5 max-md:min-h-11">
                 <input
                   type="checkbox"
                   checked={lane.wait_for_merge}
                   disabled={busy}
                   onChange={(e) => save.mutate({ wait_for_merge: e.target.checked })}
                 />
-                wait for merge
+                Wait for merge
               </label>
-              <span className="grow" />
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => save.mutate({ ordered: false })}
-                className="inline-flex h-7 items-center rounded-md px-2 text-[12px] text-tx3 hover:bg-s2 hover:text-tx max-md:h-11"
-              >
-                Unordered
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="text-[12px] text-tx3">by priority</span>
-              <span className="grow" />
-              <button
-                type="button"
-                disabled={busy || list.length === 0}
-                onClick={() => save.mutate({ ordered: true })}
-                title="The lane's runs then take its tasks strictly in this order"
-                className="inline-flex h-7 items-center rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:h-11"
-              >
-                Run in this order
-              </button>
-            </>
-          )}
-        </div>
+            </div>
+          ) : null}
+        </>
       )}
       <ol
         data-drop-zone={`lane-order-${lane.key}`}
@@ -184,7 +179,7 @@ export function LaneOrder({
                 tabIndex={inList && lane.ordered ? 0 : undefined}
                 onKeyDown={(e) => altMove(t, e)}
                 aria-label={inList && lane.ordered ? `${t.key}: drag or Alt+↑/↓ to move` : undefined}
-                className={`flex min-w-0 items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[12px] max-md:min-h-11 ${
+                className={`flex min-w-0 items-center gap-x-1.5 rounded-md border px-1.5 py-0.5 text-[12px] max-md:min-h-11 ${inline ? '' : 'flex-wrap'} ${
                   t.key === head ? 'border-ac/60 bg-s2' : 'border-transparent'
                 } ${inList && lane.ordered ? 'cursor-grab touch-pan-y' : ''}`}
               >
@@ -204,7 +199,7 @@ export function LaneOrder({
                 >
                   {t.key}
                 </Link>
-                <span className="min-w-0 grow truncate" title={t.title}>
+                <span className={`min-w-0 grow truncate ${inline ? '' : 'hidden w-0 @[560px]:block'}`} title={t.title}>
                   {t.title}
                 </span>
                 {t.key === head ? <span className="shrink-0 text-[11px] font-semibold text-ac">next</span> : null}
@@ -217,6 +212,7 @@ export function LaneOrder({
                   </span>
                 ) : null}
                 <StatusPill status={t.status} />
+                {inline ? null : <span className="grow @[560px]:hidden" />}
                 {inList && lane.ordered ? (
                   <>
                     <button
@@ -252,6 +248,14 @@ export function LaneOrder({
                   </button>
                 ) : (
                   <span className={`${small} invisible`} />
+                )}
+                {/* A narrow panel: the title has a line of its own, under the key (VM-2752). */}
+                {inline ? null : (
+                  <span
+                    className={`min-w-0 basis-full pb-1 break-words text-tx @[560px]:hidden ${lane.ordered ? 'pl-[46px]' : ''}`}
+                  >
+                    {t.title}
+                  </span>
                 )}
               </div>
             </li>
