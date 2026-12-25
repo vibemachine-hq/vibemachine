@@ -12,6 +12,7 @@ import { Check, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, toneVar, QueryLoadError } from '../../ui/kit.js';
+import { useNodesQuery } from '../../ui/nodeDown.js';
 import { useProjects } from '../../ui/projects.js';
 import { ROW, RowButton, RowLink, rowProps } from '../../ui/rowlink.js';
 import { ChoiceButton } from '../../ui/ChoiceButton.js';
@@ -21,7 +22,7 @@ import { generatedFrom, tabFor } from '../integrations/model.js';
 import { useIntegrations } from '../integrations/query.js';
 import { McpDrawer } from './McpDrawer.js';
 import { McpImport } from './McpImport.js';
-import { checkSummary, MCP_KEY, mcpChecksKey, mcpKind, tokensShort, tokenTone } from './model.js';
+import { checkEach, checkSummary, MCP_KEY, mcpChecksKey, mcpKind, tokensShort, tokenTone } from './model.js';
 
 export function useMcpCatalog() {
   return useQuery({
@@ -67,20 +68,19 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
     onSettled: () => qc.invalidateQueries({ queryKey: MCP_KEY }),
   });
   const checkAll = useMutation({
-    mutationFn: async () => {
-      const failures: string[] = [];
-      for (const s of servers.filter((x) => x.enabled)) {
-        try {
-          await api.ops.checkMcp({ params: { name: s.name }, body: {} });
-        } catch (err) {
-          failures.push(`${s.name}: ${errorMessage(err)}`);
-        }
-      }
-      return failures;
-    },
+    mutationFn: () =>
+      checkEach(
+        servers.filter((s) => s.enabled).map((s) => s.name),
+        (name) => api.ops.checkMcp({ params: { name }, body: {} }),
+      ),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['mcp', 'checks'] }),
   });
-  const cannotCheck = checkAll.isPending || !servers.some((s) => s.enabled);
+  const nodes = useNodesQuery().data;
+  const noNode =
+    nodes?.every((n) => n.connected_at === null) === true
+      ? 'No node is connected: a check runs on a connected node.'
+      : null;
+  const cannotCheck = noNode !== null || checkAll.isPending || !servers.some((s) => s.enabled);
   const checked = checks.some((c) => !!c.data?.checks.length);
   const unchecked = !checked && checks.every((c) => c.isSuccess);
   const slugOf = new Map((projects.data ?? []).map((p) => [p.id, p.slug]));
@@ -96,6 +96,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
             label: checkAll.isPending ? 'Checking…' : 'Check all',
             onSelect: () => checkAll.mutate(),
             disabled: cannotCheck,
+            reason: noNode,
           },
         ]}
       />
@@ -128,6 +129,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
                 >
                   Check all
                 </button>
+                {noNode ? ` · ${noNode}` : null}
               </p>
             ) : null}
             <div
