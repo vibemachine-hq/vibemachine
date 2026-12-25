@@ -176,6 +176,8 @@ export function SwipeRow({
       if (action) onAction(action);
       return;
     }
+    // The click comes when the finger lifts, however long it was held (VM-2911).
+    if (cur.pressed) eatNextClick();
     reset();
   };
 

@@ -184,7 +184,10 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
       expect((await get(page, deploy.id)).status).toBe('open');
       await page.goto(`${base()}/inbox?project=${project.id}`);
 
-      // Long press = selection mode with this card selected and the action bar over the tab bar.
+      // Long press = selection mode with this card selected and the action bar over the tab bar; a note typed on the
+      // card is still there afterwards (VM-2911).
+      await card('Retry budget per hour?').getByRole('button', { name: 'Add note' }).click();
+      await card('Retry budget per hour?').getByRole('textbox', { name: 'Note' }).fill('Ask again in spring');
       await touch(card('Retry budget per hour?'), 0, 700);
       const bar = page.getByTestId('bulk-bar');
       await expect(bar.getByTestId('bulk-count')).toHaveText('1 selected');
@@ -194,6 +197,9 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
       await shot(page, info, 'vm935-phone-long-press');
       await bar.getByRole('button', { name: 'Leave selection' }).click();
       await expect(bar).toHaveCount(0);
+      await expect(card('Retry budget per hour?').getByRole('textbox', { name: 'Note' })).toHaveValue(
+        'Ask again in spring',
+      );
       expect((await get(page, other.id)).status).toBe('open');
       expect(problems).toEqual([]);
     },

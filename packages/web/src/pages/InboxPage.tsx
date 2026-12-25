@@ -982,20 +982,28 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         {...(view === 'open' ? { onLongPress: () => selection.toggle(item.id) } : {})}
       />
     );
-  // In selection mode each open card gets its checkbox (task VM-933).
-  const pickable = (item: InboxItem, lone = false) =>
-    selection.selecting && item.status === 'open' ? (
-      <div key={item.id} className="flex min-w-0 items-start gap-1" data-testid="bulk-row">
-        <SelectBox
-          state={selection.selected.has(item.id) ? 'all' : 'none'}
-          label={`Select ${item.title}`}
-          onChange={() => selection.toggle(item.id)}
-        />
+  // In selection mode each open card gets its checkbox (task VM-933). The wrappers are there without it too: a card that
+  // remounts loses the note typed in it, and the finger lifted after the long press opens it (VM-2911).
+  const pickable = (item: InboxItem, lone = false) => {
+    if (item.status !== 'open') return card(item, lone);
+    const picking = selection.selecting;
+    return (
+      <div
+        key={item.id}
+        className={picking ? 'flex min-w-0 items-start gap-1' : 'min-w-0'}
+        {...(picking ? { 'data-testid': 'bulk-row' } : {})}
+      >
+        {picking ? (
+          <SelectBox
+            state={selection.selected.has(item.id) ? 'all' : 'none'}
+            label={`Select ${item.title}`}
+            onChange={() => selection.toggle(item.id)}
+          />
+        ) : null}
         <div className="min-w-0 flex-1">{card(item, lone)}</div>
       </div>
-    ) : (
-      card(item, lone)
     );
+  };
   const cards = (list: readonly InboxItem[], lone = false) =>
     groupRows(list).map((row) => {
       if (row.kind === 'item') return pickable(row.item, lone);
