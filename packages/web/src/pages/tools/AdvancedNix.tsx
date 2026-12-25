@@ -14,7 +14,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ago, plural } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, QueryLoadError, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Tag } from '../controls.js';
 import { configValue, stageValue } from '../settings/GeneralSettings.js';
 import { useNodeList } from '../NodesPage.js';
@@ -31,7 +31,6 @@ export function AdvancedNix({ rows, editing }: { rows: readonly ConfigRow[]; edi
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <MigrationBanner />
-      {overview.error ? <Note tone="red">{errorMessage(overview.error)}</Note> : null}
       <RevisionCard current={o?.nixpkgs ?? null} channel={o?.channel ?? null} />
       <StoresCard />
       <Card>
@@ -361,7 +360,7 @@ function StoresCard() {
         </ErrorLine>
       ) : null}
       {overview.error ? (
-        <Note tone="red">{errorMessage(overview.error)}</Note>
+        <QueryLoadError what="the packages" q={overview} />
       ) : !o ? (
         <Note>Loading…</Note>
       ) : o.nodes.length === 0 ? (
@@ -580,7 +579,7 @@ function NixJobs() {
         }
       />
       {jobs.error ? (
-        <Note tone="red">{errorMessage(jobs.error)}</Note>
+        <QueryLoadError what="the Nix jobs" q={jobs} />
       ) : !jobs.data ? (
         <Note>Loading…</Note>
       ) : jobs.data.length === 0 ? (

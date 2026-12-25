@@ -25,6 +25,7 @@ import {
   QueryRefreshError,
   SCROLL_FADE,
   toneVar,
+  QueryLoadError,
 } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { AddNodeDialog } from '../provisions/AddNodeDialog.js';
@@ -138,7 +139,7 @@ function ContainersView(props: PanelProps) {
   const [node, setNode] = useState<string | null>(null);
   const [pruning, setPruning] = useState(false);
   const [logs, setLogs] = useState<CContainer | null>(null);
-  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <QueryLoadError what="the containers" q={q} />;
   if (!q.data || (scope.project && nodeList.isPending)) return <Note>Loading…</Note>;
   const all = q.data;
   const nodes = nodesOf(all);

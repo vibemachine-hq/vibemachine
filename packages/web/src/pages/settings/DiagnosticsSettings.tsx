@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { type Tone, Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { CheckAction, CheckActionDialog, checkAgain, DOCTOR_KEY, type DialogAction } from './CheckAction.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
@@ -169,7 +169,7 @@ export function DiagnosticsSettings() {
 function SelfTestReport() {
   const q = useDoctor();
   const run = useRunDoctor();
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error) return <QueryLoadError what="the self-test" q={q} />;
   if (!q.data) return <Note>Loading…</Note>;
   const { report, running } = q.data;
   return (
@@ -254,7 +254,7 @@ export function NodeChecksCard({
         }
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the self-test" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : checks.length ? (

@@ -8,10 +8,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UsageEfficiency, WasteReason } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
 import { CsvButton, csvName } from '../../ui/csv.js';
-import { Card, CardHeader, Kpi, ModePill, Note } from '../../ui/kit.js';
+import { Kpi, Card, CardHeader, ModePill, Note, QueryLoadError } from '../../ui/kit.js';
 import { useKitMode } from '../../ui/simple.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
 import { Delta, movingWindow, windowQuery, type UsageWindow } from './period.js';
@@ -198,7 +198,7 @@ export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps)
   // The previous period of the same length, for the deltas (VM-1012).
   const before = useEfficiency(prev, project).data;
   const e = q.data;
-  if (q.error && !e) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !e) return <QueryLoadError what="the efficiency figures" q={q} />;
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label="Efficiency" data-testid="usage-efficiency">
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
@@ -257,7 +257,7 @@ export function EfficiencyDetails({ win, prev, vs, slug, project, lead }: Period
         <WastedKpi e={e} before={before} vs={vs} label="Spent on failed work" />
         <CostPerTaskKpi e={e} before={before} vs={vs} label="Average cost of a finished task" />
       </div>
-      {q.error && !e ? <Note tone="red">{errorMessage(q.error)}</Note> : null}
+      {q.error && !e ? <QueryLoadError what="the efficiency figures" q={q} /> : null}
       {e ? (
         <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
           <Trend e={e} slug={slug} />

@@ -15,7 +15,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
 import { ago } from '../../ui/format.js';
-import { ErrorLine, Note, Pill, RunStatusPill, runStatusWord } from '../../ui/kit.js';
+import { ErrorLine, Note, Pill, RunStatusPill, runStatusWord, QueryLoadError } from '../../ui/kit.js';
 import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { DRAFT_DOT_CLASS, swapDrafts, useHasDraft } from '../../ui/drafts.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
@@ -269,7 +269,7 @@ export function GlobalChats({
         </div>
         {blocked ? <p className="px-4 pt-2 text-[12px] text-tx3">{blocked}</p> : null}
         {list.error ? (
-          <Note tone="red">{errorMessage(list.error)}</Note>
+          <QueryLoadError what="the chats" q={list} />
         ) : list.isPending ? (
           <Note>Loading…</Note>
         ) : (

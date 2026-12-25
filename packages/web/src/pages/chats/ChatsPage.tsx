@@ -25,7 +25,7 @@ import { Composer } from '../../ui/Composer.js';
 import { usePhoneFrame } from '../../ui/media.js';
 import { useKitMode } from '../../ui/simple.js';
 import { ago } from '../../ui/format.js';
-import { Card, EmptyState, ErrorLine, Note, RunStatusPill } from '../../ui/kit.js';
+import { Card, Note, RunStatusPill, QueryLoadError, EmptyState, ErrorLine } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
@@ -94,8 +94,7 @@ function useChats(project: Project) {
   });
   return {
     rows: chatRows(runs.data ?? []),
-    loading: runs.isPending,
-    error: runs.error,
+    runs,
   };
 }
 
@@ -108,7 +107,7 @@ const FOCUS_START = { focusStart: true };
  * attached repos. A chat open: the chat, beside it all of these. Below 1024 px one column; an open chat stands alone.
  */
 export function ChatsPage({ project, chatId }: { project: Project; chatId: string | undefined }) {
-  const { rows, loading, error } = useChats(project);
+  const { rows, runs } = useChats(project);
   const navigate = useNavigate();
   const box = useRef<HTMLTextAreaElement>(null);
   const href = (id?: string) => chatHref(project, id);
@@ -128,9 +127,9 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
           </Button>
         )}
       </div>
-      {error ? (
-        <Note tone="red">{errorMessage(error)}</Note>
-      ) : loading ? (
+      {runs.error ? (
+        <QueryLoadError what="the chats" q={runs} />
+      ) : runs.isPending ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
         <p className="px-3.5 py-3 text-[12px] text-tx3">
@@ -218,7 +217,7 @@ export function ControllerChats({
   chatId: string | undefined;
   controller: ReactNode;
 }) {
-  const { rows, loading, error } = useChats(project);
+  const { rows, runs } = useChats(project);
   const navigate = useNavigate();
   const phone = usePhoneFrame();
   const [creating, setCreating] = useState(false);
@@ -309,9 +308,9 @@ export function ControllerChats({
             </Button>
           )}
         </div>
-        {error ? (
-          <Note tone="red">{errorMessage(error)}</Note>
-        ) : loading ? (
+        {runs.error ? (
+          <QueryLoadError what="the chats" q={runs} />
+        ) : runs.isPending ? (
           <Note>Loading…</Note>
         ) : rows.length === 0 ? (
           <p className="px-4 pt-1 pb-3 text-[12px] text-tx3">

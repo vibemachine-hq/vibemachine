@@ -8,8 +8,8 @@
 import { useQuery } from '@tanstack/react-query';
 import type { MasterHistory, MasterHistorySample, NodeHistorySample } from '@vibem/shared';
 import { useState } from 'react';
-import { api, errorMessage } from '../../lib/api.js';
-import { Card, CardHeader, Note } from '../../ui/kit.js';
+import { api } from '../../lib/api.js';
+import { Card, CardHeader, Note, QueryLoadError } from '../../ui/kit.js';
 import {
   HistoryCharts,
   HistoryRangeSwitch,
@@ -77,7 +77,7 @@ export function MasterHistoryCard() {
         right={<HistoryRangeSwitch range={range} onChange={setRange} label="Master memory history range" />}
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the memory history" q={q} />
       ) : !h ? (
         <Note>Loading…</Note>
       ) : metrics.length === 0 ? (

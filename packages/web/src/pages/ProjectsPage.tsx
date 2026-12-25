@@ -3,7 +3,7 @@
  * (name + priority, status, current task, milestone progress, last run, tokens today) and cards on phones; the
  * New project dialog shares the guided setup's new or existing repository form, provider choice and templates.
  */
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, slugify, uniqueKeyPrefix, uniqueSlug } from '@vibem/shared/light';
 import { ChevronDown, MoreHorizontal, Pin, Plus } from 'lucide-react';
@@ -151,7 +151,7 @@ function useProjectsPageData(projectIds: readonly string[] | undefined) {
     const id = (g.key as Record<string, string | null>).project_id;
     if (id) today.set(id, g.input + g.output);
   }
-  return { lastRun, today };
+  return { lastRun, today, runs, stats };
 }
 
 export function ProjectsPage() {
@@ -179,7 +179,7 @@ export function ProjectsPage() {
     );
   }, [params, setParams]);
   const projects = useProjects();
-  const { lastRun, today } = useProjectsPageData(projects.data?.map((p) => p.id));
+  const { lastRun, today, runs, stats } = useProjectsPageData(projects.data?.map((p) => p.id));
   const all = projects.data ?? [];
   const pins = usePins();
   const list = visibleProjects(all, filter, sort, pins.pinned);
@@ -290,6 +290,8 @@ export function ProjectsPage() {
                 project={p}
                 lastRun={lastRun.get(p.id)}
                 today={today.get(p.id) ?? 0}
+                runs={runs}
+                stats={stats}
                 pinned={pins.isPinned(p.id)}
                 onTogglePin={() => pins.toggle(p.id)}
                 columns={columns}
@@ -387,10 +389,26 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
   );
 }
 
+type RowRead = Pick<UseQueryResult, 'data' | 'error'>;
+
+/** In place of a value whose read has no answer (VM-2738): '…' while it is out, a dash with the reason once it failed. */
+function Unread({ q }: { q: RowRead }) {
+  if (!q.error) return <>…</>;
+  const why = `Could not load: ${errorMessage(q.error)}`;
+  return (
+    <span title={why}>
+      <span aria-hidden="true">–</span>
+      <span className="sr-only">{why}</span>
+    </span>
+  );
+}
+
 function ProjectRow({
   project,
   lastRun,
   today,
+  runs,
+  stats,
   pinned,
   onTogglePin,
   columns = projectColumns(false, true),
@@ -398,6 +416,9 @@ function ProjectRow({
   project: Project;
   lastRun: Run | undefined;
   today: number;
+  /** The reads behind `lastRun` and `today`: without data the row knows neither. */
+  runs: RowRead;
+  stats: RowRead;
   pinned: boolean;
   onTogglePin: () => void;
   columns?: readonly ProjectColumn[];
@@ -458,12 +479,16 @@ function ProjectRow({
             {task.data.title}
           </>
         ) : (
-          <span className="text-tx3">{task.isPending ? '…' : 'no task in progress'}</span>
+          <span className="text-tx3">{task.data === undefined ? <Unread q={task} /> : 'no task in progress'}</span>
         )}
       </div>
       {columns.includes('milestone') ? (
         <div className="min-w-0 max-lg:col-span-2">
-          {m ? <MilestoneBar m={m} /> : <span className="text-[12px] text-tx3">no milestone</span>}
+          {m ? (
+            <MilestoneBar m={m} />
+          ) : (
+            <span className="text-[12px] text-tx3">{ms.data ? 'no milestone' : <Unread q={ms} />}</span>
+          )}
         </div>
       ) : null}
       <div className="min-w-0 text-[12px] text-tx3">
@@ -475,13 +500,15 @@ function ProjectRow({
               {ago(lastRun.ended_at ?? lastRun.started_at ?? lastRun.created_at)}
             </span>
           </div>
+        ) : runs.data === undefined ? (
+          <Unread q={runs} />
         ) : (
           'no runs yet'
         )}
       </div>
       {columns.includes('today') ? (
         <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-start">
-          {tokens(today)}
+          {stats.data === undefined ? <Unread q={stats} /> : tokens(today)}
           <span className="text-tx3 lg:hidden"> tok today</span>
         </div>
       ) : null}

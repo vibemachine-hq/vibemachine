@@ -14,7 +14,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, LoadError, Pill, type Tone } from '../../ui/kit.js';
+import { Pill, type Tone, Card, CardHeader, ErrorLine, Note, LoadError, QueryLoadError } from '../../ui/kit.js';
 import { runHref } from '../../ui/projects.js';
 import { useBoardTasks } from '../board/BoardPage.js';
 import { useKitMode } from '../../ui/simple.js';
@@ -234,7 +234,7 @@ export function ReviewsCard({
             ) : null}
             {sync.error ? <ErrorLine className="text-[12px]">{errorMessage(sync.error)}</ErrorLine> : null}
             {links.error ? (
-              <Note tone="red">{errorMessage(links.error)}</Note>
+              <QueryLoadError what="the links" q={links} />
             ) : !links.data ? (
               <Note>Loading…</Note>
             ) : (

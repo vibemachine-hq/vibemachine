@@ -12,7 +12,7 @@ import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2 } from '
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
-import { EmptyState, ErrorLine, faultProps, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
+import { EmptyState, Note, QueryLoadError, ErrorLine, Pill, StatusPill, toneVar, faultProps } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { isPending, PauseAfter, usePausePoints } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
@@ -225,7 +225,7 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
         </div>
       ) : null}
       {milestones.error ? (
-        <Note tone="red">{errorMessage(milestones.error)}</Note>
+        <QueryLoadError what="the milestones" q={milestones} />
       ) : milestones.isPending ? (
         <Note>Loading milestones…</Note>
       ) : ms.length === 0 ? (

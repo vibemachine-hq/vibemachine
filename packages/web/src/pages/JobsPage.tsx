@@ -17,7 +17,18 @@ import { Link } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { readJobLog } from '../lib/jobLog.js';
 import { ago, fullTime, until } from '../ui/format.js';
-import { Card, Chip, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, SCROLL_FADE, type Tone } from '../ui/kit.js';
+import {
+  Pill,
+  type Tone,
+  Card,
+  Chip,
+  EmptyState,
+  ErrorLine,
+  Note,
+  QueryRefreshError,
+  SCROLL_FADE,
+  QueryLoadError,
+} from '../ui/kit.js';
 import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../ui/LoadOlder.js';
 import { useProjects } from '../ui/projects.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
@@ -297,7 +308,7 @@ export function JobsPage() {
     enabled: !!open && !!q.data && !listed,
     refetchInterval: (r) => (r.state.data && isActive(r.state.data) ? 5000 : false),
   });
-  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <QueryLoadError what="the jobs" q={q} />;
   if (!q.data) return <Note>Loading…</Note>;
   const kinds = [...new Set([...(stats?.kinds.map((k) => k.kind) ?? []), ...jobs.map((j) => j.kind)])].sort();
   // Ties keep the live-first order of `sortJobs` (task 392).
@@ -691,7 +702,7 @@ function JobDrawer({
           <h3 className="mb-1 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">Log</h3>
           <QueryRefreshError what="the log" q={logs} />
           {logs.error && !logs.data ? (
-            <Note tone="red">{errorMessage(logs.error)}</Note>
+            <QueryLoadError what="the log" q={logs} />
           ) : (
             // The terminal surface in both themes, the latest line with the orange cursor (DESIGN §2, §4 LogViewer;
             // VM-432), like the node log (VM-706).

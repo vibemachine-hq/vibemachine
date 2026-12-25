@@ -7,12 +7,23 @@
  * (`?v=`) by itself; a version whose predecessor is gone (retention) says so instead of showing every field as added.
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { PageReads } from '../ui/PageReads.js';
 import type { Automation, HistoryEntry, HistoryUndoResult, Pipeline, Skill, Task } from '@vibem/shared';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, type Tone } from '../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  EmptyState,
+  ErrorLine,
+  Note,
+  Pill,
+  QueryRefreshError,
+  type Tone,
+  QueryLoadError,
+} from '../ui/kit.js';
 import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../ui/LoadOlder.js';
 import { useProjectByRef, useProjects } from '../ui/projects.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
@@ -348,67 +359,72 @@ export function HistoryPage() {
           </select>
         ) : null}
       </header>
-      {list ? <QueryRefreshError what={`the ${kind}s`} q={list} /> : null}
-      {!kind ? (
-        <EmptyState title={`No history of "${params.get('entity')}"`}>
-          The link names a type this page does not know. Pick one above.
-        </EmptyState>
-      ) : gone ? (
-        <EmptyState
-          title={`Project ${linked.data?.name ?? projectRef} ${gone === 'in the trash' ? 'is in the trash' : 'not found'}`}
-        >
-          {gone === 'in the trash' ? (
-            <>
-              {'Its history is back once you restore it from the '}
-              <Link className="text-blue hover:underline" to="/projects?status=trash">
-                trash
-              </Link>
-              . Or pick another project above.
-            </>
-          ) : (
-            'It was deleted or the link is wrong. Pick another project above.'
-          )}
-        </EmptyState>
-      ) : unlisted && linked.error && !linked.data ? (
-        <Note tone="red">{`Could not load the project: ${errorMessage(linked.error)}`}</Note>
-      ) : list?.error && !list.data ? (
-        <Note tone="red">{`Could not load the ${kind}s: ${errorMessage(list.error)}`}</Note>
-      ) : missing ? (
-        <EmptyState title={`${itemName} ${itemRef} not found`}>
-          {`${byProject ? `${project?.name ?? 'This project'} has` : 'There is'} no ${kind} ${itemRef}: it was deleted or the link is wrong. Pick another one above.`}
-        </EmptyState>
-      ) : entityId ? (
-        <Versions
-          kind={kind}
-          entityId={entityId}
-          title={
-            kind === 'config'
-              ? 'config · global layer'
-              : kind === 'project'
-                ? `project · ${project?.name ?? ''}`
-                : `${kind} · ${items.find((i) => i.id === entityId)?.label ?? entityId}`
-          }
-          task={kind === 'task' ? ((tasks.data ?? []).find((t) => t.key === entityId) ?? null) : null}
-          link={entityLink()}
-          project={byProject ? project : scopedProject}
-          selected={params.get('v')}
-          onSelect={(v) => set({ v })}
-        />
-      ) : projects.isPending || list?.isFetching || (unlisted && linked.isPending) ? (
-        <Note>Loading…</Note>
-      ) : (
-        <EmptyState title="Nothing to show">
-          {kind === 'project'
-            ? 'No project yet.'
-            : byProject
-              ? `This project has no ${kind}s yet.`
-              : `There are no ${kind === 'skill' ? 'custom skills' : 'pipelines'} yet.`}
-        </EmptyState>
-      )}
-      <UndoCard />
+      <PageReads what="the history" keys={READS}>
+        {list ? <QueryRefreshError what={`the ${kind}s`} q={list} /> : null}
+        {!kind ? (
+          <EmptyState title={`No history of "${params.get('entity')}"`}>
+            The link names a type this page does not know. Pick one above.
+          </EmptyState>
+        ) : gone ? (
+          <EmptyState
+            title={`Project ${linked.data?.name ?? projectRef} ${gone === 'in the trash' ? 'is in the trash' : 'not found'}`}
+          >
+            {gone === 'in the trash' ? (
+              <>
+                {'Its history is back once you restore it from the '}
+                <Link className="text-blue hover:underline" to="/projects?status=trash">
+                  trash
+                </Link>
+                . Or pick another project above.
+              </>
+            ) : (
+              'It was deleted or the link is wrong. Pick another project above.'
+            )}
+          </EmptyState>
+        ) : unlisted && linked.error && !linked.data ? (
+          <QueryLoadError what="the project" q={linked} />
+        ) : list?.error && !list.data ? (
+          <QueryLoadError what={`the ${kind}s`} q={list} />
+        ) : missing ? (
+          <EmptyState title={`${itemName} ${itemRef} not found`}>
+            {`${byProject ? `${project?.name ?? 'This project'} has` : 'There is'} no ${kind} ${itemRef}: it was deleted or the link is wrong. Pick another one above.`}
+          </EmptyState>
+        ) : entityId ? (
+          <Versions
+            kind={kind}
+            entityId={entityId}
+            title={
+              kind === 'config'
+                ? 'config · global layer'
+                : kind === 'project'
+                  ? `project · ${project?.name ?? ''}`
+                  : `${kind} · ${items.find((i) => i.id === entityId)?.label ?? entityId}`
+            }
+            task={kind === 'task' ? ((tasks.data ?? []).find((t) => t.key === entityId) ?? null) : null}
+            link={entityLink()}
+            project={byProject ? project : scopedProject}
+            selected={params.get('v')}
+            onSelect={(v) => set({ v })}
+          />
+        ) : projects.isPending || list?.isFetching || (unlisted && linked.isPending) ? (
+          <Note>Loading…</Note>
+        ) : (
+          <EmptyState title="Nothing to show">
+            {kind === 'project'
+              ? 'No project yet.'
+              : byProject
+                ? `This project has no ${kind}s yet.`
+                : `There are no ${kind === 'skill' ? 'custom skills' : 'pipelines'} yet.`}
+          </EmptyState>
+        )}
+        <UndoCard />
+      </PageReads>
     </div>
   );
 }
+
+/** The page's own reads (the versions, who changed something): when all fail, the page says so once (VM-2738). */
+const READS = [['history']];
 
 /** Sort of the version list (VM-1129); the time is the version number (versions only grow). */
 export const VERSION_SORT_COLUMNS: SortColumns<HistoryEntry> = {
@@ -493,8 +509,7 @@ function Versions({
     // A refused revert closes the dialog too: the reason shows inline under the diff (VM-656: the modal hid it).
     onError: () => setConfirm(false),
   });
-  if (history.error && !history.data)
-    return <Note tone="red">{`Could not load the history: ${errorMessage(history.error)}`}</Note>;
+  if (history.error && !history.data) return <QueryLoadError what="the history" q={history} />;
   if (!history.data) return <Note>Loading the history…</Note>;
   const failed = <QueryRefreshError what="the history" q={refreshOf(history)} />;
   if (list.length === 0) {
@@ -798,11 +813,7 @@ function UndoCard() {
           Preview
         </Button>
       </div>
-      {changed.error ? (
-        <ErrorLine className="px-4 pb-3 text-[12px]">
-          {`Could not load who changed something in this range: ${errorMessage(changed.error)}`}
-        </ErrorLine>
-      ) : null}
+      {changed.error ? <QueryLoadError what="who changed something in this range" q={changed} /> : null}
       {run.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(run.error)}</ErrorLine> : null}
       {plan ? (
         <div className="border-t border-bd">

@@ -13,7 +13,7 @@ import { saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
 import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { Card, Note, QueryLoadError, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 
 /** The rules sections of a layer: the common rules, then one per mode. */
@@ -88,7 +88,7 @@ export function RulesPanel({ project }: { project: Project | null }) {
         </p>
       </Card>
       {rules.error ? (
-        <Note tone="red">{errorMessage(rules.error)}</Note>
+        <QueryLoadError what="the rules" q={rules} />
       ) : !rules.data ? (
         <Note>Loading…</Note>
       ) : (

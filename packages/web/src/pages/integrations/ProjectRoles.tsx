@@ -8,10 +8,10 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument, Integration, Project, ProjectIntegrationRole, ProjectIntegrations } from '@vibem/shared';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
-import { Card, CardHeader, LoadError, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, LoadError, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { configValue } from '../settings/GeneralSettings.js';
 import { useIntegrations } from './IntegrationsPage.js';
 import { INTEGRATION_TABS, projectRolesKey, providerLabel, roleLabel } from './model.js';
@@ -77,7 +77,7 @@ export function ProjectIntegrationRoles({
     queryFn: () => api.ops.getProjectIntegrations({ params: { id: project.id } }) as Promise<ProjectIntegrations>,
   });
   const integrations = useIntegrations();
-  if (roles.error) return <Note tone="red">{errorMessage(roles.error)}</Note>;
+  if (roles.error) return <QueryLoadError what="the project's integrations" q={roles} />;
   if (!roles.data || !doc) return <Note>Loading…</Note>;
   const all = integrations.data ?? [];
   return (

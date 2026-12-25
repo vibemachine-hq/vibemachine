@@ -11,7 +11,7 @@ import { useState, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { platformHref } from '../../ui/settingsSearchModel.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, QueryLoadError, Pill } from '../../ui/kit.js';
 import { Button, Segmented } from '../controls.js';
 import { historyTime } from '../NodeHistoryCard.js';
 
@@ -289,7 +289,7 @@ export function DatabaseCard() {
         right={<Segmented label="Database history range" value={range} options={DB_RANGES} onChange={setRange} />}
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the database figures" q={q} />
       ) : !s ? (
         <Note>Loading…</Note>
       ) : (

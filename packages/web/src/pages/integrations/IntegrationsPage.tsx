@@ -29,7 +29,7 @@ import { useActiveInView } from '../../ui/scroll.js';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, QueryLoadError } from '../../ui/kit.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
 import { anywayLabel, fromError, fromIntegrationTest, type ConnectionResult } from '../../ui/connectionTest.js';
@@ -103,6 +103,10 @@ import {
   cardHealthError,
   sentence,
 } from './model.js';
+import { ACCOUNTS_KEYS } from '../AccountsPage.js';
+import { MCP_KEY } from '../mcp/model.js';
+import { GLOBAL_CONFIG_KEY } from '../settings/GlobalSettings.js';
+import { PageReads } from '../../ui/PageReads.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { useKitMode } from '../../ui/simple.js';
 import { INPUT } from '../../ui/fields.js';
@@ -143,6 +147,12 @@ export function IntegrationsPage() {
   if (!tab) return <Navigate to="/integrations/git" replace />;
   return <IntegrationsTab tab={tab} />;
 }
+
+/** The reads a tab shows: the list of integrations and what its panel is built from. */
+const readsOf = (path: string) => [
+  INTEGRATIONS_KEY,
+  ...(path === 'ai' ? [ACCOUNTS_KEYS.list] : path === 'mcp' ? [MCP_KEY] : [GLOBAL_CONFIG_KEY]),
+];
 
 type NotifyRouting = { channels: string[]; routes: Record<string, string[]> };
 
@@ -189,45 +199,47 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
       <IntegrationTabs tab={tab} counts={q.data ? counts : null} />
       {/* The MCP catalog brings the same header with its own menu and first step (VM-1087, VM-2784). */}
       {tab.path === 'mcp' ? null : <AddHeader text={tab.blurb} label={tab.addLabel} onAdd={add} />}
-      {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
-      {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
-      ) : !q.data ? (
-        <Note>Loading…</Note>
-      ) : shown.length === 0 ? (
-        panel ? null : (
-          <EmptyState title={`No ${tab.label.toLowerCase()} integrations yet`} wide>
-            {`Add one to connect VibeMachine to a ${tab.label.toLowerCase()} service.`}
-          </EmptyState>
-        )
-      ) : (
-        <>
-          {panel ? (
-            <h2 className="mt-2 text-[13px] font-[650] text-tx2">
-              {/* Mirrored rows with integration-only parts (VM-1210) are not "other": say what the cards are for. */}
-              {shown.some(needsIntegrationCard) ? 'Integrations' : 'Other integrations'}
-            </h2>
-          ) : null}
-          <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label={`${tab.label} integrations`}>
-            {shown.map((i) => (
-              <li key={i.id} id={`integration-${i.id}`} className="min-w-0 scroll-mt-16">
-                <IntegrationCard
-                  entry={i}
-                  projects={projects}
-                  usedBy={usedBy(i.id, withRoles)}
-                  rolesRead={rolesRead}
-                  globalRoles={globalRoles(i.name, roles)}
-                  blockers={removalBlockers(i, withRoles, roles)}
-                  config={config.data}
-                  notifications={effective?.notifications}
-                  onEdit={() => setEditing({ entry: i })}
-                />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {tab.kind === 'tracker' ? <LegacyPanel tab="trackers" /> : null}
+      <PageReads what="the integrations" keys={readsOf(tab.path)}>
+        {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
+        {q.error ? (
+          <QueryLoadError what="the integrations" q={q} />
+        ) : !q.data ? (
+          <Note>Loading…</Note>
+        ) : shown.length === 0 ? (
+          panel ? null : (
+            <EmptyState title={`No ${tab.label.toLowerCase()} integrations yet`} wide>
+              {`Add one to connect VibeMachine to a ${tab.label.toLowerCase()} service.`}
+            </EmptyState>
+          )
+        ) : (
+          <>
+            {panel ? (
+              <h2 className="mt-2 text-[13px] font-[650] text-tx2">
+                {/* Mirrored rows with integration-only parts (VM-1210) are not "other": say what the cards are for. */}
+                {shown.some(needsIntegrationCard) ? 'Integrations' : 'Other integrations'}
+              </h2>
+            ) : null}
+            <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label={`${tab.label} integrations`}>
+              {shown.map((i) => (
+                <li key={i.id} id={`integration-${i.id}`} className="min-w-0 scroll-mt-16">
+                  <IntegrationCard
+                    entry={i}
+                    projects={projects}
+                    usedBy={usedBy(i.id, withRoles)}
+                    rolesRead={rolesRead}
+                    globalRoles={globalRoles(i.name, roles)}
+                    blockers={removalBlockers(i, withRoles, roles)}
+                    config={config.data}
+                    notifications={effective?.notifications}
+                    onEdit={() => setEditing({ entry: i })}
+                  />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {tab.kind === 'tracker' ? <LegacyPanel tab="trackers" /> : null}
+      </PageReads>
       {addingAccount ? (
         <AddAccountDialog
           onClose={() => setAddingAccount(false)}

@@ -53,6 +53,7 @@ import {
   StaleMeters,
   tempTone,
   toneVar,
+  QueryLoadError,
 } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
@@ -394,7 +395,7 @@ function NodeList() {
   const showTest = params.get('test') === '1';
   // A failed refresh keeps the last list, with its open dialogs (VM-2568).
   if (q.isPending) return <Note>Loading…</Note>;
-  if (!q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (!q.data) return <QueryLoadError what="the nodes" q={q} />;
   const stale = (
     <RefreshError what="the nodes" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
   );
@@ -776,7 +777,7 @@ function NodeDetail() {
             There is no node “<span className="break-all">{id}</span>”.
           </>
         ) : (
-          errorMessage(q.error)
+          <QueryLoadError what="the node" q={q} />
         )}{' '}
         <Link className="text-blue hover:underline" to="/nodes">
           All nodes

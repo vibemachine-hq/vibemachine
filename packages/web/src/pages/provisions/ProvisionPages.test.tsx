@@ -372,6 +372,6 @@ describe('a failed background refresh (VM-2568)', () => {
       failRefresh(c, PROVISION_KEYS.probes);
     });
     expect(card).toContain('Machines being added');
-    expect(card).toContain('Could not refresh: ');
+    expect(card).toContain('Could not refresh the machines being added: ');
   });
 });

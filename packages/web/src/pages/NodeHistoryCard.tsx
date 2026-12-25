@@ -12,8 +12,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { Node, NodeHistory, NodeHistorySample } from '@vibem/shared';
 import type { NodeHistoryResolution } from '@vibem/shared/light';
 import { useState, type PointerEvent } from 'react';
-import { api, errorMessage } from '../lib/api.js';
-import { Card, CardHeader, Note } from '../ui/kit.js';
+import { api } from '../lib/api.js';
+import { Card, CardHeader, Note, QueryLoadError } from '../ui/kit.js';
 import { Segmented } from './controls.js';
 import { nodeQueryEnabled } from './node-removal.js';
 import { clock, shortDay } from '../ui/format.js';
@@ -203,7 +203,7 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
     <Card>
       <CardHeader wrap title="History" right={<HistoryRangeSwitch range={range} onChange={setRange} />} />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the node history" q={q} />
       ) : !h ? (
         <Note>Loading…</Note>
       ) : h.samples.length === 0 ? (

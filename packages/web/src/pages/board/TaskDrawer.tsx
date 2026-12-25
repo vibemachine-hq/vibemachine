@@ -63,6 +63,7 @@ import {
   RunStatusPill,
   StatusPill,
   type Tone,
+  QueryLoadError,
 } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { RunProfileBadge, RunProfileDialog } from '../../ui/RunProfile.js';
@@ -381,7 +382,7 @@ export function TaskDrawer({
                   {project.name}.
                 </>
               ) : (
-                errorMessage(q.error)
+                <QueryLoadError what="the task" q={q} />
               )}{' '}
               <button type="button" className="text-blue hover:underline" onClick={onClose}>
                 Back to the board

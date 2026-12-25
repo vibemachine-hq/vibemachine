@@ -18,7 +18,7 @@ import type { Terminal as XTermInstance } from '@xterm/xterm';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { shortRun } from '../runs/model.js';
-import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Card, EmptyState, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { copyText } from '../../ui/clipboard.js';
 import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button, Dialog, Toggle } from '../controls.js';
@@ -221,7 +221,7 @@ export function TerminalPane({ project }: { project: Project }) {
             ) : null}
           </div>
           {terminals.error ? (
-            <Note tone="red">{errorMessage(terminals.error)}</Note>
+            <QueryLoadError what="the terminals" q={terminals} />
           ) : !terminals.data ? (
             <Note>Loading…</Note>
           ) : current ? (

@@ -14,7 +14,7 @@ import type { Artifact, BrowserSession, Project, Run } from '@vibem/shared';
 import { ArrowLeft, ArrowRight, Camera, Info, Maximize2, Plus, RotateCw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { EmptyState, Note, Pill } from '../../ui/kit.js';
+import { EmptyState, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../../ui/EntityLink.js';
 import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button } from '../controls.js';
@@ -92,7 +92,7 @@ export function BrowserPane({ project }: { project: Project }) {
         <Note tone="red">{`Could not close ${nameOf(list, close.variables)}: ${errorMessage(close.error)}`}</Note>
       ) : null}
       {sessions.error ? (
-        <Note tone="red">{errorMessage(sessions.error)}</Note>
+        <QueryLoadError what="the browser sessions" q={sessions} />
       ) : !sessions.data ? (
         <Note>Loading…</Note>
       ) : session ? (

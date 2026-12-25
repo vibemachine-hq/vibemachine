@@ -15,9 +15,9 @@ import {
   type AccountUsageWindow,
 } from '@vibem/shared';
 import { useState } from 'react';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { AccountDot } from '../../ui/accountColors.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { movingWindow } from './period.js';
 import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
 import { capacityLabel, resetLabel } from '../AccountsPage.js';
@@ -462,7 +462,7 @@ export function AccountsSection({ query, slug = '' }: { query: AccountUsageQuery
         wrap
       />
       {q.error && !q.data ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the account history" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : q.data.accounts.length === 0 ? (

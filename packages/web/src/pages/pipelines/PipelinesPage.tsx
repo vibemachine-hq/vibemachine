@@ -13,7 +13,7 @@ import { api, conflictVersion, errorMessage, isNotFound } from '../../lib/api.js
 import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
 import { SaveBar } from '../../ui/ConfigEditor.js';
-import { EmptyState, ErrorLine, LoadError, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
+import { EmptyState, ErrorLine, LoadError, Note, Pill, QueryRefreshError, QueryLoadError } from '../../ui/kit.js';
 import { useAllProjects, useProjects } from '../../ui/projects.js';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { RowLink } from '../../ui/rowlink.js';
@@ -303,7 +303,7 @@ function PipelineDetail({
   if (name !== null && q.error && (!q.data || isNotFound(q.error))) {
     return (
       <EmptyState title={isNotFound(q.error) ? 'Pipeline not found' : 'Pipeline not loaded'}>
-        {isNotFound(q.error) ? `There is no pipeline “${name}” here.` : errorMessage(q.error)}{' '}
+        {isNotFound(q.error) ? `There is no pipeline “${name}” here.` : <QueryLoadError what="the pipeline" q={q} />}{' '}
         <Link className="text-blue hover:underline" to={base}>
           All pipelines
         </Link>
@@ -335,7 +335,7 @@ function ProjectPipelineRedirect({ pipeline, tab }: { pipeline: Pipeline; tab: '
     const to = `${pipelinesBase(owner.slug)}/${encodeURIComponent(pipeline.name)}${tab === 'runs' ? '/runs' : ''}`;
     return <Navigate replace to={to} />;
   }
-  if (all.error) return <Note tone="red">{errorMessage(all.error)}</Note>;
+  if (all.error) return <QueryLoadError what="the projects" q={all} />;
   if (!all.data) return <Note>Loading…</Note>;
   return (
     <EmptyState title="Project pipeline">

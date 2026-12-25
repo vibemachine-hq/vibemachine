@@ -10,7 +10,7 @@ import type { Project, Terminal } from '@vibem/shared';
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
-import { Note } from '../../ui/kit.js';
+import { Note, LoadError } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 
 /** The controller message asking for Dockerfile lines (exported for tests). */
@@ -168,7 +168,7 @@ export function DockerfileDialog({
           review.
         </p>
         {history.isPending ? <Note>Reading the shell history…</Note> : null}
-        {history.error ? <Note tone="red">{errorMessage(history.error)}</Note> : null}
+        {history.error ? <LoadError what="the shell history" error={history.error} onRetry={() => load()} /> : null}
         {text !== null ? (
           <textarea
             aria-label="Commands"

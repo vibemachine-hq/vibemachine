@@ -17,7 +17,7 @@ import { Markdown } from '../../transcript/markdown.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
 import { rowsOf } from '../../ui/config.js';
 import { rebase } from '../../ui/rebase.js';
-import { Chip, EmptyState, LoadError, Note, Pill } from '../../ui/kit.js';
+import { Chip, EmptyState, Note, Pill, QueryLoadError, QueryRefreshError } from '../../ui/kit.js';
 import { Button, DiscardQuestion } from '../controls.js';
 import {
   contentProblem,
@@ -150,15 +150,10 @@ export function SkillsPanel({
         ))}
       </div>
       {list.error && !list.data ? (
-        <LoadError
-          what="the skills"
-          error={list.error}
-          retrying={list.isFetching}
-          onRetry={() => void list.refetch()}
-        />
-      ) : list.error ? (
-        <Note tone="red">{errorMessage(list.error)}</Note>
-      ) : null}
+        <QueryLoadError what="the skills" q={list} />
+      ) : (
+        <QueryRefreshError what="the skills" q={list} />
+      )}
       {list.data && shown.length === 0 && !current && selected !== 'new' ? (
         // A filter with no skills: one full-width empty state with its next action, not a small card beside a
         // missing editor (VM-735).
@@ -637,7 +632,7 @@ function SkillEditor({
       {diff && skill?.overrides_builtin ? (
         <div className="p-3.5">
           {builtin.error ? (
-            <Note tone="red">{errorMessage(builtin.error)}</Note>
+            <QueryLoadError what="the built-in skill" q={builtin} />
           ) : !builtin.data ? (
             <Note>Loading the built-in…</Note>
           ) : builtin.data.content === content ? (

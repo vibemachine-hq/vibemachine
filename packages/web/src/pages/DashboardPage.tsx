@@ -8,7 +8,7 @@
  * and the usage total are also polled, as they change without domain events the UI listens for.
  */
 import { ExpertOnly, OnDemand, plainTerm, useKitMode } from '../ui/simple.js';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { inboxNeedsMe, needsMeKindLabel, nodeDockerState, type NeedsMeItem } from '@vibem/shared';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
 import { itemHref, needsMeKey } from './needs-me/model.js';
@@ -47,7 +47,9 @@ import {
   tempTone,
   type Tone,
   ErrorLine,
+  QueryLoadError,
 } from '../ui/kit.js';
+import { PageReads } from '../ui/PageReads.js';
 import { PageRefreshError } from '../ui/PageRefreshError.js';
 import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { PROJECTS_KEY, runHref, useProjectMap, useProjects } from '../ui/projects.js';
@@ -99,6 +101,9 @@ const REFRESHED = [
   ['usage', 'accounts', 'pace'],
   ['activity', 'feed'],
 ];
+
+/** The page's own reads: when all of them fail, the page says so once (VM-2738). */
+const READS = [...Object.values(DASH_KEYS), needsMeKey, ['activity', 'feed']];
 
 /** Local midnight as ISO (the "today" of KPIs). */
 export function startOfToday(now = Date.now()): string {
@@ -372,139 +377,130 @@ export function DashboardPage() {
       items={openItems}
       requests={(needsMe.data?.items ?? []).filter((i) => i.source === 'chat_request')}
       count={needsCount ?? openItems.length}
-      // Without inbox items only the queue can tell that nothing waits (VM-2732).
-      loading={d.inbox.isPending || (!openItems.length && needsMe.isPending)}
-      error={errorWithoutData(d.inbox) ?? (openItems.length ? null : errorWithoutData(needsMe))}
+      read={openItems.length || errorWithoutData(d.inbox) || d.inbox.isPending ? d.inbox : needsMe}
       projects={projects}
     />
   );
   // Simple mode: the Nodes card only with a problem or without nodes (VM-2204).
-  const nodes =
-    simple && !nodesCardInSimple(d.nodes.data) ? null : (
-      <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={errorWithoutData(d.nodes)} simple={simple} />
-    );
-  const accounts = (
-    <AccountsCard
-      accounts={d.accounts.data}
-      loading={d.accounts.isPending}
-      error={errorWithoutData(d.accounts)}
-      simple={simple}
-    />
-  );
+  const nodes = simple && !nodesCardInSimple(d.nodes.data) ? null : <NodesCard read={d.nodes} simple={simple} />;
+  const accounts = <AccountsCard read={d.accounts} simple={simple} />;
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       <PageRefreshError keys={REFRESHED} />
-      {/* Phone (task 384): the KPIs collapse to one line, so the owner-action card is the first card. */}
-      <p
-        className={`flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden ${together ? 'flex' : 'hidden'}`}
-        aria-label="Today at a glance"
-      >
-        <span className="whitespace-normal">
-          {!runsKnown ? (
-            <>
-              <b className="font-mono text-[14px] text-tx">–</b> live
-              <Unloaded error={d.runs.error} />
-            </>
-          ) : (
-            <>
-              <b className="font-mono text-[14px] text-tx">{active.length}</b>
-              {` live · ${kpiText}`}
-            </>
-          )}
-        </span>
-        <span>
-          <b className="font-mono text-[14px] text-tx">{questions}</b> need you
-          {urgent ? <span className="text-red">{` · ${urgent} urgent`}</span> : null}
-          {inboxKnown ? null : <Unloaded error={needsMe.error} />}
-        </span>
-        <span>
-          <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done
-        </span>
-        {simple ? null : (
-          <span>
-            <b className="font-mono text-[14px] text-tx">{tokens(tokTotal)}</b> tok
+      <PageReads what="the dashboard" keys={READS}>
+        {/* Phone (task 384): the KPIs collapse to one line, so the owner-action card is the first card. */}
+        <p
+          className={`flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden ${together ? 'flex' : 'hidden'}`}
+          aria-label="Today at a glance"
+        >
+          <span className="whitespace-normal">
+            {!runsKnown ? (
+              <>
+                <b className="font-mono text-[14px] text-tx">–</b> live
+                <Unloaded error={d.runs.error} />
+              </>
+            ) : (
+              <>
+                <b className="font-mono text-[14px] text-tx">{active.length}</b>
+                {` live · ${kpiText}`}
+              </>
+            )}
           </span>
-        )}
-      </p>
-      <div className={`grid gap-3 max-md:hidden ${simple ? 'grid-cols-3' : 'grid-cols-4'}`}>
-        <Kpi
-          label="Runs"
-          wrap
-          value={runsKnown ? active.length : '–'}
-          sub={
-            runsKnown ? (
-              <span title={kpi.sessions ? 'Chat and controller sessions take no run slot' : undefined}>{kpiText}</span>
-            ) : (
-              <UnloadedSub error={d.runs.error} />
-            )
-          }
-        />
-        <Kpi
-          label="Needs you"
-          value={questions}
-          sub={
-            !inboxKnown ? (
-              <UnloadedSub error={needsMe.error} />
-            ) : urgent ? (
-              <span className="text-red">{urgent} urgent</span>
-            ) : (
-              'owner actions'
-            )
-          }
-        />
-        <Kpi label="Tasks done today" value={d.doneToday.data ?? '–'} sub="since midnight" />
-        <ExpertOnly>
+          <span>
+            <b className="font-mono text-[14px] text-tx">{questions}</b> need you
+            {urgent ? <span className="text-red">{` · ${urgent} urgent`}</span> : null}
+            {inboxKnown ? null : <Unloaded error={needsMe.error} />}
+          </span>
+          <span>
+            <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done
+          </span>
+          {simple ? null : (
+            <span>
+              <b className="font-mono text-[14px] text-tx">{tokens(tokTotal)}</b> tok
+            </span>
+          )}
+        </p>
+        <div className={`grid gap-3 max-md:hidden ${simple ? 'grid-cols-3' : 'grid-cols-4'}`}>
           <Kpi
-            label="Tokens today"
-            value={tokens(tokTotal)}
-            sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
+            label="Runs"
+            wrap
+            value={runsKnown ? active.length : '–'}
+            sub={
+              runsKnown ? (
+                <span title={kpi.sessions ? 'Chat and controller sessions take no run slot' : undefined}>
+                  {kpiText}
+                </span>
+              ) : (
+                <UnloadedSub error={d.runs.error} />
+              )
+            }
           />
-        </ExpertOnly>
-      </div>
-      {together ? null : <CardsLoading />}
-      <div className={held}>
-        {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
-          unknown instead of looking like "all is well" (VM-2086). */}
-        {inboxKnown ? (
-          <HealthStrip
-            items={openItems}
-            projectRef={(id) => projects.get(id)}
-            noteOf={(i) => offlineRunsNote(i, active, d.nodes.data)}
+          <Kpi
+            label="Needs you"
+            value={questions}
+            sub={
+              !inboxKnown ? (
+                <UnloadedSub error={needsMe.error} />
+              ) : urgent ? (
+                <span className="text-red">{urgent} urgent</span>
+              ) : (
+                'owner actions'
+              )
+            }
           />
-        ) : errorWithoutData(d.inbox) ? (
-          <HealthUnknown error={d.inbox.error} />
-        ) : null}
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="flex min-w-0 flex-col gap-4">
-            {/* Until the install's first run succeeded (VM-1657). */}
-            <FirstRunChecklist onLoading={setChecklistLoading} />
-            <div className="lg:hidden">{needs}</div>
-            <LiveRuns
-              runs={active}
-              loading={d.runs.isPending}
-              error={errorWithoutData(d.runs)}
-              projects={projects}
-              nodes={d.nodes.data}
-              accounts={d.accounts.data}
-              config={d.config.data}
+          <Kpi label="Tasks done today" value={d.doneToday.data ?? '–'} sub="since midnight" />
+          <ExpertOnly>
+            <Kpi
+              label="Tokens today"
+              value={tokens(tokTotal)}
+              sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
             />
-            <div className="flex flex-col gap-4 lg:hidden">
+          </ExpertOnly>
+        </div>
+        {together ? null : <CardsLoading />}
+        <div className={held}>
+          {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
+          unknown instead of looking like "all is well" (VM-2086). */}
+          {inboxKnown ? (
+            <HealthStrip
+              items={openItems}
+              projectRef={(id) => projects.get(id)}
+              noteOf={(i) => offlineRunsNote(i, active, d.nodes.data)}
+            />
+          ) : errorWithoutData(d.inbox) ? (
+            <HealthUnknown error={d.inbox.error} />
+          ) : null}
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="flex min-w-0 flex-col gap-4">
+              {/* Until the install's first run succeeded (VM-1657). */}
+              <FirstRunChecklist onLoading={setChecklistLoading} />
+              <div className="lg:hidden">{needs}</div>
+              <LiveRuns
+                runs={active}
+                read={d.runs}
+                projects={projects}
+                nodes={d.nodes.data}
+                accounts={d.accounts.data}
+                config={d.config.data}
+              />
+              <div className="flex flex-col gap-4 lg:hidden">
+                {nodes}
+                {accounts}
+              </div>
+              <Card>
+                <CardHeader title="Recent activity" right={<CardLink to="/activity">All activity</CardLink>} />
+                <ActivityFeed compact simple={simple} />
+              </Card>
+            </div>
+            <div className="flex min-w-0 flex-col gap-4 max-lg:hidden">
+              {needs}
               {nodes}
               {accounts}
             </div>
-            <Card>
-              <CardHeader title="Recent activity" right={<CardLink to="/activity">All activity</CardLink>} />
-              <ActivityFeed compact simple={simple} />
-            </Card>
-          </div>
-          <div className="flex min-w-0 flex-col gap-4 max-lg:hidden">
-            {needs}
-            {nodes}
-            {accounts}
           </div>
         </div>
-      </div>
+      </PageReads>
     </div>
   );
 }
@@ -547,24 +543,26 @@ function HealthUnknown({ error }: { error: unknown }) {
   );
 }
 
-function Loading({ loading, error, children }: { loading: boolean; error: unknown; children: ReactNode }) {
-  if (error) return <Note tone="red">{errorMessage(error)}</Note>;
-  if (loading) return <Note>Loading…</Note>;
+/** The read behind a card: what its loading and its failed state need. */
+type Read<T = unknown> = Pick<UseQueryResult<T>, 'data' | 'error' | 'isPending' | 'isFetching' | 'refetch'>;
+
+/** A card's content once its read answered; before that "Loading…", after a failure what failed and Retry (VM-2738). */
+function Loading({ what, read, children }: { what: string; read: Read; children: ReactNode }) {
+  if (errorWithoutData(read)) return <QueryLoadError what={what} q={read} />;
+  if (read.isPending) return <Note>Loading…</Note>;
   return <>{children}</>;
 }
 
 function LiveRuns({
   runs,
-  loading,
-  error,
+  read,
   projects,
   nodes,
   accounts,
   config,
 }: {
   runs: Run[];
-  loading: boolean;
-  error: unknown;
+  read: Read;
   projects: ProjectMap;
   nodes: Node[] | undefined;
   accounts: Account[] | undefined;
@@ -574,7 +572,7 @@ function LiveRuns({
   return (
     <Card>
       <CardHeader title="Live runs" right={runs.length ? <span className="font-mono">{runs.length}</span> : null} />
-      <Loading loading={loading} error={error}>
+      <Loading what="the live runs" read={read}>
         {runs.length === 0 ? (
           <Note>{idleText(nodes, accounts, scheduler.data)}</Note>
         ) : (
@@ -773,8 +771,7 @@ function NeedsYou({
   items,
   requests,
   count,
-  loading,
-  error,
+  read,
   projects,
 }: {
   /** The inbox's owner actions (the card shows the top 3 of these and the requests). */
@@ -783,15 +780,15 @@ function NeedsYou({
   requests: NeedsMeItem[];
   /** The Needs me count (VM-2080: chat requests too), linked to the queue. */
   count: number;
-  loading: boolean;
-  error: unknown;
+  /** The inbox; without inbox items the queue, which alone can tell that nothing waits (VM-2732). */
+  read: Read;
   projects: ProjectMap;
 }) {
   const top = topItems([...items, ...requests.map((request) => ({ ...request, type: request.kind, request }))]);
   return (
     <Card className={count ? 'border-[color-mix(in_srgb,var(--ac)_45%,var(--bd))]' : ''}>
       <CardHeader title="Needs you" right={count > 0 ? <CardLink to="/needs-me">{`${count} open`}</CardLink> : null} />
-      <Loading loading={loading} error={error}>
+      <Loading what="what needs you" read={read}>
         {top.length === 0 ? (
           <Note>Nothing waits for you.</Note>
         ) : (
@@ -903,24 +900,15 @@ function pct(part: number, total: number): number | null {
  * Nodes with their state, main problem, runs and meters. Simple mode (VM-2204) shows only the name, the state and the
  * main problem — no run count, meters or Docker line, and no link to the Nodes pages, which simple mode hides.
  */
-function NodesCard({
-  nodes,
-  loading,
-  error,
-  simple = false,
-}: {
-  nodes: Node[] | undefined;
-  loading: boolean;
-  error: unknown;
-  simple?: boolean;
-}) {
+function NodesCard({ read, simple = false }: { read: Read<Node[]>; simple?: boolean }) {
+  const nodes = read.data;
   return (
     <Card>
       <CardHeader
         title={simple ? 'Machines' : 'Nodes'}
         right={simple ? null : <CardLink to="/nodes">All nodes</CardLink>}
       />
-      <Loading loading={loading} error={error}>
+      <Loading what="the nodes" read={read}>
         {!nodes?.length ? (
           <>
             <Note>
@@ -1013,17 +1001,8 @@ export function liveWindow(a: Pick<Account, 'usage_windows'>, now = Date.now()) 
  * Accounts with their 5 h share. Simple mode (VM-2204): no provider slug and no tokens · cost row (a plain bar
  * instead), the first pace line shown and the others (the weekly one) on demand.
  */
-function AccountsCard({
-  accounts,
-  loading,
-  error,
-  simple = false,
-}: {
-  accounts: Account[] | undefined;
-  loading: boolean;
-  error: unknown;
-  simple?: boolean;
-}) {
+function AccountsCard({ read, simple = false }: { read: Read<Account[]>; simple?: boolean }) {
+  const accounts = read.data;
   const now = useLimitResetNow(accounts);
   // How long each subscription window lasts at this pace (VM-1810).
   const pace = useAccountPace(!!accounts?.length);
@@ -1041,7 +1020,7 @@ function AccountsCard({
         title={simple ? 'AI accounts · usage limit' : 'Accounts · 5 h window'}
         right={<CardLink to="/integrations/ai">All accounts</CardLink>}
       />
-      <Loading loading={loading} error={error}>
+      <Loading what="the accounts" read={read}>
         {!accounts?.length ? (
           <>
             <Note>No provider account yet. Its 5-hour usage window shows here.</Note>

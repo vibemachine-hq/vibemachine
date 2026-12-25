@@ -23,7 +23,7 @@ describe('AccountPriorityCard', () => {
 
   it('shows a failed request with Retry, neither loading nor an empty pool (VM-1990)', () => {
     const html = view({ error: new ApiError(403, 'permission_denied', 'permission denied') });
-    expect(html).toContain('data-testid="account-priority-error"');
+    expect(html).toContain('data-testid="load-error"');
     expect(html).toContain('Could not load the accounts: Permission denied.');
     expect(html).toContain('Retry');
     expect(html).not.toContain('Loading…');

@@ -10,9 +10,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NodeUsage, NodeUsageQuery, NodeUsageReport, NodeUsageRun, NodeUsageSample } from '@vibem/shared';
 import { useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
-import { Card, CardHeader, ModePill, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ModePill, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { movingWindow } from './period.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
 import { useDismiss } from '../../ui/useDismiss.js';
@@ -544,7 +544,7 @@ export function NodesSection({ query, slug = '' }: { query: NodeUsageQuery; slug
         wrap
       />
       {q.error && !q.data ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the node history" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : q.data.nodes.length === 0 ? (

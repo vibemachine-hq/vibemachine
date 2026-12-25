@@ -9,9 +9,9 @@ import type { ActivityEvent, Memory, Project, Repo, Run, Runbook, Schedule } fro
 import { GitBranch, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, Note, Pill } from '../../ui/kit.js';
+import { Card, Note, QueryLoadError, Pill } from '../../ui/kit.js';
 import { OnDemand, useKitMode } from '../../ui/simple.js';
 import { reposKey } from '../repos/ReposPage.js';
 import { latestFetches, reposFetchedOf, type RepoFetchInfo, type ReposFetched } from './wake.js';
@@ -84,7 +84,7 @@ function RunbooksSection({ project }: { project: Project }) {
       }
     >
       {list.error ? (
-        <Note tone="red">{errorMessage(list.error)}</Note>
+        <QueryLoadError what="the runbooks" q={list} />
       ) : list.isPending ? (
         <Note>Loading…</Note>
       ) : items.length === 0 ? (
@@ -182,7 +182,7 @@ function ReposSection({ project }: { project: Project }) {
       }
     >
       {repos.error ? (
-        <Note tone="red">{errorMessage(repos.error)}</Note>
+        <QueryLoadError what="the repositories" q={repos} />
       ) : repos.isPending ? (
         <Note>Loading…</Note>
       ) : attached.length === 0 ? (
@@ -269,7 +269,7 @@ export function SummariesSection({ project }: { project: Project }) {
       }
     >
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the chat summaries" q={q} />
       ) : q.isPending ? (
         <Note>Loading…</Note>
       ) : items.length === 0 ? (

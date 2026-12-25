@@ -395,7 +395,7 @@ describe('a failed read of the global config (VM-2088)', () => {
     '%s says the settings could not be loaded, with Retry, instead of showing defaults',
     (section) => {
       const html = render(`/settings?section=${section}`, undefined, [], new Error('Permission denied.'));
-      expect(html).toContain('data-testid="config-load-error"');
+      expect(html).toContain('data-testid="load-error"');
       expect(html).toContain('Could not load the settings: Permission denied.');
       expect(html).toContain('Retry');
       // The Prompt builder's defaults (Minimal · DEFAULT) are not shown as the saved values.

@@ -13,7 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago, clock } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, NodeStatePill, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, NodeStatePill, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { nodeState, useNodeList } from '../NodesPage.js';
 import { MasterHistoryCard } from './MasterHistoryCard.js';
@@ -195,7 +195,7 @@ export function AboutSettings() {
   const me = useMe();
   const firstRun = firstRunText(me.data?.first_run);
   const [copied, copy] = useCopied();
-  if (v.error) return <Note tone="red">{errorMessage(v.error)}</Note>;
+  if (v.error) return <QueryLoadError what="the version" q={v} />;
   if (!v.data) return <Note>Loading…</Note>;
   const info = v.data;
   const list = nodes.data ?? [];

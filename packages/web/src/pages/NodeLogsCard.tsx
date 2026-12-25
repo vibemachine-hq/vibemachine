@@ -10,7 +10,7 @@ import { NODE_LOG_KEEP_LINES } from '@vibem/shared/light';
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ago } from '../ui/format.js';
-import { Note } from '../ui/kit.js';
+import { Note, QueryLoadError, errorWithoutData, QueryRefreshError } from '../ui/kit.js';
 import { followLog, LIVE_KEEP, LogCard, type LogFilter } from './LogCard.js';
 import { nodeQueryEnabled } from './node-removal.js';
 
@@ -83,7 +83,8 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
       liveTitle={canLive ? 'Follow the node live' : (stored.data?.live_reason ?? undefined)}
     >
       {note ? <Note tone="yellow">{note}</Note> : null}
-      {stored.error ? <Note tone="red">{errorMessage(stored.error)}</Note> : null}
+      {errorWithoutData(stored) ? <QueryLoadError what="the node log" q={stored} /> : null}
+      <QueryRefreshError what="the node log" q={stored} />
       {streamError ? <Note tone="red">{streamError}</Note> : null}
     </LogCard>
   );

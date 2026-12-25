@@ -59,7 +59,18 @@ import { Markdown } from '../transcript/markdown.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { shortcutKey } from '../ui/shortcutKey.js';
-import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, StatusPill, toneVar, type Tone } from '../ui/kit.js';
+import {
+  Card,
+  Chip,
+  EmptyState,
+  Note,
+  Pill,
+  SCROLL_FADE,
+  StatusPill,
+  toneVar,
+  type Tone,
+  QueryLoadError,
+} from '../ui/kit.js';
 import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink, type EntityRef } from '../ui/EntityLink.js';
@@ -1515,16 +1526,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             </Card>
           ) : list.isError ? (
             <Card>
-              <Note tone="red">
-                Could not load the inbox: {errorMessage(list.error)}{' '}
-                <button
-                  type="button"
-                  className="font-semibold text-ac hover:underline"
-                  onClick={() => void list.refetch()}
-                >
-                  Retry
-                </button>
-              </Note>
+              <QueryLoadError what="the inbox" q={list} />
             </Card>
           ) : items.length === 0 && view === 'open' && !filtered ? (
             <EmptyState
@@ -2422,7 +2424,7 @@ function InboxDetail({
     return (
       <div className="relative">
         {back}
-        <Card>{q.isError ? <Note tone="red">{errorMessage(q.error)}</Note> : <Note>Loading the item…</Note>}</Card>
+        <Card>{q.isError ? <QueryLoadError what="the item" q={q} /> : <Note>Loading the item…</Note>}</Card>
       </div>
     );
   }
@@ -2611,7 +2613,7 @@ function SecretSection({ itemId }: { itemId: string }) {
       ) : secret.isPending ? (
         <p className="text-[13px] text-tx3">Loading…</p>
       ) : secret.isError ? (
-        <Note tone="red">{errorMessage(secret.error)}</Note>
+        <QueryLoadError what="the line" q={secret} />
       ) : (
         <div className="flex flex-col gap-3">
           {secret.data.entries.map((e) => (

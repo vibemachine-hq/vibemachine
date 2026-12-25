@@ -336,6 +336,24 @@ describe('missing data is not a fact (VM-2086)', () => {
     expect(html).toMatch(/>–<\/b> live/);
   });
 
+  it('a failed card names what failed with Retry; a page whose reads all failed says so once (VM-2738)', () => {
+    const page = (keys: readonly (readonly unknown[])[], fill: (c: QueryClient) => void = () => {}) =>
+      render((c) => {
+        c.setDefaultOptions({ queries: { retryOnMount: false } });
+        for (const k of keys) {
+          failed(c, k);
+          c.getQueryCache().find({ queryKey: k })!.setState({ errorUpdateCount: 1 });
+        }
+        fill(c);
+      });
+    const one = page([DASH_KEYS.runs], (c) => c.setQueryData(DASH_KEYS.nodes, []));
+    expect(one).toContain('Could not load the live runs: Permission denied.');
+    expect(one).not.toContain('Could not load the dashboard');
+    const all = page([...Object.values(DASH_KEYS), needsMeKey]);
+    expect(all).toContain('Could not load the dashboard: Permission denied.');
+    expect(all).toMatch(/Could not load the dashboard.*?<div class="hidden">/s);
+  });
+
   it('while loading: dashes and "loading…", no status strip either way', () => {
     const html = render(() => {});
     expect(kpi(html, 'Needs you')).toContain('loading…');

@@ -8,7 +8,7 @@ import type { ConfigDocument, Project, ProjectMcp as ProjectMcpView } from '@vib
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf } from '../../ui/config.js';
-import { Card, CardHeader, Note, Pill, toneVar } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, toneVar, QueryLoadError } from '../../ui/kit.js';
 import { Button, Toggle } from '../controls.js';
 import { projectConfigKey } from '../settings/ProjectSettings.js';
 import { useMcpCatalog } from './McpSettings.js';
@@ -60,8 +60,10 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
           </Link>
         }
       />
-      {catalog.error || !doc ? (
-        <Note tone={catalog.error ? 'red' : 'tx3'}>{catalog.error ? errorMessage(catalog.error) : 'Loading…'}</Note>
+      {catalog.error ? (
+        <QueryLoadError what="the MCP servers" q={catalog} />
+      ) : !doc ? (
+        <Note>Loading…</Note>
       ) : (
         // Phones cannot fit every mode column: the matrix scrolls sideways with a cue (VM-404).
         <ScrollX hint="Swipe the table for more modes">

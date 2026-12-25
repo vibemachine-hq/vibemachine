@@ -13,7 +13,7 @@ import { ArrowUpCircle, EyeOff, LoaderCircle, RefreshCw, Undo2 } from 'lucide-re
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader } from '../../ui/kit.js';
+import { Card, CardHeader, QueryLoadError } from '../../ui/kit.js';
 import { CopyRow } from '../AccountLogins.js';
 import { Button } from '../controls.js';
 import { latestError } from '../../lib/latestError.js';
@@ -134,10 +134,12 @@ export function MasterUpdateCard() {
           ) : null
         }
       />
-      {q.error ? (
+      {forbidden ? (
         <p role="alert" className="px-4 py-3 text-[13px] text-red">
-          {forbidden ? 'Only the owner and controllers see master updates.' : errorMessage(q.error)}
+          Only the owner and controllers see master updates.
         </p>
+      ) : q.error ? (
+        <QueryLoadError what="the master updates" q={q} />
       ) : !s ? (
         <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
       ) : (

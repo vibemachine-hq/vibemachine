@@ -477,6 +477,17 @@ export function LoadError({
   );
 }
 
+/** {@link LoadError} of a query: Retry asks it again (VM-2738). The caller decides when it has nothing to show. */
+export function QueryLoadError({
+  what,
+  q,
+}: {
+  what: string;
+  q: { error: unknown; isFetching: boolean; refetch: () => unknown };
+}) {
+  return <LoadError what={what} error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />;
+}
+
 /**
  * A background refresh failed while the last loaded data is still there (VM-2568): the line above that data, which
  * stays, with its open dialogs and unsaved edits. A query keeps `data` when a refetch fails, so a view returns its

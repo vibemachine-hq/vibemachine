@@ -18,7 +18,7 @@
  * the account's name (VM-2506); the on-limit details, its layering
  * note and the tokens chart are on demand or expert only.
  */
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   accountUnchecked,
   planLabel,
@@ -38,7 +38,17 @@ import { holdInView } from '../ui/scroll.js';
 import { ApiError, api, conflictVersion, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { clock, tokens } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, RefreshError, type Tone } from '../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  EmptyState,
+  ErrorLine,
+  Note,
+  Pill,
+  RefreshError,
+  type Tone,
+  QueryLoadError,
+} from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { CredentialDialog, accountError } from './AccountAdd.js';
@@ -370,7 +380,7 @@ export function AccountsPage() {
   const [renaming, setRenaming] = useState<Account | null>(null);
   // A failed refresh keeps the last list, with its open dialogs (VM-2568).
   if (accounts.isPending) return <Note>Loading…</Note>;
-  if (!accounts.data) return <Note tone="red">{errorMessage(accounts.error)}</Note>;
+  if (!accounts.data) return <QueryLoadError what="the accounts" q={accounts} />;
   const stale = (
     <RefreshError
       what="the accounts"
@@ -521,7 +531,7 @@ export function AccountsPage() {
         </Card>
         <div className="flex flex-wrap items-start gap-4">
           <div className="min-w-0 flex-[1_1_360px]">
-            <OnLimitCard doc={config.data} loading={config.isPending} error={config.error} />
+            <OnLimitCard config={config} />
           </div>
           <div className="min-w-0 flex-[2_1_520px]">
             <OnDemand label="Tokens per day">
@@ -1205,7 +1215,7 @@ function DailyTokens({ accounts }: { accounts: Account[] }) {
     <Card>
       <CardHeader title="Tokens per day · 14 days" />
       {usage.error ? (
-        <Note tone="red">{errorMessage(usage.error)}</Note>
+        <QueryLoadError what="the token usage" q={usage} />
       ) : !usage.data ? (
         <Note>Loading…</Note>
       ) : total === 0 ? (
@@ -1263,7 +1273,8 @@ const POLICY_TEXT: Record<OnLimit, string> = {
   ask: 'An inbox item asks you whether to wait or fall back.',
 };
 
-function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined; loading: boolean; error: unknown }) {
+function OnLimitCard({ config }: { config: UseQueryResult<ConfigDocument> }) {
+  const doc = config.data;
   const patch = useConfigPatch();
   const limits = limitsOf(doc);
   // Simple mode (VM-2205): plain choices, no raw key or layering note, the fallback and wait details on demand.
@@ -1274,9 +1285,9 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
         title={<span className="whitespace-normal">When an account hits its limit</span>}
         right={simple ? undefined : <span className="font-mono">limits.on_limit</span>}
       />
-      {error ? (
-        <Note tone="red">{errorMessage(error)}</Note>
-      ) : loading || !doc ? (
+      {config.error ? (
+        <QueryLoadError what="the settings" q={config} />
+      ) : !doc ? (
         <Note>Loading…</Note>
       ) : (
         <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
