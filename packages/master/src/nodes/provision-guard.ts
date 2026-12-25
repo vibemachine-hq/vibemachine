@@ -11,7 +11,7 @@ import { posix } from 'node:path';
 import type { ProbeCommand, ProvisionDanger } from '@vibem/shared';
 import { inspectsOnly, isReadingTool } from './provision-inspect.js';
 import { parseShell, quoteArgv, type ShellWord } from './provision-shell.js';
-import { inputScripts } from './provision-stdin.js';
+import { invocation, nestedScripts } from './provision-stdin.js';
 import { KERNEL_GUARD, KERNEL_PACKAGES, NETWORK_GUARD, type ToolGuard } from './provision-tools.js';
 
 /** The command as a shell script (argv words quoted). */
@@ -319,9 +319,9 @@ export function mutatesMachine(c: ProbeCommand): boolean {
 
 const KINDS = ['network', 'disk', 'kernel'] as const;
 
-/** The dangers the command carries (empty for inspection and ordinary installs), scripts a shell reads from a here-document included. */
+/** The dangers the command carries (empty for inspection and ordinary installs), nested scripts included. */
 export function commandDangers(c: ProbeCommand): ProvisionDanger[] {
-  const found = new Set([c, ...inputScripts(scriptOf(c)).map((script) => ({ script }))].flatMap(ownDangers));
+  const found = new Set([c, ...nestedScripts(scriptOf(c)).map((script) => ({ script }))].flatMap(ownDangers));
   return KINDS.filter((kind) => found.has(kind));
 }
 
@@ -369,11 +369,7 @@ function pathsOf(script: string, depth = 0): NamedPath[] {
   const out: NamedPath[] = [];
   let cwd: string | null = null;
   for (const { words } of parsed.commands) {
-    const values = words.filter((w) => !w.dynamic || w.value.startsWith('/')).map((w: ShellWord) => w.value);
-    let at = values.findIndex((v) => !/^([A-Za-z_]\w*=|sudo$|env$|nice$|nohup$|exec$|xargs$|-)/.test(v));
-    if (at < 0) at = values.length;
-    const name = posix.basename(values[at] ?? '');
-    const args = values.slice(at + 1);
+    const { name, args } = invocation(words);
     const recursive = RECURSIVE_CHANGE[name]?.(args) ?? false;
     for (const v of args) {
       if (v.startsWith('-') || v.startsWith('~') || v.includes('$')) continue;
@@ -387,11 +383,6 @@ function pathsOf(script: string, depth = 0): NamedPath[] {
         : target && cwd && /^[\w.]/.test(target)
           ? posix.normalize(`${cwd}/${target}`)
           : null;
-    }
-    // Nested shells: their own paths (and `cd`s).
-    if (/^(ba|da|z|k|a)?sh$/.test(name)) {
-      const c = args.findIndex((v) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(v));
-      if (c >= 0 && args[c + 1] !== undefined) out.push(...pathsOf(args[c + 1]!, depth + 1));
     }
   }
   for (const sub of parsed.substitutions) out.push(...pathsOf(sub, depth + 1));

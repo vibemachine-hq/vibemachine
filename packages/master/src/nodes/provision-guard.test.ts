@@ -797,3 +797,55 @@ describe('a script a shell reads from a here-document is judged like the command
     expect(commandDangers(doc('bash', 'echo apt-get upgrade'))).toEqual([]);
   });
 });
+
+describe('commands behind launchers and literal shell input (VM-3062)', () => {
+  it('resolves launchers in argv and preserves literal pipe arguments', () => {
+    expect(commandDangers({ argv: ['sudo', '-u', 'root', 'rm', '-rf', '/etc'] })).toEqual([
+      'network',
+      'disk',
+      'kernel',
+    ]);
+    expect(commandDangers({ argv: ['echo', 'apt-get upgrade', '|', 'bash'] })).toEqual([]);
+  });
+
+  it.each([
+    'chroot /mnt rm -rf /etc',
+    'sudo -u root rm -rf /etc',
+    'sudo -nu root timeout -k 2 10 arch-chroot "$ROOT" /bin/rm -rf /etc',
+    'env -u HOME nice -n 2 rm -rf /etc',
+    'xargs -n 1 rm -rf /etc',
+    'eval "rm -rf /etc"',
+    'eval rm -rf /etc',
+    'su - root -c "rm -rf /etc"',
+    'runuser --command="rm -rf /etc" root',
+    'sudo -u root bash -lc "cd / && rm -rf etc"',
+    'echo "rm -rf /etc" | sudo -u root bash',
+    "printf '%s\\n' 'rm -rf /etc' | sh",
+  ])('recursive change: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['network', 'disk', 'kernel']);
+  });
+
+  it.each([
+    'echo "apt-get upgrade" | bash',
+    'echo apt-get upgrade | sh',
+    "printf 'apt-get upgrade\\n' | bash",
+    "printf '%s %s\\n' apt-get upgrade | chroot /mnt",
+    "bash -c 'echo apt-get upgrade | sh'",
+  ])('kernel: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['kernel']);
+  });
+
+  it.each([
+    'echo chroot /mnt rm -rf /etc',
+    'bash script.sh -c "rm -rf /etc"',
+    'sudo -u root echo rm -rf /etc',
+    'echo "apt-get upgrade" | cat',
+    'echo "apt-get upgrade" || bash',
+    'echo "apt-get upgrade" | bash -c cat',
+    'echo "apt-get upgrade" | bash < /tmp/script',
+    'echo "echo apt-get upgrade" | bash',
+    'printf "%s" "rm -rf /etc" | tee /tmp/log',
+  ])('data: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual([]);
+  });
+});
