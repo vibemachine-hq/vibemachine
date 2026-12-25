@@ -83,6 +83,17 @@ async function sweep(page: Page, w: Watch, info: TestInfo, which: Area): Promise
   }
 }
 
+/** The Dashboard as it is after the install's first run: until then the checklist leads and the empty Nodes and
+ *  accounts cards stay away (VM-2817). */
+async function afterFirstRun(page: Page) {
+  await page.route(/\/api\/v1\/auth\/me$/, async (r) => {
+    const res = await r.fetch();
+    const me = (await res.json()) as { first_run?: { run_at: string | null } };
+    if (me.first_run) me.first_run.run_at = new Date().toISOString();
+    await r.fulfill({ response: res, json: me });
+  });
+}
+
 test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page, browser }, info) => {
   test.setTimeout(180_000);
   const w = watch(page);
@@ -142,6 +153,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page, browse
         });
       const NODES = /\/api\/v1\/nodes(\?.*)?$/;
       const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
+      await afterFirstRun(page);
       await empty(NODES);
       await empty(ACCOUNTS);
       await empty(/\/api\/v1\/runs\?filter(%5B|\[)status(%5D|\])=/);
@@ -178,6 +190,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page, browse
       await page.reload();
       await settle(page);
       await expect(card('Live runs')).toContainText('Nothing running: the scheduler is off.');
+      await page.unroute(/\/api\/v1\/auth\/me$/);
     },
   );
 
@@ -1327,6 +1340,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
           .filter({ visible: true })
           .locator('xpath=ancestor::section[1]');
       const SYSTEM = ['probe', 'config', 'node', 'integration', 'doctor', 'auth', 'preferences'];
+      await afterFirstRun(page);
       try {
         for (const size of [DESKTOP, PHONE]) {
           const wide = size.width === DESKTOP.width;
@@ -1469,6 +1483,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
       } finally {
         await setMode('expert');
         await page.setViewportSize(DESKTOP);
+        await page.unroute(/\/api\/v1\/auth\/me$/);
       }
     },
   );

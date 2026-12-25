@@ -2471,7 +2471,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
         await page.setViewportSize({ width, height });
         await page.goto(`${base()}/settings/templates`);
         await settle(page);
-        await page.getByRole('button', { name: 'Copy rust' }).click();
+        await page.getByRole('button', { name: 'Copy rust', exact: true }).click();
         const copy = page.getByRole('dialog', { name: 'New template' });
         await copy.getByLabel('Name', { exact: true }).fill(name);
         await copy.getByRole('button', { name: 'Create template' }).click();
