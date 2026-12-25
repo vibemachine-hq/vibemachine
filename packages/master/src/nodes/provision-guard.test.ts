@@ -944,3 +944,30 @@ describe('commands run by flock -c, watch and trap (VM-3068)', () => {
     expect(commandDangers(sh(script))).toEqual([]);
   });
 });
+
+describe('commands run by env -S and script (VM-3069)', () => {
+  it.each([
+    'env -S "rm -rf /etc"',
+    'env "-Srm -rf /etc"',
+    'sudo env -iS "A=1 rm -rf" /etc',
+    'env --split-string="-u HOME rm -rf /etc"',
+    'env --split-string "bash -c" "cd / && rm -rf etc"',
+    'script -c "rm -rf /etc" /dev/null',
+    'script -qec "rm -rf /etc" /dev/null',
+    'script /dev/null -c "rm -rf /etc"',
+    'sudo script -q --command="rm -rf /etc" /dev/null',
+    'script -q -O /tmp/log "-crm -rf /etc"',
+    'script -q /dev/null rm -rf /etc',
+    'script -q /dev/null <<EOF\nrm -rf /etc\nEOF',
+  ])('recursive change: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['network', 'disk', 'kernel']);
+    expect(mutatesMachine(sh(script))).toBe(true);
+  });
+
+  it.each(['env -S "ls /etc"', 'env -S', 'env A=1 df -h', 'script -c "ls /etc" /dev/null', 'script -c', 'script'])(
+    'no danger: %s',
+    (script) => {
+      expect(commandDangers(sh(script))).toEqual([]);
+    },
+  );
+});

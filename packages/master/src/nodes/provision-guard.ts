@@ -249,7 +249,7 @@ function changes(cleaned: string, depth = 0): boolean {
 
 /** Programs that run another command given in their arguments. */
 const LAUNCHERS =
-  /^(sudo|doas|env|nice|ionice|timeout|nohup|time|exec|builtin|stdbuf|busybox|command|xargs|su|runuser|pkexec|run0|chroot|(arch|artix|manjaro)-chroot|systemd-nspawn|setsid|unshare|nsenter|watch|systemd-run|flock|eval|trap|(ba|da|z|k|a|mk)?sh)$/;
+  /^(sudo|doas|env|nice|ionice|timeout|nohup|time|exec|builtin|stdbuf|busybox|command|xargs|su|runuser|pkexec|run0|chroot|(arch|artix|manjaro)-chroot|systemd-nspawn|setsid|unshare|nsenter|watch|systemd-run|flock|script|eval|trap|(ba|da|z|k|a|mk)?sh)$/;
 const SHELL_WORDS = /^([A-Za-z_]\w*\+?=.*|[{}!]|if|then|else|elif|do|while|until)$/s;
 
 /** Whether this simple command runs a tool of the guard in an endangering form, directly or through launchers. */

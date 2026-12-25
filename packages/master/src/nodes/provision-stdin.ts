@@ -6,7 +6,7 @@
  * A here-document of any other program (`cat <<EOF`, `chroot /mnt tee /etc/x <<EOF`) is data.
  */
 import { posix } from 'node:path';
-import { parseShell, type ShellUnit, type ShellWord } from './provision-shell.js';
+import { parseShell, quoteArgv, type ShellUnit, type ShellWord } from './provision-shell.js';
 
 const SHELL = /^(?:ba|da|z|k|a|mk)?sh$/;
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/;
@@ -19,8 +19,10 @@ interface Launcher {
   operands?: number;
   /** Whether it starts a shell when no command is given, by its own options. */
   shell?: (options: string[]) => boolean;
-  /** The option whose value is shell code (`flock <file> -c '…'`). */
+  /** The option whose value is shell code (`flock <file> -c '…'`); group 1 is a value in the same word. */
   code?: RegExp;
+  /** Like `code`, for the text it splits into its own arguments, before the words that follow (`env -S 'nice rm' x`). */
+  split?: RegExp;
   /** Whether its words, joined by spaces, are shell code (`watch`), by its own options. */
   joins?: (options: string[]) => boolean;
 }
@@ -38,7 +40,7 @@ const LAUNCHERS: Record<string, Launcher> = {
   pkexec: { valued: /^--user$/, shell: always },
   run0: { valued: /^(?:-[ugD]|--(?:user|group|chdir|unit|property|slice|nice|setenv))$/, shell: always },
   runuser: { valued: /^(?:-[ugGsw]|--(?:user|group|supp-group|shell|whitelist-environment))$/ },
-  env: { valued: /^(?:-[a-zA-Z]*[uC]|--(?:unset|chdir))$/ },
+  env: { valued: /^(?:-[a-zA-Z]*[uC]|--(?:unset|chdir))$/, split: /^(?:-[iv0]*S|--split-string(?:=|$))(.*)$/s },
   nice: { valued: /^(?:-n|--adjustment)$/ },
   ionice: { valued: /^(?:-[cn]|--(?:class|classdata))$/ },
   timeout: { valued: /^(?:-[sk]|--(?:signal|kill-after))$/, operands: 1 },
@@ -53,7 +55,14 @@ const LAUNCHERS: Record<string, Launcher> = {
   builtin: {},
   command: {},
   busybox: {},
-  flock: { valued: /^(?:-[wE]|--(?:timeout|wait|conflict-exit-code))$/, operands: 1, code: /^(?:-c|--command)$/ },
+  flock: { valued: /^(?:-[wE]|--(?:timeout|wait|conflict-exit-code))$/, operands: 1, code: /^(?:-c|--command)()$/ },
+  script: {
+    valued: /^(?:-[a-zA-Z]*[EIOBTmo]|--(?:echo|log-in|log-out|log-io|log-timing|logging-format|output-limit))$/,
+    // The typescript file; a command may follow it.
+    operands: 1,
+    shell: always,
+    code: /^(?:-[aefq]*c|--command(?:=|$))(.*)$/s,
+  },
   watch: {
     valued: /^(?:-[a-zA-Z]*[nqs]|--(?:interval|equexit|shotsdir))$/,
     // With -x it runs the words as they are, without a shell.
@@ -135,7 +144,12 @@ export function invocation(words: ShellWord[]): Invocation {
     for (at++; at < values.length; at++) {
       const v = values[at]!;
       if (v.startsWith('-')) {
-        if (launcher.code?.test(v)) return { name, args: [], readsInput: false, body: values[at + 1] };
+        const option = launcher.code?.exec(v) ?? launcher.split?.exec(v);
+        if (option) {
+          const code = option[1] || values[++at];
+          const body = launcher.split ? `${name} ${code ?? ''} ${quoteArgv(values.slice(at + 1))}` : code;
+          return { name, args: [], readsInput: false, body };
+        }
         options.push(v);
         if (launcher.valued?.test(v)) at++;
       } else if (launcher.joins?.(options)) {
