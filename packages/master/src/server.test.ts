@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -262,6 +262,8 @@ describe('master+node (task 32)', () => {
       timeout: 5_000,
     });
     expect(m.app.nodes?.connected(node!.id)).toBe(true);
+    // For the native uninstall, which stops the containers labelled with it (VM-2937).
+    expect(await readFile(join(dir, 'data/node/node-id'), 'utf8')).toBe(`${node!.id}\n`);
     // Its node token works only for the node channel and is replaced on the next start.
     const tokens = () => m.db.repos.apiTokens.list({ scope: `node:${node!.id}` });
     expect(tokens()).toHaveLength(1);

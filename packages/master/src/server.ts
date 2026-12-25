@@ -1,4 +1,5 @@
 import { mkdirSync, realpathSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { FileTranscriptStore } from './transcripts/index.js';
 import { githubReleaseSource } from './updates/release-check.js';
@@ -202,6 +203,10 @@ export async function startMaster(
         onState: (state) => logger.info({ state }, 'local node state'),
       });
       logger.info({ node: localNode.node.name, nodeId: localNode.node.id, url: nodeUrl }, 'local node started');
+      // The id its containers are labelled with, for the native uninstall (VM-2937): a joined node has it in node.json.
+      await writeFile(join(nodeData.root, 'node-id'), `${localNode.node.id}\n`).catch((err: unknown) =>
+        logger.warn({ err }, 'could not write the node id file'),
+      );
       // Danger mode's default host (task VM-473): the master's own node.
       app.runs?.setMasterNode(localNode.node.id);
     }

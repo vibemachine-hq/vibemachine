@@ -322,24 +322,33 @@ if [ "$uninstall" = 1 ]; then
   if [ -n "$conf" ]; then inst_role="$(conf_get ROLE)"; fi
   if [ -z "$inst_role" ] && [ ! -f "$etc/vibemachine.env" ] && [ -f "$etc/vibemachine-node.env" ]; then inst_role=node; fi
 
+  # The node data directories of this install.
+  node_dirs() {
+    printf '%s\n' "$data/node" "$data/node/data"
+    cat "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null | sed -n 's/^VIBEM_NODE_DATA=//p'
+  }
+  # The state files of its host-runtime sessions, one per line.
+  session_files() {
+    node_dirs | while IFS= read -r _sf_d; do
+      [ -n "$_sf_d" ] || continue
+      for _sf_f in "$_sf_d"/runtime/host/units/vibem-run-*.json; do
+        [ -f "$_sf_f" ] || continue
+        case "$(basename "$_sf_f" .json)" in *[!a-z0-9-]*) ;; *) printf '%s\n' "$_sf_f" ;; esac
+      done
+    done
+  }
   # Stops the host-runtime sessions of this install (VM-2922): transient units vibem-run-* that outlive the services, so
   # that a restarted node takes them over again. Only units with a state file in this install's node data; sessions of
   # another install on the machine go on. By name and ActiveState, not LoadState: after a daemon-reload a running unit
   # can be `error` (VM-2889). The state files stay for a reinstall, whose node then reports how the sessions ended.
   stop_sessions() {
     _ss_units=""
-    while IFS= read -r _ss_d; do
-      [ -n "$_ss_d" ] || continue
-      for _ss_f in "$_ss_d"/runtime/host/units/vibem-run-*.json; do
-        [ -f "$_ss_f" ] || continue
-        _ss_u="$(basename "$_ss_f" .json)"
-        case "$_ss_u" in *[!a-z0-9-]*) continue ;; esac
-        case " $_ss_units " in *" $_ss_u "*) ;; *) _ss_units="$_ss_units $_ss_u" ;; esac
-      done
+    while IFS= read -r _ss_f; do
+      [ -n "$_ss_f" ] || continue
+      _ss_u="$(basename "$_ss_f" .json)"
+      case " $_ss_units " in *" $_ss_u "*) ;; *) _ss_units="$_ss_units $_ss_u" ;; esac
     done <<EOF
-$data/node
-$data/node/data
-$(cat "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null | sed -n 's/^VIBEM_NODE_DATA=//p')
+$(session_files)
 EOF
     [ -n "$_ss_units" ] || return 0
     _ss_left="$(sessions_running $_ss_units)"
@@ -381,6 +390,155 @@ EOF
         *) printf ' %s' "$_sr_u" ;;
       esac
     done
+  }
+
+  # macOS (VM-2937): a session is a process group of its own, which launchd does not end with the service. Its number is
+  # in the state file with the boot and start time of its leader, and is trusted only while that process still leads the
+  # group: numbers are given out again (the check of ownGroup in packages/node/src/host/darwin.ts).
+  group_alive() { kill -s 0 -- "-$1" 2>/dev/null; }
+  # group_of <pgid> <boot> <start>: own, other (a later process has the number) or unknown
+  group_of() {
+    [ -n "$3" ] || { echo unknown; return 0; }
+    [ "$(sysctl -n kern.bootsessionuuid 2>/dev/null || true)" = "$2" ] || { echo other; return 0; }
+    # shellcheck disable=SC2005,SC2046,SC2116 # squeezes the blanks
+    _go_t="$(echo $(LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null))"
+    [ -n "$_go_t" ] || { echo unknown; return 0; }
+    _go_t="$(LC_ALL=C TZ=UTC date -j -f '%a %b %d %T %Y' "$_go_t" +%s 2>/dev/null)" || { echo unknown; return 0; }
+    # One second of tolerance: some `ps` compute the start time from the uptime.
+    _go_d=$((_go_t - $3))
+    if [ "$_go_d" -ge -1 ] && [ "$_go_d" -le 1 ]; then echo own; else echo other; fi
+  }
+  mac_stop_sessions() {
+    _mg_own=""
+    while IFS= read -r _mg_f; do
+      [ -n "$_mg_f" ] || continue
+      _mg_u="$(basename "$_mg_f" .json)"
+      # The end of the file: "pgid":N[,"leader":{"boot":"…","startedAt":N}]} (the labels come before it).
+      _mg_s="$(sed -n -e 's/.*"pgid":\([0-9][0-9]*\)}$/\1||/p' \
+        -e 's/.*"pgid":\([0-9][0-9]*\),"leader":{"boot":"\([^"]*\)","startedAt":\([0-9][0-9]*\)}}$/\1|\2|\3/p' "$_mg_f")"
+      _mg_g="${_mg_s%%|*}"
+      # 0 and 1 are no session: kill would reach this script's own group, or everything.
+      if [ -n "$_mg_g" ] && [ "$_mg_g" -gt 1 ] && group_alive "$_mg_g"; then
+        _mg_s="${_mg_s#*|}"
+        case "$(group_of "$_mg_g" "${_mg_s%%|*}" "${_mg_s#*|}")" in
+          own)
+            case "$_mg_own " in *" $_mg_u:"*) ;; *) _mg_own="$_mg_own $_mg_u:$_mg_g" ;; esac
+            continue
+            ;;
+          unknown)
+            echo "note: process group $_mg_g may be left of the session $_mg_u, but that is not certain: it goes on" \
+              "(ps -A -o pgid,pid,command shows it; kill -KILL -- -$_mg_g ends it)"
+            continue
+            ;;
+        esac
+      fi
+      rm -f "$sudoersdir/vibem-full-$_mg_u" 2>/dev/null || true
+    done <<EOF
+$(session_files)
+EOF
+    [ -n "$_mg_own" ] || return 0
+    _mg_names=""
+    for _mg_e in $_mg_own; do _mg_names="$_mg_names ${_mg_e%:*}"; done
+    echo "stopping the running sessions:$_mg_names"
+    for _mg_e in $_mg_own; do kill -s INT -- "-${_mg_e#*:}" 2>/dev/null || true; done
+    # 10 s to end by themselves, then SIGKILL, also for what an ended session left in its group.
+    _mg_left="$_mg_own"
+    _mg_i=0
+    while [ "$_mg_i" -lt 15 ]; do
+      _mg_now=""
+      for _mg_e in $_mg_left; do if group_alive "${_mg_e#*:}"; then _mg_now="$_mg_now $_mg_e"; fi; done
+      _mg_left="$_mg_now"
+      [ -n "$_mg_left" ] || break
+      if [ "$_mg_i" -ge 10 ]; then
+        for _mg_e in $_mg_left; do kill -s KILL -- "-${_mg_e#*:}" 2>/dev/null || true; done
+      fi
+      sleep 1
+      _mg_i=$((_mg_i + 1))
+    done
+    for _mg_e in $_mg_own; do
+      case "$_mg_left " in
+        *" $_mg_e "*)
+          echo "warning: the session ${_mg_e%:*} still runs (kill -KILL -- -${_mg_e#*:})" >&2
+          failed=1
+          ;;
+        *) rm -f "$sudoersdir/vibem-full-${_mg_e%:*}" 2>/dev/null || true ;;
+      esac
+    done
+  }
+
+  # The Docker socket the services use: DOCKER_HOST of their settings or plist, else the default one. Not that of the
+  # shell this runs in, which may be another machine's.
+  service_docker_host() {
+    {
+      cat "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null | sed -n 's/^DOCKER_HOST=//p'
+      if [ "$mac" = 1 ]; then
+        for _dh_u in $units; do
+          _dh="$unitdir/$(mac_label "$_dh_u").plist"
+          if [ -f "$_dh" ] && ! others "$_dh" >/dev/null; then
+            sed -n 's#.*<key>DOCKER_HOST</key><string>\(.*\)</string>.*#\1#p' "$_dh"
+          fi
+        done
+      fi
+      echo unix:///var/run/docker.sock
+    } | sed '/^$/d' | head -n1
+  }
+  # Which of the containers run (or are paused).
+  containers_running() {
+    _cr_all=" $(docker ps -q --no-trunc 2>/dev/null | tr '\n' ' ') "
+    for _cr_c in "$@"; do
+      case "$_cr_all" in *" $_cr_c "*) printf ' %s' "$_cr_c" ;; esac
+    done
+  }
+  # Containers of this install's node outlive the services too (VM-2937): a restarted node takes its runs over again.
+  # Only those with this node's id, which is in node.json (a joined node) or node-id (the node in a master); others with
+  # VibeMachine's label may be another install's and are named. Without --purge the stopped containers stay for a
+  # reinstall, whose node then reports how the runs ended.
+  stop_containers() {
+    _sc_all="docker ps -a --filter label=vibem.managed=true"
+    _sc_ids="$(node_dirs | while IFS= read -r _sc_d; do
+      [ -n "$_sc_d" ] || continue
+      # printf: a file may end without a newline.
+      printf '%s\n' "$(sed -n 's/.*"node_id": *"\([0-9A-Z]*\)".*/\1/p' "$_sc_d/node.json" 2>/dev/null)"
+      printf '%s\n' "$(sed -n 's/^\([0-9A-Z]*\)$/\1/p' "$_sc_d/node-id" 2>/dev/null)"
+    done | sed '/^$/d' | sort -u)"
+    # A master alone starts no containers.
+    [ -n "$_sc_ids" ] || [ "$inst_role" != master ] || return 0
+    if ! command -v docker >/dev/null 2>&1 || ! docker ps -q >/dev/null 2>&1; then
+      if [ -S "${DOCKER_HOST#unix://}" ]; then
+        echo "note: could not ask Docker for the run containers that are left: $_sc_all"
+      fi
+      return 0
+    fi
+    _sc_own=""
+    for _sc_n in $_sc_ids; do
+      for _sc_c in $(docker ps -aq --no-trunc --filter label=vibem.managed=true --filter "label=vibem.node=$_sc_n"); do
+        # A container also gets the labels of its image: one started by hand from an image that a run built is not the
+        # node's. An image that is gone may have been one; only a run's test containers come from such images.
+        _sc_i="$(docker inspect -f '{{.Image}}' "$_sc_c" 2>/dev/null)" || continue
+        if _sc_l="$(docker image inspect -f '{{index .Config.Labels "vibem.node"}}' "$_sc_i" 2>/dev/null)"; then
+          [ -z "$_sc_l" ] || continue
+        elif [ "$(docker inspect -f '{{index .Config.Labels "vibem.kind"}}' "$_sc_c" 2>/dev/null)" = test_stack ]; then
+          continue
+        fi
+        _sc_own="$_sc_own $_sc_c"
+      done
+    done
+    if [ -n "$_sc_own" ]; then
+      _sc_run="$(containers_running $_sc_own)"
+      if [ -n "$_sc_run" ]; then
+        echo "stopping the running containers of this node:$(docker inspect -f '{{.Name}}' $_sc_run 2>/dev/null |
+          sed 's#^/# #' | tr -d '\n')"
+        docker stop -t 10 $_sc_run >/dev/null 2>&1 || true
+      fi
+      if [ "$purge" = 1 ]; then docker rm -f -v $_sc_own >/dev/null 2>&1 || true; fi
+      for _sc_c in $(containers_running $_sc_own); do
+        echo "warning: the container $_sc_c still runs (docker rm -f $_sc_c)" >&2
+        failed=1
+      done
+    fi
+    if [ -n "$(docker ps -q --filter label=vibem.managed=true 2>/dev/null)" ]; then
+      echo "note: other containers with VibeMachine's label still run, maybe another install's: $_sc_all"
+    fi
   }
 
   # A service user this install created goes with --purge (VM-670); a user that existed before is never removed.
@@ -428,6 +586,7 @@ EOF
     case "$kept_users" in *" $1 "*) ;; *) return 1 ;; esac
     echo "kept system user $1: a service of another install needs it; remove it by hand after that one"
   }
+  svc_docker="$(service_docker_host)" # before the plists go
   for u in $units; do
     if [ "$mac" = 1 ]; then _uf="$unitdir/$(mac_label "$u").plist"; else _uf="$unitdir/$u.service"; fi
     if others "$_uf"; then
@@ -445,7 +604,13 @@ EOF
     rm -f "$unitdir/$u.service"
   done
   # After the services: a running node would start new ones.
-  if [ "$mac" = 0 ] && systemd_up; then stop_sessions; fi
+  if [ "$mac" = 1 ]; then mac_stop_sessions; elif systemd_up; then stop_sessions; fi
+  if ! (
+    unset DOCKER_CONTEXT
+    export DOCKER_HOST="$svc_docker"
+    stop_containers
+    [ "$failed" = 0 ]
+  ); then failed=1; fi
   if [ "$mac" = 0 ] && systemd_up; then systemctl daemon-reload || true; fi
   for c in vibem vibem-master vibem-node; do
     # Only our own wrappers.

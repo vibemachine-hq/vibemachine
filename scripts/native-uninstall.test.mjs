@@ -1,9 +1,10 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -82,19 +83,19 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** Runs an install.sh: `os` linux, or darwin as a user without root (LaunchAgents, default paths below HOME). */
 function run(os, from, ...args) {
-  const r = spawnSync('/bin/sh', [join(from, 'install.sh'), ...args], {
-    cwd: dir,
-    encoding: 'utf8',
-    env: {
-      PATH: `${at('stub')}:/usr/bin:/bin:/usr/sbin:/sbin`,
-      HOME: at('home'),
-      VIBEM_INSTALL_OS: os === 'darwin' ? 'Darwin' : 'Linux',
-      VIBEM_INSTALL_UID: '501',
-      VIBEM_INSTALL_MACHINE: 'arm64',
-    },
-  });
+  const r = spawnSync('/bin/sh', [join(from, 'install.sh'), ...args], { ...runOptions(os), encoding: 'utf8' });
   return { status: r.status, out: r.stdout + r.stderr };
 }
+const runOptions = (os) => ({
+  cwd: dir,
+  env: {
+    PATH: `${at('stub')}:/usr/bin:/bin:/usr/sbin:/sbin`,
+    HOME: at('home'),
+    VIBEM_INSTALL_OS: os === 'darwin' ? 'Darwin' : 'Linux',
+    VIBEM_INSTALL_UID: '501',
+    VIBEM_INSTALL_MACHINE: 'arm64',
+  },
+});
 
 /** The unpacked stub bundle. */
 function bundle(os) {
@@ -233,6 +234,170 @@ esac`,
     expect(r.status).toBe(1);
     expect(r.out).toContain('the session vibem-run-01stuck still runs');
     expect(r.out).toContain('VibeMachine was not removed completely');
+  });
+});
+
+// A macOS session is a process group of its own that outlives the services (VM-2937). Real process groups; `date` takes
+// the BSD options and the boot id is a stand-in.
+describe('sessions of the host runtime on macOS', () => {
+  const groups = [];
+  let b;
+  beforeEach(() => {
+    b = install('darwin', ...moved());
+    script(at('stub/sysctl'), 'echo BOOT-1');
+    script(at('stub/date'), '[ "$1 $2" = "-j -f" ] || exec /usr/bin/date "$@"\nexec /usr/bin/date -u -d "$4 UTC" "$5"');
+  });
+  afterEach(() => {
+    for (const g of groups.splice(0)) if (alive(g)) process.kill(-g, 'SIGKILL');
+  });
+  const alive = (g) => {
+    try {
+      return process.kill(-g, 0);
+    } catch {
+      return false;
+    }
+  };
+  /** Starts a session and writes its state file as DarwinHostRuntime does; `leader` changes what it says. */
+  const session = async (name, { sh = 'echo up; exec sleep 300', state = 'data/node', leader = (l) => l } = {}) => {
+    const child = spawn('/bin/sh', ['-c', sh], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    groups.push(child.pid);
+    await new Promise((up) => child.stdout.once('data', up));
+    const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(child.pid)], {
+      encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
+    });
+    const l = leader({ boot: 'BOOT-1', startedAt: Date.parse(`${ps.stdout.trim()} UTC`) / 1000 });
+    const labels = { 'vibem.managed': 'true', 'vibem.kind': 'run' };
+    put(
+      at(state, 'runtime/host/units', `${name}.json`),
+      JSON.stringify({ runId: name, labels, pgid: child.pid, ...(l ? { leader: l } : {}) }),
+    );
+    put(at('default/etc/sudoers.d', `vibem-full-${name}`));
+    return child.pid;
+  };
+  /** Not spawnSync: the sessions are this process's children, which it must reap. */
+  const uninstall = (...args) =>
+    new Promise((done) => {
+      const p = spawn('/bin/sh', [join(b, 'install.sh'), '--uninstall', ...args, ...moved()], runOptions('darwin'));
+      let out = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (out += d));
+      p.on('close', (status) => done({ status, out }));
+    });
+
+  it.each([[[]], [['--purge']]])('--uninstall %j ends them, in every node data directory', async (purge) => {
+    // `sleep` of the script stays real for one second at most.
+    script(at('stub/sleep'), 'exec /bin/sleep 0.1');
+    const own = [
+      await session('vibem-run-01a'),
+      // Deaf to SIGINT, like a program that catches it.
+      await session('vibem-run-01deaf', { state: 'data/node/data', sh: "trap '' INT; echo up; sleep 300; sleep 300" }),
+    ];
+    const other = await session('vibem-run-01other', { state: 'other/node' });
+    const r = await uninstall(...purge);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('stopping the running sessions: vibem-run-01a vibem-run-01deaf');
+    for (const g of own) expect(alive(g)).toBe(false);
+    expect(alive(other)).toBe(true);
+    expect(readdirSync(at('default/etc/sudoers.d'))).toEqual(['vibem-full-vibem-run-01other']);
+    expect(existsSync(at('data/node/runtime/host/units/vibem-run-01a.json'))).toBe(purge.length === 0);
+  });
+
+  it.each([
+    ['of an earlier boot', (l) => ({ ...l, boot: 'BOOT-0' }), false],
+    ['with another start time', (l) => ({ ...l, startedAt: l.startedAt - 60 }), false],
+    ['without a leader on record', () => null, true],
+  ])('a group %s goes on', async (_, leader, named) => {
+    const g = await session('vibem-run-01a', { leader });
+    const r = await uninstall();
+    expect(r.status, r.out).toBe(0);
+    expect(alive(g)).toBe(true);
+    expect(r.out.includes(`process group ${g} may be left of the session vibem-run-01a`), r.out).toBe(named);
+    expect(r.out).not.toContain('stopping the running sessions');
+  });
+});
+
+// Containers outlive the services as well (VM-2937). The stand-in docker keeps each one as a directory with its labels
+// (node, kind), its image's node label and `running`; one named *stuck* cannot be stopped.
+describe.each(['linux', 'darwin'])('containers of the node (%s)', (os) => {
+  const NODE = '01MANVA2886GC554G5MF7VJXH3';
+  const OTHER = '01MANS7T5PQXTF4Q9DBA8WJFK0';
+  const container = (name, { node = NODE, kind = 'run', image = '' } = {}) => {
+    for (const [f, v] of Object.entries({ node, kind, image, running: '' })) put(at('containers', name, f), v);
+  };
+  const running = () => readdirSync(at('containers')).filter((c) => existsSync(at('containers', c, 'running')));
+  let b;
+  beforeEach(() => {
+    b = install(os, ...moved());
+    script(
+      at('stub/docker'),
+      `echo "$DOCKER_HOST $*" >>'${at('docker-calls')}'
+cd '${at('containers')}' || exit 1
+for last in "$@"; do :; done
+case "$*" in
+  'ps '*)
+    for c in *; do
+      case "$*" in 'ps -aq'*) ;; *) [ -e "$c/running" ] || continue ;; esac
+      case "$last" in label=vibem.node=*) [ "$(cat "$c/node")" = "\${last##*=}" ] || continue ;; esac
+      echo "$c"
+    done ;;
+  'inspect -f {{.Image}}'*) echo "$last" ;;
+  'inspect -f {{.Name}}'*) shift 3; for c in "$@"; do echo "/$c"; done ;;
+  'inspect '*) cat "$last/kind" ;;
+  'image inspect'*) [ "$(cat "$last/image")" != gone ] && cat "$last/image" ;;
+  'stop '*) shift 3; for c in "$@"; do case "$c" in *stuck*) ;; *) rm -f "$PWD/$c/running" ;; esac; done ;;
+  'rm '*) shift 3; for c in "$@"; do case "$c" in *stuck*) ;; *) rm -rf "$PWD/$c" ;; esac; done ;;
+  *) exit 1 ;;
+esac`,
+    );
+  });
+
+  it.each([
+    ['a joined node', 'data/node/node.json', JSON.stringify({ name: 'n', node_id: NODE, token: 't' }, null, 2)],
+    ['the node of a master', 'data/node/node-id', `${NODE}\n`],
+  ])('--uninstall stops those of %s, --purge removes them', (_, file, text) => {
+    put(at(file), text);
+    container('run-1');
+    container('stack-1', { kind: 'test_stack' });
+    container('theirs', { node: OTHER });
+    container('old', { node: '' });
+    // Started by hand from an image that a run built: the labels are the image's.
+    container('deployed', { kind: 'test_stack', image: NODE });
+    container('deployed-gone', { kind: 'test_stack', image: 'gone' });
+    const left = ['deployed', 'deployed-gone', 'old', 'theirs'];
+    const r = run(os, b, '--uninstall', ...moved());
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('stopping the running containers of this node: run-1 stack-1\n');
+    expect(r.out).toContain("other containers with VibeMachine's label still run");
+    expect(running()).toEqual(left);
+    expect(existsSync(at('containers/run-1'))).toBe(true);
+    const p = run(os, b, '--uninstall', '--purge', ...moved());
+    expect(p.status, p.out).toBe(0);
+    expect(readdirSync(at('containers'))).toEqual(left);
+  });
+
+  it('one that cannot be stopped is named and fails the uninstall', () => {
+    put(at('data/node/node-id'), NODE);
+    container('stuck');
+    const r = run(os, b, '--uninstall', '--purge', ...moved());
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain('the container stuck still runs');
+  });
+
+  it('asks the Docker of the services', () => {
+    put(at('data/node/node-id'), NODE);
+    container('run-1');
+    if (os === 'darwin') {
+      const plist = at('units/com.vibemachine.master.plist');
+      const key = '<key>DOCKER_HOST</key><string>unix:///colima.sock</string>';
+      put(plist, readFileSync(plist, 'utf8').replace(/<key>EnvironmentVariables<\/key>\s*<dict>\n/, `$&    ${key}\n`));
+    } else {
+      put(at('etc/vibemachine.env'), 'DOCKER_HOST=unix:///colima.sock\n');
+    }
+    writeFileSync(at('docker-calls'), '');
+    expect(run(os, b, '--uninstall', ...moved()).status).toBe(0);
+    const hosts = readFileSync(at('docker-calls'), 'utf8').trim().split('\n');
+    expect(new Set(hosts.map((l) => l.split(' ')[0]))).toEqual(new Set(['unix:///colima.sock']));
   });
 });
 

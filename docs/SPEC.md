@@ -229,7 +229,10 @@ one project.
   from `install.conf` unless an option gives them, keep it as `uninstalled.conf` while the data stays, and remove by
   name what the installer and the services made; a directory with other files stays (VM-2371). Both stop the
   host-runtime sessions (`vibem-run-*` units with a state file in the install's node data) after the services: stop,
-  SIGKILL after 10 s, their sudoers drop-ins removed (VM-2922). Without a running
+  SIGKILL after 10 s, their sudoers drop-ins removed (VM-2922). On macOS these are process groups: ended only when the
+  leader's boot and start time match the state file, else named. Containers labelled with this install's node id
+  (`node.json` of a joined node, `<node data>/node-id` written by a master+node at each start) are stopped, with
+  `--purge` removed; other running `vibem.managed` ones are named (VM-2937). Without a running
   systemd it installs and prints
   how to start. Guide: `docs/INSTALL-NATIVE.md`; test: `scripts/native-install-it.sh`.
   `vibem self-update --to <bundle url|file> [--sha256 <hex>]` (task VM-583, part B, root): sha256 required (the

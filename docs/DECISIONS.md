@@ -7309,3 +7309,13 @@ so Settings › About shows the values with the file and command. Values only Co
 `docker-compose.yml` now passes them as text in `VIBEM_COMPOSE_SETTINGS`. It also passes `VIBEM_MASTER_KEY`,
 `VIBEM_SETUP_CODE`, `VIBEM_NODE_SECRETS_INSECURE`, `VIBEM_NODE_LOST_AFTER_S` and `VIBEM_DB_TIMING`, which the guide
 documented but which had no effect from `.env`. Secrets leave the master only as "set" or "not set".
+
+### 2026-12-25 — The native uninstall stops its node's containers and macOS sessions (agent decision, VM-2937)
+
+Both outlive the services on purpose, as the systemd units do (VM-2922). Containers are matched by the label `vibem.node`,
+because several installs may share one Docker; a master+node kept its node id only in the database, so it now writes it to
+`<node data>/node-id`. A container also inherits its image's labels, so one started by hand from an image that a run built
+looks like the node's: when the image carries the label too, the container goes on and is covered by the note about other
+containers. Without `--purge` containers are stopped, not removed, so the node of a reinstall reports how the runs ended.
+On macOS a process group number alone is no proof after a reboot, so the uninstaller makes the node's own check (boot id
+and start time of the leader) and names a group it cannot tell.

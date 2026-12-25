@@ -10,7 +10,8 @@
 #      gui/<uid>, the master healthy on port 3101, the setup code printed, vibem in ~/Library/VibeMachine-native/bin;
 #   2. install.sh --update --native to a second version of the same bundle (VERSION + ".it2"): vibem self-update
 #      switches, restarts through launchctl and waits for health; previous = the first release;
-#   3. install.sh --uninstall --purge --native: the job is gone, the port free, ~/Library/VibeMachine-native removed;
+#   3. install.sh --uninstall --purge --native: the job is gone, the port free, ~/Library/VibeMachine-native removed,
+#      a session of the host runtime ended (VM-2937);
 #   4. LaunchDaemon (sudo): the same install as root on port 3102 runs as the hidden user vibemachine in the system
 #      domain; --uninstall --purge removes it and the user;
 #   5. LaunchAgent over SSH without a login (VM-2951): a throwaway user (vibemssh) that never logged in installs through
@@ -110,8 +111,27 @@ grep -qx "VIBEM_INSTALL_VERSION=$version.it2" "$NAT/etc/install.conf" || fail "i
 healthy 3101 || fail "the master is not healthy after the update"
 echo "ok: updated through vibem self-update and launchctl"
 
-step "3. --uninstall --purge --native (LaunchAgent)"
+step "3. --uninstall --purge --native (LaunchAgent), with a session of the host runtime running"
+# A process group of its own with the state file that DarwinHostRuntime writes (VM-2937); a second one whose number was
+# given out again (another start time) goes on.
+session() {
+  set -m
+  sleep 600 >/dev/null 2>&1 &
+  set +m
+  started="$(LC_ALL=C TZ=UTC ps -o lstart= -p "$!" | xargs)"
+  started="$(LC_ALL=C TZ=UTC date -j -f '%a %b %d %T %Y' "$started" +%s)"
+  mkdir -p "$NAT/data/node/runtime/host/units"
+  printf '{"runId":"%s","labels":{},"pgid":%s,"leader":{"boot":"%s","startedAt":%s}}' "$1" "$!" \
+    "$(sysctl -n kern.bootsessionuuid)" "$((started + $2))" >"$NAT/data/node/runtime/host/units/vibem-run-$1.json"
+}
+session itown 0
+own_session=$!
+session itother -60
+other_session=$!
 sh "$ROOT/install.sh" --uninstall --purge --native
+! kill -0 "$own_session" 2>/dev/null || fail "the session of the host runtime still runs"
+kill -0 "$other_session" 2>/dev/null || fail "a process that is not the session's was killed"
+kill "$other_session"
 ! launchctl print "gui/$uid/com.vibemachine.master" >/dev/null 2>&1 || fail "com.vibemachine.master still loaded"
 [ ! -e "$HOME/Library/LaunchAgents/com.vibemachine.master.plist" ] || fail "the plist is still there"
 [ ! -e "$NAT" ] || fail "$NAT is still there"
