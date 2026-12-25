@@ -29,7 +29,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll } from '../lib/inbox.js';
 import { ActivityFeed } from './ActivityPage.js';
-import { edgeTone, typeLabel } from './InboxPage.js';
+import { edgeTone, typeLabel } from './inbox/ItemCard.js';
 import { ago, clock, tokens, usd } from '../ui/format.js';
 import {
   Card,

@@ -7268,3 +7268,9 @@ An integration's `url` is http(s) without credentials (§17.44), so an SSH host 
 means nothing for it. It follows the Docker host (`settings.docker_host`, VM-1157): the dialog asks for
 `ssh://user@host[:port]` and the private key, and for no URL. SSH hosts added before keep their `url`. Pipelines still
 take no SSH-host integrations; the dialog says so.
+
+### 2026-12-23 — Needs me and the Inbox draw an item with one card (owner decision, VM-2767)
+
+The same open item looked different on the two pages (pill words, order and tones, a second way to the Inbox, the
+recommended answer twice). Both now use `ItemCard`. Needs me stays the queue; the Inbox adds groups, FYI and history.
+A chat request keeps its own window, which on Needs me has no frame of its own.

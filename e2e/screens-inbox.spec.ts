@@ -1971,7 +1971,7 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       await expect(first).toContainText(`Which signing secret should checkout use? (${tag})`);
       await expect(first).toContainText('Blocks');
       await expect(first.getByText(task.key, { exact: false })).toBeVisible();
-      await expect(first).toContainText('Recommended One shared secret');
+      await expect(first.locator('[data-recommended]')).toContainText('One shared secret');
       // The nav badge counts the whole queue (every project): the sidebar entry on desktops, the first tab on phones.
       const nav = page.getByRole('navigation', { name: 'Main' }).locator('a[href="/needs-me"]:visible');
       await expect(nav).toHaveCount(1);
@@ -2692,7 +2692,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       // Task VM-2202 (research VM-2180 D): simple mode hides the type chips, header counts, Select, "n items · oldest x",
       // the "Not tied to a task" heading, the low pill, gate names, "by <actor>", the keyboard hint and the rule hints
       // (a tooltip on the clock); sort and status sit behind the Filter button at every width; an empty thread and the
-      // answering mechanics fold away; Needs me drops "Recommended X", "Open in Inbox" and says "Holds up". Expert mode
+      // answering mechanics fold away; Needs me says "Holds up". Expert mode
       // shows all of it as before. At 1280 px and 390 px (projects desktop/phone).
       const w = watch(page);
       const phone = info.project.name === 'phone';
@@ -2824,16 +2824,13 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
           await settle(page);
           const nm = page.getByTestId('needs-me-item').filter({ hasText: 'Which payment provider' });
           await expect(nm).toBeVisible();
-          await expect(nm.getByTestId('needs-me-recommended')).toHaveCount(gone);
           await expect(nm.locator('[data-recommended]')).toBeVisible();
           await expect(nm.getByTestId('needs-me-blocks')).toContainText(simple ? 'Holds up' : 'Blocks');
           await expect(nm.getByRole('link', { name: task.key, exact: false })).toBeVisible();
           const health = page.locator('[data-testid="needs-me-item"][data-kind="health"]');
           await expect(health.first()).toBeVisible();
           await expect(health.first().getByRole('button', { name: 'Got it' })).toBeVisible();
-          await expect(main.getByRole('button', { name: 'Open in Inbox' })).toHaveCount(
-            simple ? 0 : await health.count(),
-          );
+          await expect(main.getByRole('button', { name: 'Open in Inbox' })).toHaveCount(0);
           await expect(
             page.getByTestId('needs-me-item').filter({ hasText: 'Publish the checkout build' }).getByText('publish', {
               exact: true,

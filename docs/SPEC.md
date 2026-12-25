@@ -4372,12 +4372,14 @@ routing stays in Settings.
   items) and the pending chat requests the owner answers (text, secret, questions, form, owner action, plan, diff,
   login). Most blocking first (the asker's `blocking`, or a live dev/test/merge run waiting on it), then urgent, then
   newest. Each card names what it blocks (its open tasks, the live run or the chat session, the node, else the
-  project's work for blocking and health items), the recommended answer (the asker's, else the default) and its answer
-  controls in place (an inbox card's options and ReasonDialog; a chat request's own window); filters by project and
+  project's work for blocking and health items; not for a chat request) and its answer controls in place, the recommended
+  option (the asker's, else the default) marked: an inbox item is drawn by the same card as in the Inbox (VM-2767), a chat
+  request by its own window; filters by project and
   kind; a filter whose last item was answered stays picked and says that nothing waits there, with a button back to
   every project or kind (VM-2670). **Accept all recommended** answers the shown items `accept_recommended` takes in bulk (questions, decisions,
   assumptions with a recommended or default answer that is not a no) after one confirmation — never approvals, owner
-  checks or chat requests. The Inbox and the chats stay; every card opens its item there. API `GET /needs-me`.
+  checks or chat requests; a card with a recommended answer it skips says "not in Accept all". The Inbox (which adds
+  groups, FYI and history) and the chats stay; every card opens its item there. API `GET /needs-me`.
 - **Activity** menu: tasks done, milestones, failed tests, run results, limits, node up/down, prompt edits, config
   changes (audit).
 - **Push**: Web Push (VAPID, PWA) built-in; Telegram bot optional (send + answer options via inline buttons).
