@@ -9,9 +9,9 @@ import type {
   ProvisionDanger,
   UiMode,
 } from '@vibem/shared';
-import { ApiError, errorMessage } from '../lib/api.js';
+import { ApiError } from '../lib/api.js';
 import { addNodeLabel } from '../ui/runRefusal.js';
-import { plainTerm } from '../ui/simple.js';
+import { plainErrorText, plainTerm } from '../ui/simple.js';
 
 /** The audited commands on a machine: through its probe, read-only through the node, as jobs. */
 export const CONSOLE_EVENTS = 'probe.exec,node.inspect,node.exec';
@@ -48,7 +48,7 @@ export function refusalText(err: unknown, mode: UiMode = 'expert'): string {
     const changes = dangerText(d.dangers ?? [])?.replace(/^C/, 'c') ?? 'is dangerous';
     return `Step ${d.step} ${changes}: it needs a plan of its own, with only that step.`;
   }
-  return errorMessage(err);
+  return plainErrorText(err, mode);
 }
 
 interface RefusalDetails {

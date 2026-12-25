@@ -14,6 +14,7 @@
  */
 import { createContext, useCallback, useContext, type ReactNode } from 'react';
 import type { RunAccessStep, SettingControl, SettingMeta, UiMode } from '@vibem/shared';
+import { errorMessage } from '../lib/api.js';
 
 const UiModeContext = createContext<UiMode | null>(null);
 
@@ -144,7 +145,7 @@ const plainMode = (word: string) => plainTerm(word.toLowerCase(), 'simple');
  * {@link PLAIN_SETTINGS}. Config keys (`guards.run.dev.api_calls`), tests, merges, `dev server` and Node.js stay.
  */
 export function plainCatalogText(text: string): string {
-  return (
+  return plainNodes(
     text
       .replace(/\b(dev), (test) or (merge)(?= runs?\b)/gi, (_, a: string, b: string, c: string) => {
         return `${plainMode(a)}, ${plainMode(b)} or ${plainMode(c)}`;
@@ -158,14 +159,31 @@ export function plainCatalogText(text: string): string {
         plainMode,
       )
       .replace(/(?<=\()(test|merge)(?=[,)])/g, plainMode)
-      .replace(/(?<![\w./-])dev(?![\w/-]|\.\w| server)/gi, plainMode)
-      .replace(
-        /(?<![\w./]|(?<!\b(?:per|every))-)(n)ode(s?)(?![\w/-]|\.\w| and browsers)/gi,
-        (_, n: string, s: string) => {
-          return `${n === 'N' ? 'M' : 'm'}achine${s}`;
-        },
-      )
+      .replace(/(?<![\w./-])dev(?![\w/-]|\.\w| server)/gi, plainMode),
   );
+}
+
+/** Nodes as machines; Node.js, names (`node-1`, `my-node`) and images (`node:22`) stay. */
+function plainNodes(text: string): string {
+  return text.replace(
+    /(?<![\w./]|(?<!\b(?:per|every))-)(n)ode(s?)(?![\w/-]|[.:]\w| and browsers)/gi,
+    (_, n: string, s: string) => `${n === 'N' ? 'M' : 'm'}achine${s}`,
+  );
+}
+
+/**
+ * `errorMessage` in the mode's words (VM-3067): the master's refusals say node ("the node is not connected"). Only
+ * that word: a message may quote names, and a machine can be called `dev`.
+ */
+export function plainErrorText(err: unknown, mode: UiMode): string {
+  const text = errorMessage(err);
+  return mode === 'simple' ? plainNodes(text) : text;
+}
+
+/** {@link plainErrorText} bound to the current mode: `const errorText = useErrorText(); errorText(q.error)`. */
+export function useErrorText(): (err: unknown) => string {
+  const mode = useKitMode();
+  return useCallback((err: unknown) => plainErrorText(err, mode), [mode]);
 }
 
 /** The names and lines of a setting's choices in simple mode's words (`backups.parts`: Node settings). */

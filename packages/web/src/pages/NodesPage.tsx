@@ -24,7 +24,7 @@ import { AlertTriangle, ArrowLeft, Plus } from 'lucide-react';
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useActiveInView } from '../ui/scroll.js';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
-import { ApiError, api, errorMessage, isNotFound } from '../lib/api.js';
+import { ApiError, api, isNotFound } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, fullTime, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
@@ -89,7 +89,7 @@ import { useSimple } from '../ui/uiMode.js';
 import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
 import { BAR_INPUT } from '../ui/fields.js';
 import { addNodeLabel } from '../ui/runRefusal.js';
-import { ExpertOnly, plainTerm, useCatalogText, useKitMode } from '../ui/simple.js';
+import { ExpertOnly, plainTerm, useCatalogText, useKitMode, useErrorText } from '../ui/simple.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -1030,6 +1030,7 @@ function FreeDiskLink({ node: n }: { node: Node }) {
 }
 
 function UncordonFix({ node: n }: { node: Node }) {
+  const errorText = useErrorText();
   const qc = useQueryClient();
   const fix = useMutation({
     mutationFn: (action: 'uncordon') => nodeAction(n.id, action),
@@ -1044,7 +1045,7 @@ function UncordonFix({ node: n }: { node: Node }) {
       </Button>
       {fix.error ? (
         <span role="alert" className="text-[11.5px] text-red">
-          {errorMessage(fix.error)}
+          {errorText(fix.error)}
         </span>
       ) : null}
     </span>
@@ -1053,6 +1054,7 @@ function UncordonFix({ node: n }: { node: Node }) {
 
 /** Every problem of the node with what it means, since when and its fix (task VM-469). */
 function ProblemsCard({ node: n }: { node: Node }) {
+  const errorText = useErrorText();
   const qc = useQueryClient();
   const fix = useMutation({
     mutationFn: (action: 'uncordon') => nodeAction(n.id, action),
@@ -1087,7 +1089,7 @@ function ProblemsCard({ node: n }: { node: Node }) {
           </li>
         ))}
       </ul>
-      {fix.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(fix.error)}</ErrorLine> : null}
+      {fix.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorText(fix.error)}</ErrorLine> : null}
     </Card>
   );
 }
@@ -1305,6 +1307,7 @@ function PlacementSummary({ node: n }: { node: Node }) {
 }
 
 function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
@@ -1406,9 +1409,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
         </div>
         <NodeFacts node={n} />
       </div>
-      {action.error && !confirm ? (
-        <ErrorLine className="mt-2 text-[12px]">{errorMessage(action.error)}</ErrorLine>
-      ) : null}
+      {action.error && !confirm ? <ErrorLine className="mt-2 text-[12px]">{errorText(action.error)}</ErrorLine> : null}
       {nav}
       {confirm && (
         <Dialog
@@ -1436,7 +1437,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
               one and end, instead of working until its time limit.
             </p>
           ) : null}
-          {action.error ? <ErrorLine className="mt-2">{errorMessage(action.error)}</ErrorLine> : null}
+          {action.error ? <ErrorLine className="mt-2">{errorText(action.error)}</ErrorLine> : null}
         </Dialog>
       )}
     </Card>
@@ -1577,6 +1578,7 @@ function RemoveNode({
   /** Opens "Delete account logins" (VM-2830); absent in simple mode. */
   onDeleteLogins?: () => void;
 }) {
+  const errorText = useErrorText();
   const simple = useKitMode() === 'simple';
   const words = useCatalogText();
   const qc = useQueryClient();
@@ -1649,7 +1651,7 @@ function RemoveNode({
   const ends = onNode.data
     ? removalEnds(onNode.data)
     : onNode.error
-      ? `Its runs could not be read (${errorMessage(onNode.error)}). Any still active or waiting for a usage limit end as lost; their unfinished tasks go back to ready.`
+      ? `Its runs could not be read (${errorText(onNode.error)}). Any still active or waiting for a usage limit end as lost; their unfinished tasks go back to ready.`
       : null;
   return (
     <>
@@ -1769,7 +1771,7 @@ function RemoveNode({
                   className={`${BAR_INPUT} font-mono`}
                 />
               </label>
-              {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
+              {remove.error ? <ErrorLine>{errorText(remove.error)}</ErrorLine> : null}
             </div>
           )}
         </Dialog>
@@ -1798,6 +1800,7 @@ function gpuHolders(d: Device): string[] {
 
 /** GPUs on the Resources tab (DESIGN `GpuRow`): expose and share in the row, VRAM in use, who holds it. */
 function GpusCard({ node }: { node: Node }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const qc = useQueryClient();
   const cfg = useGlobalEffectiveConfig();
@@ -1904,7 +1907,7 @@ function GpusCard({ node }: { node: Node }) {
           })}
         </ul>
       )}
-      {patch.error ? <Note tone="red">{errorMessage(patch.error)}</Note> : null}
+      {patch.error ? <Note tone="red">{errorText(patch.error)}</Note> : null}
       <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="vram-note">
         {`VRAM can't be hard-limited: a run above its GPU request's vram_mb ${
           enforce === 'stop' ? 'gets a warning, then is stopped' : 'gets a warning in its log and the inbox'
@@ -2167,6 +2170,7 @@ const PROTECT_HELP: Record<Device['protect'], string> = {
 
 /** Device settings (task 518): label, expose, exclusive, protect, the projects that may use it (task 521) — owner only. */
 function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device; onClose: () => void }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const qc = useQueryClient();
   // GPUs (task VM-273): how runs get it — one at a time, or up to `max_shared_runs` at once.
@@ -2328,7 +2332,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
           {newerNote('protect')}
         </label>
       </div>
-      {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}
+      {save.error ? <Note tone="red">{errorText(save.error)}</Note> : null}
       {save.data === false ? (
         <p role="alert" className="mt-3 text-[13px] text-red">
           Not saved: the device was changed elsewhere. Check the values and save again.
@@ -2343,6 +2347,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
  * still finds the node (API, CLI with a hint) and a re-join under the name in the machine's own config re-registers it.
  */
 function RenameNode({ node, onClose }: { node: Node; onClose: () => void }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const qc = useQueryClient();
   const [name, setName] = useState(node.name);
@@ -2392,7 +2397,7 @@ function RenameNode({ node, onClose }: { node: Node; onClose: () => void }) {
           {words('Runs, logins, devices and placement keep the node.')} The machine may keep its old name in its own
           config: a re-join under it re-registers {words('this node')}.
         </p>
-        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
+        {save.error ? <ErrorLine className="text-[13px]">{errorText(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

@@ -7,10 +7,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, Node, NodeAccountsWiped } from '@vibem/shared';
 import { useState } from 'react';
 import { useMe } from '../auth/AuthGate.js';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { plural } from '../ui/format.js';
 import { AccountLabel } from '../ui/accountColors.js';
 import { ErrorLine, Note } from '../ui/kit.js';
+import { useErrorText } from '../ui/simple.js';
 import { Button, Dialog, INPUT } from './controls.js';
 
 /** The accounts with a login stored on the node; a key or token in the vault is not on it. */
@@ -48,6 +49,7 @@ export interface DeleteLoginsViewProps {
 }
 
 export function DeleteLoginsView(p: DeleteLoginsViewProps) {
+  const errorText = useErrorText();
   const { node, logins, result, blocked } = p;
   const names = (ids: readonly string[]) => ids.map(p.nameOf).join(', ');
   const some = (logins?.length ?? 0) > 0;
@@ -88,7 +90,7 @@ export function DeleteLoginsView(p: DeleteLoginsViewProps) {
           ) : null}
         </div>
       ) : p.loadError ? (
-        <ErrorLine className="break-words">{errorMessage(p.loadError)}</ErrorLine>
+        <ErrorLine className="break-words">{errorText(p.loadError)}</ErrorLine>
       ) : !logins ? (
         <Note>Loading…</Note>
       ) : !some ? (
@@ -126,7 +128,7 @@ export function DeleteLoginsView(p: DeleteLoginsViewProps) {
               />
             </label>
           )}
-          {p.error ? <ErrorLine className="break-words">{errorMessage(p.error)}</ErrorLine> : null}
+          {p.error ? <ErrorLine className="break-words">{errorText(p.error)}</ErrorLine> : null}
         </div>
       )}
     </Dialog>

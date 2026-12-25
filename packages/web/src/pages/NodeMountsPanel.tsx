@@ -23,9 +23,9 @@ import {
 } from '@vibem/shared';
 import { Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { ErrorLine, Pill } from '../ui/kit.js';
-import { useCatalogText } from '../ui/simple.js';
+import { useCatalogText, useErrorText } from '../ui/simple.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { INPUT as FORM_INPUT } from '../ui/fields.js';
 import { useProjects } from '../ui/projects.js';
@@ -44,6 +44,7 @@ function scopeOf(
 }
 
 export function NodeMountsPanel({ node: n }: { node: Node }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const qc = useQueryClient();
   const [dialog, setDialog] = useState<
@@ -219,7 +220,7 @@ export function NodeMountsPanel({ node: n }: { node: Node }) {
               ? `New runs on ${n.name} no longer get ${dialog.mount.source} at ${dialog.mount.target}. Running ones keep it until they end.`
               : `New runs on ${n.name} no longer get ${dialog.env.name}. Running ones keep it until they end.`}
           </p>
-          {change.error ? <ErrorLine className="mt-2 text-[13px]">{errorMessage(change.error)}</ErrorLine> : null}
+          {change.error ? <ErrorLine className="mt-2 text-[13px]">{errorText(change.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -277,6 +278,7 @@ function MountDialog({
   busy: boolean;
   error: unknown;
 }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const [source, setSource] = useState('');
   const [target, setTarget] = useState('');
@@ -378,7 +380,7 @@ function MountDialog({
           />
         </label>
         {problem ? <ErrorLine className="text-[13px] break-words">{problem}</ErrorLine> : null}
-        {!problem && error ? <ErrorLine className="text-[13px] break-words">{errorMessage(error)}</ErrorLine> : null}
+        {!problem && error ? <ErrorLine className="text-[13px] break-words">{errorText(error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -398,6 +400,7 @@ function EnvDialog({
   error: unknown;
   taken: string[];
 }) {
+  const errorText = useErrorText();
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'value' | 'secret'>('value');
   const [value, setValue] = useState('');
@@ -477,7 +480,7 @@ function EnvDialog({
         )}
         <ScopeFields projects={projects} setProjects={setProjects} modes={modes} setModes={setModes} />
         {problem ? <ErrorLine className="text-[13px] break-words">{problem}</ErrorLine> : null}
-        {!problem && error ? <ErrorLine className="text-[13px] break-words">{errorMessage(error)}</ErrorLine> : null}
+        {!problem && error ? <ErrorLine className="text-[13px] break-words">{errorText(error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

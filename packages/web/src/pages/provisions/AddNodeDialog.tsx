@@ -17,7 +17,7 @@ import {
 import { Check, Copy } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { ErrorLine, Note, Pill } from '../../ui/kit.js';
@@ -25,7 +25,7 @@ import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
 import { fullTime, until } from '../../ui/format.js';
 import { addNodeLabel } from '../../ui/runRefusal.js';
-import { plainTerm, useKitMode } from '../../ui/simple.js';
+import { plainTerm, useKitMode, useErrorText } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { AddAccountDialog } from '../AccountAdd.js';
 import { NotJoinedHints, notJoinedYet, useTokenEnd } from '../JoinTokensCard.js';
@@ -270,6 +270,7 @@ const nameInput =
   'h-8 min-w-[min(100%,12rem)] flex-1 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 hover:border-tx3 max-md:h-11 max-md:text-[16px]';
 
 function Autonomous({ onClose }: { onClose: () => void }) {
+  const errorText = useErrorText();
   const mode = useKitMode();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -389,7 +390,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
             </p>
           </>
         )}
-        {create.error ? <Note tone="red">{errorMessage(create.error)}</Note> : null}
+        {create.error ? <Note tone="red">{errorText(create.error)}</Note> : null}
       </Section>
       {created && !expired ? (
         <Section n={3} title="The machine">
@@ -425,7 +426,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
                   machine).
                 </p>
               ) : null}
-              {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
+              {start.error ? <Note tone="red">{errorText(start.error)}</Note> : null}
               {stuck ? (
                 // Not an alert itself: the ErrorLine inside announces the reason; nested alerts speak twice (VM-2114).
                 <div
@@ -447,7 +448,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
                     />
                   ) : null}
                   {retry.error && !forceableOf(retry.error) ? (
-                    <ErrorLine className="break-words text-[13px]">{errorMessage(retry.error)}</ErrorLine>
+                    <ErrorLine className="break-words text-[13px]">{errorText(retry.error)}</ErrorLine>
                   ) : null}
                 </div>
               ) : null}
@@ -507,6 +508,7 @@ export function JoinProgress({
 }
 
 function Manual() {
+  const errorText = useErrorText();
   const node = plainTerm('node', useKitMode());
   const qc = useQueryClient();
   const simple = useSimple();
@@ -577,7 +579,7 @@ function Manual() {
             )}
           </p>
         )}
-        {create.error ? <Note tone="red">{errorMessage(create.error)}</Note> : null}
+        {create.error ? <Note tone="red">{errorText(create.error)}</Note> : null}
       </Section>
       {created && !over ? (
         <Section n={2} title="Run on the new machine">

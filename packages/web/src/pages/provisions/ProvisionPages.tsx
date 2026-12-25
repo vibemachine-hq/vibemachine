@@ -21,7 +21,7 @@ import type {
 import { ArrowLeft, ExternalLink, ShieldAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, ApiError, errorMessage, isNotFound } from '../../lib/api.js';
+import { api, ApiError, isNotFound } from '../../lib/api.js';
 import { openClean } from '../../lib/openClean.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
@@ -45,7 +45,7 @@ import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, ConfirmDialog, Dialog } from '../controls.js';
 import { INPUT_FIT } from '../../ui/fields.js';
 import { addNodeLabel } from '../../ui/runRefusal.js';
-import { ExpertOnly, plainTerm, useKitMode } from '../../ui/simple.js';
+import { ExpertOnly, plainTerm, useKitMode, useErrorText } from '../../ui/simple.js';
 
 export const PROVISION_KEYS = {
   sessions: ['provisions', 'list'] as const,
@@ -189,6 +189,7 @@ function useInvalidate() {
  * when there are no probes (the Nodes page explains how to add machines).
  */
 export function ProvisionsCard() {
+  const errorText = useErrorText();
   const probes = useProbes();
   const sessions = useSessions();
   const invalidate = useInvalidate();
@@ -251,7 +252,7 @@ export function ProvisionsCard() {
               onRetry={() => void sessions.refetch()}
             />
           ) : null}
-          {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
+          {start.error ? <Note tone="red">{errorText(start.error)}</Note> : null}
           {clearing ? (
             <ConfirmDialog
               title="Delete ended sessions?"
@@ -330,6 +331,7 @@ export function ProvisionsCard() {
  * back on the (online) machine and the probe uninstalls itself. Confirmed by typing the machine's name.
  */
 function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => void }) {
+  const errorText = useErrorText();
   const invalidate = useInvalidate();
   const online = probe.status === 'connected';
   const [undo, setUndo] = useState(online);
@@ -416,7 +418,7 @@ function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => 
               className={INPUT_FIT}
             />
           </label>
-          {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
+          {remove.error ? <ErrorLine>{errorText(remove.error)}</ErrorLine> : null}
         </div>
       )}
     </Dialog>
@@ -486,6 +488,7 @@ function AgentMessageBox({
   /** In another card (the inbox drawer, VM-205): not pinned to the page bottom. */
   inline?: boolean;
 }) {
+  const errorText = useErrorText();
   const qc = useQueryClient();
   const target = `provision:${s.id}`;
   const [text, setText] = useDraft(target);
@@ -521,7 +524,7 @@ function AgentMessageBox({
       maxLength={20_000}
       placeholder="Answer the agent or tell it what to do"
       note="Reaches the agent at once; an idle agent picks it up and continues"
-      error={say.error ? errorMessage(say.error) : null}
+      error={say.error ? errorText(say.error) : null}
     />
   );
 }
@@ -608,6 +611,7 @@ function BackLink() {
 }
 
 function Header({ session: s }: { session: ProvisionSessionDetail }) {
+  const errorText = useErrorText();
   const invalidate = useInvalidate();
   const [confirm, setConfirm] = useState(false);
   const cancel = useMutation({
@@ -698,7 +702,7 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
           <p className="text-[13px] text-tx2">
             The probe stops accepting this session&apos;s commands. Steps already done stay on the machine.
           </p>
-          {cancel.error ? <Note tone="red">{errorMessage(cancel.error)}</Note> : null}
+          {cancel.error ? <Note tone="red">{errorText(cancel.error)}</Note> : null}
         </Dialog>
       ) : null}
     </header>
@@ -709,6 +713,7 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
 export const AGENT_DOWN = /agent could not start|the agent ended/;
 
 function ErrorCard({ session: s }: { session: ProvisionSessionDetail }) {
+  const errorText = useErrorText();
   const invalidate = useInvalidate();
   const restart = useMutation({
     mutationFn: (force: boolean) =>
@@ -733,7 +738,7 @@ function ErrorCard({ session: s }: { session: ProvisionSessionDetail }) {
           <StartAnyway forceable={forceable} pending={restart.isPending} onForce={() => restart.mutate(true)} />
         </div>
       ) : null}
-      {restart.error && !forceableOf(restart.error) ? <Note tone="red">{errorMessage(restart.error)}</Note> : null}
+      {restart.error && !forceableOf(restart.error) ? <Note tone="red">{errorText(restart.error)}</Note> : null}
     </Card>
   );
 }
@@ -780,6 +785,7 @@ function PlanChangedDialog({ onClose }: { onClose: () => void }) {
 }
 
 function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
+  const errorText = useErrorText();
   const invalidate = useInvalidate();
   const [approving, setApproving] = useState(false);
   const [rejecting, setRejecting] = useState(false);
@@ -982,7 +988,7 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
               {confirmStep.step.rollback || 'none given'}
             </dd>
           </dl>
-          {approveStep.error ? <Note tone="red">{errorMessage(approveStep.error)}</Note> : null}
+          {approveStep.error ? <Note tone="red">{errorText(approveStep.error)}</Note> : null}
         </Dialog>
       ) : null}
       {retrying && !retryPlanChanged ? (
@@ -1021,7 +1027,7 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
               <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{retrying.note}</dd>
             </dl>
           ) : null}
-          {retryStep.error ? <Note tone="red">{errorMessage(retryStep.error)}</Note> : null}
+          {retryStep.error ? <Note tone="red">{errorText(retryStep.error)}</Note> : null}
         </Dialog>
       ) : null}
       {approving ? <ApproveDialog session={s} onClose={() => setApproving(false)} /> : null}
@@ -1031,6 +1037,7 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
 }
 
 function ApproveDialog({ session: s, onClose }: { session: ProvisionSessionDetail; onClose: () => void }) {
+  const errorText = useErrorText();
   const invalidate = useInvalidate();
   const dangerous = pendingDangerous(s.plan?.steps ?? []);
   const kept = keptSteps(s.status, s.plan?.steps ?? []);
@@ -1092,12 +1099,13 @@ function ApproveDialog({ session: s, onClose }: { session: ProvisionSessionDetai
           ))}
         </fieldset>
       ) : null}
-      {approve.error ? <Note tone="red">{errorMessage(approve.error)}</Note> : null}
+      {approve.error ? <Note tone="red">{errorText(approve.error)}</Note> : null}
     </Dialog>
   );
 }
 
 function RejectDialog({ session: s, onClose }: { session: ProvisionSessionDetail; onClose: () => void }) {
+  const errorText = useErrorText();
   const invalidate = useInvalidate();
   const [note, setNote] = useState('');
   const reject = useMutation({
@@ -1130,7 +1138,7 @@ function RejectDialog({ session: s, onClose }: { session: ProvisionSessionDetail
           className="w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px]"
         />
       </label>
-      {reject.error ? <Note tone="red">{errorMessage(reject.error)}</Note> : null}
+      {reject.error ? <Note tone="red">{errorText(reject.error)}</Note> : null}
     </Dialog>
   );
 }

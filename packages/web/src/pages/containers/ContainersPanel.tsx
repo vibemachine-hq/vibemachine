@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Info, MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { SortTh, statusRank, useTableSort } from '../../ui/sort.js';
 import {
@@ -62,7 +62,7 @@ import { useFollowEnd } from '../../ui/useFollowEnd.js';
 import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
 import { appendTail, EMPTY_TAIL, tailLines, type LogTail } from './logTail.js';
 import { addNodeLabel } from '../../ui/runRefusal.js';
-import { plainTerm, useKitMode, useCatalogText } from '../../ui/simple.js';
+import { plainTerm, useKitMode, useCatalogText, useErrorText } from '../../ui/simple.js';
 import { DetailsDialog } from './ContainerDetails.js';
 import { runTaskRef } from '../runs/model.js';
 import { useProjectTaskNames } from '../runs/taskNames.js';
@@ -759,6 +759,7 @@ function ContainerActions({
   /** A compact table (task 401): Terminal is in the menu too. */
   compact?: boolean;
 }) {
+  const errorText = useErrorText();
   const act = useContainerAction(scope, c);
   const expert = useKitMode() !== 'simple';
   const [details, setDetails] = useState(false);
@@ -810,7 +811,7 @@ function ContainerActions({
       </div>
       {act.error ? (
         <span role="alert" className="text-[12px] text-red">
-          {errorMessage(act.error)}
+          {errorText(act.error)}
         </span>
       ) : null}
       {details ? <DetailsDialog container={c} onClose={() => setDetails(false)} /> : null}
@@ -940,6 +941,7 @@ function confirmText(
 }
 
 function LogsDialog({ container: c, onClose }: { container: CContainer; onClose: () => void }) {
+  const errorText = useErrorText();
   const [follow, setFollow] = useState(false);
   // The followed lines; they stay after the stream ended, until Refresh or Follow. null = the last lines are shown.
   const [streamed, setStreamed] = useState<LogTail | null>(null);
@@ -994,7 +996,7 @@ function LogsDialog({ container: c, onClose }: { container: CContainer; onClose:
         setEnded(true);
       } catch (err) {
         if (ctl.signal.aborted) return;
-        setStreamError(errorMessage(err));
+        setStreamError(errorText(err));
         // Nothing came: the last lines say more than an empty box.
         setStreamed((s) => (s?.text ? s : null));
       }
@@ -1025,7 +1027,7 @@ function LogsDialog({ container: c, onClose }: { container: CContainer; onClose:
         </>
       }
     >
-      {tail.error && !follow ? <ErrorLine className="mb-2">{errorMessage(tail.error)}</ErrorLine> : null}
+      {tail.error && !follow ? <ErrorLine className="mb-2">{errorText(tail.error)}</ErrorLine> : null}
       {streamError ? <ErrorLine className="mb-2">{streamError}</ErrorLine> : null}
       {ended ? (
         <p role="status" className="mb-2 text-[13px] text-yellow">
@@ -1084,6 +1086,7 @@ function useRemove(scope: Scope, kind: 'image' | 'volume', nodeId: string, ref: 
 }
 
 function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boolean }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const rm = useRemove(scope, 'image', i.node_id, i.id);
   const [confirm, setConfirm] = useState(false);
@@ -1129,7 +1132,7 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
       ) : null}
       {rm.error ? (
         <span role="alert" className="basis-full text-[12px] text-red">
-          {errorMessage(rm.error)}
+          {errorText(rm.error)}
         </span>
       ) : null}
       {confirm ? (
@@ -1177,6 +1180,7 @@ function VolumeTable({ data, scope }: { data: ContainersData; scope: Scope }) {
 }
 
 function VolumeRow({ v, scope }: { v: CVolume; scope: Scope }) {
+  const errorText = useErrorText();
   const rm = useRemove(scope, 'volume', v.node_id, v.name);
   const [confirm, setConfirm] = useState(false);
   return (
@@ -1207,7 +1211,7 @@ function VolumeRow({ v, scope }: { v: CVolume; scope: Scope }) {
       ) : null}
       {rm.error ? (
         <span role="alert" className="basis-full text-[12px] text-red">
-          {errorMessage(rm.error)}
+          {errorText(rm.error)}
         </span>
       ) : null}
       {confirm ? (
@@ -1258,6 +1262,7 @@ function PruneDialog({
   data: ContainersData;
   onClose: () => void;
 }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const qc = useQueryClient();
   const [opts, setOpts] = useState({ containers: true, images: true, volumes: false });
@@ -1367,7 +1372,7 @@ function PruneDialog({
             ))}
           </select>
         </fieldset>
-        {start.error ? <ErrorLine>{errorMessage(start.error)}</ErrorLine> : null}
+        {start.error ? <ErrorLine>{errorText(start.error)}</ErrorLine> : null}
         {done && done.status !== 'succeeded' ? (
           <ErrorLine>{`The job ${done.status}: ${done.error ?? ''}`}</ErrorLine>
         ) : null}

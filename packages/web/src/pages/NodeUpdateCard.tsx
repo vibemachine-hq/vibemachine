@@ -16,12 +16,12 @@ import {
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { readJobLog } from '../lib/jobLog.js';
 import { ENTITY_HIT, EntityLink } from '../ui/EntityLink.js';
 import { ago, plural } from '../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, StatusPill, toneVar } from '../ui/kit.js';
-import { useCatalogText } from '../ui/simple.js';
+import { useCatalogText, useErrorText } from '../ui/simple.js';
 import { useProjectMap } from '../ui/projects.js';
 import { useSimple } from '../ui/uiMode.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
@@ -102,6 +102,7 @@ export function waitingRuns(n: Node, job: Pick<Job, 'status' | 'progress'> | und
 
 /** The runs an update waits for, and "Start at once" with its confirmation. */
 export function UpdateWaits({ node: n, runs }: { node: Node; runs: readonly ActiveRun[] }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const projects = useProjectMap();
   const [asking, setAsking] = useState(false);
@@ -144,7 +145,7 @@ export function UpdateWaits({ node: n, runs }: { node: Node; runs: readonly Acti
           }
         >
           <p className="text-red">{words(runsWarning(runs.length, true) ?? '')}</p>
-          {start.error ? <ErrorLine className="mt-2 break-words">{errorMessage(start.error)}</ErrorLine> : null}
+          {start.error ? <ErrorLine className="mt-2 break-words">{errorText(start.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -165,6 +166,7 @@ function useStartUpdate(n: Node, onDone: () => void) {
 
 /** The confirmation: what happens, and `force` (no waiting for active runs), never preselected. */
 function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const u = n.update!;
   const [force, setForce] = useState(false);
@@ -235,7 +237,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
           />
           <span>Force: do not wait for active runs</span>
         </label>
-        {start.error ? <ErrorLine className="break-words">{errorMessage(start.error)}</ErrorLine> : null}
+        {start.error ? <ErrorLine className="break-words">{errorText(start.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -308,6 +310,7 @@ function useUpdateJob(jobId: string | null) {
 
 /** System tab: the update state, the button, and the latest update job with its log. */
 export function NodeUpdateCard({ node: n }: { node: Node }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const [open, setOpen] = useState(false);
   const u = n.update;
@@ -348,7 +351,7 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
             </p>
           ) : null}
           {job?.status === 'failed' && job.error ? <ErrorLine className="break-words">{job.error}</ErrorLine> : null}
-          {q.error ? <ErrorLine className="break-words">{errorMessage(q.error)}</ErrorLine> : null}
+          {q.error ? <ErrorLine className="break-words">{errorText(q.error)}</ErrorLine> : null}
           {q.data?.lines.length ? (
             <pre
               {...follow}

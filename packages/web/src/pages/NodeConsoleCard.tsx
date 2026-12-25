@@ -17,7 +17,7 @@ import {
 } from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMe } from '../auth/AuthGate.js';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { readJobLog } from '../lib/jobLog.js';
 import { useCopied } from '../ui/clipboard.js';
 import { INPUT, INPUT_FIT, MONO_AREA } from '../ui/fields.js';
@@ -25,7 +25,7 @@ import { actorLabel, ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, QueryLoadError, QueryRefreshError, StatusPill } from '../ui/kit.js';
 import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../ui/LoadOlder.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
-import { useKitMode } from '../ui/simple.js';
+import { useKitMode, useErrorText } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { Button, Dialog, Segmented } from './controls.js';
@@ -549,6 +549,7 @@ function RunPanel({ node, onStarted }: PanelProps) {
 
 /** A command's job: its log while it runs and afterwards, with Cancel. */
 export function JobOutput({ jobId }: { jobId: string }) {
+  const errorText = useErrorText();
   const qc = useQueryClient();
   const queryKey = ['jobs', 'node-console', jobId];
   const q = useQuery({
@@ -567,7 +568,7 @@ export function JobOutput({ jobId }: { jobId: string }) {
   });
   if (!q.data) {
     return q.error ? (
-      <ErrorLine className="text-[12px]">{`Could not load the output: ${errorMessage(q.error)}`}</ErrorLine>
+      <ErrorLine className="text-[12px]">{`Could not load the output: ${errorText(q.error)}`}</ErrorLine>
     ) : (
       <p className="text-[12px] text-tx3">Loading…</p>
     );
@@ -590,7 +591,7 @@ export function JobOutput({ jobId }: { jobId: string }) {
       </div>
       {note ? <p className="text-[12px] text-tx3">{note}</p> : null}
       <QueryRefreshError what="the output" q={q} />
-      {cancel.error ? <ErrorLine className="text-[12px]">{errorMessage(cancel.error)}</ErrorLine> : null}
+      {cancel.error ? <ErrorLine className="text-[12px]">{errorText(cancel.error)}</ErrorLine> : null}
       {job.status === 'failed' && job.error ? (
         <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{job.error}</ErrorLine>
       ) : null}

@@ -8,10 +8,10 @@ import { useQuery } from '@tanstack/react-query';
 import type { Node, NodeLogLine, NodeLogs } from '@vibem/shared';
 import { NODE_LOG_KEEP_LINES } from '@vibem/shared/light';
 import { useEffect, useState } from 'react';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { ago } from '../ui/format.js';
 import { Note, QueryLoadError, errorWithoutData, QueryRefreshError } from '../ui/kit.js';
-import { useCatalogText } from '../ui/simple.js';
+import { useCatalogText, useErrorText } from '../ui/simple.js';
 import { followLog, LIVE_KEEP, LogCard, type LogFilter } from './LogCard.js';
 import { nodeQueryEnabled } from './node-removal.js';
 
@@ -29,6 +29,7 @@ export function nodeLogsNote(n: Pick<Node, 'name' | 'status'>, logs: NodeLogs | 
 }
 
 export function NodeLogsCard({ node: n }: { node: Node }) {
+  const errorText = useErrorText();
   const words = useCatalogText();
   const [filter, setFilter] = useState<LogFilter>('all');
   const [live, setLive] = useState(false);
@@ -55,7 +56,7 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
         });
         if (!ctl.signal.aborted) setStreamError(words('The live follow ended: the node disconnected.'));
       } catch (err) {
-        if (!ctl.signal.aborted) setStreamError(errorMessage(err));
+        if (!ctl.signal.aborted) setStreamError(errorText(err));
       }
     })();
     return () => {

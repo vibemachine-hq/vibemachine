@@ -8,9 +8,11 @@ import { ApiError } from '../lib/api.js';
 import { jumpTargets, rankJumps } from '../shell/CommandPalette.js';
 import { titleOf } from '../shell/nav.js';
 import { renderBothModes } from '../ui/renderModes.js';
+import { plainErrorText } from '../ui/simple.js';
 import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import { refusalText } from './nodeConsole.js';
 import { FreeDiskView } from './NodeFreeDisk.js';
+import { DeleteLoginsView } from './NodeLoginsDialog.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NODES_KEYS, NodesPage } from './NodesPage.js';
 import { actionControl, CheckActionDialog } from './settings/CheckAction.js';
@@ -155,6 +157,39 @@ describe('the Machines page in simple mode (VM-3055)', () => {
       expect(simple).not.toMatch(NODE);
       expect(expert).toContain('The node is not connected.');
     }
+  });
+
+  it('refusals of the other actions; names, images and run modes in them stay (VM-3067)', () => {
+    const refused = (message: string) => new ApiError(409, 'conflict', message);
+    const simple = (message: string) => plainErrorText(refused(message), 'simple');
+    expect(simple('the node speaks protocol 30; update it for test machines')).toBe(
+      'The machine speaks protocol 30; update it for test machines.',
+    );
+    expect(simple('node name dev is taken')).toBe('Machine name dev is taken.');
+    expect(simple('cannot remove node:22-slim on my-node')).toBe('Cannot remove node:22-slim on my-node.');
+    const err = refused('the node is not connected');
+    expect(plainErrorText(err, 'expert')).toBe('The node is not connected.');
+    expect([refusalText(err, 'simple'), refusalText(err)]).toEqual([
+      'The machine is not connected.',
+      'The node is not connected.',
+    ]);
+    const noop = () => undefined;
+    const logins = texts(
+      <DeleteLoginsView
+        node={{ name: 'pi' }}
+        logins={[{ id: 'A', name: 'main', color: null, provider: 'codex' } as never]}
+        blocked={null}
+        typed=""
+        onTyped={noop}
+        pending={false}
+        error={err}
+        nameOf={(id) => id}
+        onDelete={noop}
+        onClose={noop}
+      />,
+    );
+    expect(logins.simple).toContain('The machine is not connected.');
+    expect(logins.expert).toContain('The node is not connected.');
   });
 
   it('the cards of its tabs (VM-3057)', () => {
