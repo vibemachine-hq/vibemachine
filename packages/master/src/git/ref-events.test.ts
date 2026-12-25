@@ -33,4 +33,14 @@ describe('runBranchMatcher (VM-2932)', () => {
     ])
       expect(isRun(other), other).toBe(false);
   });
+
+  it('the branches of workspace terminals are ours, whatever the pattern (VM-2939)', () => {
+    const term = `vibem/term-${ID.toLowerCase()}`;
+    for (const isRun of [matcher(), matcher('team/{run}')]) {
+      for (const own of [term, salvageBranch(term), `${salvageBranch(term)}-0123abcd`])
+        expect(isRun(own), own).toBe(true);
+      for (const other of ['vibem/term-fix', `${term}-more`, `x${term}`, `vibem/term-${ID}`])
+        expect(isRun(other), other).toBe(false);
+    }
+  });
 });

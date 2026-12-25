@@ -66,17 +66,22 @@ export function ownMergeShas(
   return out;
 }
 
+/** The branch of a workspace terminal (`terminals/service.ts`): its id in lower case, unlike a run's. */
+const TERMINAL_BRANCH = /^vibem\/term-[0-9a-hjkmnp-tv-z]{26}(-salvaged)?$/;
+
 /**
  * Whether a branch of `repo` is one VibeMachine's runs push: named by the workspace repo's pattern, which names the
- * run branch in every repo of the project (`runBranch`, VM-2932), a chat's own, or what a salvage pushed beside either
- * (`<branch>-salvaged`, `<branch>-salvaged-<sha>`).
+ * run branch in every repo of the project (`runBranch`, VM-2932), a chat's own, a workspace terminal's (VM-2939), or
+ * what a salvage pushed beside one of them (`<branch>-salvaged`, `<branch>-salvaged-<sha>`).
  */
 export function runBranchMatcher(repos: Pick<Repositories, 'repos'>, repo: Repo): (branch: string) => boolean {
   const workspace = repos.repos.list(repo.project_id).find((r) => r.role === 'workspace');
   const patterns = [workspace?.agent_branch_pattern ?? DEFAULT_AGENT_BRANCH_PATTERN, 'vibem/chat-{run}'];
   return (branch) => {
     const own = isStrayBranch(branch) ? branch.slice(0, branch.lastIndexOf('-')) : branch;
-    return patterns.some((p) => isRunBranch(p, branch) || isRunBranch(`${p}-salvaged`, own));
+    return (
+      patterns.some((p) => isRunBranch(p, branch) || isRunBranch(`${p}-salvaged`, own)) || TERMINAL_BRANCH.test(own)
+    );
   };
 }
 
