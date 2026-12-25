@@ -81,9 +81,19 @@ export function PipelinesPage({ project, sub }: { project: Project | null; sub: 
   const view = viewOf(sub);
   const base = pipelinesBase(project?.slug ?? null);
   if (view.kind === 'list') return <PipelineList project={project} base={base} />;
+  if (view.kind === 'new' && project && inTrash(project)) {
+    return (
+      <EmptyState title="No new pipeline here">
+        The project is in the trash: restore it to add one.{' '}
+        <Link className="text-blue hover:underline" to={base}>
+          All pipelines
+        </Link>
+      </EmptyState>
+    );
+  }
   if (view.kind === 'new') return <PipelineDetail project={project} base={base} name={null} tab="editor" />;
   if (view.kind === 'run') {
-    return <PipelineRunView base={base} name={view.name} runId={view.runId} />;
+    return <PipelineRunView project={project} base={base} name={view.name} runId={view.runId} />;
   }
   return <PipelineDetail project={project} base={base} name={view.name} tab={view.tab} />;
 }
@@ -400,6 +410,9 @@ function PipelineScreen({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const global = project === null;
+  // The trash is read-only (VM-3048): the stored definition and the runs. Unsaved edits wait in the tab for a restore.
+  const trashed = project !== null && inTrash(project);
+  const stored = useMemo(() => (trashed && pipeline ? draftOf(pipeline) : null), [trashed, pipeline]);
   // Unsaved edits outlive the page (VM-2685): coming back shows them again.
   const draftScope = pipelineDraftScope(project, pipeline?.id ?? 'new');
   const [kept] = useState(() => readTabJson<KeptPipeline>(draftScope, parseDraftJson));
@@ -539,21 +552,23 @@ function PipelineScreen({
         {pipeline ? <span className="text-[12px] text-tx3">v{pipeline.version}</span> : null}
         {pipeline && !pipeline.enabled ? <Pill tone="gray">disabled</Pill> : null}
         <NeedsSecrets names={pipeline?.missing_secrets} />
-        <span className="ml-auto flex flex-wrap gap-2">
-          {onRuns ? null : (
-            <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('test')}>
-              <FlaskConical size={13} aria-hidden="true" /> Test
+        {trashed ? null : (
+          <span className="ml-auto flex flex-wrap gap-2">
+            {onRuns ? null : (
+              <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('test')}>
+                <FlaskConical size={13} aria-hidden="true" /> Test
+              </Button>
+            )}
+            <Button disabled={!!runWhy} title={runWhy} onClick={() => setDialog('run')}>
+              <Play size={13} aria-hidden="true" /> Run
             </Button>
-          )}
-          <Button disabled={!!runWhy} title={runWhy} onClick={() => setDialog('run')}>
-            <Play size={13} aria-hidden="true" /> Run
-          </Button>
-          {pipeline && !onRuns ? (
-            <Button square label={`Delete ${pipeline.name}`} onClick={() => setDialog('delete')}>
-              <Trash2 size={13} aria-hidden="true" />
-            </Button>
-          ) : null}
-        </span>
+            {pipeline && !onRuns ? (
+              <Button square label={`Delete ${pipeline.name}`} onClick={() => setDialog('delete')}>
+                <Trash2 size={13} aria-hidden="true" />
+              </Button>
+            ) : null}
+          </span>
+        )}
       </div>
       {pipeline?.missing_secrets?.length ? (
         <p role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] break-words text-red">
@@ -561,10 +576,10 @@ function PipelineScreen({
           <Link to="/settings/secrets" className="text-blue hover:underline">
             Settings › Secrets
           </Link>
-          {', or pick other secrets below.'}
+          {trashed ? '.' : ', or pick other secrets below.'}
         </p>
       ) : null}
-      {unread.length ? (
+      {unread.length && !trashed ? (
         <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
           <p className="font-semibold">Fix these lines before you save or switch to YAML:</p>
           <ul className="mt-1 list-disc pl-5">
@@ -576,7 +591,7 @@ function PipelineScreen({
           </ul>
         </div>
       ) : null}
-      {pipeline && dirty && (newer || waiting) ? (
+      {pipeline && dirty && !trashed && (newer || waiting) ? (
         <div ref={notice}>
           <NewerNotice
             version={pipeline.version}
@@ -588,7 +603,7 @@ function PipelineScreen({
           />
         </div>
       ) : null}
-      {save.error && conflict === null ? (
+      {save.error && conflict === null && !trashed ? (
         <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
           {problems && problems.length > 0 ? (
             <>
@@ -618,9 +633,19 @@ function PipelineScreen({
         ) : null}
         <div ref={setSwitchSlot} className={onRuns ? 'hidden' : 'ml-auto'} />
       </div>
-      {onRuns ? <PipelineRunsList pipeline={pipeline} base={base} /> : null}
+      {onRuns ? <PipelineRunsList pipeline={pipeline} base={base} trashed={trashed} /> : null}
       {/* Behind the Runs tab the editor stays only for YAML that does not parse: the draft does not have its text. */}
-      {onRuns && !yamlInvalid ? null : (
+      {onRuns && (trashed || !yamlInvalid) ? null : stored ? (
+        <PipelineEditor
+          key="read"
+          draft={stored}
+          onChange={() => undefined}
+          projectId={project?.id ?? null}
+          pipelineId={pipeline?.id ?? null}
+          switchSlot={switchSlot}
+          readOnly
+        />
+      ) : (
         <div data-pipeline-editor data-edit-tracked className={onRuns ? 'hidden' : 'contents'}>
           <PipelineEditor
             draft={draft}
@@ -635,7 +660,7 @@ function PipelineScreen({
         </div>
       )}
       <SaveBar
-        count={dirty ? Math.max(1, changedCount(draft, saved)) : 0}
+        count={dirty && !trashed ? Math.max(1, changedCount(draft, saved)) : 0}
         saving={save.isPending}
         error={dirty ? barError : null}
         blocked={yamlInvalid || unread.length > 0}
@@ -653,11 +678,13 @@ function PipelineScreen({
           if (pipeline) void reload();
         }}
       />
-      {dialog === 'test' && pipeline ? <TestDialog pipeline={pipeline} onClose={() => setDialog(null)} /> : null}
-      {dialog === 'run' && pipeline ? (
+      {dialog === 'test' && pipeline && !trashed ? (
+        <TestDialog pipeline={pipeline} onClose={() => setDialog(null)} />
+      ) : null}
+      {dialog === 'run' && pipeline && !trashed ? (
         <RunDialog pipeline={pipeline} base={base} onClose={() => setDialog(null)} />
       ) : null}
-      {dialog === 'delete' && pipeline ? (
+      {dialog === 'delete' && pipeline && !trashed ? (
         <DeleteDialog pipeline={pipeline} base={base} onClose={() => setDialog(null)} />
       ) : null}
     </section>

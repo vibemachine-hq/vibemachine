@@ -74,10 +74,19 @@ export function runbookSchedules(all: readonly Schedule[] | undefined, runbookId
 }
 
 /** The empty state's text by project kind (VM-429): a workshop saves runbooks from chats, a product via its controller. */
-export function runbooksEmptyText(kind: Project['kind']): string {
-  return kind === 'workshop'
-    ? 'A runbook is a procedure you want to repeat — “debloat the TV again after an update”. Ask the agent in a chat to save what it did as a runbook, or add one here.'
-    : 'A runbook is a procedure you want to repeat on demand or on a schedule — “rotate the staging certificates”. Ask the controller to save one, or add one here.';
+export function runbooksEmptyText({ kind, status }: Pick<Project, 'kind' | 'status'>): string {
+  const [what, how] =
+    kind === 'workshop'
+      ? [
+          'A runbook is a procedure you want to repeat — “debloat the TV again after an update”.',
+          'Ask the agent in a chat to save what it did as a runbook, or add one here.',
+        ]
+      : [
+          'A runbook is a procedure you want to repeat on demand or on a schedule — “rotate the staging certificates”.',
+          'Ask the controller to save one, or add one here.',
+        ];
+  // Nothing can be added in the trash (VM-3048).
+  return inTrash({ status }) ? what : `${what} ${how}`;
 }
 
 export function RunbooksPage({
@@ -108,7 +117,7 @@ export function RunbooksPage({
       empty={
         none && !primary ? (
           <>
-            <span>No runbooks yet. {runbooksEmptyText(project.kind)}</span>
+            <span>No runbooks yet. {runbooksEmptyText(project)}</span>
             {add}
           </>
         ) : undefined
@@ -116,7 +125,7 @@ export function RunbooksPage({
       page={
         none && primary ? (
           <EmptyState title="No runbooks yet" action={add}>
-            {runbooksEmptyText(project.kind)}
+            {runbooksEmptyText(project)}
           </EmptyState>
         ) : undefined
       }

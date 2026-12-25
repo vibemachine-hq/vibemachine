@@ -133,8 +133,9 @@ describe('runbook card schedule line (task 465)', () => {
 
 describe('runbooks empty state (VM-429)', () => {
   it('uses workshop copy only for workshops; products point at the controller', () => {
-    expect(runbooksEmptyText('workshop')).toContain('Ask the agent in a chat');
-    const product = runbooksEmptyText('product');
+    expect(runbooksEmptyText({ kind: 'workshop', status: 'active' })).toContain('Ask the agent in a chat');
+    expect(runbooksEmptyText({ kind: 'product', status: 'deleted' })).not.toMatch(/add one here|Ask the/);
+    const product = runbooksEmptyText({ kind: 'product', status: 'active' });
     expect(product).not.toMatch(/TV|in a chat/);
     expect(product).toContain('Ask the controller');
   });
