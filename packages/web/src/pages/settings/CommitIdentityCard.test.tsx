@@ -48,8 +48,7 @@ describe('commit identity card (VM-1337)', () => {
     expect(html).toContain('VibeMachine agent');
     expect(html).toContain('bot@shop.example');
     expect(html).not.toContain('git.poll_minutes');
-    // The e-mail is this project's own value, the name the built-in default.
-    expect(html).toMatch(/project/);
-    expect(html).toMatch(/default/);
+    // The e-mail is this project's own value; the name is built-in and has no badge (VM-2882).
+    expect(html.match(/data-provenance="\w+"/g)).toEqual(['data-provenance="project"']);
   });
 });

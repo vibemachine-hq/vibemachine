@@ -550,7 +550,7 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
         expect(box.scroll, `${theme}: skills list cut`).toBeLessThanOrEqual(box.client + 1);
         if (phone) await check(page, w, info, `vm422-skills-phone-${theme}`);
 
-        // MCP: the drawer is a modal dialog; a built-in's locked selects look disabled next to an editable field.
+        // MCP: the drawer is a modal dialog; a built-in's fixed facts are text, only editable fields are inputs (VM-2801).
         await page.goto(`${base()}/settings?section=mcp`);
         await settle(page);
         await page.getByRole('button', { name: 'Edit context7' }).first().click();
@@ -558,16 +558,9 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
         await expect(drawer).toHaveAttribute('aria-modal', 'true');
         const editable = drawer.getByLabel('Description');
         await expect(editable).toBeEnabled();
-        for (const label of ['Scope', 'Install kind']) {
-          const sel = drawer.getByLabel(label, { exact: true });
-          await expect(sel).toBeDisabled();
-          const [off, on] = await Promise.all([
-            sel.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color })),
-            editable.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color })),
-          ]);
-          expect(off.bg, `${theme}: ${label} background like an editable field`).not.toBe(on.bg);
-          expect(off.fg, `${theme}: ${label} text like an editable field`).not.toBe(on.fg);
-        }
+        await expect(drawer.getByRole('region', { name: 'Comes with VibeMachine' })).toContainText('Command');
+        for (const label of ['Scope', 'Install kind', 'Command'])
+          await expect(drawer.getByLabel(label, { exact: true })).toHaveCount(0);
         await check(page, w, info, `vm422-mcp-drawer-builtin-${theme}`);
         await drawer.getByRole('button', { name: 'Close' }).click();
       }
@@ -2181,10 +2174,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await openSearch();
       await page.getByLabel('Search settings').fill('longest dev phase');
       await expect(results).toContainText('Work cycle');
-      // Only this project's settings (VM-1020): each key says where its value comes from, one link, no Platform.
-      await expect(results.getByTestId('settings-search-source').first()).toHaveText(
-        /^(built-in|platform|this project)$/,
-      );
+      // Only this project's settings (VM-1020): only a changed key says where its value comes from, one link, no Platform.
+      await expect(results.getByText('built-in', { exact: true })).toHaveCount(0);
       await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
       await results
         .getByRole('link', { name: /longest dev phase/i })

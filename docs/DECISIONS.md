@@ -7281,3 +7281,9 @@ Board › Lanes. In the same task: Review cards are marked once merged, not befo
 The same open item looked different on the two pages (pill words, order and tones, a second way to the Inbox, the
 recommended answer twice). Both now use `ItemCard`. Needs me stays the queue; the Inbox adds groups, FYI and history.
 A chat request keeps its own window, which on Needs me has no frame of its own.
+
+### 2026-12-23 — Settings carry a source badge only where a value was changed (owner, VM-2882)
+
+Expert mode had a DEFAULT badge on nearly every row; a mark on every row says nothing. A row now has a badge only when
+the platform or the project set a value that differs from the built-in one, or put the built-in one back over another
+layer's. The source of any value stays in the row's explanation (click the label) and Reset stays where it was.

@@ -189,7 +189,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await expect(gates.getByRole('checkbox')).toHaveCount(4);
         await expect(gates).toContainText('Push to public remotes');
         await expect(gates).toContainText('auto pushes to repo mirrors');
-        await expect(gates.getByText('built-in', { exact: true }).first()).toBeVisible();
+        await expect(gates.locator('[data-provenance]')).toHaveCount(0);
         await check(page, w, info, 'vm870-settings-gates-light');
         await page
           .locator('[data-setting="gates"]')
@@ -1091,8 +1091,9 @@ test('workshop: automations and schedules', async ({ page }, info) => {
           // A required input with a trigger: nobody could give its value.
           await dialog.getByRole('button', { name: 'Input' }).click();
           await dialog.getByRole('textbox', { name: 'Input 1 name' }).fill('ip');
+          // Named after the first try, the dialog stays open (VM-2768).
+          await dialog.getByRole('button', { name: 'Save' }).click();
           await expect(dialog).toContainText('A device trigger needs a default for every input (ip).');
-          await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
           await settle(page);
           await check(page, w, info, 'workshop-runbook-trigger-dialog');
           await dialog.getByRole('button', { name: 'Cancel' }).click();

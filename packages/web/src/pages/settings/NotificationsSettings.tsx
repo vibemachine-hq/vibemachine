@@ -37,11 +37,6 @@ export const PUSH_KEY = ['push', 'subscriptions'] as const;
 export const HTTPS_DOCS_URL =
   'https://github.com/vibemachine-hq/vibemachine/blob/main/docs/INSTALL.md#7-https-optional';
 
-/** "a Telegram", "an Email": the indefinite article by the label's first letter (VM-1862). */
-export function withArticle(label: string): string {
-  return `${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label}`;
-}
-
 /**
  * The `notifications.*` keys the cards of this page edit (prefixes): "Other notification keys" leaves them out, so each
  * setting is edited in one place with one label and one look (task VM-360). A new card key belongs here too.
@@ -137,7 +132,7 @@ function usePushSubscriptions() {
   });
 }
 
-function WebPushCard() {
+export function WebPushCard() {
   const qc = useQueryClient();
   const support = pushSupport();
   const denied = pushDenied();
@@ -879,115 +874,6 @@ export function channelIntegration<I extends Pick<Integration, 'name' | 'provide
 }
 
 /**
- * The built-in channels (VM-1693): whether each one's integration is set up (server, credentials and destination live
- * on the integration below; Add creates it), how many events the notification table sends to it (VM-1734: a channel is
- * on where the table ticks it) and a test message.
- */
-function BuiltinChannelsCard({
-  rows,
-  editing,
-  onAdd,
-}: {
-  rows: readonly ConfigRow[];
-  editing: ConfigEditing;
-  onAdd?: (() => void) | undefined;
-}) {
-  const integrations = useIntegrations();
-  const events = (name: string) =>
-    NOTIFY_EVENTS.filter((e) =>
-      ((configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? []).includes(name),
-    ).length;
-  const pending = [...editing.pending.keys()].some((k) => k.startsWith('notifications.routes'));
-  return (
-    <Card>
-      <CardHeader title="Channels" />
-      <p className="max-w-[72ch] px-4 pt-3 text-[12px] text-tx3">
-        Each channel sends through its integration (server, credentials and where it posts are edited on its card
-        below). Which events it gets is ticked in{' '}
-        <Link to="/settings/notifications" className="text-blue hover:underline">
-          Settings › Notifications
-        </Link>
-        .
-      </p>
-      <ul className="flex flex-col divide-y divide-bd px-4 py-1" aria-label="Built-in channels">
-        {BUILTIN_CHANNELS.map((c) => (
-          <BuiltinChannelRow
-            key={c.name}
-            channel={c}
-            events={events(c.name)}
-            integration={integrations.data ? (channelIntegration(integrations.data, c.name) ?? null) : undefined}
-            pending={pending}
-            onAdd={onAdd}
-          />
-        ))}
-      </ul>
-    </Card>
-  );
-}
-
-function BuiltinChannelRow({
-  channel,
-  events,
-  integration,
-  pending,
-  onAdd,
-}: {
-  channel: (typeof BUILTIN_CHANNELS)[number];
-  /** How many events the notification table sends to it. */
-  events: number;
-  /** The channel's integration; null = none yet; undefined = still loading. */
-  integration: Pick<Integration, 'id' | 'name'> | null | undefined;
-  pending: boolean;
-  onAdd?: (() => void) | undefined;
-}) {
-  const run = useMutation({
-    mutationFn: () => channel.test() as Promise<{ ok: boolean; error: string | null }>,
-  });
-  return (
-    <li className="flex min-w-0 flex-col gap-1 py-2.5" data-channel={channel.name}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="flex min-w-0 items-center gap-2 text-[13px] text-tx max-md:min-h-11">
-          <span className="font-[600]">{channel.label}</span>
-          <span className="text-[12px] text-tx3">
-            {events ? `${events} event${events === 1 ? '' : 's'}` : 'no events ticked'}
-          </span>
-        </span>
-        {integration === undefined ? null : integration ? (
-          <a href={`#integration-${integration.id}`} className="text-[12px] text-blue hover:underline">
-            {`via ${integration.name}`}
-          </a>
-        ) : (
-          <span className="flex items-center gap-2 text-[12px] text-tx3">
-            <Pill tone="yellow">not set up</Pill>
-            {onAdd ? (
-              <button type="button" className="text-blue hover:underline" onClick={onAdd}>
-                {`Add ${withArticle(channel.label)} integration`}
-              </button>
-            ) : null}
-          </span>
-        )}
-        <span className="ml-auto">
-          <Button
-            onClick={() => run.mutate()}
-            disabled={run.isPending || pending}
-            title={pending ? 'Save first' : undefined}
-          >
-            <Send size={14} aria-hidden="true" /> Send test
-          </Button>
-        </span>
-      </div>
-      {run.data ? (
-        <p role="status" className={`text-[12px] ${run.data.ok ? 'text-green' : 'text-red'}`}>
-          {run.data.ok ? 'Test notification sent.' : run.data.error}
-        </p>
-      ) : run.error ? (
-        <ErrorLine className="text-[12px]">{errorMessage(run.error)}</ErrorLine>
-      ) : null}
-    </li>
-  );
-}
-
-/**
  * Settings › Notifications (task VM-1038, VM-1734): global behaviour only — the notification table (routing and
  * approvals per channel) and the link target. The channels themselves (web push devices, Telegram, ntfy, Discord) are under Integrations › Notifications.
  */
@@ -1020,27 +906,6 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
         <NotificationTableCard rows={rows} editing={editing} />
       </div>
       <LinksCard rows={rows} editing={editing} />
-    </div>
-  );
-}
-
-/**
- * Integrations › Notifications (task VM-1038): web push devices and the built-in channels' switches and tests; each
- * channel's own settings are its integration card below the panel (VM-1693).
- */
-export function NotificationChannels({
-  rows,
-  editing,
-  onAdd,
-}: {
-  rows: readonly ConfigRow[];
-  editing: ConfigEditing;
-  onAdd?: (() => void) | undefined;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <WebPushCard />
-      <BuiltinChannelsCard rows={rows} editing={editing} onAdd={onAdd} />
     </div>
   );
 }

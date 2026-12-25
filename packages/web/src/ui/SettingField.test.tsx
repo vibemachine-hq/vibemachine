@@ -291,7 +291,7 @@ describe('SettingField', () => {
     expect(html).toContain('Effort (dev, Claude)');
     expect(html).toContain('models.dev.claude.effort');
     expect(html).toContain('aria-label="Help: Effort (dev, Claude)"');
-    expect(html).toContain('>built-in</span>');
+    expect(html).not.toContain('data-provenance');
     expect(html).not.toContain('>Reset</button>');
     const own = field(
       row({
@@ -304,6 +304,30 @@ describe('SettingField', () => {
     );
     expect(own).toContain('title="Reset to the platform value"');
     expect(own).toMatch(/line-through[^>]*>medium/);
+  });
+
+  it('a badge only where a layer changed the value; the opened row names any source (VM-2882)', () => {
+    const path = 'models.dev.claude.effort';
+    const dflt = valueAtPath(DEFAULT_CONFIG, path);
+    const badges = (r: Partial<ConfigRow>) =>
+      [...field(row({ path, value: dflt, ...r }), 'project').matchAll(/data-provenance="(\w+)"/g)].map((m) => m[1]);
+    expect(badges({ source: 'default' })).toEqual([]);
+    expect(badges({ source: 'global', value: 'max' })).toEqual(['global']);
+    // Set, but to the built-in value: nothing changed.
+    expect(badges({ source: 'global', overridden: [{ source: 'default', value: dflt }] })).toEqual([]);
+    // The project puts the built-in value back over the platform's.
+    expect(badges({ source: 'project', overridden: [{ source: 'global', value: 'max' }] })).toEqual(['project']);
+    const html = renderToString(
+      <SettingField
+        row={row({ path, value: dflt })}
+        layer="project"
+        edit={undefined}
+        onSelect={() => undefined}
+        onEdit={() => undefined}
+        onUndo={() => undefined}
+      />,
+    );
+    expect(html).toContain(`title="${path} — where the value comes from"`);
   });
 
   it('dangerous settings are marked; env overrides are called out; Danger-zone keys are read-only', () => {
@@ -579,7 +603,7 @@ describe('SettingField in simple mode (VM-2206)', () => {
     );
 
   it('no raw key line, provenance badge or careful pill', () => {
-    const r: ConfigRow = { path: 'workflow.mode', value: 'direct', source: 'global', overridden: [] };
+    const r: ConfigRow = { path: 'workflow.mode', value: 'parallel', source: 'global', overridden: [] };
     const { simple, expert } = both(r);
     expect(simple).not.toMatch(/font-mono text-\[11px\] break-words text-tx3/);
     expect(simple).not.toContain('>careful<');

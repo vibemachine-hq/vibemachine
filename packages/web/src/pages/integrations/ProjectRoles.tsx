@@ -1,7 +1,7 @@
 /**
  * Project settings › Integrations (task VM-1039, SPEC §17.44.5/§17.44.7): one row per project role (repo host,
  * registry, issue sources, notify, deploy; the AI role is gone, VM-1757) with the integrations it resolves to now, where the value comes from
- * (`ProvenanceBadge`), warnings for names that stopped qualifying, and a
+ * (`ChangedBadge`), warnings for names that stopped qualifying, and a
  * picker that stages the project override (`integrations.roles.<role>`) into the page's Save bar; "Use the default"
  * drops the override.
  */
@@ -12,7 +12,7 @@ import { api } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { Card, CardHeader, LoadError, Note, Pill, QueryLoadError } from '../../ui/kit.js';
-import { ProvenanceBadge } from '../../ui/Provenance.js';
+import { ChangedBadge, sourceTitle } from '../../ui/Provenance.js';
 import { configValue } from '../settings/GeneralSettings.js';
 import { useIntegrations } from './IntegrationsPage.js';
 import { INTEGRATION_TABS, projectRolesKey, providerLabel, roleLabel } from './model.js';
@@ -153,7 +153,7 @@ export function RoleRow({
     <li className="flex min-w-0 flex-col gap-2 px-4 py-3 md:flex-row md:items-start md:gap-4">
       <div className="min-w-0 md:w-64 md:shrink-0">
         <div className="text-[13px] font-[650]">{label}</div>
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-tx2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-tx2" title={sourceTitle(r.source)}>
           {r.effective.length ? (
             r.effective.map((e) => (
               <Link
@@ -168,7 +168,7 @@ export function RoleRow({
           ) : (
             <span className="text-tx3">none</span>
           )}
-          <ProvenanceBadge source={r.source} />
+          <ChangedBadge source={r.source} />
           {pending ? <Pill tone="yellow">unsaved</Pill> : null}
         </div>
         {r.warnings.map((w) => (
