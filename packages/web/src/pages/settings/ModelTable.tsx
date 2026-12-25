@@ -6,13 +6,14 @@
  * run's provider is the provider of the account it gets (VM-1906), not a setting of the row. A cell is one line (VM-2775:
  * no box, the model's description only in the opened picker and the hover title); a table under 740 px wide, as on a
  * phone, shows the mode as a small heading over a Claude and a Codex line. On the project layer a cell the
- * project sets shows "overridden here" with Reset; a cell set in the global layer says so on the global page.
+ * project sets has the "this project" badge with Reset; a cell set in the global layer has "platform".
  */
 import { PROVIDERS, providerName, type Provider } from '@vibem/shared';
 import { Link } from 'react-router';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { Card, CardHeader } from '../../ui/kit.js';
+import { ProvenanceBadge, resetTitle } from '../../ui/Provenance.js';
 import { resolveSetting, SettingInput } from '../../ui/SettingField.js';
 import { ExpertOnly, OnDemand, plainTerm, useKitMode } from '../../ui/simple.js';
 import { configValue, stageValue } from './GeneralSettings.js';
@@ -99,7 +100,7 @@ function Cell({
   const here = cellSetHere(rows, editing, layer, row, provider);
   const source = showSource ? cellSource(rows, editing, layer, row, provider) : null;
   const ctx = { valueOf: (path: string) => configValue(rows, editing, path) };
-  // One line: model and effort side by side; a second one only for a cell set here or inherited from a set layer.
+  // One line: model and effort side by side; a second one only for a cell whose value is not built-in.
   return (
     <div
       data-cell={`${row}.${provider}`}
@@ -128,18 +129,12 @@ function Cell({
       })}
       {here || (source && source !== 'default') ? (
         <div className="flex min-w-0 basis-full items-center gap-1.5 text-[12px] @max-[740px]:pl-[50px]">
-          {here ? (
-            <Pill tone={layer === 'project' ? 'blue' : 'gray'}>
-              {layer === 'project' ? 'overridden here' : 'set here'}
-            </Pill>
-          ) : (
-            <span className="text-tx3">{`from ${source}`}</span>
-          )}
+          <ProvenanceBadge source={here ? layer : (source ?? 'default')} />
           {here && layer === 'project' ? (
             <button
               type="button"
               className="text-[12px] text-tx2 underline-offset-2 hover:text-tx hover:underline max-md:min-h-11 max-md:px-2"
-              title="Reset to inherited"
+              title={resetTitle(layer)}
               onClick={() => {
                 for (const f of FIELDS) {
                   const path = `models.${row}.${provider}.${f}`;

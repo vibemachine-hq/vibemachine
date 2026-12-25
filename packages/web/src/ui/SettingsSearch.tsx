@@ -2,7 +2,7 @@
  * The search box of the Settings pages (task 549): matches setting labels, keys, descriptions and values plus the
  * settings sections; each result says where it lives and links there. Following a result clears the box; the page
  * jumps to the key (`?setting=`), opening Advanced if needed. On a project's Settings page (VM-1020) it finds only
- * what the project can set — each key marked "set here" or "inherited" — and "Search in platform settings" takes the
+ * what the project can set — each key with its `ProvenanceBadge` — and "Search in platform settings" takes the
  * query to the platform's Settings page (`/settings?q=`), whose box starts with it.
  */
 import type { ConfigLayer } from '@vibem/shared';
@@ -10,6 +10,7 @@ import { Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Card } from './kit.js';
+import { ProvenanceBadge } from './Provenance.js';
 import { platformHref, platformSearchHref, projectHref, searchSettings } from './settingsSearchModel.js';
 
 /** Results listed at first; the rest on demand. */
@@ -28,7 +29,7 @@ export function SettingsSearch({
   project?: { slug: string; name: string } | undefined;
   valueOf?: ((path: string) => unknown) | undefined;
   /**
-   * On a project's page: the layer a key's value comes from (`project` = set here), undefined for keys its config
+   * On a project's page: the layer a key's value comes from (its badge), undefined for keys its config
    * does not list. Without it every key a project may set is searched.
    */
   sourceOf?: ((path: string) => ConfigLayer | undefined) | undefined;
@@ -121,11 +122,8 @@ export function SettingsSearch({
                           {h.advanced && h.kind === 'setting' && h.where !== 'Internal tuning' ? ' · Advanced' : ''}
                         </span>
                         {source ? (
-                          <span
-                            data-testid="settings-search-source"
-                            className={`shrink-0 text-[11px] ${source === 'project' ? 'text-blue' : 'text-tx3'}`}
-                          >
-                            {source === 'project' ? 'set here' : 'inherited'}
+                          <span data-testid="settings-search-source" className="inline-flex shrink-0">
+                            <ProvenanceBadge source={source} />
                           </span>
                         ) : null}
                       </span>

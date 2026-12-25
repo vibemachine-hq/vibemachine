@@ -74,7 +74,7 @@ describe('Settings, Advanced (VM-2780)', () => {
     const own = rows.map((r) =>
       r.path === 'context_limits.dev.warn' ? { ...r, value: '40%', source: 'project' as const } : r,
     );
-    expect(table(own)).toContain('overridden here');
+    expect(table(own)).toContain('>this project<');
     expect(table(own)).toContain('aria-label="Reset Dev runs"');
     const bad = table(rows, [['context_limits.dev.critical', { kind: 'set', value: 5, invalid: 'at least 1000' }]]);
     expect(bad).toContain('aria-label="Undo Dev runs"');

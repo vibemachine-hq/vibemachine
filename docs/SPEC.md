@@ -2125,8 +2125,8 @@ group card or under a group title with an "All settings" link to that group in t
 the run access ladder, `verification.level`, `guards.level`, `schedule.timezone` and `schedule.quiet_hours`, and the
 notification table (`notifications.routes.*`, also the one editor of the routes and approval flags in the groups);
 groups without a Basic control are left out (one line at the end shows them all). The `basic` marks in `meta.ts` (and
-docs/CONFIG.md) are exactly these keys. A project row says "overridden here" (Reset to
-inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
+docs/CONFIG.md) are exactly these keys. A project row says "this project" (with
+Reset) or "platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
 Advanced when needed). The Internal tuning group (VM-1731, group id `advanced`) is a closed section at the end in both views;
 `?setting=` to one of its keys opens it. A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
 of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
@@ -6313,8 +6313,8 @@ provider is another; `limits.fallback` is dropped (a `none` entry's note says th
 the layer sets wins. `modes.<m>.provider` and `controller.provider` still pick the column of a moved model, then are
 dropped with a notice each (VM-1906; the `controller` namespace goes with them). Settings › General (global and project) edit it as one **Models and effort** table (VM-1676): rows = the
 session modes, columns = Claude and Codex, each cell a model and an effort picker (no column is marked in use since
-VM-1906: the account decides it per run); on a phone one card per mode. On the project page a cell the project sets says `overridden here` with Reset;
-on the global page `set here`. Under it a line counts the model rules with a link to them. Search and `?setting=` reach
+VM-1906: the account decides it per run); on a phone one card per mode. On the project page a cell the project sets says `this project` with Reset;
+on the global page `platform`. Under it a line counts the model rules with a link to them. Search and `?setting=` reach
 a cell as `Model (<row>, <provider>)` / `Effort (…)`. The controller chat's `/model` and `/effort` write the project's `models.controller.<provider>` cell. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
 `Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
 (VM-1674) and the run page's Details › Setup shows both as **Why this model**. VM-1674 (part of VM-1660, proposal
@@ -8952,7 +8952,7 @@ App fields and MCP for agents ("Integrations"). Settings lost Git, Registry and 
 redirect, query kept); Settings › Notifications keeps routing, approvals and the link target and links to the tab;
 `/accounts` redirects to `/integrations/ai`; the sidebar's Accounts entry became Integrations. VM-1039: Project
 settings › Integrations lists every role with its effective integrations (linked to their tab), the source (this
-project / global default / platform default), the warnings, and a picker (single roles: a select, list roles:
+project / platform / built-in), the warnings, and a picker (single roles: a select, list roles:
 checkboxes) of the integrations of the role's kind that are enabled and allowed for the project; it stages
 `integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override. VM-1057: each
 card has an "MCP for agents" section — a switch and a configure dialog (server URL, credential header and prefix when
